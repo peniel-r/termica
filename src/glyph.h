@@ -41,8 +41,9 @@
 /* The direct-indexed cache covers the Basic Multilingual Plane; codepoints
  * above U+FFFF (emoji, Material Design Nerd icons, CJK Ext B) live in a
  * secondary hash table so they are cached too. */
-#define GLYPH_MAX_CODEPOINT      0x10000
-#define GLYPH_EXTRA_BUCKETS      2048
+#define GLYPH_MAX_CODEPOINT       0x10000
+#define GLYPH_STATUSBAR_CODEPOINTS 4096
+#define GLYPH_EXTRA_BUCKETS       2048
 #define GLYPH_MAX_USER_FALLBACKS 8
 #define GLYPH_MAX_SYS_FALLBACKS  6
 #if defined(__linux__) || defined(__APPLE__)
@@ -50,6 +51,7 @@
 #endif
 
 #define GLYPH_ATLAS_SIZE         1024
+#define GLYPH_STATUSBAR_ATLAS_SIZE 256
 #define GLYPH_ATLAS_PAGES        8
 #define GLYPH_CLUSTER_BUCKETS    256
 #define GLYPH_CLUSTER_BYTES      128
@@ -128,11 +130,12 @@ typedef struct Glyphs {
      * (no path, or the requested path could not be opened). */
     bool built_in;
 
-    /* [GLYPH_STYLE_COUNT][GLYPH_MAX_CODEPOINT], heap allocated because it
-     * is several megabytes. */
+    /* [GLYPH_STYLE_COUNT][cache_codepoints], heap allocated because it
+     * is several megabytes (or smaller for status bar). */
     Glyph *cache;
+    size_t cache_codepoints;
 
-    /* Open-addressed cache for codepoints >= GLYPH_MAX_CODEPOINT. */
+    /* Open-addressed cache for codepoints >= cache_codepoints. */
     GlyphExtraEntry *extra_cache;
 
     GlyphAtlasPage atlas[GLYPH_ATLAS_PAGES];
@@ -167,6 +170,11 @@ bool glyphs_open_ex(Glyphs *glyphs, SDL_Renderer *renderer,
 /* Load the font and its optional faces (with OS/built-in fallbacks only). */
 bool glyphs_open(Glyphs *glyphs, SDL_Renderer *renderer, const char *font_path,
                  float point_size, float display_scale);
+
+/* Load the font for the status bar with a compact direct glyph cache. */
+bool glyphs_open_statusbar(Glyphs *glyphs, SDL_Renderer *renderer,
+                           const char *font_path, float point_size,
+                           float display_scale);
 
 /* Free every texture and font. Safe on a zeroed struct. */
 void glyphs_close(Glyphs *glyphs);

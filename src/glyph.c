@@ -369,8 +369,8 @@ static Glyph *glyph_lookup(Glyphs *glyphs, int slot, Uint32 codepoint)
     uint32_t hash, mask, probe;
     GlyphExtraEntry *entry;
 
-    if (codepoint < GLYPH_MAX_CODEPOINT)
-        return &glyphs->cache[(size_t)slot * GLYPH_MAX_CODEPOINT + codepoint];
+    if (codepoint < glyphs->cache_codepoints)
+        return &glyphs->cache[(size_t)slot * glyphs->cache_codepoints + codepoint];
 
     hash = (codepoint * 2654435761u) ^ ((uint32_t)slot * 40503u);
     mask = GLYPH_EXTRA_BUCKETS - 1;
@@ -611,6 +611,7 @@ bool glyphs_open_ex(Glyphs *glyphs, SDL_Renderer *renderer,
 
     memset(glyphs, 0, sizeof *glyphs);
     glyphs->renderer = renderer;
+    glyphs->cache_codepoints = GLYPH_MAX_CODEPOINT;
     glyphs->atlas_size = GLYPH_ATLAS_SIZE;
     {
         Sint64 max_size = SDL_GetNumberProperty(
@@ -621,7 +622,7 @@ bool glyphs_open_ex(Glyphs *glyphs, SDL_Renderer *renderer,
     }
 
     glyphs->cache = (Glyph *)calloc((size_t)GLYPH_STYLE_COUNT *
-                                    GLYPH_MAX_CODEPOINT, sizeof(Glyph));
+                                    glyphs->cache_codepoints, sizeof(Glyph));
     glyphs->extra_cache = (GlyphExtraEntry *)calloc(GLYPH_EXTRA_BUCKETS,
                                                     sizeof(GlyphExtraEntry));
     glyphs->clusters = (GlyphClusterEntry *)calloc(GLYPH_CLUSTER_BUCKETS,
@@ -779,6 +780,145 @@ bool glyphs_open(Glyphs *glyphs, SDL_Renderer *renderer, const char *font_path,
                           display_scale);
 }
 
+bool glyphs_open_statusbar(Glyphs *glyphs, SDL_Renderer *renderer,
+                           const char *font_path, float point_size,
+                           float display_scale)
+{
+    float scaled_size = point_size * display_scale;
+    int advance = 0;
+    int height = 0;
+    int i;
+
+    memset(glyphs, 0, sizeof *glyphs);
+    glyphs->renderer = renderer;
+    glyphs->cache_codepoints = GLYPH_STATUSBAR_CODEPOINTS;
+    glyphs->atlas_size = GLYPH_STATUSBAR_ATLAS_SIZE;
+    {
+        Sint64 max_size = SDL_GetNumberProperty(
+            SDL_GetRendererProperties(renderer),
+            SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, GLYPH_STATUSBAR_ATLAS_SIZE);
+        if (max_size > 0 && max_size < glyphs->atlas_size)
+            glyphs->atlas_size = (int)max_size;
+    }
+
+    glyphs->cache = (Glyph *)calloc((size_t)GLYPH_STYLE_COUNT *
+                                    glyphs->cache_codepoints, sizeof(Glyph));
+    glyphs->extra_cache = (GlyphExtraEntry *)calloc(GLYPH_EXTRA_BUCKETS,
+                                                    sizeof(GlyphExtraEntry));
+    glyphs->clusters = (GlyphClusterEntry *)calloc(GLYPH_CLUSTER_BUCKETS,
+                                                   sizeof(GlyphClusterEntry));
+    glyphs->shaped_cache = (ShapedGlyphEntry *)calloc(GLYPH_SHAPED_BUCKETS,
+                                                      sizeof(ShapedGlyphEntry));
+    if (!glyphs->cache || !glyphs->extra_cache || !glyphs->clusters ||
+        !glyphs->shaped_cache) {
+        glyphs_close(glyphs);
+        return false;
+    }
+
+    if (font_path) {
+#if defined(__linux__) || defined(__APPLE__)
+        char resolved[512];
+        const char *regular_path = font_path;
+        int index = 0;
+        if (font_lookup_face(font_path, false, false, resolved, sizeof resolved, &index))
+            regular_path = resolved;
+        glyphs->regular = open_indexed_font(regular_path, index, scaled_size);
+        if (glyphs->regular) {
+            const char *variant_name = font_path;
+            if (SDL_strcasecmp(font_path, "monospace") == 0 ||
+                SDL_strcasecmp(font_path, "sans-serif") == 0 ||
+                SDL_strcasecmp(font_path, "serif") == 0) {
+                const char *family = TTF_GetFontFamilyName(glyphs->regular);
+                if (family && family[0]) variant_name = family;
+            }
+            glyphs->bold = open_native_variant(variant_name, regular_path, scaled_size,
+                                               true, false, BOLD_SUFFIXES);
+            glyphs->italic = open_native_variant(variant_name, regular_path, scaled_size,
+                                                 false, true, ITALIC_SUFFIXES);
+            glyphs->bold_italic = open_native_variant(variant_name, regular_path, scaled_size,
+                                                      true, true, BOLD_ITALIC_SUFFIXES);
+        }
+#else
+        glyphs->regular = TTF_OpenFont(font_path, scaled_size);
+        if (glyphs->regular) {
+            glyphs->bold = open_variant(font_path, scaled_size, BOLD_SUFFIXES);
+            glyphs->italic = open_variant(font_path, scaled_size,
+                                          ITALIC_SUFFIXES);
+            if (!glyphs->italic) {
+                /* Synthesize italic/oblique when font file has no separate italic face */
+                glyphs->italic = TTF_OpenFont(font_path, scaled_size);
+                if (glyphs->italic)
+                    TTF_SetFontStyle(glyphs->italic, TTF_STYLE_ITALIC);
+            }
+            glyphs->bold_italic = open_variant(font_path, scaled_size,
+                                               BOLD_ITALIC_SUFFIXES);
+            if (!glyphs->bold_italic) {
+                /* Synthesize bold-italic from bold or regular */
+                glyphs->bold_italic = glyphs->bold ? open_variant(font_path, scaled_size, BOLD_SUFFIXES)
+                                                   : TTF_OpenFont(font_path, scaled_size);
+                if (glyphs->bold_italic)
+                    TTF_SetFontStyle(glyphs->bold_italic,
+                                     TTF_STYLE_BOLD | TTF_STYLE_ITALIC);
+            }
+        }
+#endif
+    }
+
+    if (!glyphs->regular) {
+        if (!open_embedded_family(glyphs, scaled_size)) {
+            glyphs_close(glyphs);
+            return false;
+        }
+        glyphs->built_in = true;
+    } else {
+        glyphs->fallback = open_embedded(EMBEDDED_FONT_REGULAR, scaled_size);
+    }
+
+    /* System CJK and colour-emoji fallback fonts. */
+    for (i = 0; SYSTEM_FALLBACK_FAMILIES[i] &&
+                glyphs->sys_fallback_count < GLYPH_MAX_SYS_FALLBACKS; i++) {
+        char resolved[512];
+        TTF_Font *face;
+
+#if defined(__linux__) || defined(__APPLE__)
+        {
+            int index;
+            if (!font_lookup_face(SYSTEM_FALLBACK_FAMILIES[i], false, false,
+                                  resolved, sizeof resolved, &index))
+                continue;
+            face = open_indexed_font(resolved, index, scaled_size);
+        }
+#else
+        if (!font_lookup_path(SYSTEM_FALLBACK_FAMILIES[i], resolved,
+                              sizeof resolved))
+            continue;
+        face = TTF_OpenFont(resolved, scaled_size);
+#endif
+        if (face) {
+            int slot = glyphs->sys_fallback_count++;
+            glyphs->sys_fallbacks[slot] = face;
+            glyphs->sys_fallback_color[slot] = path_is_color_emoji(resolved);
+        }
+    }
+
+    /* Symbols Nerd Font Mono, compiled in, as the last-resort face for
+     * symbols. Opened whether the main font came from disk or is built-in. */
+    glyphs->symbol_fallback =
+        open_embedded(EMBEDDED_FONT_SYMBOLS_MONO, scaled_size);
+
+    TTF_SetFontHinting(glyphs->regular, TTF_HINTING_LIGHT);
+
+    if (!TTF_GetStringSize(glyphs->regular, "M", 0, &advance, &height) ||
+        advance <= 0)
+        advance = 10;
+    glyphs->cell_width = advance;
+    glyphs->cell_height = TTF_GetFontHeight(glyphs->regular);
+    if (glyphs->cell_height <= 0)
+        glyphs->cell_height = height > 0 ? height : 16;
+    (void)shaping_create(glyphs);
+    return true;
+}
+
 static void atlas_destroy(Glyphs *glyphs)
 {
     int i;
@@ -797,7 +937,7 @@ void glyphs_reset(Glyphs *glyphs)
     atlas_destroy(glyphs);
     if (glyphs->cache)
         memset(glyphs->cache, 0, (size_t)GLYPH_STYLE_COUNT *
-               GLYPH_MAX_CODEPOINT * sizeof *glyphs->cache);
+               glyphs->cache_codepoints * sizeof *glyphs->cache);
     if (glyphs->extra_cache)
         memset(glyphs->extra_cache, 0,
                GLYPH_EXTRA_BUCKETS * sizeof *glyphs->extra_cache);

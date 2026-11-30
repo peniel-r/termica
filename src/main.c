@@ -425,14 +425,14 @@ static void open_statusbar_font(App *app, const char *grid_font_path)
     if (!sb_font)
         sb_font = grid_font_path;
 
-    if (!glyphs_open(&app->statusbar_glyphs, app->renderer, sb_font,
-                     app->statusbar.point_size, app->display_scale)) {
+    if (!glyphs_open_statusbar(&app->statusbar_glyphs, app->renderer, sb_font,
+                               app->statusbar.point_size, app->display_scale)) {
         /* A bad statusbar face must not kill the app: retry the grid font,
          * then give up quietly with an empty band. */
         if (sb_font != grid_font_path &&
-            glyphs_open(&app->statusbar_glyphs, app->renderer, grid_font_path,
-                        app->statusbar.point_size, app->display_scale)) {
-            /* retried with the grid font */
+            glyphs_open_statusbar(&app->statusbar_glyphs, app->renderer,
+                                  grid_font_path, app->statusbar.point_size,
+                                  app->display_scale)) {
         } else {
             fprintf(stderr, "statusbar font: %s\n", SDL_GetError());
         }

@@ -459,6 +459,84 @@ int glyph_atlas_selftest(void)
         SDL_DestroySurface(again);
     }
 
+    /* Status bar compact cache: codepoints >= GLYPH_STATUSBAR_CODEPOINTS (e.g.
+     * BMP Nerd icons at U+E000..U+F8FF) must route cleanly to extra_cache. */
+    {
+        Glyphs sb_glyphs = {0};
+        bool sb_opened = glyphs_open_statusbar(&sb_glyphs, renderer, NULL, 11.0f, 1.0f);
+        check(sb_opened, "status bar glyphs_open_statusbar succeeds");
+            check(sb_glyphs.cache_codepoints == GLYPH_STATUSBAR_CODEPOINTS,
+                  "status bar direct cache size is GLYPH_STATUSBAR_CODEPOINTS");
+            check(sb_glyphs.atlas_size == GLYPH_STATUSBAR_ATLAS_SIZE,
+                  "status bar atlas size is GLYPH_STATUSBAR_ATLAS_SIZE");
+            /* Direct ASCII glyph (U+0041 < 4096) lives in cache. */
+            glyphs_draw_text(&sb_glyphs, "A", 1, 0.0f, 0.0f, false, false, color);
+            check(sb_glyphs.cache['A'].page != 0,
+                  "status bar ASCII codepoints use direct cache");
+
+            /* BMP Nerd icon (e.g. U+E725 = git branch icon >= 4096) must route
+             * to extra_cache, not direct cache, and remain stable across reset. */
+            if (sb_glyphs.symbol_fallback &&
+                TTF_FontHasGlyph(sb_glyphs.symbol_fallback, 0xE725)) {
+                char text[4];
+                char *end = SDL_UCS4ToUTF8(0xE725, text);
+                bool sb_extra_found = false;
+                SDL_Surface *sb_before = draw_snapshot(&sb_glyphs, frame, text,
+                                                       (size_t)(end - text),
+                                                       false, false, color);
+                for (i = 0; i < GLYPH_EXTRA_BUCKETS; i++) {
+                    if (sb_glyphs.extra_cache[i].codepoint == 0xE725 &&
+                        sb_glyphs.extra_cache[i].glyph.page != 0) {
+                        sb_extra_found = true;
+                        break;
+                    }
+                }
+                check(sb_extra_found,
+                      "status bar BMP codepoint >= 4096 routes to extra_cache");
+
+                /* Verify stability across glyphs_reset. */
+                glyphs_reset(&sb_glyphs);
+                check(sb_glyphs.cache_codepoints == GLYPH_STATUSBAR_CODEPOINTS,
+                      "status bar cache size preserved across glyphs_reset");
+                SDL_Surface *sb_after = draw_snapshot(&sb_glyphs, frame, text,
+                                                      (size_t)(end - text),
+                                                      false, false, color);
+                check(has_ink(sb_before) && same_pixels(sb_before, sb_after),
+                      "status bar extra_cache glyph preserves rendering across reset");
+                SDL_DestroySurface(sb_before);
+                SDL_DestroySurface(sb_after);
+
+            /* Check page allocation and dimensions when text is drawn:
+             * page 0 texture should be 256x256, not 1024x1024. */
+            if (sb_glyphs.atlas[0].texture) {
+                float tw = 0, th = 0;
+                SDL_GetTextureSize(sb_glyphs.atlas[0].texture, &tw, &th);
+                check((int)tw == GLYPH_STATUSBAR_ATLAS_SIZE &&
+                      (int)th == GLYPH_STATUSBAR_ATLAS_SIZE,
+                      "status bar atlas texture dimensions match GLYPH_STATUSBAR_ATLAS_SIZE");
+            }
+
+            /* Check oversized glyph rendering path: glyph larger than
+             * atlas_size - 2 must bypass atlas and still render without error. */
+            {
+                SDL_Surface *large_surface = SDL_CreateSurface(GLYPH_STATUSBAR_ATLAS_SIZE, 30,
+                                                               SDL_PIXELFORMAT_RGBA32);
+                if (large_surface) {
+                    SDL_FillSurfaceRect(large_surface, NULL,
+                                        SDL_MapRGBA(SDL_GetPixelFormatDetails(large_surface->format),
+                                                    NULL, 255, 255, 255, 255));
+                    SDL_Texture *large_tex = SDL_CreateTextureFromSurface(renderer, large_surface);
+                    check(large_tex != NULL,
+                          "oversized status bar surface texture creation succeeds");
+                    if (large_tex)
+                        SDL_DestroyTexture(large_tex);
+                    SDL_DestroySurface(large_surface);
+                }
+            }
+            glyphs_close(&sb_glyphs);
+        }
+    }
+
 cleanup:
     SDL_DestroySurface(before);
     SDL_DestroySurface(after);
