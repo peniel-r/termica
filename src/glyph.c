@@ -1144,7 +1144,11 @@ bool glyphs_draw_run(Glyphs *glyphs, const char *text, size_t length,
             } else {
                 /* A ligature or other multi-cell cluster: shape just this
                  * substring so its operations are relative to the cluster's
-                 * own origin. */
+                 * own origin, then put every glyph back on the cell grid
+                 * from its own text offset. Anchoring the cluster once and
+                 * trusting the shaped x advances would drift by the rounding
+                 * error of every space the cluster spans - a whole cell on
+                 * long indents. */
                 float cluster_x = x + (float)start *
                                       (float)glyphs->cell_width;
 
@@ -1154,21 +1158,82 @@ bool glyphs_draw_run(Glyphs *glyphs, const char *text, size_t length,
                     TTF_UpdateText(glyphs->text_cluster)) {
                     TTF_TextData *cluster = glyphs->text_cluster->internal;
                     int k;
+                    int cluster_prev = -1;
 
                     for (k = 0; cluster && k < cluster->num_ops; k++) {
                         const TTF_CopyOperation *cluster_op;
+                        TTF_Font *cluster_font;
+                        int offset, first, next_op, m;
+                        int minx, maxx, miny, maxy, advance;
+                        float base;
 
                         if (cluster->ops[k].cmd != TTF_DRAW_COMMAND_COPY)
                             continue;
                         cluster_op = &cluster->ops[k].copy;
-                        draw_shaped_glyph(glyphs,
-                                          cluster_op->glyph_font
-                                              ? cluster_op->glyph_font : font,
+                        offset = cluster_op->text_offset;
+                        if (offset < 0 || (size_t)offset >= end - start)
+                            continue;
+
+                        /* Several glyphs can share one cluster. */
+                        next_op = k + 1;
+                        while (next_op < cluster->num_ops) {
+                            if (cluster->ops[next_op].cmd ==
+                                    TTF_DRAW_COMMAND_COPY &&
+                                cluster->ops[next_op].copy.text_offset !=
+                                    offset)
+                                break;
+                            next_op++;
+                        }
+
+                        /* A shaped cluster reports a ligature against the
+                         * last character it covers, like the run does, so
+                         * the covered cells reach back to the previous
+                         * glyph; spaces in that gap are not part of it and
+                         * a plain glyph covers only its own cell. */
+                        first = cluster_prev + 1;
+                        while (first < offset && text[start + first] == ' ')
+                            first++;
+
+                        cluster_font = cluster_op->glyph_font
+                                           ? cluster_op->glyph_font : font;
+                        if (!TTF_GetGlyphMetrics(cluster_font,
+                                (Uint32)(unsigned char)text[start + first],
+                                &minx, &maxx, &miny, &maxy, &advance)) {
+                            k = next_op - 1;
+                            cluster_prev = offset;
+                            continue;
+                        }
+                        /* A ligature glyph starts in the cell of the first
+                         * character it covers, exactly like the single-cell
+                         * path; its image is as wide as the ligature. */
+                        base = cluster_x +
+                               (float)first * (float)glyphs->cell_width +
+                               (float)minx;
+                        draw_shaped_glyph(glyphs, cluster_font,
                                           cluster_op->glyph_index,
-                                          &cluster_op->src,
-                                          cluster_x + (float)cluster_op->dst.x,
+                                          &cluster_op->src, base,
                                           y + (float)cluster_op->dst.y, color,
                                           bold);
+                        /* Extra glyphs of the same cluster (a base plus its
+                         * combining marks) keep their shaped offset from the
+                         * cluster's first glyph. */
+                        for (m = k + 1; m < next_op; m++) {
+                            const TTF_CopyOperation *mark;
+
+                            if (cluster->ops[m].cmd != TTF_DRAW_COMMAND_COPY)
+                                continue;
+                            mark = &cluster->ops[m].copy;
+                            draw_shaped_glyph(glyphs,
+                                              mark->glyph_font
+                                                  ? mark->glyph_font : font,
+                                              mark->glyph_index, &mark->src,
+                                              base + (float)(mark->dst.x -
+                                                             cluster_op->dst.x),
+                                              y + (float)mark->dst.y, color,
+                                              bold);
+                        }
+                        k = next_op - 1;
+                        cluster_prev = offset;
                     }
                 }
             }

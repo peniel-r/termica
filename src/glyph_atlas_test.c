@@ -251,7 +251,7 @@ int glyph_atlas_selftest(void)
     if (initialized)
         fonts_initialized = TTF_Init();
     if (fonts_initialized)
-        frame = SDL_CreateSurface(128, 128, SDL_PIXELFORMAT_RGBA32);
+        frame = SDL_CreateSurface(320, 128, SDL_PIXELFORMAT_RGBA32);
     if (frame)
         renderer = SDL_CreateSoftwareRenderer(frame);
     if (renderer) {
@@ -359,6 +359,28 @@ int glyph_atlas_selftest(void)
         cells = cells_snapshot(&glyphs, frame, "ab", 2, false, false, white);
         check(run && cells && same_pixels(run, cells),
               "shaped runs keep per-cell positions when no ligature applies");
+        SDL_DestroySurface(run);
+        SDL_DestroySurface(cells);
+
+        /* Leading spaces become part of the cluster before the first
+         * glyph. Shaping that cluster accumulates each space's advance,
+         * which rounding makes differ from the cell grid, so the first
+         * glyph must still be anchored to its own cell. */
+        run = run_snapshot(&glyphs, frame, "    abc", 7, false, false, white);
+        cells = cells_snapshot(&glyphs, frame, "    abc", 7, false, false,
+                               white);
+        check(run && cells && same_pixels(run, cells),
+              "indented shaped runs anchor their first glyph to its cell");
+        SDL_DestroySurface(run);
+        SDL_DestroySurface(cells);
+
+        run = run_snapshot(&glyphs, frame, "                ->", 18, false,
+                           false, white);
+        cells = cells_snapshot(&glyphs, frame, "                ->", 18,
+                               false, false, white);
+        check(run && cells && ink_starts_near(run, cells,
+                                              glyphs.cell_width / 2),
+              "a ligature after many spaces starts in its own cell");
         SDL_DestroySurface(run);
         SDL_DestroySurface(cells);
 
