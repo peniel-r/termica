@@ -233,13 +233,21 @@ elseif(APPLE)
         MACOSX_BUNDLE_BUNDLE_NAME "Termica")
 endif()
 
-# Maple Mono NF, built into the executable. Configured rather
+# Paper Mono Nerd Font Propo, built into the executable. Configured rather
 # than checked in so the .rc always points at this checkout.
 if(WIN32)
     set(TERMICA_FONT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts")
     configure_file(src/fonts.rc.in
                    "${CMAKE_CURRENT_BINARY_DIR}/termica_fonts.rc" @ONLY)
     target_sources(termica PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/termica_fonts.rc")
+
+    # Executable/window icon from assets/icons.
+    set(TERMICA_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons")
+    configure_file(src/app.rc.in
+                   "${CMAKE_CURRENT_BINARY_DIR}/termica_app.rc" @ONLY)
+    target_sources(termica PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/termica_app.rc")
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/termica_app.rc"
+        PROPERTIES OBJECT_DEPENDS "${TERMICA_ICON_DIR}/termica.ico")
 endif()
 if(UNIX)
     set(TERMICA_FONT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts")
@@ -248,7 +256,7 @@ if(UNIX)
         src/pty_posix.c src/pty_posix_test.c src/git_posix_test.c
         src/font_posix_test.c src/config_watch_posix_test.c src/hyperlink_posix_test.c)
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/termica_fonts.S"
-        PROPERTIES OBJECT_DEPENDS "${TERMICA_FONT_DIR}/MapleMono-NF-Regular.ttf;${TERMICA_FONT_DIR}/MapleMono-NF-Bold.ttf;${TERMICA_FONT_DIR}/MapleMono-NF-Italic.ttf;${TERMICA_FONT_DIR}/MapleMono-NF-BoldItalic.ttf;${TERMICA_FONT_DIR}/SymbolsNerdFontMono-Regular.ttf")
+        PROPERTIES OBJECT_DEPENDS "${TERMICA_FONT_DIR}/PaperMonoNFPropo-Regular.ttf;${TERMICA_FONT_DIR}/PaperMonoNFPropo-Bold.ttf;${TERMICA_FONT_DIR}/SymbolsNerdFontMono-Regular.ttf")
     find_package(Threads REQUIRED)
     target_link_libraries(termica PRIVATE Threads::Threads)
     if(APPLE)

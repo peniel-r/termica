@@ -5,7 +5,7 @@
  * tinted at draw time unless the selected face supplies colour glyphs.
  * BMP and supplementary codepoints and common grapheme clusters are cached.
  *
- * The default font is Maple Mono NF, compiled into the executable. A path
+ * The default font is Paper Mono Nerd Font Propo, compiled into the executable. A path
  * passed on the command line still wins; if it cannot be opened, the
  * built-in family is used instead, and its regular face also fills in
  * codepoints the chosen font lacks.

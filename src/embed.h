@@ -1,7 +1,7 @@
 /*
  * termica - the font compiled into the executable.
  *
- * Maple Mono NF (SIL OFL 1.1) and Symbols Nerd Font Mono (MIT) are linked
+ * Paper Mono Nerd Font Propo (SIL OFL 1.1) and Symbols Nerd Font Mono (MIT) are linked
  * into the executable as platform resources on Windows and binary sections
  * on Unix. A configured or command-line font still takes precedence.
  *

@@ -80,7 +80,7 @@ typedef enum {
 } SettingsDecoration;
 
 typedef struct Settings {
-    char font[512];        /* empty = the built-in Maple Mono NF     */
+    char font[512];        /* empty = the built-in Paper Mono NF Propo     */
     float point_size;      /* default 11                             */
     bool ligatures;        /* default true                           */
     char font_fallback[SETTINGS_MAX_FALLBACKS][256];

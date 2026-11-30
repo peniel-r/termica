@@ -579,7 +579,23 @@ static bool open_embedded_family(Glyphs *glyphs, float point_size)
         return false;
     glyphs->bold = open_embedded(EMBEDDED_FONT_BOLD, point_size);
     glyphs->italic = open_embedded(EMBEDDED_FONT_ITALIC, point_size);
+    if (!glyphs->italic && glyphs->regular) {
+        /* When the family lacks dedicated italic faces (e.g. Paper Mono),
+         * synthesize an oblique/slanted face from the regular font. */
+        glyphs->italic = open_embedded(EMBEDDED_FONT_REGULAR, point_size);
+        if (glyphs->italic)
+            TTF_SetFontStyle(glyphs->italic, TTF_STYLE_ITALIC);
+    }
+
     glyphs->bold_italic = open_embedded(EMBEDDED_FONT_BOLD_ITALIC, point_size);
+    if (!glyphs->bold_italic) {
+        /* Synthesize bold-italic from bold (or regular if bold is missing). */
+        EmbeddedFontFace base = glyphs->bold ? EMBEDDED_FONT_BOLD : EMBEDDED_FONT_REGULAR;
+        glyphs->bold_italic = open_embedded(base, point_size);
+        if (glyphs->bold_italic)
+            TTF_SetFontStyle(glyphs->bold_italic,
+                             TTF_STYLE_BOLD | TTF_STYLE_ITALIC);
+    }
     return true;
 }
 
@@ -647,8 +663,22 @@ bool glyphs_open_ex(Glyphs *glyphs, SDL_Renderer *renderer,
             glyphs->bold = open_variant(font_path, scaled_size, BOLD_SUFFIXES);
             glyphs->italic = open_variant(font_path, scaled_size,
                                           ITALIC_SUFFIXES);
+            if (!glyphs->italic) {
+                /* Synthesize italic/oblique when font file has no separate italic face */
+                glyphs->italic = TTF_OpenFont(font_path, scaled_size);
+                if (glyphs->italic)
+                    TTF_SetFontStyle(glyphs->italic, TTF_STYLE_ITALIC);
+            }
             glyphs->bold_italic = open_variant(font_path, scaled_size,
                                                BOLD_ITALIC_SUFFIXES);
+            if (!glyphs->bold_italic) {
+                /* Synthesize bold-italic from bold or regular */
+                glyphs->bold_italic = glyphs->bold ? open_variant(font_path, scaled_size, BOLD_SUFFIXES)
+                                                   : TTF_OpenFont(font_path, scaled_size);
+                if (glyphs->bold_italic)
+                    TTF_SetFontStyle(glyphs->bold_italic,
+                                     TTF_STYLE_BOLD | TTF_STYLE_ITALIC);
+            }
         }
 #endif
     }

@@ -284,7 +284,7 @@ int glyph_atlas_selftest(void)
         check(false, "bundled bold and italic faces available for atlas test");
     }
 
-    /* U+F0388 is in Symbols Nerd Font but not Maple Mono NF. */
+    /* U+F0388 is in Symbols Nerd Font but not Paper Mono NF. */
     if (glyphs.symbol_fallback &&
         !TTF_FontHasGlyph(glyphs.regular, 0xF0388) &&
         TTF_FontHasGlyph(glyphs.symbol_fallback, 0xF0388)) {

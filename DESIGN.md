@@ -1,4 +1,4 @@
-﻿# termica design
+# termica design
 
 This document covers how termica is put together and why. The first half
 describes the architecture as it stands at v0.0. The second half is a set of
@@ -92,7 +92,7 @@ It never reimplements an escape sequence.
 | `toast.{h,c}` | In-window reload and save error feedback | SDL |
 | `git.{h,c}` | Deadline-bounded background `git status --porcelain=v2 --branch` and its parser | Win32/POSIX |
 | `font_lookup.{h,c}` | Installed family and face lookup | registry, Fontconfig or CoreText |
-| `embed.{h,c}`, `fonts.rc.in`, `fonts.S.in` | Maple Mono NF and Symbols NF compiled into the executable | Win32 resources or Unix binary sections |
+| `embed.{h,c}`, `fonts.rc.in`, `fonts.S.in` | Paper Mono NF Propo and Symbols NF compiled into the executable | Win32 resources or Unix binary sections |
 | `console.{h,c}` | Reattaches the launching console for diagnostics (GUI-subsystem exe) | Win32 |
 | `selftest.c` | Headless checks, including real ConPTY round trips | all of the above |
 
@@ -267,13 +267,13 @@ retained across terminal mutations.
 flowchart TD
     cli["CLI path?"] -- yes --> open
     cli -- no --> face{"font.face"}
-    face -- empty --> builtin["Maple Mono NF (embedded)"]
+    face -- empty --> builtin["Paper Mono NF Propo (embedded)"]
     face -->|readable file| open["open file + sibling bold/italic"]
     face -->|family name| reg["registry lookup HKCU then HKLM"] --> open
     open -- fails --> builtin
     open --> per["per glyph: chosen face"]
     builtin --> per
-    per -- missing --> maple["Maple Mono NF regular"]
+    per -- missing --> maple["Paper Mono NF Propo regular"]
     maple -- missing --> sym["Symbols Nerd Font Mono"]
     sym -- missing --> blank["blank cell (v0.1: system fallback)"]
 ```
@@ -566,7 +566,7 @@ otherwise.
 
 ### ADR-012: Fonts are embedded, and families are resolved through the registry
 
-- **Decision:** Maple Mono NF (all four faces) and Symbols Nerd Font Mono are
+- **Decision:** Paper Mono NF Propo (regular and bold; Paper Mono has no italic, so italic falls back to upright) and Symbols Nerd Font Mono are
   compiled in as RCDATA resources, roughly 9.5 MB. `font.face` accepts a path
   or an installed family name, resolved from the HKCU and then HKLM font
   registry, with `Regular` preferred. Sibling bold and italic faces are

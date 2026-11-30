@@ -68,19 +68,19 @@ of software: a binary package including PCRE2 must comply, but software
 including that package need not do so unless it uses PCRE2 independently.
 ```
 
-## Maple Mono NF
+## Paper Mono Nerd Font Propo
 
-The built-in terminal font is [Maple Mono NF](https://github.com/subframe7536/maple-font)
-7.9 by subframe7536, compiled into the executable as RCDATA resources (IDs 1-4).
-Its four faces are licensed under the SIL Open Font License 1.1; the full license
-and copyright are in `assets/fonts/LICENSE.txt`.
+The built-in terminal font is [Paper Mono](https://github.com/paper-design/paper-mono)
+v1.000 by Paper, patched with Nerd Fonts 3.5.1 (Propo variant), compiled into
+the executable as RCDATA resources (IDs 1-2: regular and bold). It is licensed
+under the SIL Open Font License 1.1; the full license and copyright are in
+`assets/fonts/LICENSE.txt`.
 
 ```text
-Copyright 2022 The Maple Mono Project Authors
+Copyright 2025 The Paper-Mono.Git Project Authors (https://github.com/paper-design/paper-mono.git)
 Licensed under the SIL Open Font License, Version 1.1.
 See assets/fonts/LICENSE.txt for the full license.
 ```
-
 ## Symbols Nerd Font Mono
 
 [Symbols Nerd Font Mono](https://www.nerdfonts.com/), part of the Nerd Fonts

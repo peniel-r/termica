@@ -405,7 +405,7 @@ static const char *pick_font(const char *requested, const char *from_settings)
 
 /* The status bar font is separate: smaller (never below 9 pt) and, when
  * installed, Geist Mono NF. It falls back to the grid font and then the
- * built-in Maple Mono NF, so the bar always has Nerd glyphs. */
+ * built-in Paper Mono NF Propo, so the bar always has Nerd glyphs. */
 static void open_statusbar_font(App *app, const char *grid_font_path)
 {
     const char *face = app->statusbar.font[0] ? app->statusbar.font : NULL;
