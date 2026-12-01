@@ -22,7 +22,7 @@
   the same VT core that Ghostty uses.
 - **Native shell transport.** ConPTY on Windows; a POSIX pseudoterminal on
   Linux and macOS. Tabs own their processes and close them on exit.
-- **Works out of the box.** Paper Mono Nerd Font Propo and Symbols Nerd Font faces are
+- **Works out of the box.** Lilex Nerd Font and Symbols Nerd Font faces are
   built in, so prompt glyphs and icons render without installing fonts.
 - **Small and readable.** Strict C99 with a headless self-test suite.
 
@@ -202,7 +202,7 @@ precedence for that run.
 
 ```toml
 [font]
-face = ""              # "" = built-in Paper Mono NF Propo, a .ttf path, or an installed family name
+face = ""              # "" = built-in Lilex Nerd Font, a .ttf path, or an installed family name
 size = 11.0            # > 0, <= 200
 ligatures = true       # shape adjacent ASCII cells with the font's ligatures
 # fallback = ["Segoe UI Emoji", "Yu Gothic"]
@@ -359,7 +359,7 @@ build\asan\termica.exe --selftest
 - [libghostty-vt](https://lib.ghostty.org/vt/) is the terminal emulation core
 - [SDL3](https://libsdl.org) and [SDL3_ttf](https://github.com/libsdl-org/SDL_ttf) provide the window, input and text rendering
 - [tomlc17](https://github.com/cktan/tomlc17) parses the TOML (MIT)
-- [Paper Mono](https://github.com/paper-design/paper-mono) (Nerd Fonts patched, Propo variant) is the built-in font (SIL OFL 1.1)
+- [Lilex](https://github.com/mishamyrt/Lilex) (Nerd Fonts patched) is the built-in font (SIL OFL 1.1)
 - [Symbols Nerd Font Mono](https://www.nerdfonts.com) is the icon fallback (MIT)
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full notices.

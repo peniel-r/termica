@@ -5,15 +5,15 @@
  * the Windows resource compiler. The RCDATA resource IDs must stay in step
  * with EmbeddedFontFace in embed.h.
  *
- * Resources 1-2 are Paper Mono Nerd Font Propo (regular and bold) v1.000,
- * by Paper, SIL OFL 1.1, patched with Nerd Fonts 3.5.1. Paper Mono has no
- * italic, so resources 3-4 are intentionally absent and italic text falls
- * back to the upright faces.
+ * Resources 1-4 are Lilex Nerd Font (regular, bold, italic, bold-italic) v2.700,
+ * by misha myrt, SIL OFL 1.1, patched with Nerd Fonts 3.5.1.
  * Resource 5 is Symbols Nerd Font Mono, by the Nerd Fonts project, MIT.
  */
 
 #include <windows.h>
 
-1 RCDATA "@TERMICA_FONT_DIR@/PaperMonoNFPropo-Regular.ttf"
-2 RCDATA "@TERMICA_FONT_DIR@/PaperMonoNFPropo-Bold.ttf"
+1 RCDATA "@TERMICA_FONT_DIR@/LilexNerdFont-Regular.ttf"
+2 RCDATA "@TERMICA_FONT_DIR@/LilexNerdFont-Bold.ttf"
+3 RCDATA "@TERMICA_FONT_DIR@/LilexNerdFont-Italic.ttf"
+4 RCDATA "@TERMICA_FONT_DIR@/LilexNerdFont-BoldItalic.ttf"
 5 RCDATA "@TERMICA_FONT_DIR@/SymbolsNerdFontMono-Regular.ttf"

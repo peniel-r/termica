@@ -580,7 +580,7 @@ static bool open_embedded_family(Glyphs *glyphs, float point_size)
     glyphs->bold = open_embedded(EMBEDDED_FONT_BOLD, point_size);
     glyphs->italic = open_embedded(EMBEDDED_FONT_ITALIC, point_size);
     if (!glyphs->italic && glyphs->regular) {
-        /* When the family lacks dedicated italic faces (e.g. Paper Mono),
+        /* When the family lacks dedicated italic faces,
          * synthesize an oblique/slanted face from the regular font. */
         glyphs->italic = open_embedded(EMBEDDED_FONT_REGULAR, point_size);
         if (glyphs->italic)

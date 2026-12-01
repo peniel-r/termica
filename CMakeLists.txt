@@ -233,7 +233,7 @@ elseif(APPLE)
         MACOSX_BUNDLE_BUNDLE_NAME "Termica")
 endif()
 
-# Paper Mono Nerd Font Propo, built into the executable. Configured rather
+# Lilex Nerd Font, built into the executable. Configured rather
 # than checked in so the .rc always points at this checkout.
 if(WIN32)
     set(TERMICA_FONT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts")
@@ -256,7 +256,7 @@ if(UNIX)
         src/pty_posix.c src/pty_posix_test.c src/git_posix_test.c
         src/font_posix_test.c src/config_watch_posix_test.c src/hyperlink_posix_test.c)
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/termica_fonts.S"
-        PROPERTIES OBJECT_DEPENDS "${TERMICA_FONT_DIR}/PaperMonoNFPropo-Regular.ttf;${TERMICA_FONT_DIR}/PaperMonoNFPropo-Bold.ttf;${TERMICA_FONT_DIR}/SymbolsNerdFontMono-Regular.ttf")
+        PROPERTIES OBJECT_DEPENDS "${TERMICA_FONT_DIR}/LilexNerdFont-Regular.ttf;${TERMICA_FONT_DIR}/LilexNerdFont-Bold.ttf;${TERMICA_FONT_DIR}/LilexNerdFont-Italic.ttf;${TERMICA_FONT_DIR}/LilexNerdFont-BoldItalic.ttf;${TERMICA_FONT_DIR}/SymbolsNerdFontMono-Regular.ttf")
     find_package(Threads REQUIRED)
     target_link_libraries(termica PRIVATE Threads::Threads)
     if(APPLE)

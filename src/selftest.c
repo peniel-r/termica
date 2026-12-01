@@ -1641,7 +1641,7 @@ static void test_kitty_graphics_conpty(void)
 #endif /* _WIN32 */
 
 /* The faces compiled into the executable. On Windows they are RCDATA
- * resources; the glyph system relies on the built-in Paper Mono family and the
+ * resources; the glyph system relies on the built-in Lilex NF family and the
  * Symbols Nerd Font Mono fallback being present. */
 static void test_embedded_fonts(void)
 {
@@ -1650,7 +1650,7 @@ static void test_embedded_fonts(void)
 
     check(embedded_font(EMBEDDED_FONT_REGULAR, &data, &size) &&
               data && size > 1024,
-          "the built-in Paper Mono NF Propo regular face is embedded");
+          "the built-in Lilex Nerd Font regular face is embedded");
     check(embedded_font(EMBEDDED_FONT_SYMBOLS_MONO, &data, &size) &&
               data && size > 1024,
           "Symbols Nerd Font Mono is embedded");

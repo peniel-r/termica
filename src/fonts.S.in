@@ -10,16 +10,30 @@
 .balign 16
 .globl SYMBOL(termica_font_regular_start)
 SYMBOL(termica_font_regular_start):
-.incbin "@TERMICA_FONT_DIR@/PaperMonoNFPropo-Regular.ttf"
+.incbin "@TERMICA_FONT_DIR@/LilexNerdFont-Regular.ttf"
 .globl SYMBOL(termica_font_regular_end)
 SYMBOL(termica_font_regular_end):
 
 .balign 16
 .globl SYMBOL(termica_font_bold_start)
 SYMBOL(termica_font_bold_start):
-.incbin "@TERMICA_FONT_DIR@/PaperMonoNFPropo-Bold.ttf"
+.incbin "@TERMICA_FONT_DIR@/LilexNerdFont-Bold.ttf"
 .globl SYMBOL(termica_font_bold_end)
 SYMBOL(termica_font_bold_end):
+
+.balign 16
+.globl SYMBOL(termica_font_italic_start)
+SYMBOL(termica_font_italic_start):
+.incbin "@TERMICA_FONT_DIR@/LilexNerdFont-Italic.ttf"
+.globl SYMBOL(termica_font_italic_end)
+SYMBOL(termica_font_italic_end):
+
+.balign 16
+.globl SYMBOL(termica_font_bold_italic_start)
+SYMBOL(termica_font_bold_italic_start):
+.incbin "@TERMICA_FONT_DIR@/LilexNerdFont-BoldItalic.ttf"
+.globl SYMBOL(termica_font_bold_italic_end)
+SYMBOL(termica_font_bold_italic_end):
 
 .balign 16
 .globl SYMBOL(termica_font_symbols_start)

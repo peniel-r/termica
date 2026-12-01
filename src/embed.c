@@ -56,6 +56,8 @@ bool embedded_font_available(void)
 
 extern const unsigned char termica_font_regular_start[], termica_font_regular_end[];
 extern const unsigned char termica_font_bold_start[], termica_font_bold_end[];
+extern const unsigned char termica_font_italic_start[], termica_font_italic_end[];
+extern const unsigned char termica_font_bold_italic_start[], termica_font_bold_italic_end[];
 extern const unsigned char termica_font_symbols_start[], termica_font_symbols_end[];
 
 bool embedded_font(EmbeddedFontFace face, const void **data, size_t *size)
@@ -67,7 +69,10 @@ bool embedded_font(EmbeddedFontFace face, const void **data, size_t *size)
         start = termica_font_regular_start; end = termica_font_regular_end; break;
     case EMBEDDED_FONT_BOLD:
         start = termica_font_bold_start; end = termica_font_bold_end; break;
-    /* Paper Mono has no italic: those faces are absent; callers fall back. */
+    case EMBEDDED_FONT_ITALIC:
+        start = termica_font_italic_start; end = termica_font_italic_end; break;
+    case EMBEDDED_FONT_BOLD_ITALIC:
+        start = termica_font_bold_italic_start; end = termica_font_bold_italic_end; break;
     case EMBEDDED_FONT_SYMBOLS_MONO:
         start = termica_font_symbols_start; end = termica_font_symbols_end; break;
     default:

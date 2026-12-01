@@ -104,7 +104,7 @@ typedef struct StatusbarModule {
 } StatusbarModule;
 
 typedef struct Statusbar {
-    char font[512];            /* empty = built-in Paper Mono NF Propo       */
+    char font[512];            /* empty = built-in Lilex Nerd Font           */
     float point_size;          /* default 11, never below 9            */
     char format[512];          /* left container                       */
     char center_format[512];   /* center container                     */

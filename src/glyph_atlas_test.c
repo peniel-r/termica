@@ -284,10 +284,10 @@ int glyph_atlas_selftest(void)
         check(false, "bundled bold and italic faces available for atlas test");
     }
 
-    /* U+F0388 is in Symbols Nerd Font but not Paper Mono NF. */
-    if (glyphs.symbol_fallback &&
-        !TTF_FontHasGlyph(glyphs.regular, 0xF0388) &&
-        TTF_FontHasGlyph(glyphs.symbol_fallback, 0xF0388)) {
+    /* Supplementary codepoint test (> 0xFFFF): U+F0388 is cached in extra_cache.
+     * When regular has it or fallback supplies it, verify it caches and renders stably. */
+    if ((glyphs.symbol_fallback && TTF_FontHasGlyph(glyphs.symbol_fallback, 0xF0388)) ||
+        (glyphs.regular && TTF_FontHasGlyph(glyphs.regular, 0xF0388))) {
         char text[4];
         char *end = SDL_UCS4ToUTF8(0xF0388, text);
         before = draw_snapshot(&glyphs, frame, text, (size_t)(end - text),

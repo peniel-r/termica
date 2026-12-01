@@ -31,7 +31,7 @@
 #define APP_TITLE "Termica"
 
 /* What the built-in family is called, for the startup line. */
-#define BUILT_IN_FONT "Paper Mono NF Propo (built in)"
+#define BUILT_IN_FONT "Lilex Nerd Font (built in)"
 
 /* The status bar band: vertical padding around its text and the refresh
  * cadence of the spinner and clock. */

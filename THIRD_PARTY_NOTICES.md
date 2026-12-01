@@ -68,16 +68,16 @@ of software: a binary package including PCRE2 must comply, but software
 including that package need not do so unless it uses PCRE2 independently.
 ```
 
-## Paper Mono Nerd Font Propo
+## Lilex Nerd Font
 
-The built-in terminal font is [Paper Mono](https://github.com/paper-design/paper-mono)
-v1.000 by Paper, patched with Nerd Fonts 3.5.1 (Propo variant), compiled into
-the executable as RCDATA resources (IDs 1-2: regular and bold). It is licensed
-under the SIL Open Font License 1.1; the full license and copyright are in
-`assets/fonts/LICENSE.txt`.
+The built-in terminal font is [Lilex](https://github.com/mishamyrt/Lilex)
+v2.700 by misha myrt, patched with Nerd Fonts 3.5.1, compiled into
+the executable as RCDATA resources (IDs 1-4: regular, bold, italic, bold-italic).
+It is licensed under the SIL Open Font License 1.1; the full license and copyright
+are in `assets/fonts/LICENSE.txt`.
 
 ```text
-Copyright 2025 The Paper-Mono.Git Project Authors (https://github.com/paper-design/paper-mono.git)
+Copyright 2024 The Lilex Project Authors (https://github.com/mishamyrt/Lilex)
 Licensed under the SIL Open Font License, Version 1.1.
 See assets/fonts/LICENSE.txt for the full license.
 ```
