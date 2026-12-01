@@ -989,6 +989,132 @@ void glyphs_close(Glyphs *glyphs)
     memset(glyphs, 0, sizeof *glyphs);
 }
 
+static inline int div_round(int n, int d)
+{
+    return (n + d / 2) / d;
+}
+
+static void fill_block_rect(SDL_Renderer *renderer, float x, float y,
+                            float w, float h, SDL_Color color)
+{
+    SDL_FRect r;
+    if (w <= 0.0f || h <= 0.0f)
+        return;
+    r.x = x;
+    r.y = y;
+    r.w = w;
+    r.h = h;
+    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+    SDL_RenderFillRect(renderer, &r);
+}
+
+/* Procedural rendering for Unicode Block Elements (U+2580 - U+259F).
+ * Solid, fractional and quadrant blocks fill the entire cell geometry without
+ * font-glyph or hinting gaps across adjacent rows and columns. */
+static bool draw_block_element(Glyphs *glyphs, Uint32 codepoint, float x,
+                               float y, SDL_Color color, float scale)
+{
+    int cell_w, cell_h;
+    float w, h;
+
+    if (codepoint < 0x2580 || codepoint > 0x259F)
+        return false;
+    if (codepoint >= 0x2591 && codepoint <= 0x2593)
+        return false; /* Shade characters are handled by font glyphs / stipples */
+
+    cell_w = glyphs->cell_width > 0 ? glyphs->cell_width : 10;
+    cell_h = glyphs->cell_height > 0 ? glyphs->cell_height : 16;
+    w = (float)cell_w * scale;
+    h = (float)cell_h * scale;
+
+    /* Center the block if scale != 1.0 */
+    if (scale != 1.0f) {
+        x -= (w - (float)cell_w) / 2.0f;
+        y -= (h - (float)cell_h) / 2.0f;
+    }
+
+    /* Full block */
+    if (codepoint == 0x2588) {
+        fill_block_rect(glyphs->renderer, x, y, w, h, color);
+        return true;
+    }
+
+    /* Upper half block (U+2580) and Upper 1/8 block (U+2594) */
+    if (codepoint == 0x2580 || codepoint == 0x2594) {
+        int fraction = codepoint == 0x2580 ? 4 : 1;
+        int bh = div_round(fraction * cell_h, 8);
+        fill_block_rect(glyphs->renderer, x, y, w, (float)bh * scale, color);
+        return true;
+    }
+
+    /* Lower 1/8 through 7/8 blocks (U+2581 .. U+2587) */
+    if (codepoint >= 0x2581 && codepoint <= 0x2587) {
+        int fraction = (int)(codepoint - 0x2580);
+        int y_off = div_round((8 - fraction) * cell_h, 8);
+        int bh = cell_h - y_off;
+        fill_block_rect(glyphs->renderer, x, y + (float)y_off * scale, w,
+                        (float)bh * scale, color);
+        return true;
+    }
+
+    /* Left 7/8 down to 1/8 blocks (U+2589 .. U+258F) */
+    if (codepoint >= 0x2589 && codepoint <= 0x258F) {
+        int fraction = 8 - (int)(codepoint - 0x2588);
+        int bw = div_round(fraction * cell_w, 8);
+        fill_block_rect(glyphs->renderer, x, y, (float)bw * scale, h, color);
+        return true;
+    }
+
+    /* Right half block (U+2590) and Right 1/8 block (U+2595) */
+    if (codepoint == 0x2590 || codepoint == 0x2595) {
+        int fraction = codepoint == 0x2590 ? 4 : 1;
+        int x_off = div_round((8 - fraction) * cell_w, 8);
+        int bw = cell_w - x_off;
+        fill_block_rect(glyphs->renderer, x + (float)x_off * scale, y,
+                        (float)bw * scale, h, color);
+        return true;
+    }
+
+    /* Quadrants (U+2596 .. U+259F) */
+    if (codepoint >= 0x2596 && codepoint <= 0x259F) {
+        int w2 = div_round(cell_w, 2);
+        int h2 = div_round(cell_h, 2);
+        int w_rem = cell_w - w2;
+        int h_rem = cell_h - h2;
+        float fx_left = x;
+        float fx_right = x + (float)w2 * scale;
+        float fy_top = y;
+        float fy_bottom = y + (float)h2 * scale;
+        float fw_left = (float)w2 * scale;
+        float fw_right = (float)w_rem * scale;
+        float fh_top = (float)h2 * scale;
+        float fh_bottom = (float)h_rem * scale;
+        bool tl = false, tr = false, bl = false, br = false;
+
+        switch (codepoint) {
+        case 0x2596: bl = true; break;
+        case 0x2597: br = true; break;
+        case 0x2598: tl = true; break;
+        case 0x2599: tl = bl = br = true; break;
+        case 0x259A: tl = br = true; break;
+        case 0x259B: tl = tr = bl = true; break;
+        case 0x259C: tl = tr = br = true; break;
+        case 0x259D: tr = true; break;
+        case 0x259E: tr = bl = true; break;
+        case 0x259F: tr = bl = br = true; break;
+        default: break;
+        }
+
+        if (tl) fill_block_rect(glyphs->renderer, fx_left, fy_top, fw_left, fh_top, color);
+        if (tr) fill_block_rect(glyphs->renderer, fx_right, fy_top, fw_right, fh_top, color);
+        if (bl) fill_block_rect(glyphs->renderer, fx_left, fy_bottom, fw_left, fh_bottom, color);
+        if (br) fill_block_rect(glyphs->renderer, fx_right, fy_bottom, fw_right, fh_bottom, color);
+        return true;
+    }
+
+    return false;
+}
+
 void glyphs_draw_text_scaled(Glyphs *glyphs, const char *text, size_t length,
                              float x, float y, bool bold, bool italic,
                              SDL_Color color, float scale)
@@ -1014,6 +1140,8 @@ void glyphs_draw_text_scaled(Glyphs *glyphs, const char *text, size_t length,
     if (first_codepoint == 0)
         return;
     single = remaining == 0;
+    if (single && draw_block_element(glyphs, first_codepoint, x, y, color, scale))
+        return;
     slot = style_slot(glyphs, bold, italic);
     glyph = single ? glyph_lookup(glyphs, slot, first_codepoint) :
                      cluster_lookup(glyphs, slot, text, length, &temporary);

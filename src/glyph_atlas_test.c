@@ -533,6 +533,42 @@ int glyph_atlas_selftest(void)
                     SDL_DestroySurface(large_surface);
                 }
             }
+
+            /* Block elements (U+2580..U+259F) procedural rendering check.
+             * Stacking two full blocks (U+2588) on adjacent rows must be contiguous
+             * without unpainted horizontal gaps between row 0 and row 1. */
+            {
+                char block_utf8[8];
+                char *end = SDL_UCS4ToUTF8(0x2588, block_utf8);
+                size_t blen = (size_t)(end - block_utf8);
+                SDL_Surface *stacked;
+                int cell_h = glyphs.cell_height;
+                int cell_w = glyphs.cell_width;
+                bool continuous = true;
+                int y_idx;
+
+                clear_frame(renderer);
+                glyphs_draw_text(&glyphs, block_utf8, blen, 0.0f, 0.0f, false, false, color);
+                glyphs_draw_text(&glyphs, block_utf8, blen, 0.0f, (float)cell_h, false, false, color);
+                SDL_RenderPresent(renderer);
+                stacked = SDL_DuplicateSurface(frame);
+                if (stacked) {
+                    Uint32 *px = (Uint32 *)stacked->pixels;
+                    int pitch_words = stacked->pitch / 4;
+                    int mid_x = cell_w / 2;
+                    for (y_idx = 0; y_idx < 2 * cell_h; y_idx++) {
+                        /* Check that every row down the center has ink */
+                        if (px[y_idx * pitch_words + mid_x] == 0) {
+                            continuous = false;
+                            break;
+                        }
+                    }
+                    SDL_DestroySurface(stacked);
+                } else {
+                    continuous = false;
+                }
+                check(continuous, "stacked full blocks have no horizontal gap across rows");
+            }
             glyphs_close(&sb_glyphs);
         }
     }
