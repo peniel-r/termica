@@ -580,11 +580,12 @@ static void paint_row(FrameContext *frame, Session *session, int row_position,
         run_flush(frame, &run, row_position);
 }
 
-static SDL_Texture *cache_texture(App *app, const struct RenderCache *cache)
+static SDL_Texture *cache_texture(App *app, const struct RenderCache *cache,
+                                  int height_multiplier)
 {
     SDL_Texture *texture = SDL_CreateTexture(app->renderer,
         SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, cache->width,
-        cache->cell_height * 2);
+        cache->cell_height * height_multiplier);
 
     if (texture &&
         !SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND_PREMULTIPLIED)) {
@@ -696,12 +697,12 @@ static bool grid_build(FrameContext *frame, Session *session,
         if (!dirty)
             continue;
         if (!row->background) {
-            row->background = cache_texture(app, cache);
+            row->background = cache_texture(app, cache, 1);
             if (!row->background)
                 return false;
         }
         if (!row->text) {
-            row->text = cache_texture(app, cache);
+            row->text = cache_texture(app, cache, 2);
             if (!row->text)
                 return false;
         }
@@ -746,10 +747,11 @@ static bool grid_composite(App *app, struct RenderCache *cache, DrawPhase phase)
 
     for (i = 0; i < cache->rows; i++) {
         SDL_Texture *texture;
+        float dest_height = (float)(cache->cell_height *
+                                    (phase == DRAW_BACKGROUND ? 1 : 2));
         SDL_FRect destination = { 0.0f,
             (float)(app->grid_top + i * app->glyphs.cell_height),
-            (float)cache->width, (float)(cache->cell_height * 2) };
-
+            (float)cache->width, dest_height };
         if (!cache->row[i].valid)
             continue;
         texture = phase == DRAW_BACKGROUND ? cache->row[i].background

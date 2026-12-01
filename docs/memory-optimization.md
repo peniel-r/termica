@@ -1,7 +1,8 @@
 # Idle memory optimization plan
 
-Status: **plan only**. The baseline below is historical; no optimization has
-been implemented or re-measured for this revision.
+Status: **in progress / updated**. Phase 1 (status bar direct cache shrink),
+Phase 2 Status-bar atlas (256x256), and Phase 2 Row targets (1x cell height
+for background layer) have been implemented.
 
 ## Goal and scope
 
