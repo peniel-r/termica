@@ -151,6 +151,44 @@ else()
     endif()
 endif()
 
+# ---- ConPTY: conpty.dll + OpenConsole.exe -------------------------------------
+# The inbox ConPTY drops Kitty graphics (APC sequences); OpenConsole from the
+# Microsoft.Windows.Console.ConPTY package forwards them. pty.c uses it when
+# both files sit beside termica.exe (DESIGN.md ADR-004). Both binaries are
+# MIT-licensed and signed by Microsoft.
+if(WIN32)
+    option(TERMICA_BUNDLE_CONPTY
+        "Place conpty.dll and OpenConsole.exe beside termica.exe" ON)
+endif()
+set(TERMICA_CONPTY_FILES)
+if(WIN32 AND TERMICA_BUNDLE_CONPTY)
+    # Version and checksum move together.
+    set(conpty_version "1.25.261109001")
+    set(conpty_sha256 "3d77f535df848e44225c2a8912ac844fecb23f3057732b639f3034b587496f09")
+    if(GHOSTTY_ARCH STREQUAL "aarch64")
+        set(conpty_arch "arm64")
+    else()
+        set(conpty_arch "x64")
+    endif()
+    set(conpty_package "${CMAKE_BINARY_DIR}/conpty-${conpty_version}.nupkg")
+    set(conpty_root "${CMAKE_BINARY_DIR}/conpty-${conpty_version}")
+    set(TERMICA_CONPTY_FILES
+        "${conpty_root}/runtimes/win-${conpty_arch}/native/conpty.dll"
+        "${conpty_root}/build/native/runtimes/${conpty_arch}/OpenConsole.exe")
+    if(NOT EXISTS "${conpty_root}/build/native/runtimes/${conpty_arch}/OpenConsole.exe")
+        file(DOWNLOAD
+            https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/${conpty_version}/microsoft.windows.console.conpty.${conpty_version}.nupkg
+            ${conpty_package}
+            EXPECTED_HASH SHA256=${conpty_sha256}
+            STATUS conpty_dl_status SHOW_PROGRESS)
+        list(GET conpty_dl_status 0 conpty_dl_err)
+        if(NOT conpty_dl_err EQUAL 0)
+            message(FATAL_ERROR "Failed to download the ConPTY package: ${conpty_dl_status}")
+        endif()
+        file(ARCHIVE_EXTRACT INPUT ${conpty_package} DESTINATION ${conpty_root})
+    endif()
+endif()
+
 # ---- The demo program --------------------------------------------------------
 add_executable(termica
     src/main.c
@@ -285,8 +323,11 @@ else()
 endif()
 target_link_libraries(termica PRIVATE tomlc17)
 target_link_libraries(termica PRIVATE pcre2-8-static)
+# Release packages clear the suffix (CMakePresets.json "release").
+set(TERMICA_VERSION_SUFFIX "-dev" CACHE STRING "Appended to the version --version reports")
 target_compile_definitions(termica PRIVATE
-    TERMICA_VERSION="${PROJECT_VERSION}-dev" TERMICA_GENERATED_REVISION=1)
+    TERMICA_VERSION="${PROJECT_VERSION}${TERMICA_VERSION_SUFFIX}"
+    TERMICA_GENERATED_REVISION=1)
 target_include_directories(termica PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_custom_target(termica_build_revision
     COMMAND ${CMAKE_COMMAND}
@@ -298,13 +339,52 @@ add_custom_target(termica_build_revision
 add_dependencies(termica termica_build_revision)
 
 if(WIN32)
-    # ghostty-vt.dll must sit next to the exe (or on PATH).
+    # ghostty-vt.dll must sit next to the exe (or on PATH); so must the
+    # bundled ConPTY, or images fall back to being dropped.
     add_custom_command(TARGET termica POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:ghostty-vt::ghostty-vt> $<TARGET_FILE_DIR:termica>
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE_DIR:ghostty-vt::ghostty-vt>/ghostty-vt.pdb" $<TARGET_FILE_DIR:termica>
         VERBATIM)
+    if(TERMICA_CONPTY_FILES)
+        add_custom_command(TARGET termica POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${TERMICA_CONPTY_FILES} $<TARGET_FILE_DIR:termica>
+            VERBATIM)
+    endif()
+
+    # The release layout, staged by scripts/package.ps1 with
+    #   cmake --install <build> --component termica --prefix <dir>
+    # Dependencies install nothing into this component.
+    install(TARGETS termica RUNTIME DESTINATION . COMPONENT termica)
+    install(FILES $<TARGET_FILE:ghostty-vt::ghostty-vt> ${TERMICA_CONPTY_FILES}
+        DESTINATION . COMPONENT termica)
+    install(FILES scripts/install.ps1 README.md LICENSE THIRD_PARTY_NOTICES.md
+        DESTINATION . COMPONENT termica)
+    # install.ps1 reads the version from here for Settings > Apps.
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/VERSION"
+        CONTENT "${PROJECT_VERSION}${TERMICA_VERSION_SUFFIX}\n")
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/VERSION"
+        DESTINATION . COMPONENT termica)
+    install(FILES "$<TARGET_FILE_DIR:ghostty-vt::ghostty-vt>/../LICENSE"
+        DESTINATION licenses RENAME libghostty-vt.txt COMPONENT termica)
+    install(FILES "${sdl3_SOURCE_DIR}/LICENSE.txt"
+        DESTINATION licenses RENAME SDL3.txt COMPONENT termica)
+    install(FILES "${sdl3_ttf_SOURCE_DIR}/LICENSE.txt"
+        DESTINATION licenses RENAME SDL3_ttf.txt COMPONENT termica)
+    install(FILES "${sdl3_ttf_SOURCE_DIR}/external/freetype/LICENSE.TXT"
+        DESTINATION licenses RENAME FreeType.txt COMPONENT termica)
+    install(FILES "${sdl3_ttf_SOURCE_DIR}/external/freetype/docs/FTL.TXT"
+        DESTINATION licenses RENAME FreeType-FTL.txt COMPONENT termica)
+    install(FILES "${sdl3_ttf_SOURCE_DIR}/external/harfbuzz/COPYING"
+        DESTINATION licenses RENAME HarfBuzz.txt COMPONENT termica)
+    install(FILES "${pcre2_SOURCE_DIR}/LICENCE.md"
+        DESTINATION licenses RENAME PCRE2.txt COMPONENT termica)
+    install(FILES "${tomlc17_SOURCE_DIR}/LICENSE"
+        DESTINATION licenses RENAME tomlc17.txt COMPONENT termica)
+    install(FILES assets/fonts/LICENSE.txt
+        DESTINATION licenses RENAME fonts.txt COMPONENT termica)
 endif()
 
 if(MSVC)

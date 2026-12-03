@@ -21,6 +21,12 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
     },
     {
+      "name": "release",
+      "displayName": "Ninja + llvm-mingw (clang, release package)",
+      "inherits": "llvm-mingw",
+      "cacheVariables": { "TERMICA_VERSION_SUFFIX": "" }
+    },
+    {
       "name": "gcc",
       "displayName": "Ninja + gcc on PATH (scoop mingw / WinLibs, release)",
       "generator": "Ninja",
@@ -35,6 +41,7 @@
   "buildPresets": [
     { "name": "llvm-mingw",       "configurePreset": "llvm-mingw" },
     { "name": "llvm-mingw-debug", "configurePreset": "llvm-mingw-debug" },
+    { "name": "release",          "configurePreset": "release" },
     { "name": "gcc",              "configurePreset": "gcc" }
   ]
 }

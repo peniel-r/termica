@@ -85,7 +85,39 @@ build\llvm-mingw\termica.exe
 > `x86_64-w64-mingw32-*` drivers that the presets expect. SDL3 compiles some
 > C++, so the presets also set a C++ compiler.
 
-The build produces `termica.exe` and the adjacent `ghostty-vt.dll`.
+The build produces `termica.exe` with the adjacent `ghostty-vt.dll`,
+`conpty.dll` and `OpenConsole.exe` (the last two forward Kitty graphics; set
+`-DTERMICA_BUNDLE_CONPTY=OFF` to use the inbox ConPTY instead).
+
+### Install a release
+
+Extract `termica-<version>-windows-<arch>.zip` and, in the extracted folder:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+This installs for the current user only, with no administrator rights, into
+`%LOCALAPPDATA%\Programs\termica`; adds it to the user `PATH`; creates a Start
+menu shortcut; and registers termica under Settings > Apps. Run the same
+command from a newer zip to upgrade. `-NoPath`, `-NoShortcut` and
+`-InstallDir <dir>` adjust it. Uninstall from Settings > Apps, or with:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\termica\install.ps1" -Uninstall
+```
+
+Settings in `%APPDATA%\termica` are kept either way. The binaries are not
+code-signed, so Windows may show a SmartScreen prompt for a downloaded zip.
+
+### Package a release
+
+```powershell
+pwsh -File ./scripts/package.ps1
+```
+
+Builds the `release` preset, runs the self test from the staged package, and
+writes `dist\termica-<version>-windows-<arch>.zip` with a `.sha256` file.
 
 ### Build presets
 
@@ -93,6 +125,7 @@ The build produces `termica.exe` and the adjacent `ghostty-vt.dll`.
 |---|---|
 | `llvm-mingw` | llvm-mingw clang + lld, Release (default) |
 | `llvm-mingw-debug` | the same toolchain, Debug |
+| `release` | `llvm-mingw` without the `-dev` version suffix, used for packages |
 | `gcc` | any MinGW `gcc` on `PATH` (Scoop `mingw`, WinLibs) |
 
 ```powershell
@@ -299,13 +332,13 @@ duration is hidden rather than reused from a previous command.
 ## Known limitations
 
 - Native splits and session restoration are not implemented.
-- On Windows, images need `conpty.dll` and `OpenConsole.exe` from the NuGet
-  package `Microsoft.Windows.Console.ConPTY` (1.22 or later) next to
-  `termica.exe`; release packages do not ship them yet. The inbox ConPTY
-  consumes APC sequences, which is how the Kitty graphics protocol transports
-  images, so without those files a program in a tab cannot show an image.
-  ConPTY answers DA1 itself, so programs that probe for Kitty graphics with a
-  query followed by DA1 may not detect support. Sixel is not supported either.
+- On Windows, images need `conpty.dll` and `OpenConsole.exe` (NuGet
+  `Microsoft.Windows.Console.ConPTY`) next to `termica.exe`; builds and
+  release zips include them. The inbox ConPTY consumes APC sequences, which
+  is how the Kitty graphics protocol transports images, so without those
+  files a program in a tab cannot show an image. ConPTY answers DA1 itself,
+  so programs that probe for Kitty graphics with a query followed by DA1 may
+  not detect support. Sixel is not supported either.
 - Windows-specific backdrop materials fall back to the drawn panel on Linux
   and macOS; native compositor blur is not implemented.
 - Windows may suppress notifications according to its notification settings
@@ -340,9 +373,6 @@ build\asan\termica.exe --selftest
 - [DESIGN.md](DESIGN.md) explains the architecture, the threading rules and
   why things are the way they are. Read it before changing `pty.c`, `term.c`
   or the input path.
-- For release signing prerequisites and the fail-closed signing command, see
-  [signing](docs/signing.md). A trusted certificate does not guarantee
-  SmartScreen reputation.
 - If the window comes up opaque, force a renderer:
   `$env:SDL_RENDER_DRIVER = 'direct3d11'`.
 
@@ -352,7 +382,6 @@ build\asan\termica.exe --selftest
 | [DESIGN.md](DESIGN.md) | Architecture, data flow, threading, and the decision records |
 | [docs/configuration.md](docs/configuration.md) | Generated configuration and key binding reference |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Troubleshooting and diagnostics privacy |
-| [docs/signing.md](docs/signing.md) | Authenticode signing prerequisites and verification |
 | [docs/perf.md](docs/perf.md) | Throughput measurements and benchmark limitations |
 | [docs/archive/](docs/archive/) | The original per-milestone development diary |
 

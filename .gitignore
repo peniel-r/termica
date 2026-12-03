@@ -55,6 +55,8 @@ dkms.conf
 *.dwo
 
 build/
+# Release zips from scripts/package.ps1
+dist/
 
 # Scratch area for screenshots and probe programs
 .probe/

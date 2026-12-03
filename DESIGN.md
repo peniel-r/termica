@@ -680,9 +680,7 @@ otherwise.
   `TERMICA_DIAGNOSTICS=0` to disable diagnostics; `--version` reports the
   build and loaded libghostty version without starting the UI.
 - **Consequences:** Minidumps may contain private memory, paths and secrets;
-  reports must not be published without review. Authenticode signing is a
-  separate fail-closed step requiring a provisioned trusted certificate and
-  timestamp service, and does not guarantee SmartScreen reputation.
+  reports must not be published without review.
 
 ### ADR-020: Images come from libghostty, sixel is not reimplemented
 
@@ -708,8 +706,9 @@ otherwise.
 - **Consequences:** Image correctness, protocol quirks and animation timing
   follow the library. The renderer is exercised by `--selftest` and by
   synthetic input fed straight into the terminal. On Windows, a program in a
-  tab can display images only when the bundled `conpty.dll` and
-  `OpenConsole.exe` are present; with the inbox ConPTY images stay invisible.
+  tab can display images only when `conpty.dll` and `OpenConsole.exe` sit
+  beside `termica.exe`; builds and release packages place them there
+  (ADR-024), and with the inbox ConPTY images stay invisible.
   ConPTY answers DA1 itself, so programs that detect Kitty support with an
   APC query followed by DA1 may decide too early that it is missing; explicit
   protocol selection and `q=2` transmissions are unaffected. Supporting sixel
@@ -791,3 +790,26 @@ otherwise.
   Linux has no standard taskbar progress protocol; macOS notifications need
   an identified app bundle and OS permission. Unix builds use an installed
   libghostty-vt or build the pinned source with Zig 0.17.
+
+### ADR-024: Unsigned per-user zip distribution
+
+- **Context:** termica needs to reach users without a build toolchain, and
+  images on Windows need the ConPTY from NuGet beside the executable.
+- **Decision:** CMake downloads `Microsoft.Windows.Console.ConPTY` at a pinned
+  version and SHA-256 (`TERMICA_BUNDLE_CONPTY`, on by default) and copies
+  `conpty.dll` and `OpenConsole.exe` next to `termica.exe`. The `termica`
+  install component defines the release layout: the executable, the three
+  DLL/EXE dependencies, `install.ps1`, `VERSION`, the README, LICENSE,
+  third-party notices and upstream licence texts. `scripts/package.ps1`
+  builds the `release` preset (no `-dev` suffix), stages that component,
+  runs the self test from the staged folder so the bundled ConPTY is proven
+  to load, and writes a zip plus its SHA-256. `install.ps1` installs per
+  user under `%LOCALAPPDATA%\Programs\termica` with HKCU-only changes (user
+  PATH, Start menu shortcut, Settings > Apps entry) and no elevation. termica
+  binaries are not Authenticode-signed; the Microsoft ConPTY binaries keep
+  their own signatures.
+- **Consequences:** Upgrades replace the install directory; settings in
+  `%APPDATA%\termica` survive install and uninstall. Unsigned executables
+  may meet SmartScreen prompts when the zip is downloaded; `install.ps1`
+  clears the download mark on the files it installs. Bumping the ConPTY
+  means changing its version and checksum together in `CMakeLists.txt`.
