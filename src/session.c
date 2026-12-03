@@ -10,12 +10,16 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Send bytes to the program: key encoding, pastes, and the terminal's own
- * replies (device status reports, mode queries) all end up here. A no-op
- * before the shell exists or after it is gone. */
+/* The terminal's own replies (device status reports, mode queries, Kitty
+ * graphics acknowledgements). They go through pty_write_reply, which on
+ * ConPTY re-encodes APC replies the console host would otherwise eat. A
+ * no-op before the shell exists or after it is gone. */
 static void on_term_write_pty(void *userdata, const void *data, size_t length)
 {
-    session_send((Session *)userdata, data, length);
+    Session *s = (Session *)userdata;
+
+    if (s->pty && length > 0)
+        pty_write_reply(s->pty, data, length);
 }
 
 bool session_init(Session *s, uint16_t columns, uint16_t rows,

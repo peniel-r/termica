@@ -13,6 +13,12 @@
  * conhost, which stalls the program. That is the backpressure a terminal
  * wants: a program that floods the screen slows down instead of growing
  * the terminal's memory without limit.
+ *
+ * Which ConPTY: a conpty.dll with OpenConsole.exe beside termica.exe wins
+ * over the one in kernel32. The inbox host consumes APC sequences on output,
+ * so Kitty graphics never reach the parser; OpenConsole 1.22 and later
+ * relays them verbatim. Both hosts eat APC strings on input, so APC replies
+ * travel as win32-input-mode key events instead (pty_encode_reply).
  */
 
 #include "pty.h"
@@ -44,6 +50,129 @@
  * away before giving up on it. */
 #define PTY_READER_TIMEOUT_MS 5000
 #define PTY_EXIT_TIMEOUT_MS 3000
+
+/* The three pseudoconsole entry points, from the bundled conpty.dll when it
+ * and OpenConsole.exe sit beside the executable, else from kernel32. An HPCON
+ * must go back to the module that made it, so all three come from one. */
+typedef HRESULT (WINAPI *PtyCreateFn)(COORD, HANDLE, HANDLE, DWORD, HPCON *);
+typedef HRESULT (WINAPI *PtyResizeFn)(HPCON, COORD);
+typedef void (WINAPI *PtyCloseFn)(HPCON);
+
+static struct {
+    PtyCreateFn create;
+    PtyResizeFn resize;
+    PtyCloseFn  close;
+    bool        bundled;
+} conpty_api;
+static INIT_ONCE conpty_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK conpty_load(PINIT_ONCE once, PVOID parameter,
+                                 PVOID *context)
+{
+    wchar_t path[1024];
+    DWORD   length;
+    wchar_t *slash;
+    HMODULE module;
+
+    (void)once;
+    (void)parameter;
+    (void)context;
+    conpty_api.create = CreatePseudoConsole;
+    conpty_api.resize = ResizePseudoConsole;
+    conpty_api.close = ClosePseudoConsole;
+
+    length = GetModuleFileNameW(NULL, path, sizeof path / sizeof path[0]);
+    if (length == 0 || length >= sizeof path / sizeof path[0] - 32)
+        return TRUE;
+    slash = wcsrchr(path, L'\\');
+    if (!slash)
+        return TRUE;
+    /* Without OpenConsole.exe, conpty.dll quietly starts the inbox
+     * conhost, which would hide that graphics are off. */
+    wcscpy(slash + 1, L"OpenConsole.exe");
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
+        return TRUE;
+    wcscpy(slash + 1, L"conpty.dll");
+    /* An absolute path with these flags never searches the current
+     * directory or PATH, so nothing else can be planted as conpty.dll. */
+    module = LoadLibraryExW(path, NULL,
+                            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+                                LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module)
+        return TRUE;
+    {
+        PtyCreateFn create =
+            (PtyCreateFn)(void (*)(void))GetProcAddress(module,
+                                                        "CreatePseudoConsole");
+        PtyResizeFn resize =
+            (PtyResizeFn)(void (*)(void))GetProcAddress(module,
+                                                        "ResizePseudoConsole");
+        PtyCloseFn close =
+            (PtyCloseFn)(void (*)(void))GetProcAddress(module,
+                                                       "ClosePseudoConsole");
+
+        if (!create || !resize || !close) {
+            FreeLibrary(module);
+            return TRUE;
+        }
+        conpty_api.create = create;
+        conpty_api.resize = resize;
+        conpty_api.close = close;
+        conpty_api.bundled = true;
+    }
+    return TRUE;
+}
+
+static void conpty_ensure(void)
+{
+    InitOnceExecuteOnce(&conpty_once, conpty_load, NULL, NULL);
+}
+
+bool pty_bundled_conpty(void)
+{
+    conpty_ensure();
+    return conpty_api.bundled;
+}
+
+/* One win32-input-mode key-down event, CSI Vk;Sc;Uc;Kd;Cs;Rc _, is at most
+ * this long: "\x1b[0;0;255;1;0;1_". */
+#define PTY_KEY_EVENT_MAX 16
+
+size_t pty_encode_reply(const void *data, size_t length, uint8_t *out,
+                        size_t capacity)
+{
+    const uint8_t *in = (const uint8_t *)data;
+    size_t used = 0;
+    size_t i;
+    bool   in_apc = false;
+
+    for (i = 0; i < length; i++) {
+        uint8_t byte = in[i];
+        bool    encode = in_apc;
+        char    event[PTY_KEY_EVENT_MAX + 1];
+        int     size;
+
+        if (!in_apc && byte == 0x1b && i + 1 < length && in[i + 1] == '_') {
+            in_apc = true;
+            encode = true;
+        } else if (in_apc && byte == '\\' && i > 0 && in[i - 1] == 0x1b) {
+            in_apc = false;
+        }
+        if (!encode) {
+            if (used >= capacity)
+                return 0;
+            out[used++] = byte;
+            continue;
+        }
+        size = snprintf(event, sizeof event, "\x1b[0;0;%u;1;0;1_",
+                        (unsigned)byte);
+        if (size < 0 || (size_t)size > capacity - used)
+            return 0;
+        memcpy(out + used, event, (size_t)size);
+        used += (size_t)size;
+    }
+    return used;
+}
 
 struct Pty {
     HPCON  console;
@@ -815,8 +944,9 @@ Pty *pty_spawn_ex(const wchar_t *command_line, const char *cwd_utf8,
 
     size.X = (SHORT)columns;
     size.Y = (SHORT)rows;
-    result = CreatePseudoConsole(size, input_read, output_write, 0,
-                                 &pty->console);
+    conpty_ensure();
+    result = conpty_api.create(size, input_read, output_write, 0,
+                               &pty->console);
     if (FAILED(result)) {
         describe_hresult(error, error_size, "CreatePseudoConsole", result);
         goto done;
@@ -1075,6 +1205,32 @@ bool pty_write(Pty *pty, const void *data, size_t length)
     return ok;
 }
 
+bool pty_write_reply(Pty *pty, const void *data, size_t length)
+{
+    const uint8_t *bytes = (const uint8_t *)data;
+    uint8_t *encoded;
+    size_t   used;
+    size_t   i;
+    bool     ok;
+
+    if (!pty || !data)
+        return false;
+    for (i = 0; i + 1 < length; i++) {
+        if (bytes[i] == 0x1b && bytes[i + 1] == '_')
+            break;
+    }
+    if (i + 1 >= length)
+        return pty_write(pty, data, length);
+    encoded = (uint8_t *)malloc(length * PTY_KEY_EVENT_MAX);
+    if (!encoded)
+        return false;
+    used = pty_encode_reply(data, length, encoded,
+                            length * PTY_KEY_EVENT_MAX);
+    ok = used > 0 && pty_write(pty, encoded, used);
+    free(encoded);
+    return ok;
+}
+
 bool pty_resize(Pty *pty, uint16_t columns, uint16_t rows)
 {
     COORD size;
@@ -1084,7 +1240,7 @@ bool pty_resize(Pty *pty, uint16_t columns, uint16_t rows)
         return false;
     size.X = (SHORT)columns;
     size.Y = (SHORT)rows;
-    return SUCCEEDED(ResizePseudoConsole(pty->console, size));
+    return SUCCEEDED(conpty_api.resize(pty->console, size));
 }
 
 bool pty_wait(Pty *pty, uint32_t timeout_ms)
@@ -1147,7 +1303,7 @@ static void pty_free(Pty *pty)
     /* Closing the pseudoconsole ends conhost's session; that closes the
      * output pipe, which unblocks ReadFile, which ends the reader thread. */
     if (pty->console) {
-        ClosePseudoConsole(pty->console);
+        conpty_api.close(pty->console);
         pty->console = NULL;
     }
     if (pty->input != INVALID_HANDLE_VALUE) {

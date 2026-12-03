@@ -863,6 +863,12 @@ size_t pty_pending(Pty *pty)
     return length;
 }
 
+/* A POSIX pty carries APC replies unchanged. */
+bool pty_write_reply(Pty *pty, const void *data, size_t length)
+{
+    return pty_write(pty, data, length);
+}
+
 bool pty_write(Pty *pty, const void *data, size_t length)
 {
     size_t tail, first;

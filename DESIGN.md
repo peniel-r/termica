@@ -483,6 +483,15 @@ otherwise.
   Writes are still synchronous on the main thread, which is why large pastes
   block (fixed by PLAN 1.7). UTF-8 sequences split across reads are safe,
   because only `term_write` consumes the byte stream.
+- **Amendment (images):** `pty.c` takes `CreatePseudoConsole`,
+  `ResizePseudoConsole` and `ClosePseudoConsole` from a `conpty.dll` beside
+  the executable when `OpenConsole.exe` is there too, loaded by absolute path
+  only; otherwise from kernel32. The inbox host consumes APC on output;
+  OpenConsole 1.22 and later relays it. Both hosts eat APC strings on input
+  and leave a stray `\`, so the terminal's APC replies go through
+  `pty_write_reply`, which sends each APC byte as a win32-input-mode key-down
+  event (`CSI 0;0;<byte>;1;0;1 _`); the program reads the original bytes.
+  Keys, pastes and every other reply are written unchanged.
 
 ### ADR-005: Process tree ownership
 
@@ -682,8 +691,8 @@ otherwise.
   sequences, so termica may draw images but must not grow a competing one.
   libghostty-vt 1.0.1 parses Kitty graphics and exposes storage, pixels and
   render-state placements; it does not parse sixel. Kitty graphics travel in
-  APC sequences, and ADR-004's ConPTY transport consumes APC on every current
-  Windows version, so a program in a tab cannot deliver an image yet.
+  APC sequences, which the inbox ConPTY consumes on output and every ConPTY
+  consumes on input (see the ADR-004 amendment).
 - **Decision:** Add `image.c` as a texture cache and pasteboard, not a parser.
   `term.c` keeps a bounded 32 MiB Kitty storage, leaves the file and
   shared-memory media disabled so only in-band payloads are accepted,
@@ -698,9 +707,13 @@ otherwise.
   parser.
 - **Consequences:** Image correctness, protocol quirks and animation timing
   follow the library. The renderer is exercised by `--selftest` and by
-  synthetic input fed straight into the terminal; a real program inside a
-  termica tab still cannot display an image until the ConPTY limitation is
-  solved. Supporting sixel later needs a protocol value in the render state
+  synthetic input fed straight into the terminal. On Windows, a program in a
+  tab can display images only when the bundled `conpty.dll` and
+  `OpenConsole.exe` are present; with the inbox ConPTY images stay invisible.
+  ConPTY answers DA1 itself, so programs that detect Kitty support with an
+  APC query followed by DA1 may decide too early that it is missing; explicit
+  protocol selection and `q=2` transmissions are unaffected. Supporting sixel
+  later needs a protocol value in the render state
   and a matching branch in `image.c`, but still no escape-code parser here.
   Image textures are an extra memory cost on top of terminal storage, and a
   program that scrolls through large screenshots pays texture uploads until

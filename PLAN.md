@@ -124,7 +124,7 @@ codebase that can grow.
 | 3.3 | **Packaging** | Versioned release zips. A Scoop manifest and a winget manifest. An app icon and version resource. An Explorer "Open termica here" entry, opt-in. |
 | 3.5 | **Crash diagnostics** (done) | A log file in `%LOCALAPPDATA%\termica\logs`, a minidump on unhandled exceptions, and a `--version` output to paste into bug reports. |
 | 3.6 | **User docs** (done) | A configuration reference generated from the settings tables, a key binding reference, troubleshooting, and issue templates. |
-| 3.7 | **Images** (blocked on transport) | Kitty graphics parsing, storage, layers, clipping and animations work through libghostty-vt and are covered by `--selftest`. Windows ConPTY consumes APC sequences, so no program can deliver an image through the pty yet; the item stays blocked until the transport forwards APC. Sixel is documented as unsupported because the library does not parse it. |
+| 3.7 | **Images** (Windows needs the bundled ConPTY) | Kitty graphics parsing, storage, layers, clipping and animations work through libghostty-vt and are covered by `--selftest`. On Windows, a `conpty.dll` and `OpenConsole.exe` (NuGet `Microsoft.Windows.Console.ConPTY` 1.22 or later) beside `termica.exe` forward APC, and APC replies reach programs as win32-input-mode key events; the inbox ConPTY still drops images. Shipping both files in release packages is open. Sixel is documented as unsupported because the library does not parse it. |
 | 3.8 | **Ligatures** (done) | Adjacent printable-ASCII cells with the same style and colour are shaped as one run with SDL_ttf's HarfBuzz support, so `->`, `=>`, `!=` and three-cell sequences use the font's ligature glyphs. Glyphs snap to their cells without drift; the cursor, wide characters, fallback faces and combining clusters keep the per-cell path. `[font] ligatures = false` restores per-cell drawing. Covered by `--selftest` on a software renderer. |
 
 ### Exit criteria
@@ -146,8 +146,6 @@ update it and uninstall it, with no manual steps.
 
 ## Backlog (not scheduled)
 
-- A pty transport that forwards APC sequences, so Kitty graphics can reach
-  the parser (ConPTY consumes them today)
 - Sixel graphics (blocked on libghostty-vt parsing it; ADR-020 rules out a
   second parser)
 - Native splits

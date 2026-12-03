@@ -1609,16 +1609,15 @@ static void test_clipboard_write_conpty(void)
 }
 
 /* The image path through a real ConPTY child: what matters is whether the
- * pseudoconsole forwards the APC payload to us at all. ConPTY consumes APC
- * sequences on every current Windows version, so this check only asserts the
- * text that surrounds the image. It is a canary: if a future ConPTY starts
- * forwarding APC, this starts observing the image and the assertion needs to
- * flip. */
+ * pseudoconsole forwards the APC payload to us at all. The bundled
+ * OpenConsole relays it verbatim; the inbox ConPTY consumes it, so with no
+ * bundled host this only asserts the text around the image. */
 static void test_kitty_graphics_conpty(void)
 {
     char output[8192] = "";
     char error[256] = "";
     bool ran;
+    bool forwarded;
 
     ran = pty_run(L"powershell.exe -NoProfile -Command "
                   L"\"[Console]::Write('before|'); "
@@ -1635,8 +1634,86 @@ static void test_kitty_graphics_conpty(void)
 
     check(strstr(output, "before|") && strstr(output, "|after"),
           "ConPTY forwards the text around an APC image payload");
-    check(!strstr(output, "_G") && !strstr(output, "/wAA/w=="),
-          "ConPTY consumes APC image payloads (known Windows limit)");
+    forwarded = strstr(output, "\x1b_Ga=T,f=32,s=1,v=1,i=77;/wAA/w==\x1b\\")
+                != NULL;
+    if (pty_bundled_conpty())
+        check(forwarded, "the bundled ConPTY forwards the APC image payload");
+    else
+        check(!forwarded, "the inbox ConPTY consumes APC image payloads");
+}
+
+/* APC replies are re-encoded as win32-input-mode key events; other bytes,
+ * around and between them, pass unchanged. */
+static void test_pty_encode_reply(void)
+{
+    static const char reply[] = "\x1b[1;1R\x1b_Gi=1;OK\x1b\\x";
+    static const char expected[] =
+        "\x1b[1;1R"
+        "\x1b[0;0;27;1;0;1_\x1b[0;0;95;1;0;1_\x1b[0;0;71;1;0;1_"
+        "\x1b[0;0;105;1;0;1_\x1b[0;0;61;1;0;1_\x1b[0;0;49;1;0;1_"
+        "\x1b[0;0;59;1;0;1_\x1b[0;0;79;1;0;1_\x1b[0;0;75;1;0;1_"
+        "\x1b[0;0;27;1;0;1_\x1b[0;0;92;1;0;1_"
+        "x";
+    uint8_t out[512];
+    size_t  used;
+
+    used = pty_encode_reply(reply, sizeof reply - 1, out, sizeof out);
+    check(used == sizeof expected - 1 && memcmp(out, expected, used) == 0,
+          "APC replies become win32-input-mode key events");
+    check(pty_encode_reply(reply, sizeof reply - 1, out, 20) == 0,
+          "reply encoding reports a short buffer");
+    used = pty_encode_reply("\x1b[?62;22c", 9, out, sizeof out);
+    check(used == 9 && memcmp(out, "\x1b[?62;22c", 9) == 0,
+          "non-APC replies pass unchanged");
+}
+
+/* End to end: a Kitty reply written through pty_write_reply reaches a
+ * raw-stdin child byte for byte, with no stray '\' left over. */
+static void test_kitty_reply_conpty(void)
+{
+    static const char reply[] = "\x1b_Gi=31;OK\x1b\\";
+    static const char want[] = "GOT:1b 5f 47 69 3d 33 31 3b 4f 4b 1b 5c 78";
+    char    error[256] = "";
+    char    output[8192] = "";
+    size_t  used = 0;
+    int     spins;
+    bool    sent = false;
+    Pty    *pty;
+
+    pty = pty_spawn(L"powershell.exe -NoProfile -Command "
+                    L"\"[Console]::Write('ready|'); "
+                    L"$s=[Console]::OpenStandardInput(); "
+                    L"$b=New-Object byte[] 64; $n=$s.Read($b,0,64); "
+                    L"[Console]::Write('GOT:' + (($b[0..($n-1)] | "
+                    L"% { $_.ToString('x2') }) -join ' '))\"",
+                    80, 24, NULL, NULL, error, sizeof error);
+    if (!pty) {
+        check(false, "the Kitty reply child started");
+        printf("      %s\n", error);
+        return;
+    }
+    for (spins = 0; spins < 150 && !strstr(output, want); spins++) {
+        uint8_t chunk[2048];
+        size_t  got = pty_read(pty, chunk, sizeof chunk);
+        size_t  room = sizeof output - 1 - used;
+
+        if (got > room)
+            got = room;
+        memcpy(output + used, chunk, got);
+        used += got;
+        output[used] = '\0';
+        if (!sent && strstr(output, "ready|")) {
+            sent = pty_write_reply(pty, reply, sizeof reply - 1) &&
+                   pty_write(pty, "x\r", 2);
+        }
+        pty_wait(pty, 100);
+    }
+    pty_close(pty);
+    check(sent && strstr(output, want) != NULL,
+          "a Kitty reply reaches a ConPTY child byte for byte");
+    if (!strstr(output, want))
+        printf("      got: [%s]\n", strstr(output, "GOT:") ?
+                                     strstr(output, "GOT:") : "");
 }
 #endif /* _WIN32 */
 
@@ -2551,6 +2628,8 @@ int term_selftest(void)
     test_session_pump_continuation();
     test_clipboard_write_conpty();
     test_kitty_graphics_conpty();
+    test_pty_encode_reply();
+    test_kitty_reply_conpty();
 #else
     failure_count += pty_posix_selftest();
     failure_count += git_posix_selftest();

@@ -71,6 +71,18 @@ Pty *pty_spawn_ex(const wchar_t *command_line, const char *cwd_utf8,
 Pty *pty_spawn(const wchar_t *command_line, uint16_t columns, uint16_t rows,
                PtyNotifyFn notify, void *notify_userdata,
                char *error, size_t error_size);
+
+/* Re-encode the APC strings in data as win32-input-mode key-down events,
+ * one per byte, and copy every other byte unchanged. The input must hold
+ * whole APC strings of ASCII. Returns the encoded length, or 0 when out is
+ * too small; length * 16 bytes always suffice. Exposed for the self test. */
+size_t pty_encode_reply(const void *data, size_t length, uint8_t *out,
+                        size_t capacity);
+
+/* True when the pseudoconsole comes from the conpty.dll and OpenConsole.exe
+ * shipped beside the executable, which forward Kitty graphics. False means
+ * the inbox ConPTY, which drops them. */
+bool pty_bundled_conpty(void);
 #else
 /* Spawn a POSIX program with its exact UTF-8 argv; no shell interpretation.
  * argc includes argv[0]. A command without '/' is looked up in the child
@@ -103,6 +115,12 @@ size_t pty_pending(Pty *pty);
 /* Queue an entire write without waiting for the child. Writes are FIFO;
  * false means the pipe is gone, the queue is full, or allocation failed. */
 bool pty_write(Pty *pty, const void *data, size_t length);
+
+/* Queue one of the terminal's own replies. ConPTY swallows APC strings on
+ * input, so on Windows each APC in data (a Kitty graphics answer) is sent
+ * as win32-input-mode key events that reach the program byte for byte;
+ * everything else, and every reply on POSIX, is written unchanged. */
+bool pty_write_reply(Pty *pty, const void *data, size_t length);
 
 /* Wait until output is buffered, output ends, or timeout_ms elapses. POSIX
  * may also wake for child exit. For embedders without an event loop. */

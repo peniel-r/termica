@@ -32,7 +32,7 @@
 |---|---|
 | **Shell** | Windows `pwsh` → `powershell` → `cmd` auto-detection; on Unix, `$SHELL` or `/bin/sh`. Custom argv, resize and per-tab process cleanup |
 | **Rendering** | 24-bit colour, bold, italic, dim, inverse, strikethrough and overline, five underline kinds (single, double, curly, dotted, dashed), all cursor styles plus blinking, wide characters, and configurable programming ligatures through HarfBuzz-shaped runs |
-| **Images** | Kitty graphics parsing and drawing; POSIX PTYs forward APC sequences. Windows ConPTY consumes APC; Sixel remains unsupported |
+| **Images** | Kitty graphics parsing and drawing; POSIX PTYs forward APC sequences. On Windows, images need `conpty.dll` and `OpenConsole.exe` beside `termica.exe`; Sixel remains unsupported |
 | **Scrollback** | Mouse wheel, keyboard scrolling, a draggable scrollbar, configurable history, and search with case and regex toggles |
 | **Selection** | Cell, word, line and block (Alt) selection. The selection follows its text through output and reflow, autoscrolls at the edges, and can copy on select |
 | **Mouse** | Mouse reporting (modes 9/1000/1002/1003, SGR/UTF-8/urxvt/pixel formats), Shift to take the pointer back, OSC 22 pointer shape |
@@ -299,11 +299,13 @@ duration is hidden rather than reused from a previous command.
 ## Known limitations
 
 - Native splits and session restoration are not implemented.
-- Image delivery is blocked on Windows: ConPTY consumes APC sequences, which
-  is how the Kitty graphics protocol transports images. termica parses, stores
-  and draws Kitty images (covered by `--selftest`), but a program running in a
-  tab cannot get an image through the pty until the transport forwards APC.
-  Sixel is not supported either.
+- On Windows, images need `conpty.dll` and `OpenConsole.exe` from the NuGet
+  package `Microsoft.Windows.Console.ConPTY` (1.22 or later) next to
+  `termica.exe`; release packages do not ship them yet. The inbox ConPTY
+  consumes APC sequences, which is how the Kitty graphics protocol transports
+  images, so without those files a program in a tab cannot show an image.
+  ConPTY answers DA1 itself, so programs that probe for Kitty graphics with a
+  query followed by DA1 may not detect support. Sixel is not supported either.
 - Windows-specific backdrop materials fall back to the drawn panel on Linux
   and macOS; native compositor blur is not implemented.
 - Windows may suppress notifications according to its notification settings
