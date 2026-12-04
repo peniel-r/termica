@@ -113,7 +113,7 @@ code-signed, so Windows may show a SmartScreen prompt for a downloaded zip.
 ### Package a release
 
 ```powershell
-pwsh -File ./scripts/package.ps1
+pwsh -File ./build.ps1 -Release
 ```
 
 Builds the `release` preset, runs the self test from the staged package, and

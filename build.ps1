@@ -13,13 +13,19 @@
     package was installed after this terminal was opened - the persisted
     machine/user PATH is merged in first.
 
+.PARAMETER Release
+    Build the release preset and generate the zip and SHA256 file in dist.
+    An explicitly supplied Preset must be release.
+
 .EXAMPLE
     pwsh -File ./build.ps1
     pwsh -File ./build.ps1 -Preset llvm-mingw-debug
+    pwsh -File ./build.ps1 -Release
 #>
 [CmdletBinding()]
 param(
-    [string] $Preset = 'llvm-mingw'
+    [string] $Preset = 'llvm-mingw',
+    [switch] $Release
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,6 +36,14 @@ $PSNativeCommandUseErrorActionPreference = $false
 
 $project = $PSScriptRoot
 Set-Location $project
+
+if ($Release) {
+    if ($PSBoundParameters.ContainsKey('Preset') -and $Preset -ne 'release') {
+        throw '-Release requires the release preset; omit -Preset or use -Preset release.'
+    }
+    & (Join-Path $project 'scripts/package.ps1') -Preset release
+    return
+}
 
 function Write-Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 
