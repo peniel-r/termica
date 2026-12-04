@@ -409,5 +409,16 @@ if(TERMICA_SANITIZE)
 endif()
 
 if(WIN32)
-    target_link_libraries(termica PRIVATE dwmapi shell32 ole32 runtimeobject dbghelp)
+    target_link_libraries(termica PRIVATE dwmapi comctl32 shell32 ole32 runtimeobject dbghelp)
+endif()
+
+if(WIN32)
+    add_executable(termica_window_test EXCLUDE_FROM_ALL
+        src/window_test.c src/window.c src/geometry.c src/panel.c)
+    target_link_libraries(termica_window_test PRIVATE SDL3::SDL3 dwmapi comctl32)
+    if(MSVC)
+        target_compile_options(termica_window_test PRIVATE /W4)
+    else()
+        target_compile_options(termica_window_test PRIVATE -Wall -Wextra -pedantic)
+    endif()
 endif()

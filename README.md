@@ -233,6 +233,10 @@ in `$XDG_CONFIG_HOME/termica/` or `~/.config/termica/`. Both configuration
 files reload while termica runs. Command-line font and size arguments take
 precedence for that run.
 
+On Windows 11, custom decorations retain a thin native border that GlazeWM
+can color. Use `decoration = "rounded"` and `title_bar = false` to keep rounded
+corners without a title bar.
+
 ```toml
 [font]
 face = ""              # "" = built-in Lilex Nerd Font, a .ttf path, or an installed family name

@@ -1,10 +1,10 @@
 /*
  * termica - the SDL window and its Windows chrome.
  *
- * With the custom decorations the window is borderless, resizable and
- * per-pixel transparent: the app draws the panel, and transparent pixels
- * show what is behind the window. On Windows 11 the DWM can draw Mica, Mica
- * Alt or Acrylic behind it instead.
+ * With the custom decorations the window has no native title bar and is
+ * resizable and per-pixel transparent: the app draws the panel. On Windows
+ * a thin native border remains so window managers can color it. Windows 11
+ * can draw Mica, Mica Alt or Acrylic behind the panel instead.
  *
  * A DWM backdrop fills the whole window rectangle, corners included, and a
  * drawn mask cannot cut into it, so with a backdrop the window is shaped
@@ -58,7 +58,7 @@ typedef enum {
 #define WINDOW_TITLE_BAR_BUTTONS 3
 
 /* Create the window. A native decoration keeps the system frame; the other
- * three are borderless with the drag and resize hit test installed.
+ * three have no native title bar and use our drag and resize hit test.
  * `title_bar` draws a custom title bar and its three buttons, and is
  * ignored when the decoration is native. */
 SDL_Window *window_create(const char *title, int width, int height,

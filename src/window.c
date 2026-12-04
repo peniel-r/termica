@@ -11,6 +11,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <dwmapi.h>
+#include <commctrl.h>
 #endif
 
 /* A few pixels at the window edge resize, the top strip drags the window.
@@ -79,7 +80,7 @@ enum {
     TT_DWMWA_WINDOW_CORNER_PREFERENCE = 33,
     TT_DWMWA_SYSTEMBACKDROP_TYPE = 38
 };
-enum { TT_DWMWCP_ROUND = 2 };
+enum { TT_DWMWCP_DONOTROUND = 1, TT_DWMWCP_ROUND = 2 };
 enum {
     TT_DWMSBT_NONE = 1,
     TT_DWMSBT_MAINWINDOW = 2,      /* Mica                 */
@@ -114,6 +115,7 @@ typedef BOOL (WINAPI *TtSetWindowCompositionAttributeFn)(
 
 /* What is currently applied, so a resize does not redo the frame work. */
 static WindowBackdrop applied_backdrop;
+static bool applied_native;
 static bool applied_backdrop_valid;
 static bool applied_accent_blur;
 static int region_radius;         /* 0 when the window has no region */
@@ -175,13 +177,55 @@ static HWND window_handle(SDL_Window *window)
                                         SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
 }
 
-/* Dark title bar and rounded frame corners. The corner preference is kept
- * even though this window draws its own corners: it costs nothing and
- * makes the window look right if the app ever stops drawing them. */
-static void apply_dark_frame(SDL_Window *window)
+/* SDL removes the entire non-client area of borderless windows. Leave one
+ * physical pixel for DWM to paint instead: window managers can then color
+ * the native border without a caption or any change to our hit test. */
+static LRESULT CALLBACK custom_frame_proc(HWND handle, UINT message,
+                                          WPARAM wparam, LPARAM lparam,
+                                          UINT_PTR id, DWORD_PTR data)
+{
+    SDL_Window *window = (SDL_Window *)data;
+    SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+
+    if (message == WM_NCDESTROY)
+        RemoveWindowSubclass(handle, custom_frame_proc, id);
+    if (message == WM_NCCALCSIZE && (flags & SDL_WINDOW_BORDERLESS) &&
+        !(flags & SDL_WINDOW_FULLSCREEN)) {
+        RECT *rect;
+        LRESULT result = 0;
+
+        if (wparam) {
+            /* Keep SDL's monitor work-area calculation when maximized. */
+            result = DefSubclassProc(handle, message, wparam, lparam);
+            rect = &((NCCALCSIZE_PARAMS *)lparam)->rgrc[0];
+        } else {
+            rect = (RECT *)lparam;
+        }
+        if (!IsZoomed(handle))
+            InflateRect(rect, -1, -1);
+        return result;
+    }
+    return DefSubclassProc(handle, message, wparam, lparam);
+}
+
+static bool install_custom_frame(SDL_Window *window)
 {
     HWND handle = window_handle(window);
-    int corner = TT_DWMWCP_ROUND;
+
+    if (!handle || !SetWindowSubclass(handle, custom_frame_proc, 1,
+                                      (DWORD_PTR)window))
+        return SDL_SetError("Unable to install the custom window frame");
+    return SetWindowPos(handle, NULL, 0, 0, 0, 0,
+                         SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE |
+                         SWP_NOZORDER | SWP_NOACTIVATE) != 0;
+}
+
+/* Match the DWM border corners to the selected panel decoration. */
+static void apply_dark_frame(SDL_Window *window, WindowDecoration decoration)
+{
+    HWND handle = window_handle(window);
+    int corner = decoration == WINDOW_DECORATION_SQUARE
+                     ? TT_DWMWCP_DONOTROUND : TT_DWMWCP_ROUND;
     BOOL dark = TRUE;
 
     if (!handle)
@@ -225,7 +269,8 @@ static bool apply_backdrop(SDL_Window *window, WindowBackdrop backdrop,
 
     if (!handle)
         return false;
-    if (applied_backdrop_valid && applied_backdrop == backdrop)
+    if (applied_backdrop_valid && applied_backdrop == backdrop &&
+        applied_native == native)
         return true;
 
     if (applied_accent_blur && !window_backdrop_is_glass(backdrop)) {
@@ -250,6 +295,7 @@ static bool apply_backdrop(SDL_Window *window, WindowBackdrop backdrop,
         }
         applied_backdrop = backdrop;
         applied_backdrop_valid = true;
+        applied_native = native;
         set_caption_styles(handle, backdrop, native);
         return true;
     }
@@ -292,10 +338,12 @@ static bool apply_backdrop(SDL_Window *window, WindowBackdrop backdrop,
                               &none, sizeof none);
         applied_backdrop = WINDOW_BACKDROP_PANEL;
         applied_backdrop_valid = true;
+        applied_native = native;
         return false;
     }
     applied_backdrop = backdrop;
     applied_backdrop_valid = true;
+    applied_native = native;
 
     set_caption_styles(handle, backdrop, native);
     return true;
@@ -328,6 +376,8 @@ static void apply_region(SDL_Window *window, int corner_radius)
     int width;
     int height;
     int count = 0;
+    RECT bounds;
+    POINT origin = { 0, 0 };
     float radius;
 
     if (!handle)
@@ -340,7 +390,11 @@ static void apply_region(SDL_Window *window, int corner_radius)
         return;
     }
 
-    SDL_GetWindowSizeInPixels(window, &width, &height);
+    if (!GetWindowRect(handle, &bounds) || !ClientToScreen(handle, &origin))
+        return;
+    width = bounds.right - bounds.left;
+    height = bounds.bottom - bounds.top;
+    corner_radius += origin.x - bounds.left;
     radius = (float)corner_radius;
     if (radius * 2.0f > (float)width || radius * 2.0f > (float)height) {
         SetWindowRgn(handle, NULL, TRUE);
@@ -388,7 +442,12 @@ void window_flash_taskbar(SDL_Window *window)
     FlashWindowEx(&info);
 }
 #else
-static void apply_dark_frame(SDL_Window *window) { (void)window; }
+static void apply_dark_frame(SDL_Window *window, WindowDecoration decoration)
+{
+    (void)window;
+    (void)decoration;
+}
+static bool install_custom_frame(SDL_Window *window) { (void)window; return true; }
 static bool apply_backdrop(SDL_Window *window, WindowBackdrop backdrop,
                            bool native)
 {
@@ -438,9 +497,13 @@ SDL_Window *window_create(const char *title, int width, int height,
     window = SDL_CreateWindow(title, width, height, flags);
     if (!window)
         return NULL;
+    if (!install_custom_frame(window)) {
+        SDL_DestroyWindow(window);
+        return NULL;
+    }
     if (!native)
         SDL_SetWindowHitTest(window, hit_test, NULL);
-    apply_dark_frame(window);
+    apply_dark_frame(window, decoration);
     return window;
 }
 
@@ -463,6 +526,7 @@ bool window_set_decoration(SDL_Window *window, WindowDecoration decoration,
                       WINDOW_COMPACT_DRAG_STRIP : WINDOW_DRAG_STRIP));
     hit_buttons_width = title_bar ? WINDOW_TITLE_BAR_BUTTONS *
                                    WINDOW_TITLE_BAR_BUTTON_WIDTH : 0;
+    apply_dark_frame(window, decoration);
     return true;
 }
 
@@ -476,7 +540,8 @@ WindowBackdrop window_sync_chrome(SDL_Window *window, WindowBackdrop backdrop,
                                 backdrop == WINDOW_BACKDROP_MICA_ALT ||
                                 window_backdrop_is_glass(backdrop));
 
-    if (decoration == WINDOW_DECORATION_SQUARE || native)
+    if (decoration == WINDOW_DECORATION_SQUARE || native ||
+        (SDL_GetWindowFlags(window) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN)))
         corner_radius = 0;
     if (!apply_backdrop(window, backdrop, native))
         return WINDOW_BACKDROP_PANEL;
