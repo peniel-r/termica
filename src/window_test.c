@@ -210,6 +210,18 @@ int main(int argc, char **argv)
     check(window_set_decoration(window, WINDOW_DECORATION_NATIVE, false), "Switch to native decoration");
     window_sync_chrome(window, WINDOW_BACKDROP_MICA, WINDOW_DECORATION_NATIVE, 0);
     settle();
+    {
+        BOOL nc_enabled = FALSE;
+        HRGN probe = CreateRectRgn(0, 0, 0, 0);
+        check(probe && GetWindowRgn(handle, probe) == ERROR,
+              "Native decoration clears any window region");
+        if (probe)
+            DeleteObject(probe);
+        DwmGetWindowAttribute(handle, DWMWA_NCRENDERING_ENABLED,
+                              &nc_enabled, sizeof nc_enabled);
+        check(nc_enabled != FALSE,
+              "Native decoration preserves DWM non-client rendering (Win11 frame)");
+    }
     check(frame_rects(handle, &outer, &client) && client.top - outer.top > 1,
           "Native decoration restores the system title bar");
     check(window_set_decoration(window, WINDOW_DECORATION_ROUNDED, false), "Switch back to rounded decoration");

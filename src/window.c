@@ -193,9 +193,9 @@ static bool is_maximized_or_iconic(HWND handle)
 /* SDL removes the entire non-client area of borderless windows. Leave one
  * physical pixel for DWM to paint instead: window managers can then color
  * the native border without a caption or any change to our hit test.
- * Suppress WM_NCPAINT (and undocumented NC theme draws) so Windows never
- * paints a classic light-mode title bar over the custom frame during
- * minimize/restore transitions. */
+ * Suppress undocumented NC theme draws (0xAE/0xAF), but let WM_NCPAINT reach
+ * DefSubclassProc so Windows does not permanently disable DWM non-client
+ * rendering (which would break the Windows 11 frame when switching to native). */
 static LRESULT CALLBACK custom_frame_proc(HWND handle, UINT message,
                                           WPARAM wparam, LPARAM lparam,
                                           UINT_PTR id, DWORD_PTR data)
@@ -205,7 +205,7 @@ static LRESULT CALLBACK custom_frame_proc(HWND handle, UINT message,
 
     if (message == WM_NCDESTROY)
         RemoveWindowSubclass(handle, custom_frame_proc, id);
-    if ((message == WM_NCPAINT || message == 0x00AE || message == 0x00AF) &&
+    if ((message == 0x00AE || message == 0x00AF) &&
         (flags & SDL_WINDOW_BORDERLESS) && !(flags & SDL_WINDOW_FULLSCREEN))
         return 0;
     if (message == WM_NCCALCSIZE && (flags & SDL_WINDOW_BORDERLESS) &&
@@ -230,10 +230,13 @@ static LRESULT CALLBACK custom_frame_proc(HWND handle, UINT message,
 static bool install_custom_frame(SDL_Window *window)
 {
     HWND handle = window_handle(window);
+    SDL_WindowFlags flags = SDL_GetWindowFlags(window);
 
     if (!handle || !SetWindowSubclass(handle, custom_frame_proc, 1,
                                       (DWORD_PTR)window))
         return SDL_SetError("Unable to install the custom window frame");
+    if (!(flags & SDL_WINDOW_BORDERLESS))
+        return true;
     return SetWindowPos(handle, NULL, 0, 0, 0, 0,
                          SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE |
                          SWP_NOZORDER | SWP_NOACTIVATE) != 0;
@@ -415,9 +418,16 @@ static void apply_region(SDL_Window *window, int corner_radius)
     if (!handle)
         return;
     if (corner_radius <= 0) {
-        if (region_radius > 0) {
+        HRGN existing = CreateRectRgn(0, 0, 0, 0);
+        bool has_region = existing && GetWindowRgn(handle, existing) != ERROR;
+        if (existing)
+            DeleteObject(existing);
+        if (region_radius > 0 || has_region) {
             SetWindowRgn(handle, NULL, TRUE);
             region_radius = 0;
+            SetWindowPos(handle, NULL, 0, 0, 0, 0,
+                         SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE |
+                         SWP_NOZORDER | SWP_NOACTIVATE);
         }
         return;
     }
@@ -545,8 +555,26 @@ bool window_set_decoration(SDL_Window *window, WindowDecoration decoration,
     bool native = decoration == WINDOW_DECORATION_NATIVE;
     bool old_native = !hit_custom_frame;
 
-    if (!window || !SDL_SetWindowBordered(window, native))
+    if (!window)
         return false;
+    /* Clear any polygon window region and accent blur before restoring the
+     * native frame so DWM re-enables Windows 11 non-client rendering instead
+     * of falling back to a legacy classic frame. */
+    if (native) {
+#ifdef _WIN32
+        HWND handle = window_handle(window);
+        if (handle && applied_accent_blur) {
+            set_accent_blur(handle, false);
+            applied_accent_blur = false;
+            applied_backdrop_valid = false;
+        }
+#endif
+        apply_region(window, 0);
+    }
+    if (!SDL_SetWindowBordered(window, native))
+        return false;
+    if (native)
+        apply_region(window, 0);
     if (!SDL_SetWindowHitTest(window, native ? NULL : hit_test, NULL)) {
         SDL_SetWindowBordered(window, old_native);
         return false;
