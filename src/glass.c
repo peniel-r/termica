@@ -1233,11 +1233,12 @@ void glass_draw(Glass *glass, SDL_Renderer *renderer,
 {
     int radius = corner_radius;
     int op_q;
-    bool light_mode;
     float fw = (float)width;
     float fh = (float)height;
-    float rim_scale;
-    SDL_Color keyline_col;
+
+    (void)pointer_valid;
+    (void)pointer_x;
+    (void)pointer_y;
 
     if (!glass || !renderer || width <= 0 || height <= 0)
         return;
@@ -1268,18 +1269,7 @@ void glass_draw(Glass *glass, SDL_Renderer *renderer,
             return;
     }
 
-    light_mode = ((int)base_bg.r + (int)base_bg.g + (int)base_bg.b) > 384;
-    /* Keep the glass rim visible even at low panel opacity, like a physical
-     * lens silhouette. */
-    rim_scale = 0.45f + 0.55f * opacity;
-    keyline_col.r = 0;
-    keyline_col.g = 0;
-    keyline_col.b = 0;
-    keyline_col.a = (Uint8)((obscure ? (light_mode ? 88.0f : 122.0f)
-                                     : (light_mode ? 78.0f : 96.0f)) *
-                            rim_scale + 0.5f);
-
-    /* 1. Composite optical body + bevel refraction + vertical glass veil. */
+    /* Composite optical body + bevel refraction + vertical glass veil. */
     if (radius <= 0) {
         SDL_FRect full = { 0.0f, 0.0f, fw, fh };
         SDL_RenderTexture(renderer, glass->body_tex, NULL, &full);
@@ -1309,85 +1299,6 @@ void glass_draw(Glass *glass, SDL_Renderer *renderer,
         c_src = (SDL_FRect){ fr, fr, fr, fr };
         c_dst = (SDL_FRect){ fw - fr, fh - fr, fr, fr };
         SDL_RenderTexture(renderer, glass->corner_tex, &c_src, &c_dst);
-    }
-
-    /* 2. Dual-contour silhouette (docs/glass-materials.md & GlassRim.qml):
-     *    a) Outer neutral keyline so the glass silhouette stays sharp even
-     *       above bright white windows.
-     *    b) Inner opposing-light specular rim with fluid pointer glow. */
-    {
-        float fr = (float)radius;
-        float kw = glass->keyline_width;
-        float rw = glass->rim_width;
-        float inset = kw * 0.5f;
-        SDL_FColor kfc = to_fcolor(keyline_col, 1.0f);
-
-        /* 2a. Outer keyline. */
-        draw_quad_gradient(renderer, glass->white_tex, fr, 0.0f, fw - fr, kw,
-                           kfc, kfc, kfc, kfc);
-        draw_quad_gradient(renderer, glass->white_tex, fr, fh - kw, fw - fr, fh,
-                           kfc, kfc, kfc, kfc);
-        draw_quad_gradient(renderer, glass->white_tex, 0.0f, fr, kw, fh - fr,
-                           kfc, kfc, kfc, kfc);
-        draw_quad_gradient(renderer, glass->white_tex, fw - kw, fr, fw, fh - fr,
-                           kfc, kfc, kfc, kfc);
-        if (radius > 0) {
-            draw_corner_mask(renderer, glass->keyline_corner, 0.0f, 0.0f, fr,
-                             keyline_col, SDL_FLIP_NONE);
-            draw_corner_mask(renderer, glass->keyline_corner, fw - fr, 0.0f, fr,
-                             keyline_col, SDL_FLIP_HORIZONTAL);
-            draw_corner_mask(renderer, glass->keyline_corner, 0.0f, fh - fr, fr,
-                             keyline_col, SDL_FLIP_VERTICAL);
-            draw_corner_mask(renderer, glass->keyline_corner, fw - fr, fh - fr, fr,
-                             keyline_col, SDL_FLIP_HORIZONTAL | SDL_FLIP_VERTICAL);
-        }
-
-        /* 2b. Inner opposing-light specular contour + pointer catchlight. */
-        draw_rim_run(renderer, glass->white_tex,
-                     fr, inset, fw - fr, inset + rw, true,
-                     0.0f, 0.0f, fw, fh, light_mode, obscure,
-                     pointer_valid, pointer_x, pointer_y, rim_scale);
-        draw_rim_run(renderer, glass->white_tex,
-                     fr, fh - inset - rw, fw - fr, fh - inset, true,
-                     0.0f, 0.0f, fw, fh, light_mode, obscure,
-                     pointer_valid, pointer_x, pointer_y, rim_scale);
-        draw_rim_run(renderer, glass->white_tex,
-                     inset, fr, inset + rw, fh - fr, false,
-                     0.0f, 0.0f, fw, fh, light_mode, obscure,
-                     pointer_valid, pointer_x, pointer_y, rim_scale);
-        draw_rim_run(renderer, glass->white_tex,
-                     fw - inset - rw, fr, fw - inset, fh - fr, false,
-                     0.0f, 0.0f, fw, fh, light_mode, obscure,
-                     pointer_valid, pointer_x, pointer_y, rim_scale);
-
-        if (radius > 0) {
-            SDL_Color c_tl = glass_rim_color(
-                fr * 0.3f, fr * 0.3f, fw, fh, light_mode, obscure,
-                pointer_valid, pointer_x, pointer_y);
-            SDL_Color c_tr = glass_rim_color(
-                fw - fr * 0.3f, fr * 0.3f, fw, fh, light_mode, obscure,
-                pointer_valid, pointer_x, pointer_y);
-            SDL_Color c_bl = glass_rim_color(
-                fr * 0.3f, fh - fr * 0.3f, fw, fh, light_mode, obscure,
-                pointer_valid, pointer_x, pointer_y);
-            SDL_Color c_br = glass_rim_color(
-                fw - fr * 0.3f, fh - fr * 0.3f, fw, fh, light_mode, obscure,
-                pointer_valid, pointer_x, pointer_y);
-
-            c_tl.a = (Uint8)((float)c_tl.a * rim_scale + 0.5f);
-            c_tr.a = (Uint8)((float)c_tr.a * rim_scale + 0.5f);
-            c_bl.a = (Uint8)((float)c_bl.a * rim_scale + 0.5f);
-            c_br.a = (Uint8)((float)c_br.a * rim_scale + 0.5f);
-
-            draw_corner_mask(renderer, glass->rim_corner, 0.0f, 0.0f, fr,
-                             c_tl, SDL_FLIP_NONE);
-            draw_corner_mask(renderer, glass->rim_corner, fw - fr, 0.0f, fr,
-                             c_tr, SDL_FLIP_HORIZONTAL);
-            draw_corner_mask(renderer, glass->rim_corner, 0.0f, fh - fr, fr,
-                             c_bl, SDL_FLIP_VERTICAL);
-            draw_corner_mask(renderer, glass->rim_corner, fw - fr, fh - fr, fr,
-                             c_br, SDL_FLIP_HORIZONTAL | SDL_FLIP_VERTICAL);
-        }
     }
 }
 

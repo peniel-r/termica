@@ -987,20 +987,6 @@ void input_handle_mouse_motion(App *app, const SDL_MouseMotionEvent *event)
                 app->needs_redraw = true;
             }
         }
-        if (!app->needs_redraw && window_backdrop_is_glass(app->backdrop) &&
-            app->link_pointer_valid) {
-            /* Update the fluid pointer-proximity rim highlight when moving
-             * near the window edges, quantized to 4 logical px. */
-            int win_w = 0, win_h = 0;
-            SDL_GetWindowSize(app->window, &win_w, &win_h);
-            if ((event->x < 96.0f || event->y < 96.0f ||
-                 event->x > (float)win_w - 96.0f ||
-                 event->y > (float)win_h - 96.0f) &&
-                (((int)event->x >> 2) != ((int)app->link_pointer_x >> 2) ||
-                 ((int)event->y >> 2) != ((int)app->link_pointer_y >> 2))) {
-                app->needs_redraw = true;
-            }
-        }
         app->link_pointer_x = event->x;
         app->link_pointer_y = event->y;
         app->link_pointer_valid = true;
