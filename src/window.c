@@ -261,22 +261,21 @@ static void apply_dark_frame(SDL_Window *window, WindowDecoration decoration)
                           &disable_transitions, sizeof disable_transitions);
 }
 
-/* Drop the caption button styles while a custom-framed backdrop is on:
- * DWM backdrops (Mica, Acrylic, Glass) bring the system minimize/maximize/
- * close buttons with them, and this window has its own title bar instead. */
+/* Drop the caption and caption-button styles while custom-framed so Windows
+ * never flashes a classic title bar on focus changes or minimize/restore.
+ * Keeping WS_THICKFRAME preserves the 1px DWM border for window managers. */
 static void set_caption_styles(HWND handle, WindowBackdrop backdrop,
                                bool native)
 {
     LONG_PTR style = GetWindowLongPtr(handle, GWL_STYLE);
     LONG_PTR next = style;
 
-    if (!native && (backdrop == WINDOW_BACKDROP_MICA ||
-                    backdrop == WINDOW_BACKDROP_MICA_ALT ||
-                    backdrop == WINDOW_BACKDROP_ACRYLIC ||
-                    window_backdrop_is_glass(backdrop)))
-        next &= ~(WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+    (void)backdrop;
+    if (!native)
+        next &= ~(LONG_PTR)(WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX |
+                            WS_MAXIMIZEBOX);
     else
-        next |= WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+        next |= WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
     if (next == style)
         return;
     SetWindowLongPtr(handle, GWL_STYLE, next);
