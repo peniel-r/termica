@@ -6,6 +6,7 @@
 
 #include "chrome.h"
 #include "hyperlink.h"
+#include "toast.h"
 #include "ui_settings.h"
 
 #include <string.h>
@@ -391,8 +392,10 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
         app_next_tab(app, -1);
         return;
     case KEY_ACTION_COPY:
-        if (!event->repeat)
-            session_copy_selection(s);
+        if (!event->repeat && session_copy_selection(s)) {
+            toast_show(TOAST_INFO, "Copied to clipboard");
+            app->needs_redraw = true;
+        }
         return;
     case KEY_ACTION_PASTE:
         if (!event->repeat && session_paste(s, app->window))
@@ -435,13 +438,21 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
         if (app->panel_opacity > 1.0f)
             app->panel_opacity = 1.0f;
         app->settings.panel_opacity = app->panel_opacity;
-        if (app->panel_opacity != old)
+        if (app->panel_opacity != old) {
+            char msg[48];
+            int pct = (int)(app->panel_opacity * 100.0f + 0.5f);
+            snprintf(msg, sizeof msg, "Opacity: %d%%", pct);
+            toast_show(TOAST_INFO, msg);
             ui_settings_save(app, "opacity");
+        }
         app->needs_redraw = true;
         return;
     }
     case KEY_ACTION_CYCLE_BACKDROP:
         if (!event->repeat) {
+            static const char *const labels[] = {
+                "Panel", "Mica", "Mica Alt", "Acrylic", "Glass", "Glass Dark"
+            };
             WindowBackdrop old = app->backdrop;
             int step;
 
@@ -462,8 +473,18 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
             if (window_backdrop_is_glass(app->backdrop))
                 glass_sync_window_rect(&app->glass, app->window);
             app->settings.backdrop = (int)app->backdrop;
-            if (app->backdrop != old)
+            if (app->backdrop != old) {
+                char msg[64];
+                const char *name =
+                    (int)app->backdrop >= 0 &&
+                    (int)app->backdrop < (int)SDL_arraysize(labels)
+                        ? labels[app->backdrop] : "Unknown";
+                snprintf(msg, sizeof msg, "Backdrop: %s", name);
+                toast_show(TOAST_INFO, msg);
                 ui_settings_save(app, "backdrop");
+            } else {
+                toast_show(TOAST_WARNING, "No other backdrop available");
+            }
             app->needs_redraw = true;
         }
         return;

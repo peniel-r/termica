@@ -102,7 +102,7 @@ bool session_pump(Session *s, bool *exited_now, bool *more);
 void session_jump_to_bottom(Session *s);
 
 /* Copy the active selection to the system clipboard. */
-void session_copy_selection(Session *s);
+bool session_copy_selection(Session *s);
 
 /* Rebuild the selection from s->select using libghostty's word/line/cell
  * semantics. */

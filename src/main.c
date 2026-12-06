@@ -133,12 +133,19 @@ void app_set_font_size(App *app, float point_size)
     if (fabsf(point_size - app->current_point_size) < 0.01f)
         return;
 
-    if (!open_grid_font(app, &next, point_size, app->display_scale))
+    if (!open_grid_font(app, &next, point_size, app->display_scale)) {
+        toast_show(TOAST_ERROR, "Could not load font at requested size");
         return;
+    }
     glyphs_close(&app->glyphs);
     app->glyphs = next;
     render_invalidate(app);
     app->current_point_size = point_size;
+    {
+        char msg[48];
+        snprintf(msg, sizeof msg, "Font size: %.0f pt", (double)point_size);
+        toast_show(TOAST_INFO, msg);
+    }
     fit_grid(app);
 }
 
@@ -194,8 +201,10 @@ bool app_new_tab(App *app)
     uint16_t cols = (uint16_t)(app->columns > 0 ? app->columns : 80);
     uint16_t rows = (uint16_t)(app->rows > 0 ? app->rows : 24);
 
-    if (app->session_count >= APP_MAX_TABS)
+    if (app->session_count >= APP_MAX_TABS) {
+        toast_show(TOAST_WARNING, "Maximum number of tabs reached");
         return false;
+    }
     s = (Session *)calloc(1, sizeof *s);
     if (!s)
         return false;
@@ -454,7 +463,7 @@ static void reload_files(App *app, unsigned changes, const char *font_override,
         Settings old = app->settings;
         unsigned diff = 0;
         if (!settings_reload(&next, &diff, error, sizeof error)) {
-            toast_show(error);
+            toast_show(TOAST_ERROR, error);
         } else if (diff) {
             char old_path[sizeof app->font_path];
             float next_size = size_override ? app->base_point_size : next.point_size;
@@ -481,9 +490,10 @@ static void reload_files(App *app, unsigned changes, const char *font_override,
             if (!font_ok) {
                 app->settings = old;
                 SDL_strlcpy(app->font_path, old_path, sizeof app->font_path);
-                toast_show("Configuration reload: unable to open font");
+                toast_show(TOAST_ERROR, "Configuration reload: unable to open font");
             } else {
                 int i;
+                bool warned = false;
                 if (diff & SETTINGS_DIFF_FONT) {
                     glyphs_close(&app->glyphs);
                     app->glyphs = next_glyphs;
@@ -513,7 +523,8 @@ static void reload_files(App *app, unsigned changes, const char *font_override,
                     bool title_bar = next.title_bar && decoration != WINDOW_DECORATION_NATIVE;
                     if ((decoration != app->decoration || title_bar != app->title_bar) &&
                         !window_set_decoration(app->window, decoration, title_bar)) {
-                        toast_show("Configuration reload: unable to change window frame");
+                        toast_show(TOAST_WARNING, "Configuration reload: unable to change window frame");
+                        warned = true;
                     } else {
                         app->decoration = decoration;
                         app->title_bar = title_bar;
@@ -526,6 +537,8 @@ static void reload_files(App *app, unsigned changes, const char *font_override,
                         glass_sync_window_rect(&app->glass, app->window);
                     refit = true;
                 }
+                if (!warned)
+                    toast_show(TOAST_INFO, "Configuration reloaded");
                 app->needs_redraw = true;
             }
         }
@@ -533,7 +546,7 @@ static void reload_files(App *app, unsigned changes, const char *font_override,
     if (changes & CONFIG_WATCH_STATUSBAR) {
         bool changed = false;
         if (!statusbar_reload(&app->statusbar, &changed, error, sizeof error))
-            toast_show(error);
+            toast_show(TOAST_ERROR, error);
         else if (changed) {
             app->busy_frame_count = statusbar_busy_frames(app->busy_frames,
                                                            STATUSBAR_MAX_FRAMES);
@@ -725,7 +738,7 @@ static bool sync_session_and_git(App *app)
                 if (allowed && !desktop_signal_notify(true, notification.title,
                         strlen(notification.title), notification.body,
                         strlen(notification.body)))
-                    toast_show("The desktop could not display the notification");
+                    toast_show(TOAST_WARNING, "The desktop could not display the notification");
             }
         }
 
@@ -974,7 +987,7 @@ int main(int argc, char **argv)
     }
     watch = config_watch_start();
     if (!watch)
-        toast_show("Configuration watcher could not start");
+        toast_show(TOAST_WARNING, "Configuration watcher could not start");
 
     app.blink_timer = SDL_AddTimer(500, on_blink_timer, &app);
     app.statusbar_timer = SDL_AddTimer(STATUSBAR_TIMER_MS, on_statusbar_timer,

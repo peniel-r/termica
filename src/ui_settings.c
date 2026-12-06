@@ -26,5 +26,5 @@ void ui_settings_save(App *app, const char *key)
         return;
     }
     if (!config_update_key(path, "window", key, value))
-        toast_show("Could not save window setting; configuration was not changed");
+        toast_show(TOAST_ERROR, "Could not save window setting; configuration was not changed");
 }

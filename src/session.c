@@ -276,15 +276,18 @@ void session_jump_to_bottom(Session *s)
         term_scroll_bottom(&s->term);
 }
 
-void session_copy_selection(Session *s)
+bool session_copy_selection(Session *s)
 {
     char *text = term_selection_text(&s->term, NULL);
+    bool ok;
 
     if (!text)
-        return;
-    if (!SDL_SetClipboardText(text))
+        return false;
+    ok = SDL_SetClipboardText(text);
+    if (!ok)
         fprintf(stderr, "clipboard: %s\n", SDL_GetError());
     free(text);
+    return ok;
 }
 
 /* Rebuild the selection from the current gesture. The anchor is the tracked

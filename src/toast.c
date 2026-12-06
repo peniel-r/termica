@@ -5,14 +5,36 @@
 #include <string.h>
 
 static char toast_message[256];
+static ToastKind toast_kind = TOAST_INFO;
 static Uint64 toast_until;
 static bool toast_was_visible;
 
-void toast_show(const char *message)
+static Uint64 toast_duration_ms(ToastKind kind)
 {
+    switch (kind) {
+    case TOAST_INFO:    return 2000;
+    case TOAST_WARNING: return 3500;
+    case TOAST_ERROR:
+    default:            return 5000;
+    }
+}
+
+static SDL_Color toast_border_color(ToastKind kind)
+{
+    switch (kind) {
+    case TOAST_INFO:    return (SDL_Color){  80, 160, 240, 255 };
+    case TOAST_WARNING: return (SDL_Color){ 230, 185,  65, 255 };
+    case TOAST_ERROR:
+    default:            return (SDL_Color){ 210,  80,  80, 255 };
+    }
+}
+
+void toast_show(ToastKind kind, const char *message)
+{
+    toast_kind = kind;
     SDL_strlcpy(toast_message, message ? message : "Configuration error",
                 sizeof toast_message);
-    toast_until = SDL_GetTicks() + 5000;
+    toast_until = SDL_GetTicks() + toast_duration_ms(kind);
 }
 
 bool toast_tick(void)
@@ -29,9 +51,9 @@ void toast_render(App *app)
     int count = 0;
     const char *p = toast_message;
     const char *end = p + strlen(p);
-    float x, y, box_width;
+    float x, y, box_width, box_height;
     SDL_Color bg = { 35, 35, 35, 255 };
-    SDL_Color border = { 210, 80, 80, 255 };
+    SDL_Color border = toast_border_color(toast_kind);
     SDL_Color fg = { 255, 255, 255, 255 };
 
     if (!app || !toast_until || SDL_GetTicks() >= toast_until ||
@@ -46,6 +68,7 @@ void toast_render(App *app)
     if (count <= 0)
         return;
     box_width = (float)(count * app->glyphs.cell_width + 16);
+    box_height = (float)app->glyphs.cell_height + 12.0f;
     x = (float)width - box_width - 8;
     y = (float)(height - chrome_statusbar_height(app) - app->glyphs.cell_height - 18);
     if (y < app->grid_top)
@@ -54,19 +77,14 @@ void toast_render(App *app)
         bool light_bg = ((int)app->settings.colors.background.r +
                          (int)app->settings.colors.background.g +
                          (int)app->settings.colors.background.b) > 384;
-        SDL_Color glass_bg = light_bg ? (SDL_Color){ 245, 240, 242, 200 }
-                                      : (SDL_Color){  34,  24,  28, 196 };
+        bg = light_bg ? (SDL_Color){ 245, 240, 242, 220 }
+                      : (SDL_Color){  30,  28,  34, 216 };
         if (light_bg)
             fg = (SDL_Color){ 28, 24, 26, 255 };
-        glass_draw_capsule(&app->glass, app->renderer, x, y, box_width,
-                           (float)app->glyphs.cell_height + 12.0f,
-                           8.0f * app->display_scale, glass_bg, light_bg, 0.9f);
-    } else {
-        chrome_fill_rect(app->renderer, x, y, box_width,
-                         (float)app->glyphs.cell_height + 12, border);
-        chrome_fill_rect(app->renderer, x + 1, y + 1, box_width - 2,
-                         (float)app->glyphs.cell_height + 10, bg);
     }
+    chrome_fill_rect(app->renderer, x, y, box_width, box_height, border);
+    chrome_fill_rect(app->renderer, x + 1, y + 1, box_width - 2,
+                     box_height - 2, bg);
     p = toast_message;
     x += 8;
     for (int i = 0; i < count && p < end; i++) {
