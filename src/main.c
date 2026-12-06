@@ -610,6 +610,18 @@ static void dispatch_event(App *app, const SDL_Event *event)
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         input_handle_focus(app, false);
         break;
+    case SDL_EVENT_WINDOW_EXPOSED:
+    case SDL_EVENT_WINDOW_SHOWN:
+        app->needs_redraw = true;
+        break;
+    case SDL_EVENT_WINDOW_RESTORED:
+    case SDL_EVENT_WINDOW_MAXIMIZED:
+        window_sync_chrome(app->window, app->backdrop, app->decoration,
+                           chrome_corner_radius(app));
+        if (window_backdrop_is_glass(app->backdrop))
+            glass_sync_window_rect(&app->glass, app->window);
+        app->needs_redraw = true;
+        break;
     case SDL_EVENT_WINDOW_MOVED:
         if (window_backdrop_is_glass(app->backdrop) &&
             glass_sync_window_rect(&app->glass, app->window))
@@ -671,7 +683,7 @@ static bool notification_allowed(App *app, const TermNotification *item)
     return SDL_ShowMessageBox(&box, &pressed) && pressed == 0;
 }
 
-static void sync_session_and_git(App *app)
+static bool sync_session_and_git(App *app)
 {
     Session *active;
     GitStatus result;
@@ -726,7 +738,7 @@ static void sync_session_and_git(App *app)
 
     active = app_active_session(app);
     if (!active)
-        return;
+        return more_output;
     if (active->term.progress_changed) {
         void *hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(app->window),
                                              SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
@@ -772,6 +784,7 @@ static void sync_session_and_git(App *app)
         app->git_have = true;
         app->needs_redraw = true;
     }
+    return more_output;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -958,7 +971,7 @@ int main(int argc, char **argv)
             dispatch_event(&app, &event);
         } while (app.running && SDL_PollEvent(&event));
 
-        sync_session_and_git(&app);
+        bool more_output = sync_session_and_git(&app);
         {
             unsigned changes = config_watch_take(watch);
             if (changes)
@@ -967,8 +980,13 @@ int main(int argc, char **argv)
         if (toast_tick())
             app.needs_redraw = true;
 
-        if (app.running && app.needs_redraw) {
+        /* During a continuous PTY flood, pace presents to ~120 Hz so GPU
+         * submission does not bottleneck output throughput; interactive
+         * turns (more_output == false) always present immediately. */
+        if (app.running && app.needs_redraw &&
+            (!more_output || SDL_GetTicks() - app.last_render_ms >= 8)) {
             render_frame(&app);
+            app.last_render_ms = SDL_GetTicks();
             app.needs_redraw = false;
 
             /* Arm one redraw for the next animation frame, if any. */

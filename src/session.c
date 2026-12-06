@@ -216,7 +216,7 @@ void session_update_geometry(Session *s, uint32_t pixel_width,
  * may refill the ring while it drains, so the ring size is not a work bound. */
 bool session_pump(Session *s, bool *exited_now, bool *more)
 {
-    uint8_t buffer[16384];
+    uint8_t buffer[32768];
     bool parsed = false;
     size_t bytes = 0;
     bool drained = false;

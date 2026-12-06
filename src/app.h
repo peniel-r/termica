@@ -131,6 +131,7 @@ typedef struct App {
     bool             cursor_lit;      /* blink phase                       */
     bool             cursor_blinks;   /* the terminal asked for a blink    */
     uint64_t         bell_flash_until_ms; /* visual bell end tick, or 0    */
+    uint64_t         last_render_ms;  /* last frame present tick           */
 } App;
 
 /* Active tab session, or NULL if no sessions exist. */

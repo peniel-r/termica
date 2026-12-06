@@ -1363,6 +1363,37 @@ bool glyphs_can_join_run(const Glyphs *glyphs, const char *text, size_t length,
     return font && TTF_FontHasGlyph(font, (Uint32)codepoint);
 }
 
+static bool is_ligature_punct(unsigned char c)
+{
+    return c > 0x20 && c < 0x7f &&
+           !((c >= '0' && c <= '9') ||
+             (c >= 'A' && c <= 'Z') ||
+             (c >= 'a' && c <= 'z'));
+}
+
+/* Programming font ligatures require adjacent operator/punctuation pairs
+ * (e.g. ->, !=, ===, <=, //, ::) or a few known sequences like 0x / www.
+ * Plain alphanumeric runs, paths and whitespace never form ligatures and can
+ * bypass HarfBuzz shaping for direct O(1) ASCII atlas blits. */
+static bool run_needs_shaping(const char *text, size_t length)
+{
+    size_t i;
+
+    if (length < 2)
+        return false;
+    for (i = 0; i + 1 < length; i++) {
+        unsigned char a = (unsigned char)text[i];
+        unsigned char b = (unsigned char)text[i + 1];
+
+        if (is_ligature_punct(a) && is_ligature_punct(b))
+            return true;
+        if ((a == '0' && (b == 'x' || b == 'X')) ||
+            (a == 'w' && b == 'w'))
+            return true;
+    }
+    return false;
+}
+
 bool glyphs_draw_run(Glyphs *glyphs, const char *text, size_t length,
                      float x, float y, bool bold, bool italic,
                      SDL_Color color)
@@ -1374,6 +1405,18 @@ bool glyphs_draw_run(Glyphs *glyphs, const char *text, size_t length,
     if (!glyphs || !glyphs->text_scratch || !glyphs->text_cluster || !text ||
         length == 0)
         return false;
+    if (!run_needs_shaping(text, length)) {
+        size_t j;
+
+        for (j = 0; j < length; j++) {
+            if (text[j] == ' ')
+                continue;
+            glyphs_draw_text(glyphs, &text[j], 1,
+                             x + (float)j * (float)glyphs->cell_width, y,
+                             bold, italic, color);
+        }
+        return true;
+    }
     font = font_for_slot(glyphs, style_slot(glyphs, bold, italic));
     if (!font)
         return false;

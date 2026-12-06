@@ -76,6 +76,7 @@ static SDL_HitTestResult SDLCALL hit_test(SDL_Window *window,
 #ifdef _WIN32
 /* Written out here so older MinGW headers still compile. */
 enum {
+    TT_DWMWA_TRANSITIONS_FORCEDISABLED = 3,
     TT_DWMWA_USE_IMMERSIVE_DARK_MODE = 20,
     TT_DWMWA_WINDOW_CORNER_PREFERENCE = 33,
     TT_DWMWA_SYSTEMBACKDROP_TYPE = 38
@@ -177,9 +178,24 @@ static HWND window_handle(SDL_Window *window)
                                         SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
 }
 
+static bool is_maximized_or_iconic(HWND handle)
+{
+    WINDOWPLACEMENT placement;
+
+    if (IsZoomed(handle) || IsIconic(handle))
+        return true;
+    ZeroMemory(&placement, sizeof placement);
+    placement.length = sizeof placement;
+    return GetWindowPlacement(handle, &placement) &&
+           placement.showCmd == SW_MAXIMIZE;
+}
+
 /* SDL removes the entire non-client area of borderless windows. Leave one
  * physical pixel for DWM to paint instead: window managers can then color
- * the native border without a caption or any change to our hit test. */
+ * the native border without a caption or any change to our hit test.
+ * Suppress WM_NCPAINT (and undocumented NC theme draws) so Windows never
+ * paints a classic light-mode title bar over the custom frame during
+ * minimize/restore transitions. */
 static LRESULT CALLBACK custom_frame_proc(HWND handle, UINT message,
                                           WPARAM wparam, LPARAM lparam,
                                           UINT_PTR id, DWORD_PTR data)
@@ -189,6 +205,9 @@ static LRESULT CALLBACK custom_frame_proc(HWND handle, UINT message,
 
     if (message == WM_NCDESTROY)
         RemoveWindowSubclass(handle, custom_frame_proc, id);
+    if ((message == WM_NCPAINT || message == 0x00AE || message == 0x00AF) &&
+        (flags & SDL_WINDOW_BORDERLESS) && !(flags & SDL_WINDOW_FULLSCREEN))
+        return 0;
     if (message == WM_NCCALCSIZE && (flags & SDL_WINDOW_BORDERLESS) &&
         !(flags & SDL_WINDOW_FULLSCREEN)) {
         RECT *rect;
@@ -201,7 +220,7 @@ static LRESULT CALLBACK custom_frame_proc(HWND handle, UINT message,
         } else {
             rect = (RECT *)lparam;
         }
-        if (!IsZoomed(handle))
+        if (!is_maximized_or_iconic(handle))
             InflateRect(rect, -1, -1);
         return result;
     }
@@ -220,13 +239,17 @@ static bool install_custom_frame(SDL_Window *window)
                          SWP_NOZORDER | SWP_NOACTIVATE) != 0;
 }
 
-/* Match the DWM border corners to the selected panel decoration. */
+/* Match the DWM border corners to the selected panel decoration, and disable
+ * DWM's minimize/restore transition snapshot on custom borderless windows so
+ * Windows never flashes an unstyled white frame over the discarded swapchain. */
 static void apply_dark_frame(SDL_Window *window, WindowDecoration decoration)
 {
     HWND handle = window_handle(window);
     int corner = decoration == WINDOW_DECORATION_SQUARE
                      ? TT_DWMWCP_DONOTROUND : TT_DWMWCP_ROUND;
     BOOL dark = TRUE;
+    BOOL disable_transitions = decoration != WINDOW_DECORATION_NATIVE
+                                   ? TRUE : FALSE;
 
     if (!handle)
         return;
@@ -234,23 +257,29 @@ static void apply_dark_frame(SDL_Window *window, WindowDecoration decoration)
                           &corner, sizeof corner);
     DwmSetWindowAttribute(handle, TT_DWMWA_USE_IMMERSIVE_DARK_MODE,
                           &dark, sizeof dark);
+    DwmSetWindowAttribute(handle, TT_DWMWA_TRANSITIONS_FORCEDISABLED,
+                          &disable_transitions, sizeof disable_transitions);
 }
 
-/* Drop the caption button styles while a backdrop is on: extending the
- * frame for Mica brings the system minimize/maximize/close buttons with
- * it, and this window has its own drag strip instead. */
+/* Drop the caption button styles while a custom-framed backdrop is on:
+ * DWM backdrops (Mica, Acrylic, Glass) bring the system minimize/maximize/
+ * close buttons with them, and this window has its own title bar instead. */
 static void set_caption_styles(HWND handle, WindowBackdrop backdrop,
                                bool native)
 {
     LONG_PTR style = GetWindowLongPtr(handle, GWL_STYLE);
+    LONG_PTR next = style;
 
     if (!native && (backdrop == WINDOW_BACKDROP_MICA ||
                     backdrop == WINDOW_BACKDROP_MICA_ALT ||
+                    backdrop == WINDOW_BACKDROP_ACRYLIC ||
                     window_backdrop_is_glass(backdrop)))
-        style &= ~(WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+        next &= ~(WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
     else
-        style |= WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
-    SetWindowLongPtr(handle, GWL_STYLE, style);
+        next |= WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+    if (next == style)
+        return;
+    SetWindowLongPtr(handle, GWL_STYLE, next);
     SetWindowPos(handle, NULL, 0, 0, 0, 0,
                  SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
                  SWP_NOACTIVATE);
@@ -270,8 +299,12 @@ static bool apply_backdrop(SDL_Window *window, WindowBackdrop backdrop,
     if (!handle)
         return false;
     if (applied_backdrop_valid && applied_backdrop == backdrop &&
-        applied_native == native)
+        applied_native == native) {
+        /* SDL may restore caption style bits when leaving maximized state;
+         * re-enforce them cheaply (no-op if unchanged). */
+        set_caption_styles(handle, backdrop, native);
         return true;
+    }
 
     if (applied_accent_blur && !window_backdrop_is_glass(backdrop)) {
         set_accent_blur(handle, false);

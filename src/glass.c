@@ -1136,9 +1136,12 @@ static void draw_quad_gradient(SDL_Renderer *renderer, SDL_Texture *white_tex,
     SDL_RenderGeometry(renderer, white_tex, verts, 4, indices, 6);
 }
 
-/* Draw a straight rim segment subdivided into `segments` pieces so both the
- * diagonal opposing-light gradient and pointer-proximity specular glow vary
- * smoothly along long edges. */
+/* Draw a straight rim segment subdivided into `GLASS_RIM_SEGMENTS` pieces
+ * in a single batched SDL_RenderGeometry call so both the diagonal
+ * opposing-light gradient and pointer-proximity specular glow vary smoothly
+ * along long edges without per-segment draw-call overhead. */
+#define GLASS_RIM_SEGMENTS 12
+
 static void draw_rim_run(SDL_Renderer *renderer, SDL_Texture *white_tex,
                          float x0, float y0, float x1, float y1,
                          bool horizontal, float surf_x, float surf_y,
@@ -1146,36 +1149,49 @@ static void draw_rim_run(SDL_Renderer *renderer, SDL_Texture *white_tex,
                          bool light_mode, bool obscure, bool ptr_valid,
                          float ptr_x, float ptr_y, float alpha_scale)
 {
-    const int segments = 12;
+    SDL_Vertex verts[(GLASS_RIM_SEGMENTS + 1) * 2];
+    int indices[GLASS_RIM_SEGMENTS * 6];
     int i;
 
-    if (x1 <= x0 || y1 <= y0)
+    if (x1 <= x0 || y1 <= y0 || !white_tex)
         return;
-    for (i = 0; i < segments; i++) {
-        float t0 = (float)i / (float)segments;
-        float t1 = (float)(i + 1) / (float)segments;
-        float sx0 = horizontal ? (x0 + (x1 - x0) * t0) : x0;
-        float sx1 = horizontal ? (x0 + (x1 - x0) * t1) : x1;
-        float sy0 = horizontal ? y0 : (y0 + (y1 - y0) * t0);
-        float sy1 = horizontal ? y1 : (y0 + (y1 - y0) * t1);
-        SDL_FColor c0 = to_fcolor(
-            glass_rim_color(sx0 - surf_x, sy0 - surf_y, surf_w, surf_h,
+    for (i = 0; i <= GLASS_RIM_SEGMENTS; i++) {
+        float t = (float)i / (float)GLASS_RIM_SEGMENTS;
+        float sx = horizontal ? (x0 + (x1 - x0) * t) : x0;
+        float sy = horizontal ? y0 : (y0 + (y1 - y0) * t);
+        SDL_FColor col = to_fcolor(
+            glass_rim_color(sx - surf_x, sy - surf_y, surf_w, surf_h,
                             light_mode, obscure, ptr_valid,
                             ptr_x - surf_x, ptr_y - surf_y),
             alpha_scale);
-        SDL_FColor c1 = to_fcolor(
-            glass_rim_color(sx1 - surf_x, sy1 - surf_y, surf_w, surf_h,
-                            light_mode, obscure, ptr_valid,
-                            ptr_x - surf_x, ptr_y - surf_y),
-            alpha_scale);
+        int v = i * 2;
 
-        if (horizontal)
-            draw_quad_gradient(renderer, white_tex, sx0, sy0, sx1, sy1,
-                               c0, c1, c0, c1);
-        else
-            draw_quad_gradient(renderer, white_tex, sx0, sy0, sx1, sy1,
-                               c0, c0, c1, c1);
+        verts[v].position.x = sx;
+        verts[v].position.y = sy;
+        verts[v].color = col;
+        verts[v].tex_coord.x = 0.5f;
+        verts[v].tex_coord.y = 0.5f;
+
+        verts[v + 1].position.x = horizontal ? sx : x1;
+        verts[v + 1].position.y = horizontal ? y1 : sy;
+        verts[v + 1].color = col;
+        verts[v + 1].tex_coord.x = 0.5f;
+        verts[v + 1].tex_coord.y = 0.5f;
     }
+    for (i = 0; i < GLASS_RIM_SEGMENTS; i++) {
+        int base = i * 2;
+        int idx = i * 6;
+
+        indices[idx + 0] = base + 0;
+        indices[idx + 1] = base + 2;
+        indices[idx + 2] = base + 1;
+        indices[idx + 3] = base + 1;
+        indices[idx + 4] = base + 2;
+        indices[idx + 5] = base + 3;
+    }
+    SDL_RenderGeometry(renderer, white_tex, verts,
+                       (GLASS_RIM_SEGMENTS + 1) * 2,
+                       indices, GLASS_RIM_SEGMENTS * 6);
 }
 
 static void draw_corner_mask(SDL_Renderer *renderer, SDL_Texture *mask,

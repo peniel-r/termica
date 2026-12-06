@@ -315,6 +315,7 @@ typedef struct CachedRow {
 
 struct RenderCache {
     CachedRow *row;
+    CachedRow *scratch;
     uint8_t *search_cells;
     int width, height, rows, columns, grid_left, grid_top, cell_width, cell_height;
     Session *session;
@@ -336,8 +337,10 @@ static void cache_release_rows(struct RenderCache *cache)
         }
     }
     SDL_free(cache->row);
+    SDL_free(cache->scratch);
     SDL_free(cache->search_cells);
     cache->row = NULL;
+    cache->scratch = NULL;
     cache->search_cells = NULL;
     cache->valid = false;
 }
@@ -394,8 +397,9 @@ static struct RenderCache *cache_prepare(App *app, int width, int height)
         return NULL;
     if (!cache->row) {
         cache->row = SDL_calloc((size_t)app->rows, sizeof *cache->row);
+        cache->scratch = SDL_calloc((size_t)app->rows, sizeof *cache->scratch);
         cache->search_cells = SDL_calloc((size_t)app->rows * (size_t)app->columns, 1);
-        if (!cache->row || !cache->search_cells) {
+        if (!cache->row || !cache->scratch || !cache->search_cells) {
             cache_release_rows(cache);
             cache->unavailable = true;
             return NULL;
@@ -626,6 +630,79 @@ static void row_geometry(const FrameContext *frame, App *app,
         *cursor = cursor_column;
 }
 
+/* Match incoming viewport rows to previously cached rows by RowId so a
+ * scroll reuses existing row textures instead of repainting every visible
+ * line. Unmatched slots inherit the leftover textures without reallocation. */
+static bool cache_remap_rows(Term *term, struct RenderCache *cache, int rows)
+{
+    int y, src, dst;
+    bool any_shifted = false;
+
+    if (ghostty_render_state_get(term->render_state,
+            GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR,
+            &term->row_iterator) != GHOSTTY_SUCCESS)
+        return false;
+
+    memset(cache->scratch, 0, (size_t)rows * sizeof *cache->scratch);
+    while (ghostty_render_state_row_iterator_next(term->row_iterator)) {
+        int32_t vy = 0;
+        GhosttyRenderStateRowId id = {0};
+
+        if (ghostty_render_state_row_get(term->row_iterator,
+                GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &vy) != GHOSTTY_SUCCESS ||
+            vy < 0 || vy >= rows)
+            continue;
+        if (ghostty_render_state_row_get(term->row_iterator,
+                GHOSTTY_RENDER_STATE_ROW_DATA_ID, &id) != GHOSTTY_SUCCESS)
+            continue;
+
+        /* Fast path: same viewport slot as last frame. */
+        if (cache->row[vy].valid &&
+            cache->row[vy].id.bits[0] == id.bits[0] &&
+            cache->row[vy].id.bits[1] == id.bits[1]) {
+            cache->scratch[vy] = cache->row[vy];
+            memset(&cache->row[vy], 0, sizeof cache->row[vy]);
+            continue;
+        }
+        for (src = 0; src < rows; src++) {
+            if (cache->row[src].valid &&
+                cache->row[src].id.bits[0] == id.bits[0] &&
+                cache->row[src].id.bits[1] == id.bits[1]) {
+                cache->scratch[vy] = cache->row[src];
+                memset(&cache->row[src], 0, sizeof cache->row[src]);
+                any_shifted = true;
+                break;
+            }
+        }
+    }
+
+    /* Recycle textures from rows that scrolled off-screen into empty slots. */
+    src = 0;
+    for (dst = 0; dst < rows; dst++) {
+        if (cache->scratch[dst].valid)
+            continue;
+        while (src < rows && !cache->row[src].background && !cache->row[src].text)
+            src++;
+        if (src < rows) {
+            cache->scratch[dst].background = cache->row[src].background;
+            cache->scratch[dst].text = cache->row[src].text;
+            cache->row[src].background = NULL;
+            cache->row[src].text = NULL;
+            src++;
+        }
+    }
+    /* Free any remaining unreferenced textures (should not happen, defensive). */
+    for (y = 0; y < rows; y++) {
+        if (cache->row[y].background)
+            SDL_DestroyTexture(cache->row[y].background);
+        if (cache->row[y].text)
+            SDL_DestroyTexture(cache->row[y].text);
+    }
+    memcpy(cache->row, cache->scratch, (size_t)rows * sizeof *cache->row);
+    (void)any_shifted;
+    return true;
+}
+
 /* Rebuild only the damaged row textures. Both layers are rendered here, but
  * they are composited separately in render_frame, with the image layers in
  * between. */
@@ -642,11 +719,15 @@ static bool grid_build(FrameContext *frame, Session *session,
 
     if (ghostty_render_state_get(term->render_state,
             GHOSTTY_RENDER_STATE_DATA_DIRTY, &damage) != GHOSTTY_SUCCESS ||
-        damage == GHOSTTY_RENDER_STATE_DIRTY_FULL || cache->session != session ||
+        cache->session != session ||
         memcmp(&cache->colors, &frame->colors, sizeof cache->colors) != 0 ||
         memcmp(&cache->scheme, &app->settings.colors, sizeof cache->scheme) != 0 ||
         cache->opacity != app->panel_opacity)
         full = true;
+    if (!full && damage != GHOSTTY_RENDER_STATE_DIRTY_FALSE) {
+        if (!cache_remap_rows(term, cache, app->rows))
+            return false;
+    }
     if (ghostty_render_state_get(term->render_state,
             GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &term->row_iterator) != GHOSTTY_SUCCESS)
         return false;

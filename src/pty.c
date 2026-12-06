@@ -41,10 +41,10 @@
 
 #include <windows.h>
 
-/* 256 KiB of pending output. Enough for a burst like "dir C:\Windows",
- * small enough that a stopped UI thread does not pin megabytes. */
-#define PTY_RING_BYTES (256u * 1024u)
-#define PTY_READ_CHUNK 8192
+/* 1 MiB of pending output. Absorbs fast bursts without stalling conhost
+ * on every UI frame while still bounding memory if the UI thread pauses. */
+#define PTY_RING_BYTES (1024u * 1024u)
+#define PTY_READ_CHUNK 32768
 
 /* How long pty_close waits for the reader to see the pseudoconsole go
  * away before giving up on it. */

@@ -963,10 +963,32 @@ void input_handle_mouse_motion(App *app, const SDL_MouseMotionEvent *event)
             ? chrome_search_hit(app, app->link_pointer_x, app->link_pointer_y) : 0;
         int new_hit = chrome_search_hit(app, event->x, event->y);
         if (old_inside != new_inside || old_x != new_x || old_y != new_y ||
-            old_hit != new_hit)
-            app->needs_redraw = true;
-        else if (window_backdrop_is_glass(app->backdrop) &&
-                 app->link_pointer_valid) {
+            old_hit != new_hit) {
+            Hyperlink link;
+            bool old_has = false;
+            bool new_has = false;
+            int old_sx = 0, old_sy = 0, old_ex = 0, old_ey = 0;
+
+            if (old_inside && old_hit == CHROME_SEARCH_NONE &&
+                hyperlink_at(&s->term, old_x, old_y, &link)) {
+                old_has = true;
+                old_sx = link.start_x;
+                old_sy = link.start_y;
+                old_ex = link.end_x;
+                old_ey = link.end_y;
+            }
+            if (new_inside && new_hit == CHROME_SEARCH_NONE &&
+                hyperlink_at(&s->term, new_x, new_y, &link)) {
+                new_has = true;
+            }
+            if (old_has != new_has ||
+                (new_has && (old_sx != link.start_x || old_sy != link.start_y ||
+                             old_ex != link.end_x || old_ey != link.end_y))) {
+                app->needs_redraw = true;
+            }
+        }
+        if (!app->needs_redraw && window_backdrop_is_glass(app->backdrop) &&
+            app->link_pointer_valid) {
             /* Update the fluid pointer-proximity rim highlight when moving
              * near the window edges, quantized to 4 logical px. */
             int win_w = 0, win_h = 0;

@@ -166,10 +166,46 @@ int main(int argc, char **argv)
     }
     DeleteObject(region);
     if (border_api) {
-        DwmSetWindowAttribute(handle, 34, &focused, sizeof focused);
-        settle();
-        check(border_pixels(handle, focused), "Rounded backdrop does not clip any native border edge");
+        static const struct {
+            WindowBackdrop mode;
+            const char *name;
+        } backdrops[] = {
+            { WINDOW_BACKDROP_MICA,       "mica" },
+            { WINDOW_BACKDROP_MICA_ALT,   "mica_alt" },
+            { WINDOW_BACKDROP_ACRYLIC,    "acrylic" },
+            { WINDOW_BACKDROP_GLASS,      "glass" },
+            { WINDOW_BACKDROP_GLASS_DARK, "glass_dark" }
+        };
+        size_t i;
+
+        for (i = 0; i < sizeof backdrops / sizeof backdrops[0]; i++) {
+            char msg[128];
+
+            window_sync_chrome(window, backdrops[i].mode,
+                               WINDOW_DECORATION_ROUNDED, radius);
+            paint(window, renderer, &panel, radius);
+            snprintf(msg, sizeof msg,
+                     "Backdrop '%s' keeps thin 1px frame and no title bar",
+                     backdrops[i].name);
+            check(captionless(handle), msg);
+            DwmSetWindowAttribute(handle, 34, &focused, sizeof focused);
+            settle();
+            snprintf(msg, sizeof msg,
+                     "Backdrop '%s' does not clip any native border edge",
+                     backdrops[i].name);
+            check(border_pixels(handle, focused), msg);
+        }
     }
+
+    /* Minimize and restore must preserve the captionless 1px frame. */
+    SDL_MinimizeWindow(window);
+    settle();
+    SDL_RestoreWindow(window);
+    settle();
+    window_sync_chrome(window, WINDOW_BACKDROP_GLASS_DARK,
+                       WINDOW_DECORATION_ROUNDED, radius);
+    paint(window, renderer, &panel, radius);
+    check(captionless(handle), "Minimize and restore keeps thin frame and no title bar");
 
     check(window_set_decoration(window, WINDOW_DECORATION_NATIVE, false), "Switch to native decoration");
     window_sync_chrome(window, WINDOW_BACKDROP_MICA, WINDOW_DECORATION_NATIVE, 0);
