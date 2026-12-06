@@ -1,0 +1,31 @@
+# Example statusbar.toml with inline pixmap & SVG image modules
+#
+# Copy this file to %APPDATA%\termica\statusbar.toml (Windows) or
+# ~/.config/termica/statusbar.toml (Linux/macOS), and adjust the image paths.
+# Relative paths are resolved next to statusbar.toml first, then from the
+# working directory.
+
+# Optional bar height in logical pixels (0 = auto from font metrics;
+# values above 96 are clamped to 96).
+height = 32
+
+format        = "$image.banner  $directory"
+center_format = "$git_branch $git_status"
+right_format  = "$cmd_duration $cmd_status $time  $image.logo  $busy"
+
+[font]
+face = ""
+size = 11.0
+
+# App icon pixmap (uses nearest-neighbor scaling so 16x16 pixel art stays crisp)
+[image.logo]
+path       = 'assets/icons/termica-16.png'
+height     = 16
+scale_mode = "nearest"
+
+# Vector SVG banner (rasterized crisply at HiDPI by PlutoSVG)
+[image.banner]
+path       = 'examples/termica-banner.svg'
+height     = 24
+width      = 0           # 0 = preserve aspect ratio (max 512)
+scale_mode = "linear"

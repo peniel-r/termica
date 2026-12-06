@@ -81,6 +81,8 @@ def settings_reference(settings, header):
         'window.backdrop': ('backdrop', '`panel`, `mica`, `mica_alt` (also `mica-alt`), `acrylic`, `glass` (also `liquid_glass`, `liquid-glass`), or `glass_dark` (smoked/obscure variant; also `glass-dark`, `glass_alt`, `glass-alt`, `glass_obscure`).'),
         'window.decoration': ('decoration', '`rounded`, `square`, `compact`, or `native`.'),
         'window.title_bar': ('title_bar', 'Boolean; ignored for the native frame.'),
+        'window.statusbar': ('statusbar', 'Boolean; show or hide the status bar.'),
+        'window.statusbar_position': ('statusbar_position', '`bottom` or `top`.'),
         'terminal.copy_on_select': ('copy_on_select', 'Boolean; copy selected text automatically.'),
         'terminal.shell': ('shell', '`auto` selects pwsh, then powershell, then cmd; or choose `pwsh`, `powershell`, or `cmd`.'),
         'terminal.osc52': ('osc52', '`ask`, `allow`, or `deny` for OSC 52 clipboard reads and writes.'),
@@ -117,6 +119,11 @@ def settings_reference(settings, header):
         assignment = require(r'settings->' + field + r'\s*=\s*([^;]+);', init, 'default ' + field).group(1).strip()
         if assignment in constants:
             assignment = constants[assignment]
+        if field == 'statusbar_position':
+            ternary = require(
+                r'settings->statusbar_position\s*==\s*(\w+)\s*\?\s*"([^"]+)"\s*:\s*"([^"]+)"',
+                fmt, 'format statusbar_position')
+            return code('"' + (ternary.group(2) if assignment == ternary.group(1) else ternary.group(3)) + '"')
         if field in ('shell', 'osc52', 'notifications', 'bell', 'backdrop', 'decoration'):
             switch = require(r'switch\s*\(settings->' + field + r'\)\s*\{(.*?)\n\s*\}', fmt,
                              'format switch ' + field, re.S).group(1)
@@ -142,7 +149,11 @@ def settings_reference(settings, header):
     return lines
 
 
-def statusbar_reference(status):
+def statusbar_reference(status, header):
+    constants = dict(re.findall(r'^#define\s+(STATUSBAR_\w+)\s+(\d+)\b', header, re.M))
+    height_max = constants['STATUSBAR_HEIGHT_MAX']
+    width_max = constants['STATUSBAR_IMAGE_WIDTH_MAX']
+    max_images = constants['STATUSBAR_MAX_IMAGES']
     ids = function(status, 'module_id')
     modules = re.findall(r'key_is\(name,\s*"([^"]+)"\)\s*\)\s*return\s+STATUSBAR_(\w+)', ids)
     if not modules:
@@ -176,11 +187,22 @@ def statusbar_reference(status):
 
     lines = ['### Top-level settings', '']
     root_keys = re.findall(r'key_is\(key,\s*"(\w+)"\)', function(status, 'parse_toml').split('else if (apply_table', 1)[0])
-    if len(root_keys) != 3:
-        raise ValueError('statusbar top-level keys changed')
-    rows = [(code(key), field_default(top, 'sb', key), 'String; layout for this container.') for key in root_keys]
-    if any(row[1] is None for row in rows):
-        raise ValueError('missing statusbar container default')
+    if set(root_keys) != {'format', 'center_format', 'right_format', 'height'}:
+        raise ValueError('statusbar top-level keys changed: ' + str(root_keys))
+    rows = []
+    for key in root_keys:
+        if key == 'height':
+            default_val = field_default(top, 'sb', 'height')
+            if default_val is None:
+                require(r'memset\(sb,\s*0,\s*sizeof\s*\*sb\)', top, 'zeroed statusbar')
+                default_val = code('0')
+            rows.append((code(key), default_val,
+                         'Integer, logical pixels (`0` = auto from font metrics; values above ' + height_max + ' are clamped to ' + height_max + ').'))
+        else:
+            default_val = field_default(top, 'sb', key)
+            if default_val is None:
+                raise ValueError('missing statusbar container default')
+            rows.append((code(key), default_val, 'String; layout for this container.'))
     write_table(lines, ('Key', 'Default', 'Meaning'), rows)
     face = field_default(top, 'sb', 'font')
     size = field_default(top, 'sb', 'point_size')
@@ -224,6 +246,19 @@ def statusbar_reference(status):
                 raise ValueError('missing default for ' + name + '.' + key)
             rows.append((code(key), value, descriptions[key]))
         write_table(lines, ('Key', 'Default', 'Meaning'), rows)
+    known_image = set(re.findall(r'key_is\(key,\s*"([^"]+)"\)', function(status, 'apply_image_entry')))
+    if known_image != {'path', 'height', 'width', 'scale_mode'}:
+        raise ValueError('statusbar image keys changed: ' + str(known_image))
+    lines.extend([
+        '### `[image.<name>]`', '',
+        'Up to ' + max_images + ' named inline image modules can be defined as `[image.<name>]` tables and placed anywhere in `format`, `center_format`, or `right_format` using `$image.<name>`. SVG files are rasterized crisply at HiDPI via PlutoSVG (with `currentColor` bound to the active theme foreground); raster pixmaps (PNG, JPEG, BMP, GIF, ICO on Windows; BMP elsewhere) are also supported. Relative paths resolve next to `statusbar.toml` first, then from the working directory; `~/` expands to the home directory. See [`examples/statusbar-images.toml`](../examples/statusbar-images.toml) and [`examples/termica-banner.svg`](../examples/termica-banner.svg).', '',
+    ])
+    write_table(lines, ('Key', 'Default', 'Meaning'), [
+        (code('path'), code('""'), 'Path to an SVG or raster image file.'),
+        (code('height'), code('0'), 'Integer, logical pixels (`0` = fit the status bar; values above ' + height_max + ' are clamped to ' + height_max + ').'),
+        (code('width'), code('0'), 'Integer, logical pixels (`0` = preserve aspect ratio; values above ' + width_max + ' are clamped to ' + width_max + ').'),
+        (code('scale_mode'), code('"linear"'), '`linear` (smooth filtering, recommended for SVGs/banners) or `nearest` (crisp pixel art / small icons).'),
+    ])
     return lines
 
 
@@ -256,7 +291,9 @@ def key_reference(keys):
 
 
 def generate():
-    settings, header, status, keys = (source(name) for name in ('settings.c', 'settings.h', 'statusbar.c', 'keys.c'))
+    settings, header, status, status_header, keys = (
+        source(name) for name in ('settings.c', 'settings.h', 'statusbar.c', 'statusbar.h', 'keys.c')
+    )
     inputs = ('settings.c', 'settings.h', 'statusbar.c', 'statusbar.h',
               'keys.c', 'keys.h', 'colors.c', 'input.c')
     digest = hashlib.sha256()
@@ -280,9 +317,9 @@ def generate():
                   '```toml', '[keys]', '"Ctrl+V" = "paste"', '"Ctrl+Shift+Q" = "none"', '```', '',
                   'Chords consist of modifiers followed by one key, joined with `+`. Modifiers are `Ctrl` (`Control`), `Shift`, `Alt`, and `Super` (`Gui`, `Win`, `Meta`). Names ignore case, spaces, hyphens, and underscores. Bindings use physical SDL scancodes, not characters: `plus` and `equals` name the same physical key. `Ctrl+V` is unbound by default and reaches the shell. See the generated lists below.', '',
                   '## `statusbar.toml`', '',
-                  'The three top-level format strings contain `$module` tokens and literals. Each module has a template: `$symbol` and `$value` are substituted, and `[text]($style)` applies its style. A space immediately following an empty module is dropped. Style tokens are `fg:#RRGGBB`, `bg:#RRGGBB`, `bold`, `italic`, `underline`, and `dim`.', '',
+                  'The three top-level format strings contain `$module` tokens, `$image.<name>` tokens, and literals. Each module has a template: `$symbol` and `$value` are substituted, and `[text]($style)` applies its style. A space immediately following an empty module is dropped. Style tokens are `fg:#RRGGBB`, `bg:#RRGGBB`, `bold`, `italic`, `underline`, and `dim`.', '',
                   'Directory, git and command data depend on shell integration: source the matching script in [`shell/`](../shell/) after prompt initialization. The busy animation is fixed; only its resting icon is configurable.', ''])
-    lines += statusbar_reference(status)
+    lines += statusbar_reference(status, status_header)
     lines += key_reference(keys)
     lines.extend(['## Search and mouse', '',
                   'In the search overlay, Enter/F3 moves to the next match; Shift+Enter/Shift+F3 moves to the previous match; Alt+C toggles case sensitivity, Alt+R toggles regex, and Escape closes search. These overlay shortcuts are not `[keys]` actions.', '',

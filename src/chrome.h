@@ -24,6 +24,7 @@ int chrome_padding(const App *app);
 int chrome_title_bar_height(const App *app);
 int chrome_top(const App *app);
 int chrome_statusbar_height(const App *app);
+int chrome_statusbar_bottom_height(const App *app);
 SDL_Color chrome_panel_fill_color(const App *app);
 
 /* The scrollback bar. It lives in the right margin, outside the cell grid,
@@ -71,6 +72,7 @@ void chrome_draw_search(App *app);
 
 /* Status bar timer tick and rendering. */
 void chrome_statusbar_tick(App *app);
+void chrome_statusbar_images_invalidate(void);
 void chrome_draw_statusbar(App *app, int pixel_width, int pixel_height,
                            SDL_Color default_fg);
 

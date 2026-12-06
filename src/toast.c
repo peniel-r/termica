@@ -70,7 +70,7 @@ void toast_render(App *app)
     box_width = (float)(count * app->glyphs.cell_width + 16);
     box_height = (float)app->glyphs.cell_height + 12.0f;
     x = (float)width - box_width - 8;
-    y = (float)(height - chrome_statusbar_height(app) - app->glyphs.cell_height - 18);
+    y = (float)(height - chrome_statusbar_bottom_height(app) - app->glyphs.cell_height - 18);
     if (y < app->grid_top)
         y = (float)app->grid_top;
     if (window_backdrop_is_glass(app->backdrop)) {

@@ -4,9 +4,23 @@
  */
 #include "chrome.h"
 
+#include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#ifdef TERMICA_HAS_PLUTOSVG
+#include <plutosvg.h>
+#endif
+
+#ifdef _WIN32
+#ifndef COBJMACROS
+#define COBJMACROS
+#endif
+#include <windows.h>
+#include <wincodec.h>
+#endif
 
 const SDL_Color CHROME_PANEL_BG     = {  14,  18,  22, 255 };
 const SDL_Color CHROME_PANEL_BORDER = {  90, 100, 112, PANEL_BORDER_ALPHA };
@@ -89,15 +103,12 @@ bool chrome_tab_strip_visible(const App *app)
     return app && app->session_count > 1;
 }
 
-int chrome_top(const App *app)
+static int chrome_header_height(const App *app)
 {
-    /* A native frame has no drag strip, only padding - unless multiple tabs
-     * are open, in which case the tab strip sits at the top of the client. */
     if (!chrome_custom_frame(app)) {
         if (chrome_tab_strip_visible(app))
-            return (int)(WINDOW_TAB_STRIP_HEIGHT * app->display_scale + 0.5f) +
-                   chrome_padding(app) / 2;
-        return chrome_padding(app);
+            return (int)(WINDOW_TAB_STRIP_HEIGHT * app->display_scale + 0.5f);
+        return 0;
     }
     if (app->title_bar)
         return chrome_title_bar_height(app);
@@ -108,15 +119,52 @@ int chrome_top(const App *app)
     return (int)((WINDOW_DRAG_STRIP + 4.0f) * app->display_scale);
 }
 
-/* The bottom band the status bar occupies, from its own font metrics plus
- * a little breathing room above and below the text. */
+/* The band the status bar occupies when enabled, from its own font metrics
+ * plus a little breathing room above and below the text. */
 int chrome_statusbar_height(const App *app)
 {
-    int cell = app->statusbar_glyphs.cell_height;
+    int cell;
 
+    if (!app || !app->settings.statusbar)
+        return 0;
+    if (app->statusbar.height > 0) {
+        int h = app->statusbar.height;
+        if (h > STATUSBAR_HEIGHT_MAX)
+            h = STATUSBAR_HEIGHT_MAX;
+        return (int)((float)h * app->display_scale + 0.5f);
+    }
+    cell = app->statusbar_glyphs.cell_height;
     if (cell < 1)
         cell = app->glyphs.cell_height;
     return cell + 2 * (int)(STATUSBAR_VPAD * app->display_scale);
+}
+
+int chrome_statusbar_bottom_height(const App *app)
+{
+    if (!app || !app->settings.statusbar ||
+        app->settings.statusbar_position != SETTINGS_STATUSBAR_BOTTOM)
+        return 0;
+    return chrome_statusbar_height(app);
+}
+
+int chrome_top(const App *app)
+{
+    int top_bar = (app && app->settings.statusbar &&
+                   app->settings.statusbar_position == SETTINGS_STATUSBAR_TOP)
+                      ? chrome_statusbar_height(app) : 0;
+
+    if (top_bar > 0)
+        return chrome_header_height(app) + top_bar;
+
+    /* A native frame has no drag strip, only padding - unless multiple tabs
+     * are open, in which case the tab strip sits at the top of the client. */
+    if (!chrome_custom_frame(app)) {
+        if (chrome_tab_strip_visible(app))
+            return (int)(WINDOW_TAB_STRIP_HEIGHT * app->display_scale + 0.5f) +
+                   chrome_padding(app) / 2;
+        return chrome_padding(app);
+    }
+    return chrome_header_height(app);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -832,35 +880,359 @@ static float statusbar_draw_text(App *app, const char *text, size_t length,
     return x;
 }
 
+/* ------------------------------------------------------------------------- */
+/* Status bar inline image cache (SVG via PlutoSVG, pixmaps via WIC / BMP)   */
+/* ------------------------------------------------------------------------- */
+
+typedef struct SbImageSlot {
+    SDL_Texture *texture;
+    int tex_w;
+    int tex_h;
+    char path[512];
+    int target_w;
+    int target_h;
+    StatusbarScaleMode scale_mode;
+    bool attempted;
+} SbImageSlot;
+
+static SbImageSlot sb_image_cache[STATUSBAR_MAX_IMAGES];
+
+void chrome_statusbar_images_invalidate(void)
+{
+    int i;
+    for (i = 0; i < STATUSBAR_MAX_IMAGES; i++) {
+        if (sb_image_cache[i].texture)
+            SDL_DestroyTexture(sb_image_cache[i].texture);
+        memset(&sb_image_cache[i], 0, sizeof sb_image_cache[i]);
+    }
+}
+
+static bool has_svg_extension(const char *path)
+{
+    size_t n = path ? strlen(path) : 0;
+    return n >= 4 &&
+           path[n - 4] == '.' &&
+           tolower((unsigned char)path[n - 3]) == 's' &&
+           tolower((unsigned char)path[n - 2]) == 'v' &&
+           tolower((unsigned char)path[n - 1]) == 'g';
+}
+
+static bool resolve_image_path(const char *raw, char *out, size_t cap)
+{
+    SDL_PathInfo info;
+
+    if (!raw || !raw[0] || !out || cap == 0)
+        return false;
+    if (raw[0] == '~' && (raw[1] == '/' || raw[1] == '\\')) {
+        const char *home = getenv("USERPROFILE");
+        if (!home || !home[0])
+            home = getenv("HOME");
+        if (home && home[0]) {
+            snprintf(out, cap, "%s%s", home, raw + 1);
+            return SDL_GetPathInfo(out, &info) && info.type == SDL_PATHTYPE_FILE;
+        }
+    }
+    if (raw[0] == '/' || raw[0] == '\\' ||
+        (isalpha((unsigned char)raw[0]) && raw[1] == ':')) {
+        SDL_strlcpy(out, raw, cap);
+        return SDL_GetPathInfo(out, &info) && info.type == SDL_PATHTYPE_FILE;
+    }
+    /* Relative path: check beside statusbar.toml first, then CWD. */
+    {
+        char cfg[512];
+        if (statusbar_path(cfg, sizeof cfg)) {
+            char *slash = strrchr(cfg, '\\');
+            char *fslash = strrchr(cfg, '/');
+            if (fslash && (!slash || fslash > slash))
+                slash = fslash;
+            if (slash) {
+                slash[1] = '\0';
+                snprintf(out, cap, "%s%s", cfg, raw);
+                if (SDL_GetPathInfo(out, &info) && info.type == SDL_PATHTYPE_FILE)
+                    return true;
+            }
+        }
+    }
+    SDL_strlcpy(out, raw, cap);
+    return SDL_GetPathInfo(out, &info) && info.type == SDL_PATHTYPE_FILE;
+}
+
+#ifdef _WIN32
+static const GUID sb_clsid_wic_factory = {
+    0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}
+};
+static const GUID sb_iid_wic_factory = {
+    0xec5ec8a9, 0xc395, 0x4314, {0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70}
+};
+static const GUID sb_wic_rgba32 = {
+    0xf5c7ad2d, 0x6a8d, 0x43dd, {0xa7, 0xa8, 0xa2, 0x99, 0x35, 0x26, 0x1a, 0xe9}
+};
+
+static SDL_Texture *load_pixmap_texture(SDL_Renderer *renderer,
+                                        const char *path,
+                                        int *out_w, int *out_h)
+{
+    wchar_t wpath[512];
+    IWICImagingFactory *factory = NULL;
+    IWICBitmapDecoder *decoder = NULL;
+    IWICBitmapFrameDecode *frame = NULL;
+    IWICFormatConverter *converter = NULL;
+    UINT w = 0, h = 0;
+    uint8_t *rgba = NULL;
+    SDL_Texture *tex = NULL;
+    HRESULT hr;
+    bool com_init = false;
+
+    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath,
+                             (int)(sizeof wpath / sizeof wpath[0])))
+        return NULL;
+    hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    com_init = SUCCEEDED(hr);
+    hr = CoCreateInstance(&sb_clsid_wic_factory, NULL, CLSCTX_INPROC_SERVER,
+                          &sb_iid_wic_factory, (void **)&factory);
+    if (SUCCEEDED(hr) && factory) {
+        hr = IWICImagingFactory_CreateDecoderFromFilename(
+            factory, wpath, NULL, GENERIC_READ,
+            WICDecodeMetadataCacheOnDemand, &decoder);
+    }
+    if (SUCCEEDED(hr) && decoder)
+        hr = IWICBitmapDecoder_GetFrame(decoder, 0, &frame);
+    if (SUCCEEDED(hr) && frame)
+        hr = IWICBitmapFrameDecode_GetSize(frame, &w, &h);
+    if (SUCCEEDED(hr) && w > 0 && h > 0 && w <= 4096 && h <= 4096)
+        hr = IWICImagingFactory_CreateFormatConverter(factory, &converter);
+    if (SUCCEEDED(hr) && converter) {
+        hr = IWICFormatConverter_Initialize(
+            converter, (IWICBitmapSource *)frame, &sb_wic_rgba32,
+            WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom);
+    }
+    if (SUCCEEDED(hr) && converter) {
+        size_t bytes = (size_t)w * (size_t)h * 4u;
+        rgba = (uint8_t *)malloc(bytes);
+        if (rgba) {
+            hr = IWICFormatConverter_CopyPixels(converter, NULL, w * 4u,
+                                                (UINT)bytes, rgba);
+            if (SUCCEEDED(hr)) {
+                tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
+                                        SDL_TEXTUREACCESS_STATIC,
+                                        (int)w, (int)h);
+                if (tex) {
+                    SDL_UpdateTexture(tex, NULL, rgba, (int)(w * 4u));
+                    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+                    *out_w = (int)w;
+                    *out_h = (int)h;
+                }
+            }
+            free(rgba);
+        }
+    }
+    if (converter) IWICFormatConverter_Release(converter);
+    if (frame)     IWICBitmapFrameDecode_Release(frame);
+    if (decoder)   IWICBitmapDecoder_Release(decoder);
+    if (factory)   IWICImagingFactory_Release(factory);
+    if (com_init)  CoUninitialize();
+    return tex;
+}
+#else
+static SDL_Texture *load_pixmap_texture(SDL_Renderer *renderer,
+                                        const char *path,
+                                        int *out_w, int *out_h)
+{
+    SDL_Surface *surf = SDL_LoadBMP(path);
+    SDL_Texture *tex;
+
+    if (!surf)
+        return NULL;
+    tex = SDL_CreateTextureFromSurface(renderer, surf);
+    if (tex) {
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        *out_w = surf->w;
+        *out_h = surf->h;
+    }
+    SDL_DestroySurface(surf);
+    return tex;
+}
+#endif
+
+static SDL_Texture *load_svg_texture(SDL_Renderer *renderer, const char *path,
+                                     int target_w, int target_h,
+                                     SDL_Color default_fg,
+                                     int *out_w, int *out_h)
+{
+#ifdef TERMICA_HAS_PLUTOSVG
+    size_t len = 0;
+    char *data = (char *)SDL_LoadFile(path, &len);
+    plutosvg_document_t *doc;
+    plutovg_surface_t *surf;
+    plutovg_color_t cur;
+    SDL_Texture *tex = NULL;
+    int sw, sh;
+
+    if (!data || len == 0 || len > 4u * 1024u * 1024u) {
+        SDL_free(data);
+        return NULL;
+    }
+    doc = plutosvg_document_load_from_data(data, (int)len, -1.0f, -1.0f,
+                                           NULL, NULL);
+    if (!doc) {
+        SDL_free(data);
+        return NULL;
+    }
+    plutovg_color_init_rgba8(&cur, default_fg.r, default_fg.g,
+                             default_fg.b, default_fg.a);
+    surf = plutosvg_document_render_to_surface(
+        doc, NULL, target_w > 0 ? target_w : -1,
+        target_h > 0 ? target_h : -1, &cur, NULL, NULL);
+    if (surf) {
+        sw = plutovg_surface_get_width(surf);
+        sh = plutovg_surface_get_height(surf);
+        if (sw > 0 && sh > 0) {
+            tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
+                                    SDL_TEXTUREACCESS_STATIC, sw, sh);
+            if (tex) {
+                SDL_UpdateTexture(tex, NULL, plutovg_surface_get_data(surf),
+                                  plutovg_surface_get_stride(surf));
+                SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+                *out_w = sw;
+                *out_h = sh;
+            }
+        }
+        plutovg_surface_destroy(surf);
+    }
+    plutosvg_document_destroy(doc);
+    SDL_free(data);
+    return tex;
+#else
+    (void)renderer; (void)path; (void)target_w; (void)target_h;
+    (void)default_fg; (void)out_w; (void)out_h;
+    return NULL;
+#endif
+}
+
+static SbImageSlot *statusbar_get_image(App *app, int index, int bar_height,
+                                        SDL_Color default_fg,
+                                        int *out_draw_w, int *out_draw_h)
+{
+    const StatusbarImage *cfg;
+    SbImageSlot *slot;
+    int max_h = bar_height - 2 * (int)(STATUSBAR_VPAD * app->display_scale);
+    int target_h;
+    int target_w;
+
+    if (!app || index < 0 || index >= app->statusbar.image_count ||
+        index >= STATUSBAR_MAX_IMAGES)
+        return NULL;
+    cfg = &app->statusbar.images[index];
+    if (!cfg->path[0])
+        return NULL;
+    if (max_h < 1)
+        max_h = bar_height > 0 ? bar_height : 1;
+
+    target_h = cfg->height > 0
+                   ? (int)((float)cfg->height * app->display_scale + 0.5f)
+                   : max_h;
+    if (target_h > bar_height && bar_height > 0)
+        target_h = bar_height;
+    if (target_h < 1)
+        target_h = 1;
+    target_w = cfg->width > 0
+                   ? (int)((float)cfg->width * app->display_scale + 0.5f)
+                   : 0;
+
+    slot = &sb_image_cache[index];
+    if (!slot->attempted ||
+        strcmp(slot->path, cfg->path) != 0 ||
+        slot->target_h != target_h ||
+        slot->target_w != target_w ||
+        slot->scale_mode != cfg->scale_mode) {
+        char resolved[1024];
+
+        if (slot->texture) {
+            SDL_DestroyTexture(slot->texture);
+            slot->texture = NULL;
+        }
+        slot->tex_w = 0;
+        slot->tex_h = 0;
+        SDL_strlcpy(slot->path, cfg->path, sizeof slot->path);
+        slot->target_h = target_h;
+        slot->target_w = target_w;
+        slot->scale_mode = cfg->scale_mode;
+        slot->attempted = true;
+
+        if (resolve_image_path(cfg->path, resolved, sizeof resolved)) {
+            if (has_svg_extension(resolved))
+                slot->texture = load_svg_texture(app->renderer, resolved,
+                                                 target_w, target_h, default_fg,
+                                                 &slot->tex_w, &slot->tex_h);
+            else
+                slot->texture = load_pixmap_texture(app->renderer, resolved,
+                                                    &slot->tex_w, &slot->tex_h);
+            if (slot->texture) {
+                SDL_SetTextureScaleMode(
+                    slot->texture,
+                    cfg->scale_mode == STATUSBAR_SCALE_NEAREST
+                        ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
+            }
+        }
+    }
+    if (!slot->texture || slot->tex_w <= 0 || slot->tex_h <= 0)
+        return NULL;
+    *out_draw_h = target_h;
+    *out_draw_w = target_w > 0
+                      ? target_w
+                      : (int)((float)target_h * ((float)slot->tex_w /
+                                                 (float)slot->tex_h) + 0.5f);
+    if (*out_draw_w < 1)
+        *out_draw_w = 1;
+    return slot;
+}
+
 /* Draw every styled run of a rendered line, left to right from `x`. */
 static void statusbar_draw_runs(App *app, const char *line,
                                 const StatusbarRun *runs, int run_count,
-                                float x, float y, SDL_Color default_fg)
+                                float x, float text_y,
+                                int bar_top, int bar_height,
+                                SDL_Color default_fg)
 {
     int index;
 
     for (index = 0; index < run_count; index++) {
         const StatusbarRun *run = &runs[index];
-        SDL_Color color = run->style.has_fg ? run->style.fg : default_fg;
-        bool bold = run->style.bold;
-        bool italic = run->style.italic;
-        float scale = run->scale > 0.0f ? run->scale : 1.0f;
-        int width = utf8_codepoint_count(line + run->start,
-                                         (size_t)run->length) *
-                    app->statusbar_glyphs.cell_width;
-
-        if (run->style.dim) {
-            color.r = (Uint8)(color.r * 0.5f);
-            color.g = (Uint8)(color.g * 0.5f);
-            color.b = (Uint8)(color.b * 0.5f);
+        if (run->image_index >= 0) {
+            int dw = 0, dh = 0;
+            SbImageSlot *slot = statusbar_get_image(app, run->image_index,
+                                                    bar_height, default_fg,
+                                                    &dw, &dh);
+            if (slot && slot->texture) {
+                float iy = (float)bar_top + ((float)bar_height - (float)dh) / 2.0f;
+                SDL_FRect dst = { x, iy, (float)dw, (float)dh };
+                SDL_RenderTexture(app->renderer, slot->texture, NULL, &dst);
+                x += (float)dw;
+            }
+            continue;
         }
-        if (run->style.has_bg)
-            chrome_fill_rect(app->renderer, x, y, (float)width,
-                             (float)app->statusbar_glyphs.cell_height,
-                             run->style.bg);
+        {
+            SDL_Color color = run->style.has_fg ? run->style.fg : default_fg;
+            bool bold = run->style.bold;
+            bool italic = run->style.italic;
+            float scale = run->scale > 0.0f ? run->scale : 1.0f;
+            int width = utf8_codepoint_count(line + run->start,
+                                             (size_t)run->length) *
+                        app->statusbar_glyphs.cell_width;
 
-        x = statusbar_draw_text(app, line + run->start, (size_t)run->length,
-                                x, y, bold, italic, color, scale);
+            if (run->style.dim) {
+                color.r = (Uint8)(color.r * 0.5f);
+                color.g = (Uint8)(color.g * 0.5f);
+                color.b = (Uint8)(color.b * 0.5f);
+            }
+            if (run->style.has_bg)
+                chrome_fill_rect(app->renderer, x, text_y, (float)width,
+                                 (float)app->statusbar_glyphs.cell_height,
+                                 run->style.bg);
+
+            x = statusbar_draw_text(app, line + run->start, (size_t)run->length,
+                                    x, text_y, bold, italic, color, scale);
+        }
     }
 }
 
@@ -937,7 +1309,8 @@ static void statusbar_fill_state(App *app, StatusbarState *state,
 /* Render and draw one container line. mode is left, centered, or
  * right-aligned within the bar. */
 static void statusbar_draw_line(App *app, const StatusbarState *state,
-                                const char *format, float y, int mode,
+                                const char *format, float text_y,
+                                int bar_top, int bar_height, int mode,
                                 int pixel_width, SDL_Color default_fg)
 {
     char line[STATUSBAR_LINE_BYTES];
@@ -952,9 +1325,16 @@ static void statusbar_draw_line(App *app, const StatusbarState *state,
         return;
 
     for (index = 0; index < count; index++) {
-        width += utf8_codepoint_count(line + runs[index].start,
-                                       (size_t)runs[index].length) *
-                 app->statusbar_glyphs.cell_width;
+        if (runs[index].image_index >= 0) {
+            int dw = 0, dh = 0;
+            if (statusbar_get_image(app, runs[index].image_index,
+                                    bar_height, default_fg, &dw, &dh))
+                width += dw;
+        } else {
+            width += utf8_codepoint_count(line + runs[index].start,
+                                           (size_t)runs[index].length) *
+                     app->statusbar_glyphs.cell_width;
+        }
     }
 
     switch (mode) {
@@ -971,20 +1351,27 @@ static void statusbar_draw_line(App *app, const StatusbarState *state,
     if (x < (float)chrome_padding(app))
         x = (float)chrome_padding(app);
 
-    statusbar_draw_runs(app, line, runs, count, x, y, default_fg);
+    statusbar_draw_runs(app, line, runs, count, x, text_y,
+                        bar_top, bar_height, default_fg);
 }
 
 void chrome_draw_statusbar(App *app, int pixel_width, int pixel_height,
                            SDL_Color default_fg)
 {
     int height = chrome_statusbar_height(app);
-    int top = pixel_height - height;
+    int top;
     StatusbarState state;
     char dir_buf[512];
     char git_buf[256];
     char dur_buf[64];
     char time_buf[64];
     float y;
+
+    if (height <= 0)
+        return;
+    top = app->settings.statusbar_position == SETTINGS_STATUSBAR_TOP
+              ? chrome_header_height(app)
+              : pixel_height - height;
 
     /* The full-window panel draw already filled this band with the grid's
      * backdrop (chrome_panel_fill_color() and CHROME_PANEL_BORDER, including
@@ -1002,13 +1389,13 @@ void chrome_draw_statusbar(App *app, int pixel_width, int pixel_height,
                          sizeof time_buf);
 
     statusbar_draw_line(app, &state, app->statusbar.format, y,
-                        STATUSBAR_LEFT, pixel_width, default_fg);
+                        top, height, STATUSBAR_LEFT, pixel_width, default_fg);
     if (app->statusbar.center_format[0])
         statusbar_draw_line(app, &state, app->statusbar.center_format, y,
-                            STATUSBAR_CENTER, pixel_width, default_fg);
+                            top, height, STATUSBAR_CENTER, pixel_width, default_fg);
     if (app->statusbar.right_format[0])
         statusbar_draw_line(app, &state, app->statusbar.right_format, y,
-                            STATUSBAR_RIGHT, pixel_width, default_fg);
+                            top, height, STATUSBAR_RIGHT, pixel_width, default_fg);
 }
 
 /* Advance the spinner and refresh the clock when either actually changed. */
@@ -1023,25 +1410,27 @@ void chrome_statusbar_tick(App *app)
     if (s && search_pending(&s->search))
         redraw = true;
 
-    if (s && s->term.command_running && app->busy_frame_count > 0) {
-        app->busy_frame_index =
-            (app->busy_frame_index + 1) % app->busy_frame_count;
-        redraw = true;
-    }
+    if (app->settings.statusbar) {
+        if (s && s->term.command_running && app->busy_frame_count > 0) {
+            app->busy_frame_index =
+                (app->busy_frame_index + 1) % app->busy_frame_count;
+            redraw = true;
+        }
 
-    now = time(NULL);
+        now = time(NULL);
 #ifdef _WIN32
-    if (localtime_s(&local, &now) != 0) {
+        if (localtime_s(&local, &now) != 0) {
 #else
-    if (!localtime_r(&now, &local)) {
+        if (!localtime_r(&now, &local)) {
 #endif
-        second = -1;
-    } else {
-        second = local.tm_sec;
-    }
-    if (second != app->last_time_second) {
-        app->last_time_second = second;
-        redraw = true;
+            second = -1;
+        } else {
+            second = local.tm_sec;
+        }
+        if (second != app->last_time_second) {
+            app->last_time_second = second;
+            redraw = true;
+        }
     }
 
     if (app->bell_flash_until_ms > 0 &&

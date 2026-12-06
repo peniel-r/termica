@@ -249,6 +249,8 @@ opacity = 1.0          # 0..1
 backdrop = "mica"      # panel | mica | mica_alt | acrylic | glass | glass_dark
 decoration = "native"  # rounded | square | compact | native
 title_bar = true       # drawn title bar (ignored with "native")
+statusbar = true       # show the status bar (true | false)
+statusbar_position = "bottom" # bottom | top
 
 [terminal]
 copy_on_select = false
@@ -289,9 +291,11 @@ for every setting, module and action.
 
 ### Status bar (`statusbar.toml`)
 
-The status bar is configured in the same folder, using the
-[Starship](https://starship.rs) model: three containers made of `$module`
-tokens, and one table per module.
+The status bar can be enabled or hidden (`statusbar = true | false`) and placed
+at the `"bottom"` or `"top"` (`statusbar_position`) under `[window]` in
+`termica.toml`. Its layout and modules are configured in `statusbar.toml` in
+the same folder, using the [Starship](https://starship.rs) model: three
+containers made of `$module` tokens, and one table per module.
 
 ```toml
 format        = "$directory"
@@ -305,7 +309,11 @@ truncation_length = 1
 ```
 
 Modules: `directory`, `git_branch`, `git_status`, `cmd_status`,
-`cmd_duration`, `time` and `busy`. The style grammar is
+`cmd_duration`, `time`, `busy`, and named `[image.<name>]` SVG/pixmap modules
+referenced with `$image.<name>` (see
+[`examples/statusbar-images.toml`](examples/statusbar-images.toml) and
+[`examples/termica-banner.svg`](examples/termica-banner.svg)). Bar height can
+be customized with top-level `height` (clamped at 96 px). The style grammar is
 `fg:#RRGGBB bg:#RRGGBB bold italic underline dim`. The bar's font is separate
 from the grid font and never smaller than 9 pt. The full default file is in
 [DESIGN.md](DESIGN.md#status-bar).

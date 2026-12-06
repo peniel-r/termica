@@ -444,6 +444,102 @@ static bool apply_module(Statusbar *sb, int id, toml_datum_t table)
     return changed;
 }
 
+static int clamp_bar_height(int64_t value)
+{
+    if (value < 0)
+        return -1;
+    if (value > STATUSBAR_HEIGHT_MAX)
+        return STATUSBAR_HEIGHT_MAX;
+    return (int)value;
+}
+
+static int clamp_image_width(int64_t value)
+{
+    if (value < 0)
+        return -1;
+    if (value > STATUSBAR_IMAGE_WIDTH_MAX)
+        return STATUSBAR_IMAGE_WIDTH_MAX;
+    return (int)value;
+}
+
+static int find_or_add_image(Statusbar *sb, const char *name)
+{
+    int i;
+
+    if (!sb || !name || !name[0])
+        return -1;
+    for (i = 0; i < sb->image_count; i++) {
+        if (key_is(sb->images[i].name, name))
+            return i;
+    }
+    if (sb->image_count >= STATUSBAR_MAX_IMAGES)
+        return -1;
+    i = sb->image_count++;
+    memset(&sb->images[i], 0, sizeof sb->images[i]);
+    SDL_strlcpy(sb->images[i].name, name, sizeof sb->images[i].name);
+    return i;
+}
+
+static bool apply_image_entry(Statusbar *sb, const char *img_name,
+                              toml_datum_t table)
+{
+    int idx;
+    int i;
+    bool changed = false;
+
+    if (table.type != TOML_TABLE)
+        return false;
+    idx = find_or_add_image(sb, img_name);
+    if (idx < 0)
+        return false;
+    for (i = 0; i < table.u.tab.size; i++) {
+        const char *key = table.u.tab.key[i];
+        toml_datum_t value = table.u.tab.value[i];
+        StatusbarImage *img = &sb->images[idx];
+
+        if (key_is(key, "path") && value.type == TOML_STRING) {
+            if (set_string(img->path, sizeof img->path,
+                           value.u.str.ptr, value.u.str.len))
+                changed = true;
+        } else if (key_is(key, "height") && value.type == TOML_INT64) {
+            int clamped = clamp_bar_height(value.u.int64);
+            if (clamped >= 0) {
+                img->height = clamped;
+                changed = true;
+            }
+        } else if (key_is(key, "width") && value.type == TOML_INT64) {
+            int clamped = clamp_image_width(value.u.int64);
+            if (clamped >= 0) {
+                img->width = clamped;
+                changed = true;
+            }
+        } else if (key_is(key, "scale_mode") && value.type == TOML_STRING) {
+            if (key_is(value.u.s, "linear")) {
+                img->scale_mode = STATUSBAR_SCALE_LINEAR;
+                changed = true;
+            } else if (key_is(value.u.s, "nearest")) {
+                img->scale_mode = STATUSBAR_SCALE_NEAREST;
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
+static bool apply_images(Statusbar *sb, toml_datum_t table)
+{
+    int i;
+    bool changed = false;
+
+    if (table.type != TOML_TABLE)
+        return false;
+    for (i = 0; i < table.u.tab.size; i++) {
+        if (apply_image_entry(sb, table.u.tab.key[i], table.u.tab.value[i]))
+            changed = true;
+    }
+    return changed;
+}
+
 static bool apply_table(Statusbar *sb, const char *name, toml_datum_t table)
 {
     int id;
@@ -452,6 +548,8 @@ static bool apply_table(Statusbar *sb, const char *name, toml_datum_t table)
         return false;
     if (key_is(name, "font"))
         return apply_font(sb, table);
+    if (key_is(name, "image"))
+        return apply_images(sb, table);
     id = module_id(name);
     if (id >= 0)
         return apply_module(sb, id, table);
@@ -496,6 +594,12 @@ static bool parse_toml(Statusbar *sb, const char *text, size_t length,
                 if (set_string(sb->right_format, sizeof sb->right_format,
                                value.u.str.ptr, value.u.str.len))
                     changed = true;
+            } else if (key_is(key, "height") && value.type == TOML_INT64) {
+                int clamped = clamp_bar_height(value.u.int64);
+                if (clamped >= 0) {
+                    sb->height = clamped;
+                    changed = true;
+                }
             } else if (apply_table(sb, key, value)) {
                 changed = true;
             }
@@ -580,6 +684,46 @@ bool statusbar_reload_text(Statusbar *sb, const char *text, size_t length,
         if (dst) {
             if (value.type != TOML_STRING || !set_string(dst, cap, value.u.str.ptr, value.u.str.len))
                 goto invalid;
+        } else if (key_is(name, "height")) {
+            int clamped;
+            if (value.type != TOML_INT64)
+                goto invalid;
+            clamped = clamp_bar_height(value.u.int64);
+            if (clamped < 0)
+                goto invalid;
+            candidate.height = clamped;
+        } else if (key_is(name, "image")) {
+            int k;
+            if (value.type != TOML_TABLE)
+                goto invalid;
+            for (k = 0; k < value.u.tab.size; k++) {
+                const char *img_name = value.u.tab.key[k];
+                toml_datum_t img_tab = value.u.tab.value[k];
+                if (img_tab.type != TOML_TABLE ||
+                    find_or_add_image(&candidate, img_name) < 0) {
+                    if (error && error_capacity)
+                        snprintf(error, error_capacity, "invalid image.%s", img_name);
+                    toml_free(document);
+                    return false;
+                }
+                for (j = 0; j < img_tab.u.tab.size; j++) {
+                    const char *key = img_tab.u.tab.key[j];
+                    toml_datum_t one = img_tab;
+                    bool known = key_is(key, "path") || key_is(key, "height") ||
+                                 key_is(key, "width") || key_is(key, "scale_mode");
+                    if (!known) continue;
+                    one.u.tab.size = 1;
+                    one.u.tab.key = &img_tab.u.tab.key[j];
+                    one.u.tab.value = &img_tab.u.tab.value[j];
+                    if (!apply_image_entry(&candidate, img_name, one)) {
+                        if (error && error_capacity)
+                            snprintf(error, error_capacity, "invalid image.%s.%s",
+                                     img_name, key);
+                        toml_free(document);
+                        return false;
+                    }
+                }
+            }
         } else if (font || id >= 0) {
             if (value.type != TOML_TABLE) goto invalid;
             for (j = 0; j < value.u.tab.size; j++) {
@@ -760,6 +904,8 @@ void statusbar_format(const Statusbar *sb, char *out, size_t capacity)
             snprintf(line, sizeof line, "right_format = \"%s\"\n", right);
             buf_append(out, capacity, &used, line, strlen(line));
         }
+        if (sb->height > 0)
+            append_kv_int(out, capacity, &used, "height", sb->height);
     }
 
     {
@@ -811,6 +957,25 @@ void statusbar_format(const Statusbar *sb, char *out, size_t capacity)
     append_module_table(out, capacity, &used, "busy", m, false);
     if (m->idle[0])
         append_kv_string(out, capacity, &used, "idle", m->idle);
+
+    {
+        int idx;
+        for (idx = 0; idx < sb->image_count; idx++) {
+            const StatusbarImage *img = &sb->images[idx];
+            char header[128];
+
+            snprintf(header, sizeof header, "\n[image.%s]\n", img->name);
+            buf_append(out, capacity, &used, header, strlen(header));
+            append_kv_string(out, capacity, &used, "path", img->path);
+            if (img->height > 0)
+                append_kv_int(out, capacity, &used, "height", img->height);
+            if (img->width > 0)
+                append_kv_int(out, capacity, &used, "width", img->width);
+            append_kv_string(out, capacity, &used, "scale_mode",
+                             img->scale_mode == STATUSBAR_SCALE_NEAREST
+                                 ? "nearest" : "linear");
+        }
+    }
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1142,10 +1307,25 @@ static void render_append(RenderOut *out, const char *text, size_t length,
         out->runs[out->run_count].length = (int)length;
         out->runs[out->run_count].style = style;
         out->runs[out->run_count].scale = scale;
+        out->runs[out->run_count].image_index = -1;
         out->run_count++;
     }
     out->used += length;
     out->buf[out->used] = '\0';
+}
+
+static bool render_append_image(RenderOut *out, int image_index)
+{
+    if (!out || !out->runs || out->run_count >= out->max_runs ||
+        image_index < 0)
+        return false;
+    out->runs[out->run_count].start = (int)out->used;
+    out->runs[out->run_count].length = 0;
+    out->runs[out->run_count].style = bar_default_style();
+    out->runs[out->run_count].scale = 1.0f;
+    out->runs[out->run_count].image_index = image_index;
+    out->run_count++;
+    return true;
 }
 
 static void substitute(const char *text, const char *symbol,
@@ -1318,12 +1498,34 @@ int statusbar_render(const Statusbar *sb, const StatusbarState *state,
                 continue;
             }
             {
-                int id = module_id(name);
                 bool rendered = false;
 
-                if (id >= 0)
-                    rendered = render_module(&sb->modules[id],
-                                             state_value(state, id), &ro);
+                if (key_is(name, "image") && *q == '.') {
+                    char img_name[64];
+                    size_t m = 0;
+                    int idx;
+
+                    q++;
+                    while ((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') ||
+                           (*q >= '0' && *q <= '9') || *q == '_' || *q == '-') {
+                        if (m + 1 < sizeof img_name)
+                            img_name[m++] = *q;
+                        q++;
+                    }
+                    img_name[m] = '\0';
+                    for (idx = 0; idx < sb->image_count; idx++) {
+                        if (key_is(sb->images[idx].name, img_name) &&
+                            sb->images[idx].path[0]) {
+                            rendered = render_append_image(&ro, idx);
+                            break;
+                        }
+                    }
+                } else {
+                    int id = module_id(name);
+                    if (id >= 0)
+                        rendered = render_module(&sb->modules[id],
+                                                 state_value(state, id), &ro);
+                }
                 if (!rendered && *q == ' ')
                     q++;
                 p = q;

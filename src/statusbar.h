@@ -103,13 +103,33 @@ typedef struct StatusbarModule {
     char idle[32];             /* resting glyph override, "" = default */
 } StatusbarModule;
 
+#define STATUSBAR_HEIGHT_MAX      96   /* maximum bar / image height (logical px) */
+#define STATUSBAR_IMAGE_WIDTH_MAX 512  /* maximum explicit banner width (logical px) */
+#define STATUSBAR_MAX_IMAGES      16   /* maximum named [image.<name>] modules */
+
+typedef enum {
+    STATUSBAR_SCALE_LINEAR = 0,
+    STATUSBAR_SCALE_NEAREST
+} StatusbarScaleMode;
+
+typedef struct StatusbarImage {
+    char name[64];
+    char path[512];
+    int  height;                   /* logical px, 0 = fit bar, <= STATUSBAR_HEIGHT_MAX */
+    int  width;                    /* logical px, 0 = auto aspect, <= STATUSBAR_IMAGE_WIDTH_MAX */
+    StatusbarScaleMode scale_mode;
+} StatusbarImage;
+
 typedef struct Statusbar {
     char font[512];            /* empty = built-in Lilex Nerd Font           */
     float point_size;          /* default 11, never below 9            */
+    int height;                /* logical px, 0 = auto, <= STATUSBAR_HEIGHT_MAX */
     char format[512];          /* left container                       */
     char center_format[512];   /* center container                     */
     char right_format[512];    /* right container                      */
     StatusbarModule modules[STATUSBAR_MODULE_COUNT];
+    StatusbarImage  images[STATUSBAR_MAX_IMAGES];
+    int             image_count;
 } Statusbar;
 
 void statusbar_default(Statusbar *statusbar);
@@ -205,12 +225,14 @@ typedef struct StatusbarState {
 } StatusbarState;
 
 /* One styled run inside a rendered line. `start` and `length` index `out`
- * (bytes), which `statusbar_render` fills. */
+ * (bytes), which `statusbar_render` fills. `image_index >= 0` marks an inline
+ * image run referencing `statusbar->images[image_index]`. */
 typedef struct StatusbarRun {
     int start;
     int length;
     StatusbarStyle style;
     float scale;               /* glyph scale, 0 = natural size       */
+    int image_index;           /* -1 for text run, >= 0 for image     */
 } StatusbarRun;
 
 /* Render `format` (a `$module`/literal string) into `out` and record the

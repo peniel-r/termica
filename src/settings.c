@@ -12,6 +12,8 @@
  *   backdrop = "mica"
  *   decoration = "native"
  *   title_bar = true
+ *   statusbar = true
+ *   statusbar_position = "bottom"
  *
  *   [terminal]
  *   copy_on_select = false
@@ -54,6 +56,8 @@ void settings_default(Settings *settings)
     settings->backdrop = 1;             /* WINDOW_BACKDROP_MICA        */
     settings->decoration = SETTINGS_DECORATION_NATIVE;
     settings->title_bar = true;
+    settings->statusbar = true;
+    settings->statusbar_position = SETTINGS_STATUSBAR_BOTTOM;
     settings->copy_on_select = false;
     settings->shell = SETTINGS_SHELL_AUTO;
     settings->osc52 = SETTINGS_OSC52_DENY;
@@ -241,6 +245,17 @@ static bool apply_window(Settings *settings, toml_datum_t table)
         } else if (key_is(key, "title_bar") && value.type == TOML_BOOLEAN) {
             settings->title_bar = value.u.boolean;
             changed = true;
+        } else if (key_is(key, "statusbar") && value.type == TOML_BOOLEAN) {
+            settings->statusbar = value.u.boolean;
+            changed = true;
+        } else if (key_is(key, "statusbar_position") && value.type == TOML_STRING) {
+            if (key_is(value.u.s, "bottom")) {
+                settings->statusbar_position = SETTINGS_STATUSBAR_BOTTOM;
+                changed = true;
+            } else if (key_is(value.u.s, "top")) {
+                settings->statusbar_position = SETTINGS_STATUSBAR_TOP;
+                changed = true;
+            }
         }
     }
     return changed;
@@ -614,7 +629,7 @@ bool settings_parse_toml(Settings *settings, const char *text, size_t length)
 static bool settings_known_key(const char *table, const char *key)
 {
     static const char *const font[] = { "face", "path", "size", "ligatures", "fallback" };
-    static const char *const window[] = { "opacity", "backdrop", "decoration", "title_bar" };
+    static const char *const window[] = { "opacity", "backdrop", "decoration", "title_bar", "statusbar", "statusbar_position" };
     static const char *const terminal[] = { "copy_on_select", "shell", "osc52", "notifications", "bell", "command", "cwd", "env", "scrollback_lines" };
     static const char *const colors[] = { "scheme", "palette", "foreground", "background", "cursor", "selection_foreground", "selection_fg", "selection_background", "selection_bg" };
     const char *const *names = NULL;
@@ -710,7 +725,9 @@ static unsigned settings_diff(const Settings *old, const Settings *next)
     if (memcmp(&old->keys, &next->keys, sizeof old->keys))
         diff |= SETTINGS_DIFF_KEYS;
     if (old->panel_opacity != next->panel_opacity || old->backdrop != next->backdrop ||
-        old->decoration != next->decoration || old->title_bar != next->title_bar)
+        old->decoration != next->decoration || old->title_bar != next->title_bar ||
+        old->statusbar != next->statusbar ||
+        old->statusbar_position != next->statusbar_position)
         diff |= SETTINGS_DIFF_WINDOW;
     if (old->copy_on_select != next->copy_on_select || old->shell != next->shell ||
         old->osc52 != next->osc52 || old->notifications != next->notifications ||
@@ -940,6 +957,8 @@ void settings_format(const Settings *settings, char *out, size_t capacity)
                  "backdrop = \"%s\"\n"
                  "decoration = \"%s\"\n"
                  "title_bar = %s\n"
+                 "statusbar = %s\n"
+                 "statusbar_position = \"%s\"\n"
                  "\n"
                  "[terminal]\n"
                  "copy_on_select = %s\n"
@@ -950,6 +969,9 @@ void settings_format(const Settings *settings, char *out, size_t capacity)
                  "scrollback_lines = %d\n",
                  opacity, backdrop, decoration,
                  settings->title_bar ? "true" : "false",
+                 settings->statusbar ? "true" : "false",
+                 settings->statusbar_position == SETTINGS_STATUSBAR_TOP
+                     ? "top" : "bottom",
                  settings->copy_on_select ? "true" : "false",
                  shell, osc52, notifications, bell, settings->scrollback_lines);
         append_piece(out, capacity, &used, middle, strlen(middle));

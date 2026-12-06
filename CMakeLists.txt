@@ -33,7 +33,7 @@ set(SDL_TESTS        OFF CACHE BOOL "" FORCE)
 set(SDL_INSTALL      OFF CACHE BOOL "" FORCE)
 
 set(SDLTTF_VENDORED  ON  CACHE BOOL "" FORCE)  # bundled FreeType + HarfBuzz
-set(SDLTTF_PLUTOSVG  OFF CACHE BOOL "" FORCE)  # not needed, saves build time
+set(SDLTTF_PLUTOSVG  ON  CACHE BOOL "" FORCE)  # SVG rasterization for statusbar banners & emoji
 set(SDLTTF_SAMPLES   OFF CACHE BOOL "" FORCE)
 set(SDLTTF_INSTALL   OFF CACHE BOOL "" FORCE)
 
@@ -309,6 +309,15 @@ if(UNIX)
     endif()
 endif()
 target_link_libraries(termica PRIVATE SDL3_ttf::SDL3_ttf SDL3::SDL3)
+if(TARGET plutosvg::plutosvg)
+    target_include_directories(termica PRIVATE
+        $<TARGET_PROPERTY:plutosvg::plutosvg,INTERFACE_INCLUDE_DIRECTORIES>
+        $<TARGET_PROPERTY:plutovg::plutovg,INTERFACE_INCLUDE_DIRECTORIES>)
+    target_compile_definitions(termica PRIVATE
+        TERMICA_HAS_PLUTOSVG=1
+        $<TARGET_PROPERTY:plutosvg::plutosvg,INTERFACE_COMPILE_DEFINITIONS>
+        $<TARGET_PROPERTY:plutovg::plutovg,INTERFACE_COMPILE_DEFINITIONS>)
+endif()
 if(UNIX)
     # SDL_ttf merges vendored FreeType into its static archive; retain its
     # PNG/zlib dependencies explicitly for bitmap colour fonts.

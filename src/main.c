@@ -69,7 +69,7 @@ static void fit_grid(App *app)
 
     columns = (pixel_width - 2 * padding) / app->glyphs.cell_width;
     rows = (pixel_height - app->grid_top - padding -
-            chrome_statusbar_height(app)) /
+            chrome_statusbar_bottom_height(app)) /
            app->glyphs.cell_height;
     if (columns < 1)
         columns = 1;
@@ -550,6 +550,7 @@ static void reload_files(App *app, unsigned changes, const char *font_override,
         else if (changed) {
             app->busy_frame_count = statusbar_busy_frames(app->busy_frames,
                                                            STATUSBAR_MAX_FRAMES);
+            chrome_statusbar_images_invalidate();
             reload_bar_font = true;
             refit = true;
             app->needs_redraw = true;
@@ -665,6 +666,7 @@ static void dispatch_event(App *app, const SDL_Event *event)
         handle_display_scale_changed(app);
         break;
     case SDL_EVENT_RENDER_TARGETS_RESET:
+        chrome_statusbar_images_invalidate();
         render_invalidate(app);
         glass_invalidate(&app->glass);
         app->needs_redraw = true;
@@ -1102,6 +1104,7 @@ cleanup:
         app.sessions[index] = NULL;
     }
     app.session_count = 0;
+    chrome_statusbar_images_invalidate();
     render_free(&app);
     images_free(&app.images);
     glass_free(&app.glass);

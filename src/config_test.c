@@ -101,6 +101,22 @@ int config_test(void)
     settings_format(&settings, out, sizeof out);
     config_check(strstr(out, "backdrop = \"glass_dark\"") != NULL,
                  "glass_dark backdrop formats canonically", &failures);
+    text = "[window]\nstatusbar = false\nstatusbar_position = \"top\"\n";
+    config_check(settings_reload_text(&settings, text, strlen(text), &diff,
+                                      error, sizeof error) &&
+                 (diff & SETTINGS_DIFF_WINDOW) != 0 &&
+                 !settings.statusbar &&
+                 settings.statusbar_position == SETTINGS_STATUSBAR_TOP,
+                 "statusbar visibility and top position reload cleanly", &failures);
+    settings_format(&settings, out, sizeof out);
+    config_check(strstr(out, "statusbar = false") != NULL &&
+                 strstr(out, "statusbar_position = \"top\"") != NULL,
+                 "statusbar settings format canonically", &failures);
+    text = "[window]\nstatusbar_position = \"left\"\n";
+    config_check(!settings_reload_text(&settings, text, strlen(text), &diff,
+                                       error, sizeof error) &&
+                 settings.statusbar_position == SETTINGS_STATUSBAR_TOP,
+                 "invalid statusbar_position is refused", &failures);
 
     statusbar_default(&statusbar);
     text = "[font]\nsize = 16\n[directory]\ntruncation_length = 2\n";
@@ -118,6 +134,49 @@ int config_test(void)
                                        error, sizeof error) && changed &&
                  statusbar.point_size == 11.0f,
                  "empty statusbar reload restores defaults", &failures);
+
+    text = "height = 999\n"
+           "format = \"$image.logo $directory\"\n"
+           "right_format = \"$image.banner $time\"\n"
+           "[image.logo]\n"
+           "path = 'assets/icons/termica-16.png'\n"
+           "height = 16\n"
+           "scale_mode = \"nearest\"\n"
+           "[image.banner]\n"
+           "path = 'banner.svg'\n"
+           "height = 200\n"
+           "width = 9999\n";
+    config_check(statusbar_reload_text(&statusbar, text, strlen(text), &changed,
+                                       error, sizeof error) && changed &&
+                 statusbar.height == STATUSBAR_HEIGHT_MAX &&
+                 statusbar.image_count == 2 &&
+                 strcmp(statusbar.images[0].name, "logo") == 0 &&
+                 statusbar.images[0].height == 16 &&
+                 statusbar.images[0].scale_mode == STATUSBAR_SCALE_NEAREST &&
+                 strcmp(statusbar.images[1].name, "banner") == 0 &&
+                 statusbar.images[1].height == STATUSBAR_HEIGHT_MAX &&
+                 statusbar.images[1].width == STATUSBAR_IMAGE_WIDTH_MAX,
+                 "statusbar height and named image modules parse and clamp to max",
+                 &failures);
+    {
+        StatusbarState st;
+        StatusbarRun runs[16];
+        char line[256];
+        int count;
+
+        memset(&st, 0, sizeof st);
+        st.directory.value = "termica";
+        count = statusbar_render(&statusbar, &st, statusbar.format,
+                                 line, sizeof line, runs, 16);
+        config_check(count >= 2 && runs[0].image_index == 0 &&
+                     runs[1].image_index == -1,
+                     "$image.<name> emits an inline image run before text",
+                     &failures);
+    }
+    text = "height = -5\n";
+    config_check(!statusbar_reload_text(&statusbar, text, strlen(text), &changed,
+                                        error, sizeof error),
+                 "negative statusbar height is refused", &failures);
 
     text = "# header\r\n[window]\r\n  opacity = 0.8   # keep this\r\n"
            "backdrop = \"mica\" # and this\r\n[font]\r\nsize = 11\r\n";

@@ -71,6 +71,12 @@ typedef enum {
     SETTINGS_BELL_NONE
 } SettingsBell;
 
+/* Where the status bar sits when enabled. */
+typedef enum {
+    SETTINGS_STATUSBAR_BOTTOM = 0,
+    SETTINGS_STATUSBAR_TOP
+} SettingsStatusbarPosition;
+
 /* How much frame the window draws around the terminal. */
 typedef enum {
     SETTINGS_DECORATION_ROUNDED = 0,  /* the custom rounded panel  */
@@ -89,6 +95,8 @@ typedef struct Settings {
     int backdrop;          /* WindowBackdrop value, default mica     */
     int decoration;        /* SettingsDecoration, default native     */
     bool title_bar;        /* draw a custom title bar, default true  */
+    bool statusbar;        /* show the status bar, default true      */
+    SettingsStatusbarPosition statusbar_position; /* bottom or top   */
     bool copy_on_select;   /* default false                          */
     SettingsShell shell;   /* default auto                           */
     SettingsOsc52 osc52;   /* default deny                           */
