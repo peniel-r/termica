@@ -240,6 +240,12 @@ bool term_mouse_shape(Term *term, GhosttyMouseShape *out_shape);
 /* Whether the program asked for focus events (mode 1004). */
 bool term_focus_reporting(Term *term);
 
+/* Whether the terminal cursor is currently visible (DECTCEM, mode 25). */
+bool term_cursor_visible(const Term *term);
+
+/* Whether the program is mid-frame in synchronized output (DECSET 2026). */
+bool term_synchronized_output(const Term *term);
+
 /* The bytes for a focus gained/lost report. */
 size_t term_encode_focus(Term *term, bool gained, uint8_t *buffer,
                          size_t capacity);

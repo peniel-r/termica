@@ -946,6 +946,34 @@ bool term_focus_reporting(Term *term)
     return config.value;
 }
 
+bool term_cursor_visible(const Term *term)
+{
+    GhosttyTerminalModeConfig config;
+
+    if (!term || !term->handle)
+        return true;
+    config.mode = GHOSTTY_MODE_CURSOR_VISIBLE;
+    config.value = true;
+    if (ghostty_terminal_get(term->handle, GHOSTTY_TERMINAL_DATA_MODE,
+                             &config) != GHOSTTY_SUCCESS)
+        return true;
+    return config.value;
+}
+
+bool term_synchronized_output(const Term *term)
+{
+    GhosttyTerminalModeConfig config;
+
+    if (!term || !term->handle)
+        return false;
+    config.mode = GHOSTTY_MODE_SYNCHRONIZED_OUTPUT;
+    config.value = false;
+    if (ghostty_terminal_get(term->handle, GHOSTTY_TERMINAL_DATA_MODE,
+                             &config) != GHOSTTY_SUCCESS)
+        return false;
+    return config.value;
+}
+
 size_t term_encode_focus(Term *term, bool gained, uint8_t *buffer,
                          size_t capacity)
 {

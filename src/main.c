@@ -550,6 +550,24 @@ static void reload_files(App *app, unsigned changes, const char *font_override,
         fit_grid(app);
 }
 
+/* Minimum interval between presents, matching the current display's refresh
+ * rate so transparent DirectComposition (FLIP_SEQUENTIAL) swapchains do not
+ * queue intermediate micro-burst frames into DWM's FIFO. */
+static uint64_t display_frame_interval_ms(SDL_Window *window)
+{
+    SDL_DisplayID display = window ? SDL_GetDisplayForWindow(window) : 0;
+    const SDL_DisplayMode *mode = display ? SDL_GetCurrentDisplayMode(display)
+                                          : NULL;
+
+    if (mode && mode->refresh_rate >= 30.0f && mode->refresh_rate <= 480.0f) {
+        uint64_t ms = (uint64_t)(1000.0f / mode->refresh_rate);
+        if (ms < 2)
+            ms = 2;
+        return ms;
+    }
+    return 8;
+}
+
 /* ------------------------------------------------------------------------- */
 /* Event dispatch and per-tick state sync                                     */
 /* ------------------------------------------------------------------------- */
@@ -962,16 +980,27 @@ int main(int argc, char **argv)
     app.statusbar_timer = SDL_AddTimer(STATUSBAR_TIMER_MS, on_statusbar_timer,
                                        &app);
 
+    uint64_t redraw_since_ms = 0;
+    int wait_ms = -1;
+
     while (app.running) {
         SDL_Event event;
 
-        if (!SDL_WaitEvent(&event))
-            break;
-        do {
-            dispatch_event(&app, &event);
-        } while (app.running && SDL_PollEvent(&event));
+        if (wait_ms >= 0) {
+            if (SDL_WaitEventTimeout(&event, wait_ms)) {
+                do {
+                    dispatch_event(&app, &event);
+                } while (app.running && SDL_PollEvent(&event));
+            }
+        } else {
+            if (!SDL_WaitEvent(&event))
+                break;
+            do {
+                dispatch_event(&app, &event);
+            } while (app.running && SDL_PollEvent(&event));
+        }
 
-        bool more_output = sync_session_and_git(&app);
+        (void)sync_session_and_git(&app);
         {
             unsigned changes = config_watch_take(watch);
             if (changes)
@@ -980,29 +1009,62 @@ int main(int argc, char **argv)
         if (toast_tick())
             app.needs_redraw = true;
 
-        /* During a continuous PTY flood, pace presents to ~120 Hz so GPU
-         * submission does not bottleneck output throughput; interactive
-         * turns (more_output == false) always present immediately. */
-        if (app.running && app.needs_redraw &&
-            (!more_output || SDL_GetTicks() - app.last_render_ms >= 8)) {
-            render_frame(&app);
-            app.last_render_ms = SDL_GetTicks();
-            app.needs_redraw = false;
+        /* Coalesce micro-bursts (e.g. ConPTY passthrough splitting a single
+         * keystroke into DECTCEM hide -> move -> text -> DECTCEM show) and
+         * pace presents to the display refresh cadence so DWM's sequential
+         * swapchain does not build up a multi-frame backlog. */
+        wait_ms = -1;
+        if (app.running && app.needs_redraw) {
+            uint64_t now = SDL_GetTicks();
+            Session *active = app_active_session(&app);
+            uint64_t min_frame_ms = display_frame_interval_ms(app.window);
+            uint64_t defer_ms = 0;
 
-            /* Arm one redraw for the next animation frame, if any. */
-            if (app.image_timer) {
-                SDL_RemoveTimer(app.image_timer);
-                app.image_timer = 0;
-            }
-            if (app.image_next_ms) {
-                uint64_t now = SDL_GetTicks();
-                Uint32 delay = app.image_next_ms > now
-                    ? (Uint32)(app.image_next_ms - now) : 1;
+            if (redraw_since_ms == 0)
+                redraw_since_ms = now;
 
-                if (delay < IMAGE_MIN_FRAME_MS)
-                    delay = IMAGE_MIN_FRAME_MS;
-                app.image_timer = SDL_AddTimer(delay, on_image_timer, &app);
+            if (active && term_synchronized_output(&active->term) &&
+                now - redraw_since_ms < 16) {
+                defer_ms = 16 - (now - redraw_since_ms);
+            } else if (active && !term_cursor_visible(&active->term) &&
+                       now - redraw_since_ms < 4) {
+                defer_ms = 4 - (now - redraw_since_ms);
             }
+
+            if (app.last_render_ms > 0 &&
+                now - app.last_render_ms < min_frame_ms) {
+                uint64_t pace_ms = min_frame_ms - (now - app.last_render_ms);
+                if (pace_ms > defer_ms)
+                    defer_ms = pace_ms;
+            }
+
+            if (defer_ms > 0) {
+                wait_ms = (int)defer_ms;
+                if (wait_ms < 1)
+                    wait_ms = 1;
+            } else {
+                render_frame(&app);
+                app.last_render_ms = SDL_GetTicks();
+                app.needs_redraw = false;
+                redraw_since_ms = 0;
+
+                /* Arm one redraw for the next animation frame, if any. */
+                if (app.image_timer) {
+                    SDL_RemoveTimer(app.image_timer);
+                    app.image_timer = 0;
+                }
+                if (app.image_next_ms) {
+                    uint64_t next_now = SDL_GetTicks();
+                    Uint32 delay = app.image_next_ms > next_now
+                        ? (Uint32)(app.image_next_ms - next_now) : 1;
+
+                    if (delay < IMAGE_MIN_FRAME_MS)
+                        delay = IMAGE_MIN_FRAME_MS;
+                    app.image_timer = SDL_AddTimer(delay, on_image_timer, &app);
+                }
+            }
+        } else {
+            redraw_since_ms = 0;
         }
     }
     exit_code = 0;
