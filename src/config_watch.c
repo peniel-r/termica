@@ -485,6 +485,27 @@ static bool source_offset(const char *text, size_t length, toml_datum_t value,
         if (text[p++] == '\n') line++;
     if (line != value.lineno || (size_t)(value.colno - 1) > length - p) return false;
     p += (size_t)(value.colno - 1);
+    if (p > length) return false;
+    /* tomlc17 records string token positions after the opening quote(s) (and
+     * after an immediate newline in multiline strings), so step back to the
+     * opening delimiter so replacement covers the whole literal. */
+    if (value.type == TOML_STRING) {
+        if (p >= 3 &&
+            ((text[p - 1] == '"' && text[p - 2] == '"' && text[p - 3] == '"') ||
+             (text[p - 1] == '\'' && text[p - 2] == '\'' && text[p - 3] == '\''))) {
+            p -= 3;
+        } else if (p >= 4 && text[p - 1] == '\n') {
+            size_t q = p - 1;
+            if (q > 0 && text[q - 1] == '\r')
+                q--;
+            if (q >= 3 &&
+                ((text[q - 1] == '"' && text[q - 2] == '"' && text[q - 3] == '"') ||
+                 (text[q - 1] == '\'' && text[q - 2] == '\'' && text[q - 3] == '\'')))
+                p = q - 3;
+        } else if (p >= 1 && (text[p - 1] == '"' || text[p - 1] == '\'')) {
+            p -= 1;
+        }
+    }
     if (p >= length) return false;
     *offset = p;
     return true;

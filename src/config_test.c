@@ -121,6 +121,20 @@ int config_test(void)
 
     text = "# header\r\n[window]\r\n  opacity = 0.8   # keep this\r\n"
            "backdrop = \"mica\" # and this\r\n[font]\r\nsize = 11\r\n";
+    config_check(config_update_text(text, strlen(text), "window", "backdrop", "\"glass\"",
+                                    out, sizeof out) &&
+                 strstr(out, "backdrop = \"glass\" # and this") != NULL,
+                 "string value updated in place", &failures);
+    config_check(config_update_text("[window]\nbackdrop = 'mica'\n", 27,
+                                    "window", "backdrop", "\"glass_dark\"",
+                                    out, sizeof out) &&
+                 strcmp(out, "[window]\nbackdrop = \"glass_dark\"\n") == 0,
+                 "single-quoted string value updated in place", &failures);
+    config_check(config_update_text("[font]\nface = \"\"\n", 17,
+                                    "font", "face", "\"Lilex\"",
+                                    out, sizeof out) &&
+                 strcmp(out, "[font]\nface = \"Lilex\"\n") == 0,
+                 "empty string value updated in place", &failures);
     config_check(config_update_text(text, strlen(text), "window", "opacity", "0.5",
                                     out, sizeof out) &&
                  strcmp(out, "# header\r\n[window]\r\n  opacity = 0.5   # keep this\r\n"
