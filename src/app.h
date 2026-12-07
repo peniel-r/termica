@@ -104,6 +104,7 @@ typedef struct App {
      * for a refresh. */
     GitStatus        git_status;
     bool             git_have;
+    bool             git_refresh_pending;
     uint64_t         last_git_request_ms;
 
     /* Spinner frames from `[busy] symbols`, and which one is showing. */

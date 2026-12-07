@@ -189,6 +189,7 @@ static void refresh_git_for_active(App *app)
     const Session *s = app_active_session_const(app);
 
     app->git_have = false;
+    app->git_refresh_pending = false;
     if (app->git && s) {
         git_request(app->git, term_pwd(&s->term));
         app->last_git_request_ms = SDL_GetTicks();
@@ -841,29 +842,31 @@ static bool sync_session_and_git(App *app)
         }
     }
 
-    /* A fresh directory or a finished command both invalidate the git view,
-     * so ask the worker again (throttled). */
+    /* Keep invalidations pending until the throttle permits a request. The
+     * statusbar timer revisits this even when the shell produces no output. */
     if (active->term.pwd_changed) {
         active->term.pwd_changed = false;
         app->git_have = false;
-        if (chrome_tab_strip_visible(app))
-            app->needs_redraw = true;
-        if (SDL_GetTicks() - app->last_git_request_ms >= GIT_REFRESH_MS) {
-            git_request(app->git, term_pwd(&active->term));
-            app->last_git_request_ms = SDL_GetTicks();
-        }
+        app->git_refresh_pending = true;
+        app->needs_redraw = true;
     }
-    if (app->command_was_running && !active->term.command_running &&
-        SDL_GetTicks() - app->last_git_request_ms >= GIT_REFRESH_MS) {
-        git_request(app->git, term_pwd(&active->term));
-        app->last_git_request_ms = SDL_GetTicks();
-    }
+    if (app->command_was_running && !active->term.command_running)
+        app->git_refresh_pending = true;
     app->command_was_running = active->term.command_running;
 
-    if (git_poll(app->git, &result)) {
+    /* Drain obsolete results before submitting the next request. */
+    if (git_poll(app->git, &result) && !app->git_refresh_pending) {
         app->git_status = result;
         app->git_have = true;
         app->needs_redraw = true;
+    }
+    if (app->git_refresh_pending) {
+        uint64_t now = SDL_GetTicks();
+        if (now - app->last_git_request_ms >= GIT_REFRESH_MS) {
+            git_request(app->git, term_pwd(&active->term));
+            app->last_git_request_ms = now;
+            app->git_refresh_pending = false;
+        }
     }
     return more_output;
 }
