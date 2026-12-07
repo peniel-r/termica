@@ -67,6 +67,31 @@ void session_show_message(Session *s, const char *text)
     search_output_changed(&s->search, &s->term);
 }
 
+void session_spawn_error_message(char *buffer, size_t size, const char *error)
+{
+    if (!buffer || size == 0)
+        return;
+#ifdef _WIN32
+    /* CreateProcessW reports ERROR_ELEVATION_REQUIRED (740) without
+     * launching anything: a manifest asked for an administrator token that
+     * this process does not have. Point at the restart action rather than
+     * showing a bare Win32 code. */
+    if (error && strstr(error, "error 740") != NULL) {
+        SDL_snprintf(buffer, size,
+                     "\x1b[31mthis program needs administrator rights\x1b[0m"
+                     "\r\n"
+                     "Windows will not attach it to a window owned by an "
+                     "unelevated termica.\r\n"
+                     "Press the leader key, then \x1b[1me\x1b[0m, to restart "
+                     "termica as administrator (default leader: Ctrl+B).\r\n");
+        return;
+    }
+#endif
+    SDL_snprintf(buffer, size,
+                 "\x1b[31mcould not start a shell: %s\x1b[0m\r\n",
+                 error && error[0] ? error : "unknown error");
+}
+
 void session_spawn_shell(Session *s, const Settings *settings, uint16_t columns,
                          uint16_t rows, PtyNotifyFn on_output,
                          void *output_userdata)
@@ -184,9 +209,7 @@ void session_spawn_shell_in_cwd(Session *s, const Settings *settings,
         if (!s->pty) {
             char message[400];
 
-            SDL_snprintf(message, sizeof message,
-                         "\x1b[31mcould not start a shell: %s\x1b[0m\r\n",
-                         error);
+            session_spawn_error_message(message, sizeof message, error);
             session_show_message(s, message);
         }
     }

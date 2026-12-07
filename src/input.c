@@ -499,6 +499,9 @@ static bool dispatch_leader_key(App *app, const SDL_KeyboardEvent *ev)
         if (!shift)
             app_mux_detach(app);
         break;
+    case SDL_SCANCODE_E:
+        app_restart_elevated(app);
+        break;
     case SDL_SCANCODE_1: case SDL_SCANCODE_2: case SDL_SCANCODE_3:
     case SDL_SCANCODE_4: case SDL_SCANCODE_6: case SDL_SCANCODE_7:
     case SDL_SCANCODE_8: case SDL_SCANCODE_9:

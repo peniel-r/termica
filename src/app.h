@@ -150,6 +150,7 @@ typedef struct App {
     uint64_t         image_next_ms;   /* 0 when no animation is playing    */
 
     bool             running;
+    bool             restarting;      /* an elevated relaunch is taking over  */
     bool             needs_redraw;
     bool             swallow_text;    /* key encoder already sent this key  */
     bool             cursor_lit;      /* blink phase                       */
@@ -206,5 +207,10 @@ void app_next_workspace(App *app, int delta);
 void app_mux_detach(App *app);
 void app_save_session(App *app, bool show_toast);
 bool app_restore_session(App *app, bool show_toast);
+
+/* Save the layout and relaunch termica with an elevated token so programs
+ * that require administrator rights can run in its panes. Returns false when
+ * the restart is unavailable, refused, or dismissed at the UAC prompt. */
+bool app_restart_elevated(App *app);
 
 #endif /* TERMICA_APP_H */

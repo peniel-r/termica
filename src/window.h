@@ -23,6 +23,7 @@
 #include <SDL3/SDL.h>
 
 #include <stdbool.h>
+#include <stddef.h>
 
 typedef enum {
     WINDOW_BACKDROP_PANEL = 0,      /* our own translucent panel          */
@@ -79,6 +80,20 @@ WindowBackdrop window_sync_chrome(SDL_Window *window, WindowBackdrop backdrop,
 
 /* Request taskbar or dock attention until the window gains focus. */
 void window_flash_taskbar(SDL_Window *window);
+
+typedef enum {
+    WINDOW_ELEVATE_STARTED = 0,  /* a new elevated process was launched  */
+    WINDOW_ELEVATE_ALREADY,      /* this process is already elevated     */
+    WINDOW_ELEVATE_CANCELLED,    /* the user dismissed the UAC prompt    */
+    WINDOW_ELEVATE_FAILED
+} WindowElevateResult;
+
+/* Relaunch this executable as administrator, restoring `session_name` from
+ * the session store. Elevation-required programs cannot attach to a
+ * pseudoconsole owned by an unelevated process, so this is the only way to
+ * run them in a termica pane. On POSIX this always fails. */
+WindowElevateResult window_restart_elevated(const char *session_name,
+                                            char *error, size_t error_size);
 
 /* Tell the custom-frame hit test how wide (in logical window coordinates)
  * the clickable tab strip is on the left side of the title bar, so clicks

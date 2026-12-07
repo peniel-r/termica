@@ -226,6 +226,17 @@ to disable a binding).
 | Wheel | Scroll the scrollback by 3 rows (or report the wheel to the program) |
 | Scrollbar | Drag the thumb, or click the track to page |
 
+### Programs that require administrator rights
+
+Windows will not attach a process whose manifest asks for an administrator
+token to a pseudoconsole owned by an unelevated termica, so an admin-only
+program fails with `ERROR_ELEVATION_REQUIRED` (740). Instead of a bare Win32
+code, the pane explains the requirement. Restart elevated with the leader key
+and `e` (by default `Ctrl+B`, then `e`): termica saves the session, relaunches
+itself through a UAC prompt, and restores the layout, after which the program
+starts normally. An existing multiplexer daemon must be stopped first, since
+it owns the ptys with the token it was started with.
+
 ## Configuration
 
 Settings live in `%APPDATA%\termica\termica.toml`. On other platforms they are
@@ -344,7 +355,7 @@ multiplexer daemon over local Named Pipes / Unix domain sockets:
   - Resize pane: `Shift+H`/`J`/`K`/`L` or `Shift+Arrows` (or drag any divider)
   - Zoom / close / swap pane: `z`, `x`, `{` / `}` (`Ctrl+Shift+Z` also toggles zoom directly)
   - Tabs & workspaces: `c`, `n`, `p`, `1`–`9`, `w` / `W` (cycle workspace), `Shift+N` (new workspace)
-  - Session & daemon: `Shift+S` (save), `Shift+R` (restore), `d` (detach without killing shells)
+  - Session & daemon: `Shift+S` (save), `Shift+R` (restore), `d` (detach without killing shells), `e` (restart as administrator)
 - **CLI subcommands:**
   - `termica mux start [name]` — start a background multiplexer daemon
   - `termica mux attach [name]` / `termica attach [name]` — attach (auto-starting if needed)

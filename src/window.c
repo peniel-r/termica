@@ -12,6 +12,7 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <commctrl.h>
+#include <shellapi.h>
 #endif
 
 /* A few pixels at the window edge resize, the top strip drags the window.
@@ -483,6 +484,87 @@ void window_flash_taskbar(SDL_Window *window)
     info.dwTimeout = 0;
     FlashWindowEx(&info);
 }
+
+/* A process started from an unelevated shell cannot attach an elevated
+ * child to its pseudoconsole. Restarting the whole app is the only way to
+ * give admin-only programs a pane, and the new process must inherit the
+ * same session so the layout survives. */
+WindowElevateResult window_restart_elevated(const char *session_name,
+                                            char *error, size_t error_size)
+{
+    wchar_t exe[MAX_PATH];
+    wchar_t params[256];
+    SHELLEXECUTEINFOW info;
+    HANDLE token = NULL;
+    TOKEN_ELEVATION elevation;
+    DWORD size = 0;
+    DWORD code;
+    size_t w = 0;
+
+    if (error && error_size)
+        error[0] = '\0';
+
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        bool elevated = false;
+
+        if (GetTokenInformation(token, TokenElevation, &elevation,
+                                sizeof elevation, &size))
+            elevated = elevation.TokenIsElevated != 0;
+        CloseHandle(token);
+        if (elevated)
+            return WINDOW_ELEVATE_ALREADY;
+    }
+
+    if (GetModuleFileNameW(NULL, exe, MAX_PATH) == 0) {
+        if (error && error_size)
+            SDL_snprintf(error, error_size,
+                         "GetModuleFileNameW failed (%lu)",
+                         (unsigned long)GetLastError());
+        return WINDOW_ELEVATE_FAILED;
+    }
+
+    /* Session names are sanitized ASCII (mux_ipc.c), so widening each byte
+     * is exact. "default" is the store's own default and needs no flag. */
+    params[0] = L'\0';
+    if (session_name && session_name[0] &&
+        strcmp(session_name, "default") != 0) {
+        static const wchar_t prefix[] = L"--session ";
+        size_t i;
+
+        for (i = 0; prefix[i]; i++)
+            params[w++] = prefix[i];
+        for (i = 0; session_name[i]; i++) {
+            if (w + 1 >= sizeof params / sizeof params[0]) {
+                if (error && error_size)
+                    SDL_snprintf(error, error_size,
+                                 "session name is too long");
+                return WINDOW_ELEVATE_FAILED;
+            }
+            params[w++] = (wchar_t)(unsigned char)session_name[i];
+        }
+        params[w] = L'\0';
+    }
+
+    ZeroMemory(&info, sizeof info);
+    info.cbSize = sizeof info;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS;
+    info.lpVerb = L"runas";
+    info.lpFile = exe;
+    info.lpParameters = params[0] ? params : NULL;
+    info.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&info)) {
+        code = GetLastError();
+        if (code == ERROR_CANCELLED)
+            return WINDOW_ELEVATE_CANCELLED;
+        if (error && error_size)
+            SDL_snprintf(error, error_size,
+                         "ShellExecuteExW failed (%lu)", (unsigned long)code);
+        return WINDOW_ELEVATE_FAILED;
+    }
+    if (info.hProcess)
+        CloseHandle(info.hProcess);
+    return WINDOW_ELEVATE_STARTED;
+}
 #else
 static void apply_dark_frame(SDL_Window *window, WindowDecoration decoration)
 {
@@ -508,6 +590,16 @@ void window_flash_taskbar(SDL_Window *window)
 {
     if (window)
         (void)SDL_FlashWindow(window, SDL_FLASH_UNTIL_FOCUSED);
+}
+
+WindowElevateResult window_restart_elevated(const char *session_name,
+                                            char *error, size_t error_size)
+{
+    (void)session_name;
+    if (error && error_size)
+        SDL_snprintf(error, error_size,
+                     "administrator restart is only available on Windows");
+    return WINDOW_ELEVATE_FAILED;
 }
 #endif
 

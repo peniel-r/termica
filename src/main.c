@@ -714,6 +714,47 @@ void app_mux_detach(App *app)
     app->running = false;
 }
 
+bool app_restart_elevated(App *app)
+{
+    char error[256] = "";
+    WindowElevateResult result;
+
+    if (!app)
+        return false;
+    /* The daemon owns the ptys and runs with the token it was started with,
+     * so an elevated GUI attached to an unelevated daemon would still fail
+     * to host admin-only programs. */
+    if (app->mux_client || mux_ipc_is_listening(app->mux_session_name)) {
+        toast_show(TOAST_WARNING,
+                   "Stop the multiplexer daemon before restarting elevated");
+        return false;
+    }
+    if (app->settings.restore_session && !app->no_restore &&
+        app->layout.pane_count > 0)
+        app_save_session(app, false);
+
+    result = window_restart_elevated(app->session_store_name, error,
+                                     sizeof error);
+    switch (result) {
+    case WINDOW_ELEVATE_STARTED:
+        app->restarting = true;
+        toast_show(TOAST_INFO, "Restarting termica as administrator");
+        app->running = false;
+        return true;
+    case WINDOW_ELEVATE_ALREADY:
+        toast_show(TOAST_INFO, "Already running as administrator");
+        return false;
+    case WINDOW_ELEVATE_CANCELLED:
+        toast_show(TOAST_INFO, "Administrator restart cancelled");
+        return false;
+    default:
+        toast_show(TOAST_ERROR,
+                   error[0] ? error
+                            : "Could not restart as administrator");
+        return false;
+    }
+}
+
 void app_save_session(App *app, bool show_toast)
 {
     int w = 0, h = 0;
@@ -2017,7 +2058,8 @@ cleanup:
         mux_client_detach(app.mux_client);
         app.mux_client = NULL;
     } else if (exit_code == 0 && app.settings.restore_session &&
-               !app.no_restore && app.layout.pane_count > 0) {
+               !app.no_restore && !app.restarting &&
+               app.layout.pane_count > 0) {
         app_save_session(&app, false);
     }
     chrome_statusbar_images_invalidate();

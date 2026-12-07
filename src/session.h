@@ -98,6 +98,11 @@ void session_send(Session *s, const void *data, size_t length);
 /* Write an app-level message into the terminal grid. */
 void session_show_message(Session *s, const char *text);
 
+/* Format the grid text shown when a spawn fails. An elevation-required
+ * failure explains the administrator requirement and the restart action;
+ * every other failure keeps the underlying error. */
+void session_spawn_error_message(char *buffer, size_t size, const char *error);
+
 /* Resize both the terminal grid and the underlying pseudoconsole. */
 void session_resize(Session *s, uint16_t columns, uint16_t rows,
                     uint32_t cell_width, uint32_t cell_height);

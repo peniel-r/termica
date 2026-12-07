@@ -2588,6 +2588,26 @@ static void test_tabs(void)
     session_free(&s2);
 }
 
+/* A failure caused by a program's elevation manifest must say what to do,
+ * not just print the Win32 code. */
+static void test_spawn_error_message(void)
+{
+    char message[512];
+
+    session_spawn_error_message(message, sizeof message,
+                                "CreateProcessW failed (error 2): "
+                                "The system cannot find the file specified.");
+    check(strstr(message, "error 2") != NULL,
+          "spawn failures keep the underlying Windows error");
+#ifdef _WIN32
+    session_spawn_error_message(message, sizeof message,
+                                "CreateProcessW failed (error 740): "
+                                "The requested operation requires elevation.");
+    check(strstr(message, "administrator") != NULL,
+          "an elevation failure explains the administrator requirement");
+#endif
+}
+
 int term_selftest(void)
 {
     printf("termica self test (libghostty-vt)\n\n");
@@ -2611,6 +2631,7 @@ int term_selftest(void)
     test_color_schemes();
     test_bell();
     test_tabs();
+    test_spawn_error_message();
     test_statusbar_settings();
     test_statusbar_render();
     test_statusbar_helpers();
