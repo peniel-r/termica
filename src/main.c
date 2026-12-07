@@ -352,6 +352,51 @@ static Uint32 SDLCALL on_statusbar_timer(void *userdata, SDL_TimerID timer_id,
     return interval;
 }
 
+static void on_cava_frame(void *userdata)
+{
+    SDL_Event event;
+
+    (void)userdata;
+    SDL_zero(event);
+    event.type = SDL_EVENT_USER;
+    event.user.code = APP_EVENT_CAVA;
+    SDL_PushEvent(&event);
+}
+
+/* Start, restart, or stop the background cava subprocess so it only runs when
+ * the status bar is visible and `$cava` appears in one of its format strings. */
+static void sync_cava(App *app)
+{
+    const StatusbarModule *m = &app->statusbar.modules[STATUSBAR_CAVA];
+    bool want = app->settings.statusbar && statusbar_uses_cava(&app->statusbar);
+    int max_level = statusbar_cava_glyph_count(&app->statusbar) - 1;
+
+    if (!want) {
+        if (app->cava) {
+            cava_close(app->cava);
+            app->cava = NULL;
+        }
+        return;
+    }
+    if (app->cava &&
+        app->cava_bars == m->bars &&
+        app->cava_framerate == m->framerate &&
+        app->cava_max_level == max_level &&
+        strcmp(app->cava_path, m->cava_path) == 0)
+        return;
+
+    if (app->cava) {
+        cava_close(app->cava);
+        app->cava = NULL;
+    }
+    app->cava_bars = m->bars;
+    app->cava_framerate = m->framerate;
+    app->cava_max_level = max_level;
+    SDL_strlcpy(app->cava_path, m->cava_path, sizeof app->cava_path);
+    app->cava = cava_open(m->bars, m->framerate, max_level, m->cava_path,
+                          on_cava_frame, app);
+}
+
 /* Kitty graphics animations ask for one redraw at a time. The frame computes
  * the next deadline, and the loop arms this timer for it. */
 static Uint32 SDLCALL on_image_timer(void *userdata, SDL_TimerID timer_id,
@@ -560,6 +605,7 @@ static void reload_files(App *app, unsigned changes, const char *font_override,
         glyphs_close(&app->statusbar_glyphs);
         open_statusbar_font(app, app->font_path[0] ? app->font_path : NULL);
     }
+    sync_cava(app);
     if (refit)
         fit_grid(app);
 }
@@ -606,6 +652,8 @@ static void dispatch_event(App *app, const SDL_Event *event)
             if (s && search_pending(&s->search))
                 app->needs_redraw = true;
         } else if (event->user.code == APP_EVENT_IMAGE) {
+            app->needs_redraw = true;
+        } else if (event->user.code == APP_EVENT_CAVA) {
             app->needs_redraw = true;
         }
         break;
@@ -980,6 +1028,7 @@ int main(int argc, char **argv)
     git_init(&app.git);
     app.busy_frame_count =
         statusbar_busy_frames(app.busy_frames, STATUSBAR_MAX_FRAMES);
+    sync_cava(&app);
 
     /* Open the initial tab (measures the grid, spawns the shell, requests
      * initial git status). */
@@ -1098,6 +1147,7 @@ cleanup:
     if (app.cursor)
         SDL_DestroyCursor(app.cursor);
     git_close(app.git);
+    cava_close(app.cava);
     for (index = 0; index < app.session_count; index++) {
         session_free(app.sessions[index]);
         free(app.sessions[index]);

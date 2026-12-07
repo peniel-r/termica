@@ -12,6 +12,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "cava.h"
 #include "git.h"
 #include "glass.h"
 #include "glyph.h"
@@ -55,7 +56,8 @@ enum {
     APP_EVENT_AUTOSCROLL = 3,
     APP_EVENT_STATUSBAR  = 4,
     APP_EVENT_SEARCH     = 5,
-    APP_EVENT_IMAGE      = 6
+    APP_EVENT_IMAGE      = 6,
+    APP_EVENT_CAVA       = 7
 };
 
 typedef struct App {
@@ -92,6 +94,11 @@ typedef struct App {
     Statusbar        statusbar;
     Glyphs           statusbar_glyphs;
     Git             *git;
+    Cava            *cava;
+    int              cava_bars;
+    int              cava_framerate;
+    int              cava_max_level;
+    char             cava_path[512];
 
     /* Cached git result for the current directory, and when we last asked
      * for a refresh. */

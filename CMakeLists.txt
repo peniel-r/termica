@@ -223,6 +223,7 @@ add_executable(termica
     src/glyph.c
     src/glyph_atlas_test.c
     src/git.c
+    src/cava.c
     src/style.c
     src/glass.c
     src/glass_test.c
@@ -253,6 +254,7 @@ add_executable(termica
     src/ui_settings.h
     src/glyph.h
     src/git.h
+    src/cava.h
     src/style.h
     src/glass.h
     src/panel.h

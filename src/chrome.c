@@ -1243,7 +1243,8 @@ static void statusbar_fill_state(App *app, StatusbarState *state,
                                  char *dir_buf, size_t dir_cap,
                                  char *git_buf, size_t git_cap,
                                  char *dur_buf, size_t dur_cap,
-                                 char *time_buf, size_t time_cap)
+                                 char *time_buf, size_t time_cap,
+                                 char *cava_buf, size_t cava_cap)
 {
     const Statusbar *sb = &app->statusbar;
     const Session *s = app_active_session_const(app);
@@ -1302,6 +1303,20 @@ static void statusbar_fill_state(App *app, StatusbarState *state,
         else {
             state->busy.symbol = statusbar_busy_idle_default();
             state->busy.scale = statusbar_busy_idle_scale();
+        }
+    }
+
+    if (app->cava) {
+        const StatusbarModule *cava = &sb->modules[STATUSBAR_CAVA];
+        uint8_t levels[CAVA_MAX_BARS];
+        int count = 0;
+        bool silent = true;
+
+        if (cava_snapshot(app->cava, levels, CAVA_MAX_BARS, &count, &silent) &&
+            count > 0 && !(cava->hide_when_silent && silent)) {
+            statusbar_cava_format_bars(sb, levels, count, cava_buf, cava_cap);
+            if (cava_buf[0])
+                state->cava.value = cava_buf;
         }
     }
 }
@@ -1365,6 +1380,7 @@ void chrome_draw_statusbar(App *app, int pixel_width, int pixel_height,
     char git_buf[256];
     char dur_buf[64];
     char time_buf[64];
+    char cava_buf[512];
     float y;
 
     if (height <= 0)
@@ -1386,7 +1402,7 @@ void chrome_draw_statusbar(App *app, int pixel_width, int pixel_height,
 
     statusbar_fill_state(app, &state, dir_buf, sizeof dir_buf, git_buf,
                          sizeof git_buf, dur_buf, sizeof dur_buf, time_buf,
-                         sizeof time_buf);
+                         sizeof time_buf, cava_buf, sizeof cava_buf);
 
     statusbar_draw_line(app, &state, app->statusbar.format, y,
                         top, height, STATUSBAR_LEFT, pixel_width, default_fg);

@@ -230,6 +230,11 @@ def statusbar_reference(status, header):
         'min_time': 'Minimum duration in milliseconds, 0–3600000.',
         'time_format': 'Local-time `strftime` format.',
         'idle': 'Resting glyph override; empty uses the built-in glyph.',
+        'bars': 'Number of equalizer bars, 2–64.',
+        'framerate': 'Cava update framerate in FPS, 5–120.',
+        'hide_when_silent': 'Boolean; collapse `$cava` when all bars are silent.',
+        'bar_chars': 'UTF-8 glyph ramp from lowest to highest level (at least 2 glyphs).',
+        'cava_path': 'Optional path to the `cava` binary; empty searches `PATH`.',
     }
     for name, identifier in modules:
         names = [key for key in common if key != 'symbol' or identifier != 'BUSY']

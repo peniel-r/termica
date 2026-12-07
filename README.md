@@ -309,7 +309,9 @@ truncation_length = 1
 ```
 
 Modules: `directory`, `git_branch`, `git_status`, `cmd_status`,
-`cmd_duration`, `time`, `busy`, and named `[image.<name>]` SVG/pixmap modules
+`cmd_duration`, `time`, `busy`, `cava` (live audio spectrum visualizer powered
+by an installed `cava` binary; only spawned when `$cava` is present in a format
+string), and named `[image.<name>]` SVG/pixmap modules
 referenced with `$image.<name>` (see
 [`examples/statusbar-images.toml`](examples/statusbar-images.toml) and
 [`examples/termica-banner.svg`](examples/termica-banner.svg)). Bar height can

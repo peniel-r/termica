@@ -259,6 +259,16 @@ static void set_module_defaults(Statusbar *sb)
     /* The frames and the resting icon are constants; an empty `idle` means
      * "use the fixed resting icon". Only `[busy] idle` overrides it. */
     m->idle[0] = '\0';
+
+    m = &sb->modules[STATUSBAR_CAVA];
+    snprintf(m->format, sizeof m->format, "%s", "[$value]($style)");
+    snprintf(m->style, sizeof m->style, "%s", "fg:#88c0d0");
+    m->bars = 12;
+    m->framerate = 30;
+    m->hide_when_silent = false;
+    snprintf(m->bar_chars, sizeof m->bar_chars, "%s",
+             "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588");
+    m->cava_path[0] = '\0';
 }
 
 void statusbar_default(Statusbar *sb)
@@ -332,6 +342,8 @@ static int module_id(const char *name)
         return STATUSBAR_TIME;
     if (key_is(name, "busy"))
         return STATUSBAR_BUSY;
+    if (key_is(name, "cava"))
+        return STATUSBAR_CAVA;
     return -1;
 }
 
@@ -439,6 +451,38 @@ static bool apply_module(Statusbar *sb, int id, toml_datum_t table)
             if (set_string(m->idle, sizeof m->idle, value.u.str.ptr,
                            value.u.str.len))
                 changed = true;
+        } else if (id == STATUSBAR_CAVA) {
+            if (key_is(key, "bars")) {
+                double number;
+
+                if (number_value(value, &number) && isfinite(number) &&
+                    number >= 2.0 && number <= 64.0) {
+                    m->bars = (int)number;
+                    changed = true;
+                }
+            } else if (key_is(key, "framerate")) {
+                double number;
+
+                if (number_value(value, &number) && isfinite(number) &&
+                    number >= 5.0 && number <= 120.0) {
+                    m->framerate = (int)number;
+                    changed = true;
+                }
+            } else if (key_is(key, "hide_when_silent") &&
+                       value.type == TOML_BOOLEAN) {
+                m->hide_when_silent = value.u.boolean;
+                changed = true;
+            } else if (key_is(key, "bar_chars") &&
+                       value.type == TOML_STRING && value.u.str.len > 0) {
+                if (set_string(m->bar_chars, sizeof m->bar_chars,
+                               value.u.str.ptr, value.u.str.len))
+                    changed = true;
+            } else if (key_is(key, "cava_path") &&
+                       value.type == TOML_STRING) {
+                if (set_string(m->cava_path, sizeof m->cava_path,
+                               value.u.str.ptr, value.u.str.len))
+                    changed = true;
+            }
         }
     }
     return changed;
@@ -630,6 +674,10 @@ static bool statusbar_known_key(int id, const char *key)
     if (id == STATUSBAR_CMD_DURATION) return key_is(key, "min_time");
     if (id == STATUSBAR_TIME) return key_is(key, "time_format");
     if (id == STATUSBAR_BUSY) return key_is(key, "idle");
+    if (id == STATUSBAR_CAVA)
+        return key_is(key, "bars") || key_is(key, "framerate") ||
+               key_is(key, "hide_when_silent") || key_is(key, "bar_chars") ||
+               key_is(key, "cava_path");
     return false;
 }
 
@@ -958,6 +1006,20 @@ void statusbar_format(const Statusbar *sb, char *out, size_t capacity)
     if (m->idle[0])
         append_kv_string(out, capacity, &used, "idle", m->idle);
 
+    m = &sb->modules[STATUSBAR_CAVA];
+    append_module_table(out, capacity, &used, "cava", m, true);
+    append_kv_int(out, capacity, &used, "bars", m->bars);
+    append_kv_int(out, capacity, &used, "framerate", m->framerate);
+    {
+        const char *b = m->hide_when_silent
+                            ? "hide_when_silent = true\n"
+                            : "hide_when_silent = false\n";
+        buf_append(out, capacity, &used, b, strlen(b));
+    }
+    append_kv_string(out, capacity, &used, "bar_chars", m->bar_chars);
+    if (m->cava_path[0])
+        append_kv_string(out, capacity, &used, "cava_path", m->cava_path);
+
     {
         int idx;
         for (idx = 0; idx < sb->image_count; idx++) {
@@ -1262,6 +1324,108 @@ float statusbar_busy_idle_scale(void)
     return BUSY_IDLE_SCALE;
 }
 
+static bool format_contains_cava(const char *fmt)
+{
+    const char *p = fmt ? fmt : "";
+
+    while (*p) {
+        if (*p == '$') {
+            char name[32];
+            size_t n = 0;
+            const char *q = p + 1;
+
+            while ((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') ||
+                   (*q >= '0' && *q <= '9') || *q == '_') {
+                if (n + 1 < sizeof name)
+                    name[n++] = *q;
+                q++;
+            }
+            name[n] = '\0';
+            if (n > 0 && key_is(name, "cava"))
+                return true;
+            p = q;
+        } else {
+            p++;
+        }
+    }
+    return false;
+}
+
+bool statusbar_uses_cava(const Statusbar *sb)
+{
+    if (!sb)
+        return false;
+    return format_contains_cava(sb->format) ||
+           format_contains_cava(sb->center_format) ||
+           format_contains_cava(sb->right_format);
+}
+
+static int cava_extract_glyphs(const Statusbar *sb, char glyphs[32][8])
+{
+    const char *src = (sb && sb->modules[STATUSBAR_CAVA].bar_chars[0])
+                          ? sb->modules[STATUSBAR_CAVA].bar_chars
+                          : "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588";
+    const char *p = src;
+    int count = 0;
+
+    while (*p && count < 32) {
+        Uint32 cp = SDL_StepUTF8(&p, NULL);
+        char *end;
+
+        if (!cp)
+            break;
+        end = SDL_UCS4ToUTF8(cp, glyphs[count]);
+        *end = '\0';
+        count++;
+    }
+    if (count < 2) {
+        static const char *const fallback[2] = { "\u2581", "\u2588" };
+        snprintf(glyphs[0], 8, "%s", fallback[0]);
+        snprintf(glyphs[1], 8, "%s", fallback[1]);
+        return 2;
+    }
+    return count;
+}
+
+int statusbar_cava_glyph_count(const Statusbar *sb)
+{
+    char glyphs[32][8];
+    return cava_extract_glyphs(sb, glyphs);
+}
+
+void statusbar_cava_format_bars(const Statusbar *sb,
+                                const uint8_t *levels, int count,
+                                char *out, size_t capacity)
+{
+    char glyphs[32][8];
+    int glyph_count;
+    size_t used = 0;
+    int i;
+
+    if (!out || capacity == 0)
+        return;
+    out[0] = '\0';
+    if (!levels || count <= 0)
+        return;
+
+    glyph_count = cava_extract_glyphs(sb, glyphs);
+    for (i = 0; i < count; i++) {
+        int idx = (int)levels[i];
+        size_t len;
+
+        if (idx < 0)
+            idx = 0;
+        if (idx >= glyph_count)
+            idx = glyph_count - 1;
+        len = strlen(glyphs[idx]);
+        if (used + len >= capacity)
+            break;
+        memcpy(out + used, glyphs[idx], len);
+        used += len;
+    }
+    out[used] = '\0';
+}
+
 /* ------------------------------------------------------------------------- */
 /* Rendering                                                                  */
 /* ------------------------------------------------------------------------- */
@@ -1460,6 +1624,7 @@ static const StatusbarModuleValue *state_value(const StatusbarState *state,
     case STATUSBAR_CMD_DURATION: return &state->cmd_duration;
     case STATUSBAR_TIME: return &state->time;
     case STATUSBAR_BUSY: return &state->busy;
+    case STATUSBAR_CAVA: return &state->cava;
     default: return NULL;
     }
 }

@@ -61,6 +61,7 @@ typedef enum {
     STATUSBAR_CMD_DURATION,
     STATUSBAR_TIME,
     STATUSBAR_BUSY,
+    STATUSBAR_CAVA,
     STATUSBAR_MODULE_COUNT
 } StatusbarModuleId;
 
@@ -101,6 +102,13 @@ typedef struct StatusbarModule {
      * statusbar_busy_idle_default); `idle` optionally overrides the resting
      * icon when the user sets it. */
     char idle[32];             /* resting glyph override, "" = default */
+
+    /* [cava] */
+    int  bars;                 /* number of visualizer bars (2..64)    */
+    int  framerate;            /* cava update FPS (5..120)             */
+    bool hide_when_silent;     /* collapse module when all bars are 0  */
+    char bar_chars[128];       /* UTF-8 height ramp, low to high       */
+    char cava_path[512];       /* optional cava binary path, "" = PATH */
 } StatusbarModule;
 
 #define STATUSBAR_HEIGHT_MAX      96   /* maximum bar / image height (logical px) */
@@ -199,6 +207,19 @@ const char *statusbar_busy_idle_default(void);
  * A `[busy] idle` override is drawn at its natural size. */
 float statusbar_busy_idle_scale(void);
 
+/* True when `$cava` appears in any of the three container format strings. */
+bool statusbar_uses_cava(const Statusbar *statusbar);
+
+/* Number of distinct bar-height glyphs configured in `[cava] bar_chars`
+ * (at least 2). The cava `ascii_max_range` should be `count - 1`. */
+int statusbar_cava_glyph_count(const Statusbar *statusbar);
+
+/* Map raw bar levels (0..glyph_count-1) into UTF-8 bar glyphs from
+ * `[cava] bar_chars`. */
+void statusbar_cava_format_bars(const Statusbar *statusbar,
+                                const uint8_t *levels, int count,
+                                char *out, size_t capacity);
+
 /* ------------------------------------------------------------------------- */
 /* Rendering                                                                  */
 /* ------------------------------------------------------------------------- */
@@ -222,6 +243,7 @@ typedef struct StatusbarState {
     StatusbarModuleValue cmd_duration;
     StatusbarModuleValue time;
     StatusbarModuleValue busy;
+    StatusbarModuleValue cava;
 } StatusbarState;
 
 /* One styled run inside a rendered line. `start` and `length` index `out`

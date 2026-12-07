@@ -1,4 +1,5 @@
 /* Self-test coverage for transactional reload and targeted configuration edits. */
+#include "cava.h"
 #include "config_watch.h"
 #include "settings.h"
 #include "statusbar.h"
@@ -177,6 +178,54 @@ int config_test(void)
     config_check(!statusbar_reload_text(&statusbar, text, strlen(text), &changed,
                                         error, sizeof error),
                  "negative statusbar height is refused", &failures);
+
+    statusbar_default(&statusbar);
+    config_check(!statusbar_uses_cava(&statusbar),
+                 "default statusbar does not activate cava", &failures);
+    text = "center_format = \"$cava\"\n"
+           "[cava]\n"
+           "bars = 16\n"
+           "framerate = 60\n"
+           "hide_when_silent = true\n"
+           "bar_chars = \"_.oO\"\n"
+           "cava_path = \"/usr/bin/cava\"\n";
+    config_check(statusbar_reload_text(&statusbar, text, strlen(text), &changed,
+                                       error, sizeof error) &&
+                 statusbar_uses_cava(&statusbar) &&
+                 statusbar.modules[STATUSBAR_CAVA].bars == 16 &&
+                 statusbar.modules[STATUSBAR_CAVA].framerate == 60 &&
+                 statusbar.modules[STATUSBAR_CAVA].hide_when_silent &&
+                 statusbar_cava_glyph_count(&statusbar) == 4 &&
+                 strcmp(statusbar.modules[STATUSBAR_CAVA].cava_path, "/usr/bin/cava") == 0,
+                 "[cava] module parses and activates on $cava", &failures);
+    {
+        uint8_t levels[8];
+        char bars_out[64];
+        StatusbarState st;
+        StatusbarRun runs[8];
+        char line[128];
+        int n = cava_parse_frame("0;1;2;3;9;", 10, 3, levels, 8);
+        int run_count;
+
+        config_check(n == 5 && levels[0] == 0 && levels[1] == 1 &&
+                     levels[2] == 2 && levels[3] == 3 && levels[4] == 3,
+                     "cava_parse_frame parses and clamps raw ASCII frames",
+                     &failures);
+        statusbar_cava_format_bars(&statusbar, levels, n, bars_out, sizeof bars_out);
+        config_check(strcmp(bars_out, "_.oOO") == 0,
+                     "statusbar_cava_format_bars maps levels to bar_chars",
+                     &failures);
+        memset(&st, 0, sizeof st);
+        st.cava.value = bars_out;
+        run_count = statusbar_render(&statusbar, &st, "$cava", line, sizeof line,
+                                     runs, 8);
+        config_check(run_count == 1 && strcmp(line, "_.oOO") == 0,
+                     "$cava renders formatted equalizer bars", &failures);
+    }
+    text = "[cava]\nbars = 999\n";
+    config_check(!statusbar_reload_text(&statusbar, text, strlen(text), &changed,
+                                        error, sizeof error),
+                 "out-of-range [cava] bars is refused on reload", &failures);
 
     text = "# header\r\n[window]\r\n  opacity = 0.8   # keep this\r\n"
            "backdrop = \"mica\" # and this\r\n[font]\r\nsize = 11\r\n";
