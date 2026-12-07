@@ -93,6 +93,8 @@ typedef struct App {
     Settings         settings;
     Statusbar        statusbar;
     Glyphs           statusbar_glyphs;
+    char             statusbar_user[1024];
+    char             statusbar_hostname[1024];
     Git             *git;
     Cava            *cava;
     int              cava_bars;

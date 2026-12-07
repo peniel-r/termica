@@ -163,7 +163,7 @@ def statusbar_reference(status, header):
     common = re.findall(r'key_is\(key,\s*"([^"]+)"\)', common_part)
     pieces = re.split(r'if \(id == STATUSBAR_(\w+)\)', known)
     module_keys = dict(zip(pieces[1::2], pieces[2::2]))
-    if set(module_keys) != {identifier for _, identifier in modules} - {'GIT_BRANCH'}:
+    if set(module_keys) != {identifier for _, identifier in modules} - {'GIT_BRANCH', 'USER', 'HOSTNAME'}:
         raise ValueError('statusbar module keys changed; inspect generator')
     defaults = function(status, 'set_module_defaults')
     generic = defaults.split('m = &sb->modules[STATUSBAR_', 1)[0]
@@ -242,6 +242,9 @@ def statusbar_reference(status, header):
         if len(set(names)) != len(names) or any(key not in descriptions for key in names):
             raise ValueError('unknown statusbar module key for ' + name)
         lines.extend(['### `[' + name + ']`', ''])
+        if name in ('user', 'hostname'):
+            lines.extend(['Local effective account name.' if name == 'user' else 'Local host name.',
+                          'Cached at startup; no shell integration required. Remote SSH identity is not inferred. Unavailable values hide the module.', ''])
         rows = []
         for key in names:
             field = 'min_time_ms' if key == 'min_time' else key

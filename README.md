@@ -309,7 +309,7 @@ truncation_length = 1
 ```
 
 Modules: `directory`, `git_branch`, `git_status`, `cmd_status`,
-`cmd_duration`, `time`, `busy`, `cava` (live audio spectrum visualizer powered
+`cmd_duration`, `time`, `busy`, `user`, `hostname`, `cava` (live audio spectrum visualizer powered
 by an installed `cava` binary; only spawned when `$cava` is present in a format
 string), and named `[image.<name>]` SVG/pixmap modules
 referenced with `$image.<name>` (see
@@ -319,6 +319,12 @@ be customized with top-level `height` (clamped at 96 px). The style grammar is
 `fg:#RRGGBB bg:#RRGGBB bold italic underline dim`. The bar's font is separate
 from the grid font and never smaller than 9 pt. The full default file is in
 [DESIGN.md](DESIGN.md#status-bar).
+
+`$user` and `$hostname` show the local effective account and host; they do not
+require shell integration or change when a shell connects over SSH. Values are
+cached at startup and hidden if unavailable. Add them to any container, e.g.
+`format = "$user@$hostname $directory"`. Both `[user]` and `[hostname]` support
+`format`, `symbol`, and `style`; the default layout is unchanged.
 
 ### Shell integration
 

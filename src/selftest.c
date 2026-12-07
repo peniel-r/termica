@@ -1763,7 +1763,7 @@ static void test_statusbar_settings(void)
     Statusbar again;
     char text[8192];
     const char *document =
-        "format = '$directory$git_branch $time'\n"
+        "format = '$user@$hostname $directory$git_branch $time'\n"
         "[font]\n"
         "face = 'GeistMono NF'\n"
         "size = 8\n"
@@ -1773,7 +1773,15 @@ static void test_statusbar_settings(void)
         "style = 'fg:#aabbcc bold'\n"
         "\n"
         "[cmd_duration]\n"
-        "min_time = 1000\n";
+        "min_time = 1000\n"
+        "[user]\n"
+        "format = '[$symbol$value]($style)'\n"
+        "symbol = 'U:'\n"
+        "style = 'fg:#112233 bold'\n"
+        "[hostname]\n"
+        "format = '[$value]($style)'\n"
+        "symbol = 'H:'\n"
+        "style = 'fg:#445566 italic'\n";
 
     statusbar_default(&sb);
     check(sb.point_size == 11.0f, "default statusbar size is 11");
@@ -1791,7 +1799,7 @@ static void test_statusbar_settings(void)
           "module style resolves to color + bold");
     check(sb.modules[STATUSBAR_CMD_DURATION].min_time_ms == 1000,
           "cmd_duration min_time parses");
-    check(strcmp(sb.format, "$directory$git_branch $time") == 0,
+    check(strcmp(sb.format, "$user@$hostname $directory$git_branch $time") == 0,
           "top-level format parses");
 
     statusbar_format(&sb, text, sizeof text);
@@ -1803,8 +1811,12 @@ static void test_statusbar_settings(void)
     check(statusbar_parse_toml(&again, text, strlen(text)),
           "the formatted file reparses");
     check(again.point_size == 11.0f &&
-              again.modules[STATUSBAR_DIRECTORY].truncation_length == 2,
-          "the statusbar format round trip holds");
+              again.modules[STATUSBAR_DIRECTORY].truncation_length == 2 &&
+              strcmp(again.modules[STATUSBAR_USER].symbol, "U:") == 0 &&
+              again.modules[STATUSBAR_USER].parsed_style.bold &&
+              strcmp(again.modules[STATUSBAR_HOSTNAME].symbol, "H:") == 0 &&
+              again.modules[STATUSBAR_HOSTNAME].parsed_style.italic,
+          "statusbar settings including identity styles survive export and reparse");
 
     /* The three containers and the reserved busy slot parse and round trip. */
     {
@@ -1901,6 +1913,62 @@ static void test_statusbar_render(void)
     count = statusbar_render(&sb, &state, "$busy", out, sizeof out, runs, 32);
     check(count == 1 && runs[0].scale == 1.25f,
           "the resting icon's scale reaches its run");
+}
+
+static void test_statusbar_identity(void)
+{
+    Statusbar sb;
+    StatusbarState state = {0};
+    StatusbarRun runs[16];
+    char out[4096], user[1024], hostname[1024];
+    char error[256];
+    bool changed;
+    int count;
+    const char *text =
+        "format = '$user@$hostname'\n"
+        "[user]\nformat = '[$symbol$value]($style)'\nsymbol = 'U:'\n"
+        "style = 'fg:#112233 bold'\n"
+        "[hostname]\nformat = '[$value]($style)'\nstyle = 'fg:#445566 italic'\n";
+
+    statusbar_default(&sb);
+    check(statusbar_reload_text(&sb, text, strlen(text), &changed, error,
+                                sizeof error), "identity module configuration reloads");
+    state.user.value = "Zoë";
+    state.hostname.value = "dev-host";
+    count = statusbar_render(&sb, &state, sb.format, out, sizeof out, runs, 16);
+    check(strcmp(out, "U:Zoë@dev-host") == 0 && count == 3 &&
+          runs[0].style.bold && runs[0].style.fg.r == 0x11 &&
+          runs[2].style.italic && runs[2].style.fg.r == 0x44,
+          "UTF-8 user and hostname render with their configured symbols and styles");
+    text = "[user]\nstyle = 'invalid'\n";
+    check(!statusbar_reload_text(&sb, text, strlen(text), &changed, error,
+                                 sizeof error) &&
+          strcmp(sb.format, "$user@$hostname") == 0,
+          "invalid identity style reload preserves the live configuration");
+    text = "[hostname]\nsymbol = 3\n";
+    check(!statusbar_reload_text(&sb, text, strlen(text), &changed, error,
+                                 sizeof error), "hostname symbol requires a string");
+
+    memset(&state, 0, sizeof state);
+    statusbar_render(&sb, &state, "$user $hostname $time", out, sizeof out,
+                     runs, 16);
+    check(out[0] == '\0', "unavailable identity modules hide their symbols and spacing");
+
+    statusbar_identity(user, sizeof user, hostname, sizeof hostname);
+    state.user.value = user[0] ? user : NULL;
+    state.hostname.value = hostname[0] ? hostname : NULL;
+    statusbar_render(&sb, &state, "$user@$hostname", out, sizeof out, runs, 16);
+    check(user[0] && hostname[0] && strstr(out, user) && strstr(out, hostname),
+          "native local account and hostname reach the statusbar renderer");
+    user[0] = 'x'; user[1] = 'y';
+    hostname[0] = 'x'; hostname[1] = 'y';
+    statusbar_identity(user, 1, hostname, 1);
+    check(user[0] == '\0' && user[1] == 'y' &&
+          hostname[0] == '\0' && hostname[1] == 'y',
+          "insufficient identity buffers are empty without overwriting adjacent bytes");
+    statusbar_identity(user + 1, 0, hostname + 1, 0);
+    check(user[1] == 'y' && hostname[1] == 'y',
+          "zero-capacity identity buffers remain untouched");
 }
 
 /* The pure statusbar helpers. */
@@ -2605,6 +2673,7 @@ int term_selftest(void)
     test_tabs();
     test_statusbar_settings();
     test_statusbar_render();
+    test_statusbar_identity();
     test_statusbar_helpers();
     test_git_parser();
     test_term_pwd_and_prompts();

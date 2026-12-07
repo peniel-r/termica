@@ -1020,6 +1020,8 @@ int main(int argc, char **argv)
     glass_sync_window_rect(&app.glass, app.window);
 
     open_statusbar_font(&app, font_path);
+    statusbar_identity(app.statusbar_user, sizeof app.statusbar_user,
+                        app.statusbar_hostname, sizeof app.statusbar_hostname);
 
     /* Keep the material that is really in effect: Mica may be unavailable
      * on an older Windows, and the window falls back to the panel. */

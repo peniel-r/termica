@@ -1252,6 +1252,10 @@ static void statusbar_fill_state(App *app, StatusbarState *state,
     const char *pwd = term ? term_pwd(term) : NULL;
 
     memset(state, 0, sizeof *state);
+    if (app->statusbar_user[0])
+        state->user.value = app->statusbar_user;
+    if (app->statusbar_hostname[0])
+        state->hostname.value = app->statusbar_hostname;
     if (!term)
         return;
 

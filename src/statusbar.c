@@ -5,6 +5,10 @@
  * recognized values transactionally, retaining the old bar on errors.
  */
 
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "statusbar.h"
 
 #include "settings.h"
@@ -20,6 +24,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <errno.h>
+#include <pwd.h>
+#include <unistd.h>
+#endif
 
 #define STATUSBAR_FILE_NAME "statusbar.toml"
 
@@ -269,6 +281,12 @@ static void set_module_defaults(Statusbar *sb)
     snprintf(m->bar_chars, sizeof m->bar_chars, "%s",
              "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588");
     m->cava_path[0] = '\0';
+
+    m = &sb->modules[STATUSBAR_USER];
+    snprintf(m->style, sizeof m->style, "%s", "fg:#9ccfd8");
+
+    m = &sb->modules[STATUSBAR_HOSTNAME];
+    snprintf(m->style, sizeof m->style, "%s", "fg:#c4a7e7");
 }
 
 void statusbar_default(Statusbar *sb)
@@ -344,6 +362,10 @@ static int module_id(const char *name)
         return STATUSBAR_BUSY;
     if (key_is(name, "cava"))
         return STATUSBAR_CAVA;
+    if (key_is(name, "user"))
+        return STATUSBAR_USER;
+    if (key_is(name, "hostname"))
+        return STATUSBAR_HOSTNAME;
     return -1;
 }
 
@@ -1020,6 +1042,11 @@ void statusbar_format(const Statusbar *sb, char *out, size_t capacity)
     if (m->cava_path[0])
         append_kv_string(out, capacity, &used, "cava_path", m->cava_path);
 
+    append_module_table(out, capacity, &used, "user",
+                        &sb->modules[STATUSBAR_USER], true);
+    append_module_table(out, capacity, &used, "hostname",
+                        &sb->modules[STATUSBAR_HOSTNAME], true);
+
     {
         int idx;
         for (idx = 0; idx < sb->image_count; idx++) {
@@ -1081,6 +1108,65 @@ bool statusbar_load(Statusbar *sb)
     if (error[0])
         fprintf(stderr, "statusbar: %s: %s\n", path, error);
     return parsed;
+}
+
+void statusbar_identity(char *user, size_t user_capacity,
+                        char *hostname, size_t hostname_capacity)
+{
+    if (user_capacity)
+        user[0] = '\0';
+    if (hostname_capacity)
+        hostname[0] = '\0';
+#ifdef _WIN32
+    {
+        wchar_t name[257];
+        DWORD length = (DWORD)(sizeof name / sizeof name[0]);
+        if (user_capacity && GetUserNameW(name, &length)) {
+            int bytes = WideCharToMultiByte(CP_UTF8, 0, name, -1, NULL, 0,
+                                            NULL, NULL);
+            if (bytes > 0 && (size_t)bytes <= user_capacity)
+                WideCharToMultiByte(CP_UTF8, 0, name, -1, user, bytes, NULL, NULL);
+        }
+        length = (DWORD)(sizeof name / sizeof name[0]);
+        if (hostname_capacity &&
+            GetComputerNameExW(ComputerNameDnsHostname, name, &length)) {
+            int bytes = WideCharToMultiByte(CP_UTF8, 0, name, -1, NULL, 0,
+                                            NULL, NULL);
+            if (bytes > 0 && (size_t)bytes <= hostname_capacity)
+                WideCharToMultiByte(CP_UTF8, 0, name, -1, hostname, bytes,
+                                    NULL, NULL);
+        }
+    }
+#else
+    if (user_capacity) {
+        struct passwd account;
+        struct passwd *found = NULL;
+        long suggested = sysconf(_SC_GETPW_R_SIZE_MAX);
+        size_t size = suggested > 0 ? (size_t)suggested : 16384;
+        char *scratch = NULL;
+        int result;
+        do {
+            char *next = realloc(scratch, size);
+            if (!next) {
+                free(scratch);
+                scratch = NULL;
+                break;
+            }
+            scratch = next;
+            result = getpwuid_r(geteuid(), &account, scratch, size, &found);
+            if (result == 0 && found && strlen(found->pw_name) < user_capacity)
+                SDL_strlcpy(user, found->pw_name, user_capacity);
+            size *= 2;
+        } while (result == ERANGE);
+        free(scratch);
+    }
+    if (hostname_capacity) {
+        char name[256];
+        if (gethostname(name, sizeof name) == 0 &&
+            memchr(name, '\0', sizeof name) && strlen(name) < hostname_capacity)
+            SDL_strlcpy(hostname, name, hostname_capacity);
+    }
+#endif
 }
 
 
@@ -1625,6 +1711,8 @@ static const StatusbarModuleValue *state_value(const StatusbarState *state,
     case STATUSBAR_TIME: return &state->time;
     case STATUSBAR_BUSY: return &state->busy;
     case STATUSBAR_CAVA: return &state->cava;
+    case STATUSBAR_USER: return &state->user;
+    case STATUSBAR_HOSTNAME: return &state->hostname;
     default: return NULL;
     }
 }

@@ -62,6 +62,8 @@ typedef enum {
     STATUSBAR_TIME,
     STATUSBAR_BUSY,
     STATUSBAR_CAVA,
+    STATUSBAR_USER,
+    STATUSBAR_HOSTNAME,
     STATUSBAR_MODULE_COUNT
 } StatusbarModuleId;
 
@@ -171,8 +173,13 @@ bool statusbar_reload(Statusbar *statusbar, bool *changed,
 bool statusbar_style_parse(const char *text, StatusbarStyle *out);
 
 /* ------------------------------------------------------------------------- */
-/* Pure helpers the app and self test share                                   */
+/* Helpers the app and self test share                                        */
 /* ------------------------------------------------------------------------- */
+
+/* Local effective account and host as UTF-8. Call once at startup; unavailable
+ * values or values that do not fit are empty, never partially truncated. */
+void statusbar_identity(char *user, size_t user_capacity,
+                        char *hostname, size_t hostname_capacity);
 
 /* A path shortened for the directory module: `home_symbol` replaces the
  * home directory, then only the last `truncation_length` components are
@@ -244,6 +251,8 @@ typedef struct StatusbarState {
     StatusbarModuleValue time;
     StatusbarModuleValue busy;
     StatusbarModuleValue cava;
+    StatusbarModuleValue user;
+    StatusbarModuleValue hostname;
 } StatusbarState;
 
 /* One styled run inside a rendered line. `start` and `length` index `out`
