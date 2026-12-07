@@ -62,6 +62,7 @@ typedef enum {
     STATUSBAR_TIME,
     STATUSBAR_BUSY,
     STATUSBAR_CAVA,
+    STATUSBAR_MUX,
     STATUSBAR_MODULE_COUNT
 } StatusbarModuleId;
 
@@ -244,6 +245,7 @@ typedef struct StatusbarState {
     StatusbarModuleValue time;
     StatusbarModuleValue busy;
     StatusbarModuleValue cava;
+    StatusbarModuleValue mux;
 } StatusbarState;
 
 /* One styled run inside a rendered line. `start` and `length` index `out`

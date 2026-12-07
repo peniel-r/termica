@@ -22,7 +22,13 @@ typedef struct FrameContext {
     SDL_Color                 cursor_color;
     GhosttyCursorStyle        cursor_style;
     const Hyperlink          *hovered_link;
-    int                       row_offset; /* window y mapped to target y */
+    int                       grid_left;
+    int                       grid_top;
+    int                       columns;
+    int                       rows;
+    int                       col_offset; /* target x offset inside texture */
+    int                       row_offset; /* target y offset inside texture */
+    bool                      is_active;
 } FrameContext;
 
 typedef struct CellPaint {
@@ -42,14 +48,16 @@ typedef struct CellPaint {
     bool            hyperlink;
 } CellPaint;
 
-static float cell_x(const App *app, int column)
+static float cell_x(const FrameContext *frame, int column)
 {
-    return (float)(app->grid_left + column * app->glyphs.cell_width);
+    return (float)(frame->grid_left + column * frame->app->glyphs.cell_width -
+                   frame->col_offset);
 }
 
-static float cell_y(const App *app, int row)
+static float cell_y(const FrameContext *frame, int row)
 {
-    return (float)(app->grid_top + row * app->glyphs.cell_height);
+    return (float)(frame->grid_top + row * frame->app->glyphs.cell_height -
+                   frame->row_offset);
 }
 
 /* A block cursor covers the glyph, so the glyph is drawn again in the
@@ -62,8 +70,7 @@ static void draw_cell_glyph(const FrameContext *frame, const CellPaint *cell,
     if (style->hidden || cell->text_length == 0)
         return;
     glyphs_draw_text(&app->glyphs, (const char *)cell->text, cell->text_length,
-                     cell_x(app, cell->column),
-                     cell_y(app, cell->row) - frame->row_offset,
+                     cell_x(frame, cell->column), cell_y(frame, cell->row),
                      style->bold, style->italic,
                      covered ? frame->default_background : style->foreground);
 }
@@ -72,8 +79,8 @@ static void draw_cell_cursor(const FrameContext *frame, const CellPaint *cell,
                              const CellStyle *style)
 {
     App *app = frame->app;
-    float x = cell_x(app, cell->column);
-    float y = cell_y(app, cell->row) - frame->row_offset;
+    float x = cell_x(frame, cell->column);
+    float y = cell_y(frame, cell->row);
     float width = (float)app->glyphs.cell_width;
     float height = (float)app->glyphs.cell_height;
 
@@ -204,8 +211,8 @@ static void draw_cell_background(const FrameContext *frame,
 {
     App *app = frame->app;
     CellStyle style;
-    float x = cell_x(app, cell->column);
-    float y = cell_y(app, cell->row) - frame->row_offset;
+    float x = cell_x(frame, cell->column);
+    float y = cell_y(frame, cell->row);
     float width = (float)app->glyphs.cell_width * (cell->wide ? 2.0f : 1.0f);
     float height = (float)app->glyphs.cell_height;
 
@@ -219,8 +226,8 @@ static void draw_cell_decorations(const FrameContext *frame,
                                   const CellStyle *style)
 {
     App *app = frame->app;
-    float x = cell_x(app, cell->column);
-    float y = cell_y(app, cell->row) - frame->row_offset;
+    float x = cell_x(frame, cell->column);
+    float y = cell_y(frame, cell->row);
     float width = (float)app->glyphs.cell_width * (cell->wide ? 2.0f : 1.0f);
     float height = (float)app->glyphs.cell_height;
 
@@ -271,8 +278,10 @@ static void update_text_input_area(App *app)
 
 /* The text the IME is still composing. It is not in the screen buffer, so
  * without this the user types and sees nothing until the commit. */
-static void draw_composition(App *app, int cursor_column, int cursor_row)
+static void draw_composition(const FrameContext *frame, int cursor_column,
+                             int cursor_row)
 {
+    App *app = frame->app;
     const Session *s = app_active_session_const(app);
     const char *text = s ? s->composing : NULL;
     int column = cursor_column;
@@ -280,7 +289,7 @@ static void draw_composition(App *app, int cursor_column, int cursor_row)
     if (!s || s->composing_length == 0)
         return;
 
-    while (*text && column < app->columns) {
+    while (*text && column < frame->columns) {
         char utf8[8];
         char *end;
         Uint32 codepoint = SDL_StepUTF8(&text, NULL);
@@ -290,8 +299,8 @@ static void draw_composition(App *app, int cursor_column, int cursor_row)
         end = SDL_UCS4ToUTF8(codepoint, utf8);
         *end = '\0';
         glyphs_draw_text(&app->glyphs, utf8, (size_t)(end - utf8),
-                         cell_x(app, column), cell_y(app, cursor_row), false,
-                         false, CHROME_STATUS_TEXT);
+                         cell_x(frame, column), cell_y(frame, cursor_row),
+                         false, false, CHROME_STATUS_TEXT);
         column++;
     }
 }
@@ -345,37 +354,61 @@ static void cache_release_rows(struct RenderCache *cache)
     cache->valid = false;
 }
 
+void render_free_session(struct Session *s)
+{
+    if (!s || !s->render_cache)
+        return;
+    cache_release_rows(s->render_cache);
+    SDL_free(s->render_cache);
+    s->render_cache = NULL;
+}
+
 void render_invalidate(App *app)
 {
-    if (app && app->render_cache) {
-        app->render_cache->valid = false;
-        app->render_cache->unavailable = false;
+    int i;
+
+    if (!app)
+        return;
+    for (i = 0; i < app->layout.pane_count; i++) {
+        Pane *p = app->layout.panes[i];
+        if (p && p->session && p->session->render_cache) {
+            p->session->render_cache->valid = false;
+            p->session->render_cache->unavailable = false;
+        }
     }
 }
 
 void render_free(App *app)
 {
-    if (!app || !app->render_cache)
+    int i;
+
+    if (!app)
         return;
-    cache_release_rows(app->render_cache);
-    SDL_free(app->render_cache);
-    app->render_cache = NULL;
+    for (i = 0; i < app->layout.pane_count; i++) {
+        Pane *p = app->layout.panes[i];
+        if (p && p->session)
+            render_free_session(p->session);
+    }
 }
 
-static struct RenderCache *cache_prepare(App *app, int width, int height)
+static struct RenderCache *cache_prepare(App *app, Session *session,
+                                         int columns, int rows,
+                                         int grid_left, int grid_top)
 {
-    struct RenderCache *cache = app->render_cache;
+    struct RenderCache *cache = session->render_cache;
+    int width = columns * app->glyphs.cell_width;
+    int height = rows * app->glyphs.cell_height;
     bool changed;
 
     if (!cache) {
         cache = SDL_calloc(1, sizeof *cache);
         if (!cache)
             return NULL;
-        app->render_cache = cache;
+        session->render_cache = cache;
     }
     changed = cache->width != width || cache->height != height ||
-              cache->rows != app->rows || cache->columns != app->columns ||
-              cache->grid_left != app->grid_left || cache->grid_top != app->grid_top ||
+              cache->rows != rows || cache->columns != columns ||
+              cache->grid_left != grid_left || cache->grid_top != grid_top ||
               cache->cell_width != app->glyphs.cell_width ||
               cache->cell_height != app->glyphs.cell_height;
     if (changed) {
@@ -383,22 +416,22 @@ static struct RenderCache *cache_prepare(App *app, int width, int height)
         cache->unavailable = false;
         cache->width = width;
         cache->height = height;
-        cache->rows = app->rows;
-        cache->columns = app->columns;
-        cache->grid_left = app->grid_left;
-        cache->grid_top = app->grid_top;
+        cache->rows = rows;
+        cache->columns = columns;
+        cache->grid_left = grid_left;
+        cache->grid_top = grid_top;
         cache->cell_width = app->glyphs.cell_width;
         cache->cell_height = app->glyphs.cell_height;
     }
-    if (cache->unavailable || width <= 0 || height <= 0 || app->rows <= 0 ||
-        app->columns <= 0 || app->glyphs.cell_height <= 0 ||
+    if (cache->unavailable || width <= 0 || height <= 0 || rows <= 0 ||
+        columns <= 0 || app->glyphs.cell_height <= 0 ||
         app->glyphs.cell_height > INT_MAX / 2 ||
-        (size_t)app->rows > SIZE_MAX / (size_t)app->columns)
+        (size_t)rows > SIZE_MAX / (size_t)columns)
         return NULL;
     if (!cache->row) {
-        cache->row = SDL_calloc((size_t)app->rows, sizeof *cache->row);
-        cache->scratch = SDL_calloc((size_t)app->rows, sizeof *cache->scratch);
-        cache->search_cells = SDL_calloc((size_t)app->rows * (size_t)app->columns, 1);
+        cache->row = SDL_calloc((size_t)rows, sizeof *cache->row);
+        cache->scratch = SDL_calloc((size_t)rows, sizeof *cache->scratch);
+        cache->search_cells = SDL_calloc((size_t)rows * (size_t)columns, 1);
         if (!cache->row || !cache->scratch || !cache->search_cells) {
             cache_release_rows(cache);
             cache->unavailable = true;
@@ -468,8 +501,8 @@ static void run_flush(const FrameContext *frame, const TextRun *run,
                       int row_position)
 {
     App *app = frame->app;
-    float x = cell_x(app, run->column);
-    float y = cell_y(app, row_position) - frame->row_offset;
+    float x = cell_x(frame, run->column);
+    float y = cell_y(frame, row_position);
     float width = (float)app->glyphs.cell_width;
     float height = (float)app->glyphs.cell_height;
     bool shaped;
@@ -600,7 +633,7 @@ static SDL_Texture *cache_texture(App *app, const struct RenderCache *cache,
 }
 
 /* Read one row's selection, hover and cursor state. */
-static void row_geometry(const FrameContext *frame, App *app,
+static void row_geometry(const FrameContext *frame,
                          GhosttyRenderStateRowIterator iterator, int32_t y,
                          bool cursor_drawn, int cursor_column, int cursor_row,
                          int *selection_start, int *selection_end,
@@ -624,7 +657,7 @@ static void row_geometry(const FrameContext *frame, App *app,
         *hover_start = y == frame->hovered_link->start_y
                            ? frame->hovered_link->start_x : 0;
         *hover_end = y == frame->hovered_link->end_y
-                         ? frame->hovered_link->end_x : app->columns - 1;
+                         ? frame->hovered_link->end_x : frame->columns - 1;
     }
     if (cursor_drawn && y == cursor_row)
         *cursor = cursor_column;
@@ -725,7 +758,7 @@ static bool grid_build(FrameContext *frame, Session *session,
         cache->opacity != app->panel_opacity)
         full = true;
     if (!full && damage != GHOSTTY_RENDER_STATE_DIRTY_FALSE) {
-        if (!cache_remap_rows(term, cache, app->rows))
+        if (!cache_remap_rows(term, cache, frame->rows))
             return false;
     }
     if (ghostty_render_state_get(term->render_state,
@@ -740,9 +773,9 @@ static bool grid_build(FrameContext *frame, Session *session,
 
         if (ghostty_render_state_row_get(term->row_iterator,
                 GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &y) != GHOSTTY_SUCCESS ||
-            y < 0 || y >= app->rows)
+            y < 0 || y >= frame->rows)
             continue;
-        row_geometry(frame, app, term->row_iterator, y, cursor_drawn,
+        row_geometry(frame, term->row_iterator, y, cursor_drawn,
                      cursor_column, cursor_row, &selection_start, &selection_end,
                      &hover_start, &hover_end, &cursor);
 
@@ -750,7 +783,7 @@ static bool grid_build(FrameContext *frame, Session *session,
             bool row_dirty = true;
             bool id_valid;
             uint8_t *search = cache->search_cells +
-                              (size_t)y * (size_t)app->columns;
+                              (size_t)y * (size_t)frame->columns;
             row = &cache->row[y];
             id_valid = ghostty_render_state_row_get(term->row_iterator,
                 GHOSTTY_RENDER_STATE_ROW_DATA_ID, &id) == GHOSTTY_SUCCESS;
@@ -765,7 +798,7 @@ static bool grid_build(FrameContext *frame, Session *session,
                 cursor != row->cursor_column ||
                 (cursor >= 0 && frame->cursor_style != row->cursor_style);
             if (session->search.open || cache->search_open) {
-                for (i = 0; i < app->columns; i++) {
+                for (i = 0; i < frame->columns; i++) {
                     uint8_t match = (uint8_t)search_cell(&session->search,
                         search_offset + (uint64_t)y, (unsigned)i);
                     if (search[i] != match) {
@@ -787,7 +820,8 @@ static bool grid_build(FrameContext *frame, Session *session,
             if (!row->text)
                 return false;
         }
-        frame->row_offset = app->grid_top + y * app->glyphs.cell_height;
+        frame->col_offset = frame->grid_left;
+        frame->row_offset = frame->grid_top + y * app->glyphs.cell_height;
         for (i = 0; i < 2; i++) {
             SDL_Texture *target = i == 0 ? row->background : row->text;
 
@@ -813,6 +847,7 @@ static bool grid_build(FrameContext *frame, Session *session,
         row->cursor_style = frame->cursor_style;
         row->valid = true;
     }
+    frame->col_offset = 0;
     frame->row_offset = 0;
     if (!SDL_SetRenderTarget(app->renderer, NULL))
         return false;
@@ -822,16 +857,18 @@ static bool grid_build(FrameContext *frame, Session *session,
 
 /* Composite one layer of every cached row. Transparent pixels leave whatever
  * was drawn underneath alone, which is what keeps image layers visible. */
-static bool grid_composite(App *app, struct RenderCache *cache, DrawPhase phase)
+static bool grid_composite(const FrameContext *frame, struct RenderCache *cache,
+                           DrawPhase phase)
 {
+    App *app = frame->app;
     int i;
 
     for (i = 0; i < cache->rows; i++) {
         SDL_Texture *texture;
         float dest_height = (float)(cache->cell_height *
                                     (phase == DRAW_BACKGROUND ? 1 : 2));
-        SDL_FRect destination = { 0.0f,
-            (float)(app->grid_top + i * app->glyphs.cell_height),
+        SDL_FRect destination = { (float)frame->grid_left,
+            (float)(frame->grid_top + i * app->glyphs.cell_height),
             (float)cache->width, dest_height };
         if (!cache->row[i].valid)
             continue;
@@ -850,9 +887,10 @@ static bool grid_direct(FrameContext *frame, Session *session, DrawPhase phase,
                         bool cursor_drawn, int cursor_column, int cursor_row,
                         uint64_t search_offset)
 {
-    App *app = frame->app;
     Term *term = &session->term;
 
+    frame->col_offset = 0;
+    frame->row_offset = 0;
     if (ghostty_render_state_get(term->render_state,
             GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR,
             &term->row_iterator) != GHOSTTY_SUCCESS)
@@ -863,12 +901,11 @@ static bool grid_direct(FrameContext *frame, Session *session, DrawPhase phase,
 
         if (ghostty_render_state_row_get(term->row_iterator,
                 GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &y) != GHOSTTY_SUCCESS ||
-            y < 0 || y >= app->rows)
+            y < 0 || y >= frame->rows)
             continue;
-        row_geometry(frame, app, term->row_iterator, y, cursor_drawn,
+        row_geometry(frame, term->row_iterator, y, cursor_drawn,
                      cursor_column, cursor_row, &selection_start, &selection_end,
                      &hover_start, &hover_end, &cursor);
-        frame->row_offset = app->grid_top + y * app->glyphs.cell_height;
         if (ghostty_render_state_row_get(term->row_iterator,
                 GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
                 &term->cell_iterator) != GHOSTTY_SUCCESS)
@@ -877,128 +914,66 @@ static bool grid_direct(FrameContext *frame, Session *session, DrawPhase phase,
                   cursor_drawn, cursor_column, cursor_row, search_offset,
                   phase);
     }
-    frame->row_offset = 0;
     return true;
 }
 
 /* Draw one image layer, clipped to the cell grid. */
-static void draw_image_layer(App *app, Session *session, GhosttyImageLayer layer)
+static void draw_image_layer(const FrameContext *frame, Session *session,
+                             GhosttyImageLayer layer)
 {
+    App *app = frame->app;
+
     images_draw(&app->images, app->renderer, &session->term, layer,
-                app->grid_left, app->grid_top,
-                app->columns * app->glyphs.cell_width,
-                app->rows * app->glyphs.cell_height);
+                frame->grid_left, frame->grid_top,
+                frame->columns * app->glyphs.cell_width,
+                frame->rows * app->glyphs.cell_height);
 }
 
 void render_frame(App *app)
 {
     SDL_Renderer *renderer = app->renderer;
-    Session *session = app_active_session(app);
-    Term *term = session ? &session->term : NULL;
-    GhosttyRenderStateColors state_colors =
-        GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
-    GhosttyRenderStateCursor cursor_state =
-        GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
-    GhosttyTerminalScrollbar search_bar = {0};
-    Hyperlink hovered_link;
-    bool have_hovered_link = false;
-    FrameContext frame;
-    struct RenderCache *cache;
-    int pixel_width;
-    int pixel_height;
-    int cursor_column = 0;
-    int cursor_row = 0;
-    bool cursor_drawn = false;
-    bool cursor_valid = false;
-    bool grid_painted;
-    bool full = false;
+    Tab *tab = layout_active_tab(&app->layout);
+    Pane *panes[LAYOUT_MAX_PANES];
+    int pane_count = 0;
+    Term *painted_terms[LAYOUT_MAX_PANES];
+    int painted_count = 0;
+    int pixel_width = 0;
+    int pixel_height = 0;
+    SDL_Color default_fg = { 216, 222, 233, 255 };
+    SDL_Color default_bg;
+    FrameContext active_frame;
+    int active_cursor_col = 0;
+    int active_cursor_row = 0;
+    bool active_cursor_valid = false;
+    bool have_active_frame = false;
+    uint64_t now_ms = SDL_GetTicks();
+    uint64_t earliest_anim = 0;
+    bool all_ok = true;
+    int pi;
 
-    if (!term)
+    if (!tab)
+        return;
+    pane_count = layout_collect_tab_panes(&app->layout, tab, panes,
+                                          LAYOUT_MAX_PANES);
+    if (pane_count <= 0)
         return;
 
-    if (session->search.open) {
-        search_refresh(&session->search, term);
-        term_scrollbar(term, &search_bar);
-    }
-    if (app->link_pointer_valid && app->glyphs.cell_width > 0 &&
-        app->glyphs.cell_height > 0 &&
-        app->link_pointer_x >= app->grid_left &&
-        app->link_pointer_y >= app->grid_top &&
-        chrome_search_hit(app, app->link_pointer_x, app->link_pointer_y) ==
-            CHROME_SEARCH_NONE) {
-        int x = (int)((app->link_pointer_x - app->grid_left) /
-                      app->glyphs.cell_width);
-        int y = (int)((app->link_pointer_y - app->grid_top) /
-                      app->glyphs.cell_height);
-        if (x < app->columns && y < app->rows)
-            have_hovered_link = hyperlink_at(term, x, y, &hovered_link);
-    }
+    default_bg.r = app->settings.colors.background.r;
+    default_bg.g = app->settings.colors.background.g;
+    default_bg.b = app->settings.colors.background.b;
+    default_bg.a = 255;
 
     SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
 
-    /* Animations advance before the render state is captured, so the frame
-     * we draw is the one the clock asked for. The tick invalidates image
-     * handles; nothing below holds one across it. */
-    {
-        uint64_t now_ms = SDL_GetTicks();
-        uint64_t next_ms = 0;
-
-        if (term_animation_tick(term, now_ms, &next_ms))
-            app->image_next_ms = next_ms ? next_ms : now_ms + IMAGE_MIN_FRAME_MS;
-        else
-            app->image_next_ms = 0;
-    }
-
-    /* Capture the frame after search and hover have read the grid. */
-    if (ghostty_render_state_update(term->render_state, term->handle) != GHOSTTY_SUCCESS) {
-        render_invalidate(app);
-        return;
-    }
-
-    /* Defaults and cursor, before walking the rows. */
-    ghostty_render_state_get(term->render_state,
-                             GHOSTTY_RENDER_STATE_DATA_COLORS, &state_colors);
-    frame.app = app;
-    frame.colors = state_colors;
-    frame.default_foreground = style_color(state_colors.foreground, 1.0f);
-    frame.default_background.r = app->settings.colors.background.r;
-    frame.default_background.g = app->settings.colors.background.g;
-    frame.default_background.b = app->settings.colors.background.b;
-    frame.default_background.a = 255;
-    frame.cursor_color = state_colors.cursor_has_value
-                         ? style_color(state_colors.cursor, 1.0f)
-                         : frame.default_foreground;
-    frame.cursor_style = GHOSTTY_CURSOR_STYLE_BLOCK;
-
-    if (ghostty_render_state_get(term->render_state,
-                                 GHOSTTY_RENDER_STATE_DATA_CURSOR,
-                                 &cursor_state) == GHOSTTY_SUCCESS) {
-        frame.cursor_style = cursor_state.visual_style;
-        app->cursor_blinks = cursor_state.blinking;
-        if (cursor_state.visible && cursor_state.viewport_has_value) {
-            cursor_column = cursor_state.viewport_x;
-            cursor_row = cursor_state.viewport_y;
-            cursor_drawn = true;
-            cursor_valid = true;
-        }
-    }
-    /* A blinking cursor is only drawn half the time. */
-    if (app->cursor_blinks && !app->cursor_lit)
-        cursor_drawn = false;
-
     /* 1. Clear to fully transparent; everything below blends over this. */
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    frame.hovered_link = have_hovered_link ? &hovered_link : NULL;
-    frame.row_offset = 0;
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
     SDL_RenderClear(renderer);
 
-    /* 2. The panel: our rounded fill, Liquid Glass optics, or a tint over a
-     * DWM backdrop. This is the terminal's default background, so image
-     * layers below the cell backgrounds go over it. */
+    /* 2. Background panel/glass & title/tab chrome. */
     if (window_backdrop_is_glass(app->backdrop)) {
         glass_draw(&app->glass, renderer, pixel_width, pixel_height,
-                   chrome_corner_radius(app), frame.default_background,
+                   chrome_corner_radius(app), default_bg,
                    app->panel_opacity,
                    app->backdrop == WINDOW_BACKDROP_GLASS_DARK,
                    app->link_pointer_valid,
@@ -1011,100 +986,211 @@ void render_frame(App *app)
     }
     chrome_draw_title_bar(app, pixel_width, pixel_height);
 
-    /* 3. Images below the cell backgrounds, above the panel fill. */
-    draw_image_layer(app, session, GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND);
+    memset(&active_frame, 0, sizeof active_frame);
 
-    /* 4. Rebuild only damaged row layers, then composite backgrounds, the
-     * below-text images and the text. On failure, discard partial layers and
-     * repaint the whole frame directly in the same layer order. */
-    cache = cache_prepare(app, pixel_width, pixel_height);
-    grid_painted = cache && grid_build(&frame, session, cache, cursor_drawn,
-                                       cursor_column, cursor_row,
-                                       search_bar.offset, &full);
-    if (grid_painted) {
-        grid_painted = grid_composite(app, cache, DRAW_BACKGROUND);
-        if (grid_painted) {
-            draw_image_layer(app, session, GHOSTTY_IMAGE_LAYER_BELOW_TEXT);
-            grid_painted = grid_composite(app, cache, DRAW_TEXT);
+    /* 3. Render each visible split pane within its own clipped rect. */
+    for (pi = 0; pi < pane_count; pi++) {
+        Pane *pane = panes[pi];
+        Session *session = pane ? pane->session : NULL;
+        Term *term = session ? &session->term : NULL;
+        GhosttyRenderStateColors state_colors =
+            GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
+        GhosttyRenderStateCursor cursor_state =
+            GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
+        GhosttyTerminalScrollbar search_bar = {0};
+        Hyperlink hovered_link;
+        bool have_hovered_link = false;
+        FrameContext frame;
+        struct RenderCache *cache;
+        int cursor_column = 0;
+        int cursor_row = 0;
+        bool cursor_drawn = false;
+        bool cursor_valid = false;
+        bool grid_painted = false;
+        bool full = false;
+        SDL_Rect pane_clip;
+        uint64_t anim_ms = 0;
+
+        if (!pane || !pane->visible || !term || !term->handle)
+            continue;
+
+        if (session->search.open) {
+            search_refresh(&session->search, term);
+            term_scrollbar(term, &search_bar);
         }
-        if (grid_painted)
-            draw_image_layer(app, session, GHOSTTY_IMAGE_LAYER_ABOVE_TEXT);
-        if (!grid_painted) {
-            if (!SDL_SetRenderTarget(renderer, NULL)) {
-                render_invalidate(app);
-                return;
+        if (app->link_pointer_valid && app->glyphs.cell_width > 0 &&
+            app->glyphs.cell_height > 0 &&
+            app->link_pointer_x >= (float)pane->grid_left &&
+            app->link_pointer_y >= (float)pane->grid_top &&
+            chrome_search_hit(app, app->link_pointer_x, app->link_pointer_y) ==
+                CHROME_SEARCH_NONE) {
+            int lx = (int)((app->link_pointer_x - (float)pane->grid_left) /
+                           (float)app->glyphs.cell_width);
+            int ly = (int)((app->link_pointer_y - (float)pane->grid_top) /
+                           (float)app->glyphs.cell_height);
+            if (lx >= 0 && lx < pane->columns && ly >= 0 && ly < pane->rows)
+                have_hovered_link = hyperlink_at(term, lx, ly, &hovered_link);
+        }
+
+        if (term_animation_tick(term, now_ms, &anim_ms)) {
+            uint64_t next = anim_ms ? anim_ms : now_ms + IMAGE_MIN_FRAME_MS;
+            if (earliest_anim == 0 || next < earliest_anim)
+                earliest_anim = next;
+        }
+
+        if (ghostty_render_state_update(term->render_state, term->handle)
+                != GHOSTTY_SUCCESS) {
+            render_invalidate(app);
+            all_ok = false;
+            continue;
+        }
+
+        ghostty_render_state_get(term->render_state,
+                                 GHOSTTY_RENDER_STATE_DATA_COLORS,
+                                 &state_colors);
+        memset(&frame, 0, sizeof frame);
+        frame.app = app;
+        frame.colors = state_colors;
+        frame.default_foreground = style_color(state_colors.foreground, 1.0f);
+        frame.default_background = default_bg;
+        frame.cursor_color = state_colors.cursor_has_value
+                             ? style_color(state_colors.cursor, 1.0f)
+                             : frame.default_foreground;
+        frame.cursor_style = GHOSTTY_CURSOR_STYLE_BLOCK;
+        frame.grid_left = pane->grid_left;
+        frame.grid_top = pane->grid_top;
+        frame.columns = pane->columns;
+        frame.rows = pane->rows;
+        frame.hovered_link = have_hovered_link ? &hovered_link : NULL;
+        frame.is_active = (pane->id == tab->active_pane_id);
+
+        if (frame.is_active)
+            default_fg = frame.default_foreground;
+
+        if (ghostty_render_state_get(term->render_state,
+                                     GHOSTTY_RENDER_STATE_DATA_CURSOR,
+                                     &cursor_state) == GHOSTTY_SUCCESS) {
+            frame.cursor_style = cursor_state.visual_style;
+            if (frame.is_active)
+                app->cursor_blinks = cursor_state.blinking;
+            if (cursor_state.visible && cursor_state.viewport_has_value) {
+                cursor_column = cursor_state.viewport_x;
+                cursor_row = cursor_state.viewport_y;
+                cursor_drawn = true;
+                cursor_valid = true;
             }
+        }
+        if (frame.is_active) {
+            if (app->cursor_blinks && !app->cursor_lit)
+                cursor_drawn = false;
+            active_frame = frame;
+            active_cursor_col = cursor_column;
+            active_cursor_row = cursor_row;
+            active_cursor_valid = cursor_valid;
+            have_active_frame = true;
+        } else {
+            frame.cursor_style = GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW;
+        }
+
+        pane_clip.x = pane->x;
+        pane_clip.y = pane->y;
+        pane_clip.w = pane->w;
+        pane_clip.h = pane->h;
+        SDL_SetRenderClipRect(renderer, &pane_clip);
+
+        cache = cache_prepare(app, session, pane->columns, pane->rows,
+                              pane->grid_left, pane->grid_top);
+        grid_painted = cache && grid_build(&frame, session, cache, cursor_drawn,
+                                           cursor_column, cursor_row,
+                                           search_bar.offset, &full);
+        if (grid_painted) {
+            draw_image_layer(&frame, session,
+                             GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND);
+            grid_painted = grid_composite(&frame, cache, DRAW_BACKGROUND);
+            if (grid_painted) {
+                draw_image_layer(&frame, session,
+                                 GHOSTTY_IMAGE_LAYER_BELOW_TEXT);
+                grid_painted = grid_composite(&frame, cache, DRAW_TEXT);
+            }
+            if (grid_painted)
+                draw_image_layer(&frame, session,
+                                 GHOSTTY_IMAGE_LAYER_ABOVE_TEXT);
+            if (!grid_painted) {
+                SDL_SetRenderTarget(renderer, NULL);
+                cache_release_rows(cache);
+                cache->unavailable = true;
+            } else {
+                cache->valid = true;
+                if (full) {
+                    cache->session = session;
+                    cache->colors = frame.colors;
+                    cache->scheme = app->settings.colors;
+                    cache->opacity = app->panel_opacity;
+                }
+                cache->search_open = session->search.open;
+            }
+        } else if (cache) {
+            SDL_SetRenderTarget(renderer, NULL);
             cache_release_rows(cache);
             cache->unavailable = true;
-        } else {
-            cache->valid = true;
-            if (full) {
-                cache->session = session;
-                cache->colors = frame.colors;
-                cache->scheme = app->settings.colors;
-                cache->opacity = app->panel_opacity;
-            }
-            cache->search_open = session->search.open;
         }
-    } else if (cache) {
-        if (!SDL_SetRenderTarget(renderer, NULL)) {
-            render_invalidate(app);
-            return;
-        }
-        cache_release_rows(cache);
-        cache->unavailable = true;
-    }
-    if (!grid_painted) {
-        frame.row_offset = 0;
-        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
-        SDL_RenderClear(renderer);
-        if (window_backdrop_is_glass(app->backdrop)) {
-            glass_draw(&app->glass, renderer, pixel_width, pixel_height,
-                       chrome_corner_radius(app), frame.default_background,
-                       app->panel_opacity,
-                       app->backdrop == WINDOW_BACKDROP_GLASS_DARK,
-                       app->link_pointer_valid,
-                       app->link_pointer_x * app->display_scale,
-                       app->link_pointer_y * app->display_scale);
-        } else {
-            panel_draw(&app->panel, renderer, pixel_width, pixel_height,
-                       chrome_corner_radius(app), chrome_panel_fill_color(app),
-                       CHROME_PANEL_BORDER);
-        }
-        chrome_draw_title_bar(app, pixel_width, pixel_height);
-        draw_image_layer(app, session, GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND);
-        grid_painted = grid_direct(&frame, session, DRAW_BACKGROUND,
-                                   cursor_drawn, cursor_column, cursor_row,
-                                   search_bar.offset);
-        if (grid_painted) {
-            draw_image_layer(app, session, GHOSTTY_IMAGE_LAYER_BELOW_TEXT);
-            grid_painted = grid_direct(&frame, session, DRAW_TEXT, cursor_drawn,
-                                       cursor_column, cursor_row,
+        if (!grid_painted) {
+            SDL_SetRenderClipRect(renderer, &pane_clip);
+            draw_image_layer(&frame, session,
+                             GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND);
+            grid_painted = grid_direct(&frame, session, DRAW_BACKGROUND,
+                                       cursor_drawn, cursor_column, cursor_row,
                                        search_bar.offset);
+            if (grid_painted) {
+                draw_image_layer(&frame, session,
+                                 GHOSTTY_IMAGE_LAYER_BELOW_TEXT);
+                grid_painted = grid_direct(&frame, session, DRAW_TEXT,
+                                           cursor_drawn, cursor_column,
+                                           cursor_row, search_bar.offset);
+            }
+            if (grid_painted)
+                draw_image_layer(&frame, session,
+                                 GHOSTTY_IMAGE_LAYER_ABOVE_TEXT);
         }
+
+        if (!frame.is_active && pane_count > 1 &&
+            tab->zoomed_pane_id == 0 &&
+            app->settings.inactive_pane_dim > 0.0f) {
+            Uint8 dim_alpha = (Uint8)(app->settings.inactive_pane_dim *
+                                      255.0f + 0.5f);
+            chrome_fill_rect(renderer, (float)pane->x, (float)pane->y,
+                             (float)pane->w, (float)pane->h,
+                             (SDL_Color){ 0, 0, 0, dim_alpha });
+        }
+
+        chrome_draw_scrollbar_for_pane(app, pane);
+        SDL_SetRenderClipRect(renderer, NULL);
+
         if (grid_painted)
-            draw_image_layer(app, session, GHOSTTY_IMAGE_LAYER_ABOVE_TEXT);
+            painted_terms[painted_count++] = term;
+        else
+            all_ok = false;
     }
 
-    /* 5. Uncommitted IME text goes on top of the cell the terminal cursor
-     * is in: the screen buffer does not have it yet, so this is the only
-     * place a user can see what they are mid-way through typing. It is
-     * gated on the cursor being on screen, not on the blink phase - the
-     * preedit must not strobe with the cursor. */
-    if (cursor_valid && !session->search.open) {
-        draw_composition(app, cursor_column, cursor_row);
-        update_text_input_area(app);
+    app->image_next_ms = earliest_anim;
+
+    /* 4. Split dividers and active-pane indicator. */
+    chrome_draw_splits(app);
+
+    /* 5. Uncommitted IME preedit on active pane. */
+    if (have_active_frame && active_cursor_valid) {
+        const Session *active_sess = app_active_session_const(app);
+        if (active_sess && !active_sess->search.open) {
+            draw_composition(&active_frame, active_cursor_col,
+                             active_cursor_row);
+            update_text_input_area(app);
+        }
     }
 
-    /* 6. The scrollback indicator, over the right edge of the grid. */
-    chrome_draw_scrollbar(app);
+    /* 6. Status bar. */
+    chrome_draw_statusbar(app, pixel_width, pixel_height, default_fg);
 
-    /* 7. Status bar, in the band below the grid. */
-    chrome_draw_statusbar(app, pixel_width, pixel_height,
-                          frame.default_foreground);
-
-    /* 8. Visual bell flash overlay, when active. */
+    /* 7. Visual bell flash overlay, search bar, leader badge, toasts. */
     if (app->bell_flash_until_ms > 0 &&
         SDL_GetTicks() < app->bell_flash_until_ms) {
         SDL_Color no_border = { 0, 0, 0, 0 };
@@ -1118,18 +1204,24 @@ void render_frame(App *app)
                    chrome_corner_radius(app), flash, no_border);
     }
     chrome_draw_search(app);
+    chrome_draw_leader_badge(app, pixel_width, pixel_height);
     toast_render(app);
 
     /* Only mark damage consumed if the complete frame is presented. */
-    if (SDL_RenderPresent(renderer) && grid_painted)
-        ghostty_render_state_clean(term->render_state);
-    else
+    if (SDL_RenderPresent(renderer) && all_ok) {
+        for (pi = 0; pi < painted_count; pi++)
+            ghostty_render_state_clean(painted_terms[pi]->render_state);
+    } else {
         render_invalidate(app);
-    if (search_pending(&session->search)) {
-        SDL_Event event;
-        SDL_zero(event);
-        event.type = SDL_EVENT_USER;
-        event.user.code = APP_EVENT_SEARCH;
-        SDL_PushEvent(&event);
+    }
+    {
+        Session *active_sess = app_active_session(app);
+        if (active_sess && search_pending(&active_sess->search)) {
+            SDL_Event event;
+            SDL_zero(event);
+            event.type = SDL_EVENT_USER;
+            event.user.code = APP_EVENT_SEARCH;
+            SDL_PushEvent(&event);
+        }
     }
 }

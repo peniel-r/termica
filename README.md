@@ -270,8 +270,18 @@ bell = "visual"        # visual | taskbar | none
 # foreground = "#d8dee9"
 # background = "#0e1216"
 
+# [multiplexer]
+# leader = "Ctrl+B"            # prefix chord for modal bindings ("none" to disable)
+# leader_timeout_ms = 0        # 0 = sticky until Escape or command; 0..10000
+# restore_session = true       # auto-save & restore workspaces, splits, and CWDs
+# restore_scrollback = true    # save & replay per-pane VT scrollback snapshots
+# mux_mode = "auto"            # local | auto | daemon
+# split_divider_width = 2      # 1..6 px
+# inactive_pane_dim = 0.15     # 0.0..0.6
+
 # [keys]
 # "Ctrl+V" = "paste"
+# "Ctrl+Shift+D" = "split_horizontal"
 ```
 
 - **Types are strict.** `size = "16"` is rejected, not converted. Invalid live
@@ -311,7 +321,8 @@ truncation_length = 1
 Modules: `directory`, `git_branch`, `git_status`, `cmd_status`,
 `cmd_duration`, `time`, `busy`, `cava` (live audio spectrum visualizer powered
 by an installed `cava` binary; only spawned when `$cava` is present in a format
-string), and named `[image.<name>]` SVG/pixmap modules
+string), `mux` (leader state, zoom `[Z]`, active workspace, and attached mux
+session), and named `[image.<name>]` SVG/pixmap modules
 referenced with `$image.<name>` (see
 [`examples/statusbar-images.toml`](examples/statusbar-images.toml) and
 [`examples/termica-banner.svg`](examples/termica-banner.svg)). Bar height can
@@ -319,6 +330,27 @@ be customized with top-level `height` (clamped at 96 px). The style grammar is
 `fg:#RRGGBB bg:#RRGGBB bold italic underline dim`. The bar's font is separate
 from the grid font and never smaller than 9 pt. The full default file is in
 [DESIGN.md](DESIGN.md#status-bar).
+
+### Multiplexer, splits and session restoration
+
+termica includes native binary-tree split panes, named workspaces, persistent
+session restoration (`%APPDATA%\termica\sessions` on Windows,
+`$XDG_CONFIG_HOME/termica/sessions` elsewhere), and a background client-server
+multiplexer daemon over local Named Pipes / Unix domain sockets:
+
+- **Leader key (`Ctrl+B` by default, configurable via `[multiplexer] leader`):**
+  - Split right / down: `%` / `|` / `v` and `"` / `-` / `s`
+  - Focus pane: `h`/`j`/`k`/`l` or arrow keys (or click any pane)
+  - Resize pane: `Shift+H`/`J`/`K`/`L` or `Shift+Arrows` (or drag any divider)
+  - Zoom / close / swap pane: `z`, `x`, `{` / `}` (`Ctrl+Shift+Z` also toggles zoom directly)
+  - Tabs & workspaces: `c`, `n`, `p`, `1`–`9`, `w` / `W` (cycle workspace), `Shift+N` (new workspace)
+  - Session & daemon: `Shift+S` (save), `Shift+R` (restore), `d` (detach without killing shells)
+- **CLI subcommands:**
+  - `termica mux start [name]` — start a background multiplexer daemon
+  - `termica mux attach [name]` / `termica attach [name]` — attach (auto-starting if needed)
+  - `termica mux ls` / `termica ls` — list active sessions
+  - `termica mux kill [name]` — terminate a background session
+  - `--no-restore` / `--session <name>` — skip startup restore or pick a named saved session
 
 ### Shell integration
 
@@ -345,7 +377,6 @@ duration is hidden rather than reused from a previous command.
 
 ## Known limitations
 
-- Native splits and session restoration are not implemented.
 - On Windows, images need `conpty.dll` and `OpenConsole.exe` (NuGet
   `Microsoft.Windows.Console.ConPTY`) next to `termica.exe`; builds and
   release zips include them. The inbox ConPTY consumes APC sequences, which

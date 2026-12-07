@@ -18,7 +18,13 @@ static void on_term_write_pty(void *userdata, const void *data, size_t length)
 {
     Session *s = (Session *)userdata;
 
-    if (s->pty && length > 0)
+    if (length == 0)
+        return;
+    if (s->mux_pane_id != 0 && s->mux_write_fn) {
+        s->mux_write_fn(s->mux_write_ctx, s->mux_pane_id, data, length);
+        return;
+    }
+    if (s->pty)
         pty_write_reply(s->pty, data, length);
 }
 
@@ -45,7 +51,13 @@ void session_free(Session *s)
 
 void session_send(Session *s, const void *data, size_t length)
 {
-    if (s->pty && length > 0)
+    if (!s || length == 0)
+        return;
+    if (s->mux_pane_id != 0 && s->mux_write_fn) {
+        s->mux_write_fn(s->mux_write_ctx, s->mux_pane_id, data, length);
+        return;
+    }
+    if (s->pty)
         pty_write(s->pty, data, length);
 }
 
@@ -58,6 +70,15 @@ void session_show_message(Session *s, const char *text)
 void session_spawn_shell(Session *s, const Settings *settings, uint16_t columns,
                          uint16_t rows, PtyNotifyFn on_output,
                          void *output_userdata)
+{
+    session_spawn_shell_in_cwd(s, settings, NULL, columns, rows,
+                               on_output, output_userdata);
+}
+
+void session_spawn_shell_in_cwd(Session *s, const Settings *settings,
+                                const char *cwd_override, uint16_t columns,
+                                uint16_t rows, PtyNotifyFn on_output,
+                                void *output_userdata)
 {
 #ifdef _WIN32
     wchar_t *command = NULL;
@@ -131,7 +152,9 @@ void session_spawn_shell(Session *s, const Settings *settings, uint16_t columns,
     }
 #endif
 
-    if (settings && settings->cwd[0])
+    if (cwd_override && cwd_override[0])
+        cwd_opt = cwd_override;
+    else if (settings && settings->cwd[0])
         cwd_opt = settings->cwd;
 
 #ifdef _WIN32
@@ -189,7 +212,9 @@ void session_resize(Session *s, uint16_t columns, uint16_t rows,
     search_invalidate(&s->search);
     /* The console follows the grid, so full-screen programs see the new
      * size and reflow. */
-    if (s->pty)
+    if (s->mux_pane_id != 0 && s->mux_resize_fn)
+        s->mux_resize_fn(s->mux_resize_ctx, s->mux_pane_id, columns, rows);
+    else if (s->pty)
         pty_resize(s->pty, columns, rows);
 }
 

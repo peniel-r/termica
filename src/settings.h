@@ -35,8 +35,9 @@ enum {
     SETTINGS_DIFF_COLORS   = 1u << 1,
     SETTINGS_DIFF_KEYS     = 1u << 2,
     SETTINGS_DIFF_WINDOW   = 1u << 3,
-    SETTINGS_DIFF_TERMINAL = 1u << 4,
-    SETTINGS_DIFF_LIGATURES = 1u << 5
+    SETTINGS_DIFF_TERMINAL    = 1u << 4,
+    SETTINGS_DIFF_LIGATURES   = 1u << 5,
+    SETTINGS_DIFF_MULTIPLEXER = 1u << 6
 };
 
 typedef struct SettingsEnv {
@@ -85,6 +86,13 @@ typedef enum {
     SETTINGS_DECORATION_NATIVE         /* the Windows title bar     */
 } SettingsDecoration;
 
+/* Multiplexer runtime mode. */
+typedef enum {
+    SETTINGS_MUX_LOCAL = 0,   /* standalone in-process splits & tabs       */
+    SETTINGS_MUX_AUTO,        /* attach if daemon is running, else local   */
+    SETTINGS_MUX_DAEMON       /* always spawn/attach to background daemon  */
+} SettingsMuxMode;
+
 typedef struct Settings {
     char font[512];        /* empty = the built-in Lilex Nerd Font     */
     float point_size;      /* default 11                             */
@@ -106,6 +114,17 @@ typedef struct Settings {
 
     /* Colour scheme (PLAN 1.6). */
     ColorScheme colors;
+
+    /* Multiplexer, split panes, and session restore ([multiplexer]). */
+    char mux_leader[64];          /* e.g. "Ctrl+B", or "none" to disable */
+    SDL_Scancode mux_leader_scancode;
+    uint8_t mux_leader_mods;
+    int  mux_leader_timeout_ms;   /* 0 = sticky until Escape/command     */
+    bool restore_session;         /* auto save & restore layout/CWDs     */
+    bool restore_scrollback;      /* include VT scrollback snapshots     */
+    SettingsMuxMode mux_mode;     /* local | auto | daemon               */
+    int  split_divider_width;     /* 1..6 logical pixels                 */
+    float inactive_pane_dim;      /* 0.0..0.6 opacity veil on unfocused  */
 
     /* Custom shell profile (PLAN 1.1). When command_argc > 0 it wins over
      * `shell`. `cwd` overrides the inherited working directory when non-empty.

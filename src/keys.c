@@ -134,10 +134,30 @@ static const NamedAction ACTION_NAMES[] = {
     { "font_size_reset",  KEY_ACTION_FONT_SIZE_RESET },
     { "new_tab",          KEY_ACTION_NEW_TAB },
     { "close_tab",        KEY_ACTION_CLOSE_TAB },
-    { "next_tab",         KEY_ACTION_NEXT_TAB },
-    { "prev_tab",         KEY_ACTION_PREV_TAB },
-    { "search",           KEY_ACTION_SEARCH },
-    { "quit",             KEY_ACTION_QUIT },
+    { "next_tab",          KEY_ACTION_NEXT_TAB },
+    { "prev_tab",          KEY_ACTION_PREV_TAB },
+    { "search",            KEY_ACTION_SEARCH },
+    { "quit",              KEY_ACTION_QUIT },
+    { "split_horizontal",  KEY_ACTION_SPLIT_HORIZONTAL },
+    { "split_vertical",    KEY_ACTION_SPLIT_VERTICAL },
+    { "close_pane",        KEY_ACTION_CLOSE_PANE },
+    { "focus_pane_left",   KEY_ACTION_FOCUS_PANE_LEFT },
+    { "focus_pane_right",  KEY_ACTION_FOCUS_PANE_RIGHT },
+    { "focus_pane_up",     KEY_ACTION_FOCUS_PANE_UP },
+    { "focus_pane_down",   KEY_ACTION_FOCUS_PANE_DOWN },
+    { "resize_pane_left",  KEY_ACTION_RESIZE_PANE_LEFT },
+    { "resize_pane_right", KEY_ACTION_RESIZE_PANE_RIGHT },
+    { "resize_pane_up",    KEY_ACTION_RESIZE_PANE_UP },
+    { "resize_pane_down",  KEY_ACTION_RESIZE_PANE_DOWN },
+    { "swap_pane_next",    KEY_ACTION_SWAP_PANE_NEXT },
+    { "swap_pane_prev",    KEY_ACTION_SWAP_PANE_PREV },
+    { "toggle_pane_zoom",  KEY_ACTION_TOGGLE_PANE_ZOOM },
+    { "new_workspace",     KEY_ACTION_NEW_WORKSPACE },
+    { "next_workspace",    KEY_ACTION_NEXT_WORKSPACE },
+    { "prev_workspace",    KEY_ACTION_PREV_WORKSPACE },
+    { "mux_detach",        KEY_ACTION_MUX_DETACH },
+    { "save_session",      KEY_ACTION_SAVE_SESSION },
+    { "restore_session",   KEY_ACTION_RESTORE_SESSION },
 };
 
 static void fold_token(const char *text, size_t length, char *out,
@@ -378,4 +398,5 @@ void keys_default(KeyMap *map)
     keys_set(map, SDL_SCANCODE_TAB,      KEY_MOD_CTRL,  KEY_ACTION_NEXT_TAB);
     keys_set(map, SDL_SCANCODE_TAB,      cs,            KEY_ACTION_PREV_TAB);
     keys_set(map, SDL_SCANCODE_F,        cs,            KEY_ACTION_SEARCH);
+    keys_set(map, SDL_SCANCODE_Z,        cs,            KEY_ACTION_TOGGLE_PANE_ZOOM);
 }

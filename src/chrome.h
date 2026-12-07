@@ -42,17 +42,27 @@ typedef struct ScrollBar {
     uint64_t scrollable;   /* total - page                                 */
 } ScrollBar;
 
+void chrome_scrollbar_geometry_for_pane(App *app, const Pane *pane,
+                                        ScrollBar *bar);
 void chrome_scrollbar_geometry(App *app, ScrollBar *bar);
 uint64_t chrome_scrollbar_row_at(const ScrollBar *bar, float y);
+bool chrome_scrollbar_hit_pane(const ScrollBar *bar, float x, float y,
+                               float right_limit);
 bool chrome_scrollbar_hit(const ScrollBar *bar, float x, float y,
                           float window_width);
 bool chrome_scrollbar_press(App *app, const ScrollBar *bar, float y);
+void chrome_draw_scrollbar_for_pane(App *app, const Pane *pane);
 void chrome_draw_scrollbar(App *app);
+
+/* Split dividers, active-pane accent, and leader-mode badge. */
+void chrome_draw_splits(App *app);
+void chrome_draw_leader_badge(App *app, int pixel_width, int pixel_height);
 
 /* Custom title bar and tab strip hit testing, actions and rendering. */
 bool chrome_tab_strip_visible(const App *app);
 void chrome_sync_tab_hit_region(const App *app);
 void chrome_tab_label(const Session *s, int index, char *out, size_t capacity);
+bool chrome_workspace_pill_hit(const App *app, float x, float y);
 bool chrome_tab_hit(const App *app, float x, float y, int *out_tab,
                     bool *out_close, bool *out_new);
 void chrome_update_tab_hover(App *app, float x, float y);

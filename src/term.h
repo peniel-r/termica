@@ -175,6 +175,19 @@ void term_write(Term *term, const void *data, size_t length);
  * path. NULL or empty until the shell emits one (OSC 7/9/1337). */
 const char *term_pwd(const Term *term);
 
+/* Store an initial/restored working directory path in term->pwd without
+ * raising pwd_changed. Returns false on invalid arguments or overflow. */
+bool term_set_pwd(Term *term, const char *pwd);
+
+/* Serialize the terminal scrollback + screen as VT escape sequences.
+ * When `all_extras` is true, emits full terminal/cursor/mode state for live
+ * multiplexer reattach; otherwise emits palette, style, hyperlink, and PWD
+ * extras suitable for cold session restore. If `max_bytes > 0` and output
+ * exceeds it, keeps the trailing lines cleanly aligned at a newline boundary.
+ * Caller frees the NUL-terminated buffer with free(). */
+char *term_format_vt(const Term *term, bool all_extras, size_t max_bytes,
+                     size_t *out_length);
+
 /* Resize the grid. cell_width and cell_height are in pixels. */
 void term_resize(Term *term, uint16_t columns, uint16_t rows,
                  uint32_t cell_width, uint32_t cell_height);

@@ -100,7 +100,12 @@ int chrome_title_bar_height(const App *app)
 
 bool chrome_tab_strip_visible(const App *app)
 {
-    return app && app->session_count > 1;
+    const Workspace *ws;
+
+    if (!app)
+        return false;
+    ws = layout_active_workspace(&app->layout);
+    return (ws && ws->tab_count > 1) || app->layout.workspace_count > 1;
 }
 
 static int chrome_header_height(const App *app)
@@ -171,33 +176,37 @@ int chrome_top(const App *app)
 /* Scrollbar                                                                  */
 /* ------------------------------------------------------------------------- */
 
-void chrome_scrollbar_geometry(App *app, ScrollBar *bar)
+void chrome_scrollbar_geometry_for_pane(App *app, const Pane *pane,
+                                        ScrollBar *bar)
 {
-    Session *s = app_active_session(app);
+    Session *s = pane ? pane->session : NULL;
     GhosttyTerminalScrollbar data;
-    int pixel_width;
-    int pixel_height;
+    int pixel_width = 0;
+    int pixel_height = 0;
+    float right_edge;
 
     memset(bar, 0, sizeof *bar);
-    if (!s || !term_scrollbar(&s->term, &data) || data.total <= data.len)
+    if (!pane || !s || !term_scrollbar(&s->term, &data) || data.total <= data.len)
         return;
     if (term_viewport_at_bottom(&s->term))
         return;
 
     SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
     (void)pixel_height;
-    bar->track_height = (float)app->rows * (float)app->glyphs.cell_height;
+    bar->track_height = (float)pane->rows * (float)app->glyphs.cell_height;
     if (bar->track_height <= 0.0f)
         return;
 
     bar->width = 4.0f * app->display_scale;
     if (bar->width < 2.0f)
         bar->width = 2.0f;
-    /* SDL claims the last 8 pixels of the window for the resize border: a
-     * click there moves the window instead of reaching the app, so the bar
-     * is right-aligned just inside it. */
-    bar->x = (float)pixel_width - 9.0f - bar->width;
-    bar->track_top = (float)app->grid_top;
+    right_edge = (float)(pane->x + pane->w);
+    if (right_edge >= (float)pixel_width - 8.0f)
+        right_edge = (float)pixel_width - 9.0f;
+    else
+        right_edge -= 2.0f;
+    bar->x = right_edge - bar->width;
+    bar->track_top = (float)pane->grid_top;
     bar->first_row = data.offset;
     bar->page_rows = data.len;
     bar->scrollable = data.total - data.len;
@@ -209,6 +218,12 @@ void chrome_scrollbar_geometry(App *app, ScrollBar *bar)
     bar->thumb_top = (bar->track_height - bar->thumb_height) *
                      ((float)data.offset / (float)bar->scrollable);
     bar->visible = true;
+}
+
+void chrome_scrollbar_geometry(App *app, ScrollBar *bar)
+{
+    chrome_scrollbar_geometry_for_pane(app, layout_active_pane(&app->layout),
+                                       bar);
 }
 
 /* The first visible row for a pointer y while the thumb is being dragged.
@@ -231,20 +246,25 @@ uint64_t chrome_scrollbar_row_at(const ScrollBar *bar, float y)
     return (uint64_t)(row + 0.5);
 }
 
-bool chrome_scrollbar_hit(const ScrollBar *bar, float x, float y,
-                          float window_width)
+bool chrome_scrollbar_hit_pane(const ScrollBar *bar, float x, float y,
+                               float right_limit)
 {
     float left = bar->x - 3.0f;
     float right = bar->x + bar->width + 3.0f;
-    float limit = window_width - 9.0f;   /* the resize border starts here */
 
     if (!bar->visible)
         return false;
-    if (right > limit)
-        right = limit;
+    if (right > right_limit)
+        right = right_limit;
     if (x < left || x > right)
         return false;
     return y >= bar->track_top && y <= bar->track_top + bar->track_height;
+}
+
+bool chrome_scrollbar_hit(const ScrollBar *bar, float x, float y,
+                          float window_width)
+{
+    return chrome_scrollbar_hit_pane(bar, x, y, window_width - 9.0f);
 }
 
 /* A press on the bar: the thumb starts a drag, the track pages toward the
@@ -281,15 +301,15 @@ bool chrome_scrollbar_press(App *app, const ScrollBar *bar, float y)
  * the thumb's size and position come straight from the terminal's own
  * scrollbar, so it says exactly which rows are on screen. Nothing is
  * drawn when the whole history fits. */
-void chrome_draw_scrollbar(App *app)
+void chrome_draw_scrollbar_for_pane(App *app, const Pane *pane)
 {
-    Session *s = app_active_session(app);
+    Session *s = pane ? pane->session : NULL;
     ScrollBar bar;
     SDL_Color color = { 150, 158, 168, 190 };
 
     if (!s)
         return;
-    chrome_scrollbar_geometry(app, &bar);
+    chrome_scrollbar_geometry_for_pane(app, pane, &bar);
     if (!bar.visible)
         return;
 
@@ -301,6 +321,11 @@ void chrome_draw_scrollbar(App *app)
                      bar.width, bar.thumb_height, color);
 }
 
+void chrome_draw_scrollbar(App *app)
+{
+    chrome_draw_scrollbar_for_pane(app, layout_active_pane(&app->layout));
+}
+
 /* ------------------------------------------------------------------------- */
 /* Tab strip                                                                  */
 /* ------------------------------------------------------------------------- */
@@ -309,26 +334,37 @@ void chrome_draw_scrollbar(App *app)
 #define TAB_MAX_WIDTH   180
 #define TAB_NEW_WIDTH   28
 #define TAB_CLOSE_WIDTH 20
+#define WS_PILL_WIDTH   88
 
 typedef struct TabLayout {
+    int ws_x;
+    int ws_width;
     int start_x;
     int strip_height;
     int tab_width;
     int new_x;
     int right_edge;
+    int tab_count;
+    int active_tab;
 } TabLayout;
 
 static bool compute_tab_layout(const App *app, TabLayout *out)
 {
+    const Workspace *ws;
     int win_w = 0;
     int win_h = 0;
     int right_reserved = 0;
     int available;
     int tab_w;
+    int count;
 
     memset(out, 0, sizeof *out);
     if (!chrome_tab_strip_visible(app))
         return false;
+    ws = layout_active_workspace(&app->layout);
+    count = ws ? ws->tab_count : 0;
+    if (count < 1)
+        count = 1;
 
     SDL_GetWindowSize(app->window, &win_w, &win_h);
     (void)win_h;
@@ -336,24 +372,34 @@ static bool compute_tab_layout(const App *app, TabLayout *out)
         out->strip_height = WINDOW_TITLE_BAR_HEIGHT;
         right_reserved = WINDOW_TITLE_BAR_BUTTONS *
                          WINDOW_TITLE_BAR_BUTTON_WIDTH + 16;
-        out->start_x = 8;
+        out->ws_x = 8;
     } else {
         out->strip_height = WINDOW_TAB_STRIP_HEIGHT;
         right_reserved = 8;
-        out->start_x = chrome_custom_frame(app) ? 8 : 4;
+        out->ws_x = chrome_custom_frame(app) ? 8 : 4;
+    }
+
+    if (app->layout.workspace_count > 1) {
+        out->ws_width = WS_PILL_WIDTH;
+        out->start_x = out->ws_x + out->ws_width + 6;
+    } else {
+        out->ws_width = 0;
+        out->start_x = out->ws_x;
     }
 
     available = win_w - out->start_x - right_reserved - TAB_NEW_WIDTH;
     if (available < TAB_MIN_WIDTH)
         available = TAB_MIN_WIDTH;
-    tab_w = available / app->session_count;
+    tab_w = available / count;
     if (tab_w > TAB_MAX_WIDTH)
         tab_w = TAB_MAX_WIDTH;
     if (tab_w < TAB_MIN_WIDTH)
         tab_w = TAB_MIN_WIDTH;
 
+    out->tab_count = ws ? ws->tab_count : 0;
+    out->active_tab = ws ? ws->active_tab : 0;
     out->tab_width = tab_w;
-    out->new_x = out->start_x + app->session_count * tab_w;
+    out->new_x = out->start_x + out->tab_count * tab_w;
     out->right_edge = out->new_x + TAB_NEW_WIDTH;
     return true;
 }
@@ -401,6 +447,18 @@ void chrome_tab_label(const Session *s, int index, char *out, size_t capacity)
     snprintf(out, capacity, "Tab %d", index + 1);
 }
 
+bool chrome_workspace_pill_hit(const App *app, float x, float y)
+{
+    TabLayout layout;
+    int ix = (int)x;
+    int iy = (int)y;
+
+    if (!compute_tab_layout(app, &layout) || layout.ws_width <= 0)
+        return false;
+    return iy >= 0 && iy < layout.strip_height &&
+           ix >= layout.ws_x && ix < layout.ws_x + layout.ws_width;
+}
+
 bool chrome_tab_hit(const App *app, float x, float y, int *out_tab,
                     bool *out_close, bool *out_new)
 {
@@ -425,7 +483,7 @@ bool chrome_tab_hit(const App *app, float x, float y, int *out_tab,
         int index = (ix - layout.start_x) / layout.tab_width;
         int local_x = (ix - layout.start_x) % layout.tab_width;
 
-        if (index >= 0 && index < app->session_count) {
+        if (index >= 0 && index < layout.tab_count) {
             if (out_tab)
                 *out_tab = index;
             if (out_close && local_x >= layout.tab_width - TAB_CLOSE_WIDTH)
@@ -440,11 +498,14 @@ void chrome_update_tab_hover(App *app, float x, float y)
 {
     int tab = -1;
     bool is_new = false;
+    bool ws_hover = chrome_workspace_pill_hit(app, x, y);
 
     chrome_tab_hit(app, x, y, &tab, NULL, &is_new);
-    if (tab != app->tab_hover || is_new != app->tab_new_hover) {
+    if (tab != app->tab_hover || is_new != app->tab_new_hover ||
+        ws_hover != app->ws_pill_hover) {
         app->tab_hover = tab;
         app->tab_new_hover = is_new;
+        app->ws_pill_hover = ws_hover;
         app->needs_redraw = true;
     }
 }
@@ -452,6 +513,7 @@ void chrome_update_tab_hover(App *app, float x, float y)
 static void draw_tab_strip_items(App *app, const TabLayout *layout)
 {
     SDL_Renderer *renderer = app->renderer;
+    const Workspace *ws = layout_active_workspace(&app->layout);
     float s = app->display_scale;
     int strip_h = (int)(layout->strip_height * s + 0.5f);
     int tab_w = (int)(layout->tab_width * s + 0.5f);
@@ -465,14 +527,60 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
                      (int)app->settings.colors.background.b) > 384;
     int i;
 
-    for (i = 0; i < app->session_count; i++) {
+    if (!ws)
+        return;
+
+    /* Workspace pill when multiple workspaces exist. */
+    if (layout->ws_width > 0) {
+        int wx = (int)(layout->ws_x * s + 0.5f);
+        int ww = (int)(layout->ws_width * s + 0.5f);
+        int text_y = (strip_h - app->glyphs.cell_height) / 2;
+        SDL_Color pill_bg = app->ws_pill_hover
+            ? (SDL_Color){ 136, 192, 208, 64 }
+            : (SDL_Color){ 136, 192, 208, 36 };
+        SDL_Color pill_fg = { 136, 192, 208, 255 };
+        SDL_Rect clip;
+        const char *p = ws->name;
+        int col = 0;
+
+        if (text_y < 0) text_y = 0;
+        chrome_fill_rect(renderer, (float)wx + 1.0f, 3.0f * s,
+                         (float)ww - 2.0f, (float)strip_h - 6.0f * s, pill_bg);
+        clip.x = wx + pad_x / 2;
+        clip.y = 0;
+        clip.w = ww - pad_x;
+        clip.h = strip_h;
+        if (clip.w > 0) {
+            SDL_SetRenderClipRect(renderer, &clip);
+            while (*p) {
+                char utf8[8];
+                char *end;
+                Uint32 cp = SDL_StepUTF8(&p, NULL);
+                if (!cp) break;
+                end = SDL_UCS4ToUTF8(cp, utf8);
+                *end = '\0';
+                glyphs_draw_text(&app->glyphs, utf8, (size_t)(end - utf8),
+                                 (float)(clip.x + col * app->glyphs.cell_width),
+                                 (float)text_y, true, false, pill_fg);
+                col++;
+            }
+            SDL_SetRenderClipRect(renderer, NULL);
+        }
+    }
+
+    for (i = 0; i < ws->tab_count; i++) {
+        const Tab *tab = ws->tabs[i];
+        const Pane *tab_pane = tab ? layout_find_pane(&app->layout, tab->active_pane_id) : NULL;
+        const Session *tab_sess = tab_pane ? tab_pane->session : NULL;
+        int panes_in_tab = tab ? layout_tab_pane_count(tab) : 1;
         int tx = start_x + i * tab_w;
-        bool active = (i == app->active_session);
+        bool active = (i == ws->active_tab);
         bool hovered = (i == app->tab_hover);
         SDL_Color bg = { 255, 255, 255, active ? 32 : (hovered ? 18 : 6) };
         SDL_Color accent = { 136, 192, 208, 220 };
         SDL_Color fg = active ? CHROME_TITLE_TEXT : CHROME_STATUS_TEXT;
-        char label[128];
+        char base_label[128];
+        char label[160];
         const char *p;
         SDL_Rect clip;
         int text_y = (strip_h - app->glyphs.cell_height) / 2;
@@ -502,7 +610,18 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
                                  (float)tab_w - 2.0f, 2.0f, accent);
         }
 
-        chrome_tab_label(app->sessions[i], i, label, sizeof label);
+        if (tab && tab->title[0])
+            snprintf(base_label, sizeof base_label, "%s", tab->title);
+        else
+            chrome_tab_label(tab_sess, i, base_label, sizeof base_label);
+
+        if (tab && tab->zoomed_pane_id != 0)
+            snprintf(label, sizeof label, "%s [Z]", base_label);
+        else if (panes_in_tab > 1)
+            snprintf(label, sizeof label, "%s (%d)", base_label, panes_in_tab);
+        else
+            snprintf(label, sizeof label, "%s", base_label);
+
         if (text_y < 0)
             text_y = 0;
         clip.x = tx + pad_x;
@@ -544,7 +663,7 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
 
     /* '+' button to open a new tab. */
     {
-        int nx = start_x + app->session_count * tab_w;
+        int nx = start_x + ws->tab_count * tab_w;
         float cx = (float)nx + (float)new_w * 0.5f;
         float cy = (float)strip_h * 0.5f;
         float r = 4.0f * s;
@@ -833,6 +952,95 @@ void chrome_draw_title_bar(App *app, int pixel_width, int pixel_height)
         column++;
     }
     SDL_SetRenderClipRect(renderer, NULL);
+}
+
+static void draw_divider_tree(App *app, const SplitNode *node)
+{
+    SDL_Color line_col = { 96, 108, 122, 160 };
+    SDL_Color hi_col = { 136, 192, 208, 240 };
+
+    if (!node || node->kind == SPLIT_NODE_LEAF)
+        return;
+    if (node->div_w > 0 && node->div_h > 0) {
+        bool hot = (node == app->drag_divider || node == app->hover_divider);
+        chrome_fill_rect(app->renderer, (float)node->div_x, (float)node->div_y,
+                         (float)node->div_w, (float)node->div_h,
+                         hot ? hi_col : line_col);
+    }
+    draw_divider_tree(app, node->first);
+    draw_divider_tree(app, node->second);
+}
+
+void chrome_draw_splits(App *app)
+{
+    const Tab *tab;
+    const Pane *active;
+
+    if (!app)
+        return;
+    tab = layout_active_tab(&app->layout);
+    if (!tab || !tab->root || tab->zoomed_pane_id != 0 ||
+        tab->root->kind != SPLIT_NODE_BRANCH)
+        return;
+
+    draw_divider_tree(app, tab->root);
+
+    active = layout_find_pane(&app->layout, tab->active_pane_id);
+    if (active && active->visible) {
+        SDL_Color accent = { 136, 192, 208, 185 };
+        float t = 2.0f * app->display_scale;
+        if (t < 1.0f)
+            t = 1.0f;
+        chrome_fill_rect(app->renderer, (float)active->x, (float)active->y,
+                         (float)active->w, t, accent);
+    }
+}
+
+void chrome_draw_leader_badge(App *app, int pixel_width, int pixel_height)
+{
+    static const char label[] = "LEADER";
+    int len = (int)sizeof label - 1;
+    int cw;
+    int ch;
+    float pad_x;
+    float pad_y;
+    float bw;
+    float bh;
+    float bx;
+    float by;
+    SDL_Color fill = { 235, 203, 139, 235 };
+    SDL_Color text = { 24, 28, 36, 255 };
+    const char *p = label;
+    int col = 0;
+
+    if (!app || !app->leader_active)
+        return;
+    cw = app->statusbar_glyphs.cell_width > 0
+             ? app->statusbar_glyphs.cell_width : app->glyphs.cell_width;
+    ch = app->statusbar_glyphs.cell_height > 0
+             ? app->statusbar_glyphs.cell_height : app->glyphs.cell_height;
+    if (cw <= 0 || ch <= 0)
+        return;
+
+    pad_x = 8.0f * app->display_scale;
+    pad_y = 3.0f * app->display_scale;
+    bw = (float)(len * cw) + 2.0f * pad_x;
+    bh = (float)ch + 2.0f * pad_y;
+    bx = (float)pixel_width - (float)chrome_padding(app) - bw;
+    by = (float)pixel_height - (float)chrome_statusbar_bottom_height(app) -
+         bh - 6.0f * app->display_scale;
+    if (bx < 4.0f) bx = 4.0f;
+    if (by < 4.0f) by = 4.0f;
+
+    chrome_fill_rect(app->renderer, bx, by, bw, bh, fill);
+    while (*p) {
+        Glyphs *g = app->statusbar_glyphs.cell_width > 0
+                        ? &app->statusbar_glyphs : &app->glyphs;
+        glyphs_draw_text(g, p, 1, bx + pad_x + (float)(col * cw),
+                         by + pad_y, true, false, text);
+        p++;
+        col++;
+    }
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1244,7 +1452,8 @@ static void statusbar_fill_state(App *app, StatusbarState *state,
                                  char *git_buf, size_t git_cap,
                                  char *dur_buf, size_t dur_cap,
                                  char *time_buf, size_t time_cap,
-                                 char *cava_buf, size_t cava_cap)
+                                 char *cava_buf, size_t cava_cap,
+                                 char *mux_buf, size_t mux_cap)
 {
     const Statusbar *sb = &app->statusbar;
     const Session *s = app_active_session_const(app);
@@ -1319,6 +1528,29 @@ static void statusbar_fill_state(App *app, StatusbarState *state,
                 state->cava.value = cava_buf;
         }
     }
+
+    if (mux_buf && mux_cap > 0) {
+        const Workspace *ws = layout_active_workspace(&app->layout);
+        const Tab *tab = layout_active_tab(&app->layout);
+        size_t mlen = 0;
+
+        mux_buf[0] = '\0';
+        if (app->leader_active)
+            mlen += (size_t)snprintf(mux_buf + mlen, mux_cap - mlen, "LEADER ");
+        if (tab && tab->zoomed_pane_id != 0 && mlen + 4 < mux_cap)
+            mlen += (size_t)snprintf(mux_buf + mlen, mux_cap - mlen, "[Z] ");
+        if (app->layout.workspace_count > 1 && ws && mlen + 64 < mux_cap)
+            mlen += (size_t)snprintf(mux_buf + mlen, mux_cap - mlen, "%s ",
+                                     ws->name);
+        if (app->mux_client && mlen + 64 < mux_cap)
+            mlen += (size_t)snprintf(mux_buf + mlen, mux_cap - mlen, "mux:%s",
+                                     app->mux_session_name[0]
+                                         ? app->mux_session_name : "default");
+        while (mlen > 0 && mux_buf[mlen - 1] == ' ')
+            mux_buf[--mlen] = '\0';
+        if (mux_buf[0])
+            state->mux.value = mux_buf;
+    }
 }
 
 /* Render and draw one container line. mode is left, centered, or
@@ -1381,6 +1613,7 @@ void chrome_draw_statusbar(App *app, int pixel_width, int pixel_height,
     char dur_buf[64];
     char time_buf[64];
     char cava_buf[512];
+    char mux_buf[160];
     float y;
 
     if (height <= 0)
@@ -1402,7 +1635,8 @@ void chrome_draw_statusbar(App *app, int pixel_width, int pixel_height,
 
     statusbar_fill_state(app, &state, dir_buf, sizeof dir_buf, git_buf,
                          sizeof git_buf, dur_buf, sizeof dur_buf, time_buf,
-                         sizeof time_buf, cava_buf, sizeof cava_buf);
+                         sizeof time_buf, cava_buf, sizeof cava_buf,
+                         mux_buf, sizeof mux_buf);
 
     statusbar_draw_line(app, &state, app->statusbar.format, y,
                         top, height, STATUSBAR_LEFT, pixel_width, default_fg);
@@ -1452,6 +1686,13 @@ void chrome_statusbar_tick(App *app)
     if (app->bell_flash_until_ms > 0 &&
         SDL_GetTicks() >= app->bell_flash_until_ms) {
         app->bell_flash_until_ms = 0;
+        redraw = true;
+    }
+
+    if (app->leader_active && app->settings.mux_leader_timeout_ms > 0 &&
+        SDL_GetTicks() - app->leader_armed_ms >=
+            (uint64_t)app->settings.mux_leader_timeout_ms) {
+        app->leader_active = false;
         redraw = true;
     }
 

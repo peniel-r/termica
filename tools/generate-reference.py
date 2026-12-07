@@ -56,7 +56,7 @@ def write_table(lines, columns, rows):
 def settings_reference(settings, header):
     known = function(settings, 'settings_known_key')
     arrays = dict(re.findall(r'static const char \*const (\w+)\[\] = \{([^}]*)\}', known))
-    if set(arrays) != {'font', 'window', 'terminal', 'colors'}:
+    if set(arrays) != {'font', 'window', 'terminal', 'colors', 'multiplexer'}:
         raise ValueError('settings tables changed; update descriptions')
     tables = {name: quoted(value) for name, value in arrays.items()}
     dispatched = set(re.findall(r'key_is\(name,\s*"([^"]+)"\)', function(settings, 'apply_table')))
@@ -101,6 +101,13 @@ def settings_reference(settings, header):
         'colors.selection_fg': ('preset', 'Alias for `selection_foreground`.'),
         'colors.selection_background': ('preset', 'Selection background; `#RRGGBB`.'),
         'colors.selection_bg': ('preset', 'Alias for `selection_background`.'),
+        'multiplexer.leader': ('mux_leader', 'Leader chord for modal multiplexer bindings (e.g. `"Ctrl+B"`, `"Ctrl+A"`), or `"none"` to disable.'),
+        'multiplexer.leader_timeout_ms': ('mux_leader_timeout_ms', 'Milliseconds before an armed leader chord auto-cancels (`0` = sticky until `Escape` or command; `0–10000`).'),
+        'multiplexer.restore_session': ('restore_session', 'Boolean; automatically save workspaces, tabs, split trees, and CWDs on exit and restore on startup.'),
+        'multiplexer.restore_scrollback': ('restore_scrollback', 'Boolean; save and replay per-pane VT scrollback snapshots when restoring sessions.'),
+        'multiplexer.mux_mode': ('mux_mode', '`local` (in-process only), `auto` (attach if a daemon is running, else local), or `daemon` (auto-start/attach to background daemon).'),
+        'multiplexer.split_divider_width': ('split_divider_width', 'Split divider thickness in logical pixels (`1–6`).'),
+        'multiplexer.inactive_pane_dim': ('inactive_pane_dim', 'Dimming overlay opacity (`0.0–0.6`) on unfocused panes when splits are visible.'),
     }
     for key in quoted(palette):
         notes['colors.' + key] = ('preset', 'ANSI palette colour; `#RRGGBB`.')
@@ -116,6 +123,10 @@ def settings_reference(settings, header):
         if field == 'font' and not re.search(r'settings->font\b', init):
             require(r'memset\(settings,\s*0,\s*sizeof\s*\*settings\)', init, 'zeroed settings')
             return code('""')
+        if field == 'mux_leader':
+            m = require(r'snprintf\(settings->mux_leader,\s*sizeof\s+settings->mux_leader,\s*"%s",\s*"([^"]+)"\)',
+                        init, 'default mux_leader')
+            return code('"' + m.group(1) + '"')
         assignment = require(r'settings->' + field + r'\s*=\s*([^;]+);', init, 'default ' + field).group(1).strip()
         if assignment in constants:
             assignment = constants[assignment]
@@ -124,7 +135,7 @@ def settings_reference(settings, header):
                 r'settings->statusbar_position\s*==\s*(\w+)\s*\?\s*"([^"]+)"\s*:\s*"([^"]+)"',
                 fmt, 'format statusbar_position')
             return code('"' + (ternary.group(2) if assignment == ternary.group(1) else ternary.group(3)) + '"')
-        if field in ('shell', 'osc52', 'notifications', 'bell', 'backdrop', 'decoration'):
+        if field in ('shell', 'osc52', 'notifications', 'bell', 'backdrop', 'decoration', 'mux_mode'):
             switch = require(r'switch\s*\(settings->' + field + r'\)\s*\{(.*?)\n\s*\}', fmt,
                              'format switch ' + field, re.S).group(1)
             cases = dict(re.findall(r'case\s+([\w]+)\s*:\s*' + field + r'\s*=\s*"([^"]+)"', switch))
@@ -163,7 +174,7 @@ def statusbar_reference(status, header):
     common = re.findall(r'key_is\(key,\s*"([^"]+)"\)', common_part)
     pieces = re.split(r'if \(id == STATUSBAR_(\w+)\)', known)
     module_keys = dict(zip(pieces[1::2], pieces[2::2]))
-    if set(module_keys) != {identifier for _, identifier in modules} - {'GIT_BRANCH'}:
+    if set(module_keys) != {identifier for _, identifier in modules} - {'GIT_BRANCH', 'MUX'}:
         raise ValueError('statusbar module keys changed; inspect generator')
     defaults = function(status, 'set_module_defaults')
     generic = defaults.split('m = &sb->modules[STATUSBAR_', 1)[0]

@@ -224,6 +224,12 @@ add_executable(termica
     src/glyph_atlas_test.c
     src/git.c
     src/cava.c
+    src/layout.c
+    src/session_store.c
+    src/mux_ipc.c
+    src/mux_server.c
+    src/mux_client.c
+    src/mux_test.c
     src/style.c
     src/glass.c
     src/glass_test.c
@@ -255,6 +261,12 @@ add_executable(termica
     src/glyph.h
     src/git.h
     src/cava.h
+    src/layout.h
+    src/session_store.h
+    src/mux_proto.h
+    src/mux_ipc.h
+    src/mux_server.h
+    src/mux_client.h
     src/style.h
     src/glass.h
     src/panel.h

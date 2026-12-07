@@ -269,6 +269,11 @@ static void set_module_defaults(Statusbar *sb)
     snprintf(m->bar_chars, sizeof m->bar_chars, "%s",
              "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588");
     m->cava_path[0] = '\0';
+
+    m = &sb->modules[STATUSBAR_MUX];
+    snprintf(m->format, sizeof m->format, "%s", "[$symbol$value]($style)");
+    m->symbol[0] = '\0';
+    snprintf(m->style, sizeof m->style, "%s", "fg:#ebcb8b bold");
 }
 
 void statusbar_default(Statusbar *sb)
@@ -344,6 +349,8 @@ static int module_id(const char *name)
         return STATUSBAR_BUSY;
     if (key_is(name, "cava"))
         return STATUSBAR_CAVA;
+    if (key_is(name, "mux"))
+        return STATUSBAR_MUX;
     return -1;
 }
 
@@ -1020,6 +1027,9 @@ void statusbar_format(const Statusbar *sb, char *out, size_t capacity)
     if (m->cava_path[0])
         append_kv_string(out, capacity, &used, "cava_path", m->cava_path);
 
+    append_module_table(out, capacity, &used, "mux",
+                        &sb->modules[STATUSBAR_MUX], true);
+
     {
         int idx;
         for (idx = 0; idx < sb->image_count; idx++) {
@@ -1625,6 +1635,7 @@ static const StatusbarModuleValue *state_value(const StatusbarState *state,
     case STATUSBAR_TIME: return &state->time;
     case STATUSBAR_BUSY: return &state->busy;
     case STATUSBAR_CAVA: return &state->cava;
+    case STATUSBAR_MUX: return &state->mux;
     default: return NULL;
     }
 }

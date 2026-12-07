@@ -16,6 +16,8 @@
 #include "git.h"
 #include "glass.h"
 #include "glyph.h"
+#include "layout.h"
+#include "mux_client.h"
 #include "panel.h"
 #include "session.h"
 #include "settings.h"
@@ -57,7 +59,8 @@ enum {
     APP_EVENT_STATUSBAR  = 4,
     APP_EVENT_SEARCH     = 5,
     APP_EVENT_IMAGE      = 6,
-    APP_EVENT_CAVA       = 7
+    APP_EVENT_CAVA       = 7,
+    APP_EVENT_MUX        = 8
 };
 
 typedef struct App {
@@ -66,14 +69,24 @@ typedef struct App {
     Glyphs           glyphs;
     Panel            panel;
     Glass            glass;
-    struct RenderCache *render_cache; /* private to render.c               */
     struct ImageCache  *images;       /* private to image.c                */
 
-    Session         *sessions[APP_MAX_TABS];
-    int              session_count;
-    int              active_session;
+    Layout           layout;          /* workspaces, tabs, split panes     */
+    MuxClient       *mux_client;      /* non-NULL when attached to daemon  */
+    char             mux_session_name[64];
+    char             session_store_name[64];
+    bool             no_restore;
+    bool             session_dirty;
+    uint64_t         last_autosave_ms;
+
     int              tab_hover;       /* tab index under pointer, or -1    */
     bool             tab_new_hover;   /* '+' button under pointer          */
+    bool             ws_pill_hover;   /* workspace badge under pointer     */
+    SplitNode       *drag_divider;    /* split divider being dragged       */
+    SplitNode       *hover_divider;   /* split divider under pointer       */
+
+    bool             leader_active;   /* multiplexer leader chord armed    */
+    uint64_t         leader_armed_ms;
 
     float            display_scale;
     char             font_path[512];  /* resolved grid font, or "" built-in */
@@ -85,10 +98,14 @@ typedef struct App {
     bool             title_bar;       /* the custom title bar is drawn     */
     int              title_hover;     /* button under the pointer, or -1   */
 
-    int              grid_left;       /* pixel position of cell 0,0        */
+    int              grid_left;       /* active pane pixel origin & dims   */
     int              grid_top;
     int              columns;
     int              rows;
+    int              view_left;       /* full terminal area inside chrome  */
+    int              view_top;
+    int              view_width;
+    int              view_height;
 
     Settings         settings;
     Statusbar        statusbar;
@@ -141,31 +158,53 @@ typedef struct App {
     uint64_t         last_render_ms;  /* last frame present tick           */
 } App;
 
-/* Active tab session, or NULL if no sessions exist. */
+/* Active pane session, or NULL if no panes exist. */
 static inline Session *app_active_session(App *app)
 {
-    if (!app || app->session_count <= 0 || app->active_session < 0 ||
-        app->active_session >= app->session_count)
+    Pane *p;
+
+    if (!app)
         return NULL;
-    return app->sessions[app->active_session];
+    p = layout_active_pane(&app->layout);
+    return p ? p->session : NULL;
 }
 
 static inline const Session *app_active_session_const(const App *app)
 {
-    if (!app || app->session_count <= 0 || app->active_session < 0 ||
-        app->active_session >= app->session_count)
+    Pane *p;
+
+    if (!app)
         return NULL;
-    return app->sessions[app->active_session];
+    p = layout_active_pane(&app->layout);
+    return p ? p->session : NULL;
 }
 
 /* Live font zoom (PLAN 1.3): re-open grid glyphs at `point_size`, refit the
  * grid and resize all sessions. Does not modify settings.point_size. */
 void app_set_font_size(App *app, float point_size);
 
+/* Recompute split rects and resize panes after divider drags / layout edits. */
+void app_fit_layout(App *app);
+
 /* Tab management (PLAN 2.2). Closing the last tab sets app->running = false. */
 bool app_new_tab(App *app);
 void app_close_tab(App *app, int index);
 void app_switch_tab(App *app, int index);
 void app_next_tab(App *app, int delta);
+
+/* Native split panes, workspaces, session persistence, and mux daemon. */
+bool app_split_pane(App *app, SplitDir dir);
+void app_close_pane(App *app, uint32_t pane_id);
+void app_focus_pane(App *app, uint32_t pane_id);
+void app_focus_direction(App *app, FocusDir dir);
+void app_resize_pane(App *app, FocusDir dir, float delta);
+void app_swap_pane(App *app, int delta);
+void app_toggle_pane_zoom(App *app);
+bool app_new_workspace(App *app, const char *name);
+void app_switch_workspace(App *app, int index);
+void app_next_workspace(App *app, int delta);
+void app_mux_detach(App *app);
+void app_save_session(App *app, bool show_toast);
+bool app_restore_session(App *app, bool show_toast);
 
 #endif /* TERMICA_APP_H */

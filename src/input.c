@@ -347,6 +347,174 @@ static void search_key(App *app, Session *s, const SDL_KeyboardEvent *event,
     app->needs_redraw = true;
 }
 
+static uint8_t canonical_mods(SDL_Keymod sdl_mods)
+{
+    uint8_t mods = 0;
+
+    if (sdl_mods & SDL_KMOD_CTRL)
+        mods |= KEY_MOD_CTRL;
+    if (sdl_mods & SDL_KMOD_SHIFT)
+        mods |= KEY_MOD_SHIFT;
+    if (sdl_mods & SDL_KMOD_ALT)
+        mods |= KEY_MOD_ALT;
+    if (sdl_mods & SDL_KMOD_GUI)
+        mods |= KEY_MOD_SUPER;
+    return mods;
+}
+
+static bool is_modifier_scancode(SDL_Scancode sc)
+{
+    switch (sc) {
+    case SDL_SCANCODE_LCTRL:
+    case SDL_SCANCODE_RCTRL:
+    case SDL_SCANCODE_LSHIFT:
+    case SDL_SCANCODE_RSHIFT:
+    case SDL_SCANCODE_LALT:
+    case SDL_SCANCODE_RALT:
+    case SDL_SCANCODE_LGUI:
+    case SDL_SCANCODE_RGUI:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool matches_leader(const App *app, const SDL_KeyboardEvent *ev)
+{
+    return app->settings.mux_leader_scancode != SDL_SCANCODE_UNKNOWN &&
+           ev->scancode == app->settings.mux_leader_scancode &&
+           canonical_mods(ev->mod) == app->settings.mux_leader_mods;
+}
+
+/* Handle a key press while leader mode is armed. Returns true if consumed
+ * (caller should swallow TEXT_INPUT), false to forward the key to the shell. */
+static bool dispatch_leader_key(App *app, const SDL_KeyboardEvent *ev)
+{
+    uint8_t mods = canonical_mods(ev->mod);
+    bool shift = (mods & KEY_MOD_SHIFT) != 0;
+    bool no_other = (mods & ~KEY_MOD_SHIFT) == 0;
+    Pane *active = layout_active_pane(&app->layout);
+
+    if (is_modifier_scancode(ev->scancode))
+        return true;
+
+    app->leader_active = false;
+    app->needs_redraw = true;
+
+    /* Pressing the leader chord twice forwards one chord to the shell. */
+    if (matches_leader(app, ev))
+        return false;
+
+    if (ev->scancode == SDL_SCANCODE_ESCAPE)
+        return true;
+
+    if (!no_other)
+        return true;
+
+    switch (ev->scancode) {
+    case SDL_SCANCODE_5:
+        if (shift) app_split_pane(app, SPLIT_LEFT_RIGHT);
+        break;
+    case SDL_SCANCODE_BACKSLASH:
+        if (shift) app_split_pane(app, SPLIT_LEFT_RIGHT);
+        break;
+    case SDL_SCANCODE_V:
+        if (!shift) app_split_pane(app, SPLIT_LEFT_RIGHT);
+        break;
+    case SDL_SCANCODE_APOSTROPHE:
+        if (shift) app_split_pane(app, SPLIT_TOP_BOTTOM);
+        break;
+    case SDL_SCANCODE_MINUS:
+        app_split_pane(app, SPLIT_TOP_BOTTOM);
+        break;
+    case SDL_SCANCODE_S:
+        if (shift)
+            app_save_session(app, true);
+        else
+            app_split_pane(app, SPLIT_TOP_BOTTOM);
+        break;
+    case SDL_SCANCODE_R:
+        if (shift)
+            app_restore_session(app, true);
+        break;
+    case SDL_SCANCODE_H:
+    case SDL_SCANCODE_LEFT:
+        if (shift)
+            app_resize_pane(app, FOCUS_LEFT, 0.05f);
+        else
+            app_focus_direction(app, FOCUS_LEFT);
+        break;
+    case SDL_SCANCODE_J:
+    case SDL_SCANCODE_DOWN:
+        if (shift)
+            app_resize_pane(app, FOCUS_DOWN, 0.05f);
+        else
+            app_focus_direction(app, FOCUS_DOWN);
+        break;
+    case SDL_SCANCODE_K:
+    case SDL_SCANCODE_UP:
+        if (shift)
+            app_resize_pane(app, FOCUS_UP, 0.05f);
+        else
+            app_focus_direction(app, FOCUS_UP);
+        break;
+    case SDL_SCANCODE_L:
+    case SDL_SCANCODE_RIGHT:
+        if (shift)
+            app_resize_pane(app, FOCUS_RIGHT, 0.05f);
+        else
+            app_focus_direction(app, FOCUS_RIGHT);
+        break;
+    case SDL_SCANCODE_Z:
+        app_toggle_pane_zoom(app);
+        break;
+    case SDL_SCANCODE_X:
+        if (active)
+            app_close_pane(app, active->id);
+        break;
+    case SDL_SCANCODE_C:
+        if (!shift)
+            app_new_tab(app);
+        break;
+    case SDL_SCANCODE_N:
+        if (shift)
+            app_new_workspace(app, NULL);
+        else
+            app_next_tab(app, 1);
+        break;
+    case SDL_SCANCODE_P:
+        if (!shift)
+            app_next_tab(app, -1);
+        break;
+    case SDL_SCANCODE_LEFTBRACKET:
+        if (shift) app_swap_pane(app, -1);
+        break;
+    case SDL_SCANCODE_RIGHTBRACKET:
+        if (shift) app_swap_pane(app, 1);
+        break;
+    case SDL_SCANCODE_W:
+        app_next_workspace(app, shift ? -1 : 1);
+        break;
+    case SDL_SCANCODE_D:
+        if (!shift)
+            app_mux_detach(app);
+        break;
+    case SDL_SCANCODE_1: case SDL_SCANCODE_2: case SDL_SCANCODE_3:
+    case SDL_SCANCODE_4: case SDL_SCANCODE_6: case SDL_SCANCODE_7:
+    case SDL_SCANCODE_8: case SDL_SCANCODE_9:
+        if (!shift) {
+            int idx = (ev->scancode >= SDL_SCANCODE_1 &&
+                       ev->scancode <= SDL_SCANCODE_9)
+                          ? (int)(ev->scancode - SDL_SCANCODE_1) : 0;
+            app_switch_tab(app, idx);
+        }
+        break;
+    default:
+        break;
+    }
+    return true;
+}
+
 void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
 {
     Session *s = app_active_session(app);
@@ -356,6 +524,27 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
     app->swallow_text = false;
     if (!s)
         return;
+
+    if (app->leader_active) {
+        if (app->settings.mux_leader_timeout_ms > 0 &&
+            SDL_GetTicks() - app->leader_armed_ms >=
+                (uint64_t)app->settings.mux_leader_timeout_ms) {
+            app->leader_active = false;
+            app->needs_redraw = true;
+        } else if (dispatch_leader_key(app, event)) {
+            app->swallow_text = true;
+            return;
+        }
+    }
+
+    if (!s->search.open && !event->repeat && matches_leader(app, event)) {
+        app->leader_active = true;
+        app->leader_armed_ms = SDL_GetTicks();
+        app->swallow_text = true;
+        app->needs_redraw = true;
+        return;
+    }
+
     if (action == KEY_ACTION_SEARCH) {
         if (!event->repeat) {
             s->search.open = true;
@@ -382,14 +571,90 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
             app_new_tab(app);
         return;
     case KEY_ACTION_CLOSE_TAB:
-        if (!event->repeat)
-            app_close_tab(app, app->active_session);
+        if (!event->repeat) {
+            const Workspace *ws = layout_active_workspace(&app->layout);
+            if (ws)
+                app_close_tab(app, ws->active_tab);
+        }
         return;
     case KEY_ACTION_NEXT_TAB:
         app_next_tab(app, 1);
         return;
     case KEY_ACTION_PREV_TAB:
         app_next_tab(app, -1);
+        return;
+    case KEY_ACTION_SPLIT_HORIZONTAL:
+        if (!event->repeat)
+            app_split_pane(app, SPLIT_LEFT_RIGHT);
+        return;
+    case KEY_ACTION_SPLIT_VERTICAL:
+        if (!event->repeat)
+            app_split_pane(app, SPLIT_TOP_BOTTOM);
+        return;
+    case KEY_ACTION_CLOSE_PANE:
+        if (!event->repeat) {
+            const Pane *active = layout_active_pane(&app->layout);
+            if (active)
+                app_close_pane(app, active->id);
+        }
+        return;
+    case KEY_ACTION_FOCUS_PANE_LEFT:
+        app_focus_direction(app, FOCUS_LEFT);
+        return;
+    case KEY_ACTION_FOCUS_PANE_RIGHT:
+        app_focus_direction(app, FOCUS_RIGHT);
+        return;
+    case KEY_ACTION_FOCUS_PANE_UP:
+        app_focus_direction(app, FOCUS_UP);
+        return;
+    case KEY_ACTION_FOCUS_PANE_DOWN:
+        app_focus_direction(app, FOCUS_DOWN);
+        return;
+    case KEY_ACTION_RESIZE_PANE_LEFT:
+        app_resize_pane(app, FOCUS_LEFT, 0.05f);
+        return;
+    case KEY_ACTION_RESIZE_PANE_RIGHT:
+        app_resize_pane(app, FOCUS_RIGHT, 0.05f);
+        return;
+    case KEY_ACTION_RESIZE_PANE_UP:
+        app_resize_pane(app, FOCUS_UP, 0.05f);
+        return;
+    case KEY_ACTION_RESIZE_PANE_DOWN:
+        app_resize_pane(app, FOCUS_DOWN, 0.05f);
+        return;
+    case KEY_ACTION_SWAP_PANE_NEXT:
+        if (!event->repeat)
+            app_swap_pane(app, 1);
+        return;
+    case KEY_ACTION_SWAP_PANE_PREV:
+        if (!event->repeat)
+            app_swap_pane(app, -1);
+        return;
+    case KEY_ACTION_TOGGLE_PANE_ZOOM:
+        if (!event->repeat)
+            app_toggle_pane_zoom(app);
+        return;
+    case KEY_ACTION_NEW_WORKSPACE:
+        if (!event->repeat)
+            app_new_workspace(app, NULL);
+        return;
+    case KEY_ACTION_NEXT_WORKSPACE:
+        app_next_workspace(app, 1);
+        return;
+    case KEY_ACTION_PREV_WORKSPACE:
+        app_next_workspace(app, -1);
+        return;
+    case KEY_ACTION_MUX_DETACH:
+        if (!event->repeat)
+            app_mux_detach(app);
+        return;
+    case KEY_ACTION_SAVE_SESSION:
+        if (!event->repeat)
+            app_save_session(app, true);
+        return;
+    case KEY_ACTION_RESTORE_SESSION:
+        if (!event->repeat)
+            app_restore_session(app, true);
         return;
     case KEY_ACTION_COPY:
         if (!event->repeat && session_copy_selection(s)) {
@@ -680,22 +945,15 @@ static SDL_SystemCursor cursor_for_shape(GhosttyMouseShape shape)
     }
 }
 
-/* The program asked for a shape; make it the window's cursor. Called on
- * motion because that is the only moment a shape can have changed under
- * the pointer. */
-static void apply_mouse_shape(App *app)
+static void apply_cursor_system(App *app, SDL_SystemCursor sys_cursor,
+                                GhosttyMouseShape tag)
 {
-    Session *s = app_active_session(app);
-    GhosttyMouseShape shape;
     SDL_Cursor *cursor;
 
-    if (!s || !term_mouse_shape(&s->term, &shape))
+    if (app->cursor && app->shape == tag)
         return;
-    if (app->cursor && shape == app->shape)
-        return;
-    app->shape = shape;
-
-    cursor = SDL_CreateSystemCursor(cursor_for_shape(shape));
+    app->shape = tag;
+    cursor = SDL_CreateSystemCursor(sys_cursor);
     if (!cursor)
         return;
     if (!SDL_SetCursor(cursor)) {
@@ -705,6 +963,73 @@ static void apply_mouse_shape(App *app)
     if (app->cursor)
         SDL_DestroyCursor(app->cursor);
     app->cursor = cursor;
+}
+
+static bool find_divider_bounds(const SplitNode *node, const SplitNode *target,
+                                int x, int y, int w, int h, int divider_px,
+                                int *ox, int *oy, int *ow, int *oh)
+{
+    if (!node || node->kind == SPLIT_NODE_LEAF)
+        return false;
+    if (node == target) {
+        *ox = x;
+        *oy = y;
+        *ow = w;
+        *oh = h;
+        return true;
+    }
+    if (node->dir == SPLIT_LEFT_RIGHT) {
+        int usable = w - divider_px;
+        int first_w;
+        if (usable < 2) usable = 2;
+        first_w = (int)((float)usable * node->ratio + 0.5f);
+        if (first_w < 1) first_w = 1;
+        if (first_w >= usable) first_w = usable - 1;
+        return find_divider_bounds(node->first, target, x, y, first_w, h,
+                                   divider_px, ox, oy, ow, oh) ||
+               find_divider_bounds(node->second, target, x + first_w + divider_px,
+                                   y, usable - first_w, h,
+                                   divider_px, ox, oy, ow, oh);
+    } else {
+        int usable = h - divider_px;
+        int first_h;
+        if (usable < 2) usable = 2;
+        first_h = (int)((float)usable * node->ratio + 0.5f);
+        if (first_h < 1) first_h = 1;
+        if (first_h >= usable) first_h = usable - 1;
+        return find_divider_bounds(node->first, target, x, y, w, first_h,
+                                   divider_px, ox, oy, ow, oh) ||
+               find_divider_bounds(node->second, target, x,
+                                   y + first_h + divider_px, w, usable - first_h,
+                                   divider_px, ox, oy, ow, oh);
+    }
+}
+
+/* The program asked for a shape; make it the window's cursor. Called on
+ * motion because that is the only moment a shape can have changed under
+ * the pointer. */
+static void apply_mouse_shape(App *app)
+{
+    Session *s = app_active_session(app);
+    GhosttyMouseShape shape;
+
+    if (app->drag_divider || app->hover_divider) {
+        SplitNode *div = app->drag_divider ? app->drag_divider
+                                           : app->hover_divider;
+        if (div->dir == SPLIT_LEFT_RIGHT)
+            apply_cursor_system(app, SDL_SYSTEM_CURSOR_EW_RESIZE,
+                                GHOSTTY_MOUSE_SHAPE_EW_RESIZE);
+        else
+            apply_cursor_system(app, SDL_SYSTEM_CURSOR_NS_RESIZE,
+                                GHOSTTY_MOUSE_SHAPE_NS_RESIZE);
+        return;
+    }
+
+    if (!s || !term_mouse_shape(&s->term, &shape))
+        return;
+    if (app->cursor && shape == app->shape)
+        return;
+    apply_cursor_system(app, cursor_for_shape(shape), shape);
 }
 
 /* SDL's cursor is process-wide, so leaving the window has to hand the
@@ -797,6 +1122,15 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
     bool tab_new = false;
     bool inside;
 
+    if (!pressed && event->button == SDL_BUTTON_LEFT && app->drag_divider) {
+        app->drag_divider = NULL;
+        app->session_dirty = true;
+        if (app->mux_client)
+            mux_client_send_layout_sync(app->mux_client, &app->layout);
+        app->needs_redraw = true;
+        return;
+    }
+
     if (!s)
         return;
     if (!pressed && event->button == SDL_BUTTON_LEFT &&
@@ -817,6 +1151,14 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
         return;
     }
 
+    /* Workspace pill click cycles workspaces. */
+    if (event->button == SDL_BUTTON_LEFT &&
+        chrome_workspace_pill_hit(app, event->x, event->y)) {
+        if (pressed)
+            app_next_workspace(app, 1);
+        return;
+    }
+
     /* Tab strip clicks (switch, close, or '+' new tab). */
     if ((event->button == SDL_BUTTON_LEFT ||
          event->button == SDL_BUTTON_MIDDLE) &&
@@ -833,6 +1175,30 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
             }
         }
         return;
+    }
+
+    /* Split divider drag & click-to-focus on inactive panes. */
+    if (pressed) {
+        Tab *tab = layout_active_tab(&app->layout);
+        if (tab && event->button == SDL_BUTTON_LEFT && !s->select.dragging &&
+            !s->bar_drag) {
+            SplitNode *div = layout_divider_at(tab, (int)event->x,
+                                               (int)event->y, 4);
+            if (div) {
+                app->drag_divider = div;
+                return;
+            }
+        }
+        if (tab) {
+            Pane *hit = layout_pane_at(&app->layout, tab,
+                                       (int)event->x, (int)event->y);
+            if (hit && hit->id != tab->active_pane_id) {
+                app_focus_pane(app, hit->id);
+                s = app_active_session(app);
+                if (!s)
+                    return;
+            }
+        }
     }
     if (pressed && !s->mouse_held && !s->select.dragging && !s->bar_drag) {
         int hit = chrome_search_hit(app, event->x, event->y);
@@ -873,14 +1239,22 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
      * the pointer still cannot swallow the only control that reaches the
      * top of the scrollback without the keyboard. */
     SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
-    chrome_scrollbar_geometry(app, &bar);
-    if (event->button == SDL_BUTTON_LEFT && !s->select.dragging &&
-        chrome_scrollbar_hit(&bar, event->x, event->y, (float)pixel_width)) {
-        if (pressed)
-            chrome_scrollbar_press(app, &bar, event->y);
-        else
-            s->bar_drag = false;
-        return;
+    {
+        const Pane *active = layout_active_pane(&app->layout);
+        float right_limit = active
+            ? (float)(active->x + active->w) - 1.0f
+            : (float)pixel_width - 9.0f;
+        if (right_limit > (float)pixel_width - 9.0f)
+            right_limit = (float)pixel_width - 9.0f;
+        chrome_scrollbar_geometry(app, &bar);
+        if (event->button == SDL_BUTTON_LEFT && !s->select.dragging &&
+            chrome_scrollbar_hit_pane(&bar, event->x, event->y, right_limit)) {
+            if (pressed)
+                chrome_scrollbar_press(app, &bar, event->y);
+            else
+                s->bar_drag = false;
+            return;
+        }
     }
     if (s->bar_drag && !pressed) {
         s->bar_drag = false;
@@ -975,6 +1349,40 @@ void input_handle_mouse_motion(App *app, const SDL_MouseMotionEvent *event)
 
     if (!s)
         return;
+
+    if (app->drag_divider) {
+        Tab *tab = layout_active_tab(&app->layout);
+        int rx = 0, ry = 0, rw = 0, rh = 0;
+        int div_px = (int)((float)app->settings.split_divider_width *
+                           app->display_scale + 0.5f);
+        if (div_px < 1) div_px = 1;
+        if (tab && find_divider_bounds(tab->root, app->drag_divider,
+                                       app->view_left, app->view_top,
+                                       app->view_width, app->view_height,
+                                       div_px, &rx, &ry, &rw, &rh)) {
+            float ratio = app->drag_divider->dir == SPLIT_LEFT_RIGHT
+                ? (event->x - (float)rx) / (float)(rw > 0 ? rw : 1)
+                : (event->y - (float)ry) / (float)(rh > 0 ? rh : 1);
+            if (ratio < LAYOUT_MIN_RATIO) ratio = LAYOUT_MIN_RATIO;
+            if (ratio > LAYOUT_MAX_RATIO) ratio = LAYOUT_MAX_RATIO;
+            app->drag_divider->ratio = ratio;
+            app_fit_layout(app);
+        }
+        apply_mouse_shape(app);
+        return;
+    }
+
+    {
+        const Tab *tab = layout_active_tab(&app->layout);
+        SplitNode *div = (!s->mouse_held && !s->select.dragging && !s->bar_drag)
+                             ? layout_divider_at(tab, (int)event->x,
+                                                 (int)event->y, 4)
+                             : NULL;
+        if (div != app->hover_divider) {
+            app->hover_divider = div;
+            app->needs_redraw = true;
+        }
+    }
     {
         int old_x = 0, old_y = 0, new_x = 0, new_y = 0;
         bool old_inside = app->link_pointer_valid &&
@@ -1069,7 +1477,12 @@ void input_handle_mouse_motion(App *app, const SDL_MouseMotionEvent *event)
 
 void input_handle_mouse_wheel(App *app, const SDL_MouseWheelEvent *event)
 {
-    Session *s = app_active_session(app);
+    const Tab *tab = layout_active_tab(&app->layout);
+    Pane *hit = tab ? layout_pane_at(&app->layout, tab,
+                                     (int)event->mouse_x,
+                                     (int)event->mouse_y)
+                    : NULL;
+    Session *s = (hit && hit->session) ? hit->session : app_active_session(app);
     SDL_Keymod modifiers = mouse_modifiers();
     float ticks = event->integer_y != 0 ? (float)event->integer_y
                                         : event->y;

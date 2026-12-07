@@ -33,6 +33,7 @@
 #include <wchar.h>
 
 int config_test(void);
+int mux_selftest(void);
 int search_selftest(void);
 int glyph_atlas_selftest(void);
 #ifndef _WIN32
@@ -2097,8 +2098,12 @@ static void test_prompt_duration_without_output_start(void)
         return;
     }
     settings_default(&app->settings);
-    app->sessions[0] = &session;
-    app->session_count = 1;
+    layout_init(&app->layout);
+    {
+        Workspace *ws = layout_add_workspace(&app->layout, "main");
+        Pane *pane = layout_create_pane(&app->layout, 0, &session);
+        layout_add_tab(&app->layout, ws, pane);
+    }
     enter.scancode = SDL_SCANCODE_RETURN;
 
     write_string(session.term.handle, "\x1b]133;A\x07\x1b]133;B\x07");
@@ -2132,6 +2137,9 @@ static void test_prompt_duration_without_output_start(void)
     write_string(session.term.handle, "\x1b]133;A\x07\x1b]133;D;0\x07");
     check(!session.term.last_duration_known,
           "a new prompt discards an unused provisional start");
+    if (app->layout.pane_count > 0 && app->layout.panes[0])
+        app->layout.panes[0]->session = NULL;
+    layout_free(&app->layout, NULL, NULL);
     session_free(&session);
     free(app);
 }
@@ -2616,6 +2624,7 @@ int term_selftest(void)
     test_kitty_graphics();
     test_image_draw();
     failure_count += config_test();
+    failure_count += mux_selftest();
     failure_count += desktop_signal_selftest();
     failure_count += hyperlink_selftest();
     failure_count += search_selftest();

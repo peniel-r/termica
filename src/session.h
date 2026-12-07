@@ -43,15 +43,27 @@ typedef struct SelectionDrag {
     int  focus_y;
 } SelectionDrag;
 
+struct RenderCache;
+
 typedef struct Session {
     Term          term;
     Pty          *pty;              /* the shell behind the grid            */
 
     SelectionDrag select;
     Search        search;          /* independent find bar and results     */
+    struct RenderCache *render_cache; /* per-pane row cache (render.c)  */
     bool          mouse_held;       /* a button is down over the grid       */
     bool          bar_drag;         /* the scrollbar thumb is being dragged */
     int           autoscroll;       /* -1 up, 0 off, +1 down while dragging */
+
+    /* Multiplexer remote backing (when attached to mux_server). */
+    uint32_t      mux_pane_id;
+    void        (*mux_write_fn)(void *ctx, uint32_t pane_id,
+                                const void *data, size_t len);
+    void         *mux_write_ctx;
+    void        (*mux_resize_fn)(void *ctx, uint32_t pane_id,
+                                 uint16_t cols, uint16_t rows);
+    void         *mux_resize_ctx;
 
     /* In-progress IME text, drawn at the cursor until it is committed.
      * SDL hands the string over for the duration of the event only, so it
@@ -75,6 +87,10 @@ void session_free(Session *s);
 void session_spawn_shell(Session *s, const Settings *settings, uint16_t columns,
                          uint16_t rows, PtyNotifyFn on_output,
                          void *output_userdata);
+void session_spawn_shell_in_cwd(Session *s, const Settings *settings,
+                                const char *cwd_override, uint16_t columns,
+                                uint16_t rows, PtyNotifyFn on_output,
+                                void *output_userdata);
 
 /* Send raw bytes to the child shell (no-op if the pty is not running). */
 void session_send(Session *s, const void *data, size_t length);

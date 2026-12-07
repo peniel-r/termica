@@ -722,6 +722,19 @@ const char *term_pwd(const Term *term)
     return term && term->pwd[0] ? term->pwd : NULL;
 }
 
+bool term_set_pwd(Term *term, const char *pwd)
+{
+    size_t len;
+
+    if (!term || !pwd)
+        return false;
+    len = strlen(pwd);
+    if (len >= sizeof term->pwd)
+        return false;
+    memcpy(term->pwd, pwd, len + 1);
+    return true;
+}
+
 void term_resize(Term *term, uint16_t columns, uint16_t rows,
                  uint32_t cell_width, uint32_t cell_height)
 {
@@ -1311,5 +1324,66 @@ char *term_selection_text(Term *term, size_t *out_length)
         free(text);
         return NULL;
     }
+    return text;
+}
+
+char *term_format_vt(const Term *term, bool all_extras, size_t max_bytes,
+                     size_t *out_length)
+{
+    GhosttyFormatter formatter = NULL;
+    GhosttyFormatterFormat emit = GHOSTTY_FORMATTER_FORMAT_VT;
+    GhosttyFormatterExtras extras = all_extras
+        ? GHOSTTY_FORMATTER_EXTRAS_ALL
+        : (GHOSTTY_FORMATTER_EXTRAS_DEFAULT | GHOSTTY_FORMATTER_EXTRA_PWD);
+    bool trim = true;
+    uint8_t *buffer = NULL;
+    size_t length = 0;
+    size_t start = 0;
+    size_t copy_len;
+    char *text;
+
+    if (out_length)
+        *out_length = 0;
+    if (!term || !term->handle)
+        return NULL;
+
+    if (ghostty_formatter_terminal_new(NULL, &formatter, term->handle)
+            != GHOSTTY_SUCCESS)
+        return NULL;
+    if (ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EMIT, &emit)
+            != GHOSTTY_SUCCESS ||
+        ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_TRIM, &trim)
+            != GHOSTTY_SUCCESS ||
+        ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EXTRAS, &extras)
+            != GHOSTTY_SUCCESS ||
+        ghostty_formatter_format_alloc(formatter, NULL, &buffer, &length)
+            != GHOSTTY_SUCCESS) {
+        ghostty_formatter_free(formatter);
+        return NULL;
+    }
+    ghostty_formatter_free(formatter);
+
+    if (max_bytes > 0 && length > max_bytes) {
+        size_t tail_start = length - max_bytes;
+        const uint8_t *nl = memchr(buffer + tail_start, '\n', max_bytes);
+        if (nl && (size_t)(nl - buffer) + 1 < length)
+            start = (size_t)(nl - buffer) + 1;
+        else
+            start = tail_start;
+    }
+
+    copy_len = length > start ? length - start : 0;
+    text = (char *)malloc(copy_len + 1);
+    if (!text) {
+        ghostty_free(NULL, buffer, length);
+        return NULL;
+    }
+    if (copy_len > 0)
+        memcpy(text, buffer + start, copy_len);
+    text[copy_len] = '\0';
+    ghostty_free(NULL, buffer, length);
+
+    if (out_length)
+        *out_length = copy_len;
     return text;
 }

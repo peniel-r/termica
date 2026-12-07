@@ -11,6 +11,9 @@
  * renderer. Call on the UI thread, before the next frame. */
 void render_invalidate(App *app);
 
+/* Release cached render targets for one session before session_free(). */
+void render_free_session(struct Session *session);
+
 /* Release cached render targets before destroying the SDL renderer. */
 void render_free(App *app);
 

@@ -64,6 +64,15 @@ void settings_default(Settings *settings)
     settings->notifications = SETTINGS_OSC52_DENY;
     settings->scrollback_lines = SETTINGS_SCROLLBACK_DEFAULT;
     settings->bell = SETTINGS_BELL_VISUAL;
+    snprintf(settings->mux_leader, sizeof settings->mux_leader, "%s", "Ctrl+B");
+    settings->mux_leader_scancode = SDL_SCANCODE_B;
+    settings->mux_leader_mods = KEY_MOD_CTRL;
+    settings->mux_leader_timeout_ms = 0;
+    settings->restore_session = true;
+    settings->restore_scrollback = true;
+    settings->mux_mode = SETTINGS_MUX_AUTO;
+    settings->split_divider_width = 2;
+    settings->inactive_pane_dim = 0.15f;
     colors_preset(&settings->colors, "dark");
     keys_default(&settings->keys);
 }
@@ -571,6 +580,78 @@ static bool apply_colors(Settings *settings, toml_datum_t table)
     return changed;
 }
 
+static bool apply_multiplexer(Settings *settings, toml_datum_t table)
+{
+    bool changed = false;
+    int index;
+
+    for (index = 0; index < table.u.tab.size; index++) {
+        const char *key = table.u.tab.key[index];
+        toml_datum_t value = table.u.tab.value[index];
+
+        if (key_is(key, "leader") && value.type == TOML_STRING) {
+            int len = value.u.str.len;
+            if (len >= 0 && (size_t)len < sizeof settings->mux_leader &&
+                !memchr(value.u.str.ptr, '\0', (size_t)len)) {
+                if (len == 0 || key_is(value.u.str.ptr, "none")) {
+                    SDL_strlcpy(settings->mux_leader, "none",
+                                sizeof settings->mux_leader);
+                    settings->mux_leader_scancode = SDL_SCANCODE_UNKNOWN;
+                    settings->mux_leader_mods = 0;
+                    changed = true;
+                } else {
+                    SDL_Scancode sc = SDL_SCANCODE_UNKNOWN;
+                    uint8_t mods = 0;
+                    if (keys_parse_chord(value.u.str.ptr, &sc, &mods)) {
+                        SDL_strlcpy(settings->mux_leader, value.u.str.ptr,
+                                    sizeof settings->mux_leader);
+                        settings->mux_leader_scancode = sc;
+                        settings->mux_leader_mods = mods;
+                        changed = true;
+                    }
+                }
+            }
+        } else if (key_is(key, "leader_timeout_ms") &&
+                   value.type == TOML_INT64 && value.u.int64 >= 0 &&
+                   value.u.int64 <= 10000) {
+            settings->mux_leader_timeout_ms = (int)value.u.int64;
+            changed = true;
+        } else if (key_is(key, "restore_session") &&
+                   value.type == TOML_BOOLEAN) {
+            settings->restore_session = value.u.boolean;
+            changed = true;
+        } else if (key_is(key, "restore_scrollback") &&
+                   value.type == TOML_BOOLEAN) {
+            settings->restore_scrollback = value.u.boolean;
+            changed = true;
+        } else if (key_is(key, "mux_mode") && value.type == TOML_STRING) {
+            if (key_is(value.u.s, "local")) {
+                settings->mux_mode = SETTINGS_MUX_LOCAL;
+                changed = true;
+            } else if (key_is(value.u.s, "auto")) {
+                settings->mux_mode = SETTINGS_MUX_AUTO;
+                changed = true;
+            } else if (key_is(value.u.s, "daemon")) {
+                settings->mux_mode = SETTINGS_MUX_DAEMON;
+                changed = true;
+            }
+        } else if (key_is(key, "split_divider_width") &&
+                   value.type == TOML_INT64 && value.u.int64 >= 1 &&
+                   value.u.int64 <= 6) {
+            settings->split_divider_width = (int)value.u.int64;
+            changed = true;
+        } else if (key_is(key, "inactive_pane_dim")) {
+            double number;
+            if (number_value(value, &number) && isfinite(number) &&
+                number >= 0.0 && number <= 0.6) {
+                settings->inactive_pane_dim = (float)number;
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
 static bool apply_table(Settings *settings, const char *name,
                         toml_datum_t table)
 {
@@ -586,6 +667,8 @@ static bool apply_table(Settings *settings, const char *name,
         return apply_colors(settings, table);
     if (key_is(name, "keys"))
         return apply_keys(settings, table);
+    if (key_is(name, "multiplexer"))
+        return apply_multiplexer(settings, table);
     return false;
 }
 
@@ -632,12 +715,14 @@ static bool settings_known_key(const char *table, const char *key)
     static const char *const window[] = { "opacity", "backdrop", "decoration", "title_bar", "statusbar", "statusbar_position" };
     static const char *const terminal[] = { "copy_on_select", "shell", "osc52", "notifications", "bell", "command", "cwd", "env", "scrollback_lines" };
     static const char *const colors[] = { "scheme", "palette", "foreground", "background", "cursor", "selection_foreground", "selection_fg", "selection_background", "selection_bg" };
+    static const char *const multiplexer[] = { "leader", "leader_timeout_ms", "restore_session", "restore_scrollback", "mux_mode", "split_divider_width", "inactive_pane_dim" };
     const char *const *names = NULL;
     size_t count = 0, i;
     if (key_is(table, "keys")) return true;
     if (key_is(table, "font")) { names = font; count = sizeof font / sizeof font[0]; }
     else if (key_is(table, "window")) { names = window; count = sizeof window / sizeof window[0]; }
     else if (key_is(table, "terminal")) { names = terminal; count = sizeof terminal / sizeof terminal[0]; }
+    else if (key_is(table, "multiplexer")) { names = multiplexer; count = sizeof multiplexer / sizeof multiplexer[0]; }
     else if (key_is(table, "colors")) {
         names = colors; count = sizeof colors / sizeof colors[0];
         for (i = 0; i < 16; i++)
@@ -654,7 +739,7 @@ static bool settings_validate_table(const char *name, toml_datum_t table,
     int i;
     bool known = key_is(name, "font") || key_is(name, "window") ||
                  key_is(name, "terminal") || key_is(name, "colors") ||
-                 key_is(name, "keys");
+                 key_is(name, "multiplexer") || key_is(name, "keys");
     if (!known) return true;
     if (table.type != TOML_TABLE) {
         if (error && capacity) snprintf(error, capacity, "[%s] must be a table", name);
@@ -740,6 +825,16 @@ static unsigned settings_diff(const Settings *old, const Settings *next)
     for (i = 0; i < old->env_count && i < next->env_count; i++)
         if (strcmp(old->env[i].key, next->env[i].key) ||
             strcmp(old->env[i].value, next->env[i].value)) diff |= SETTINGS_DIFF_TERMINAL;
+    if (strcmp(old->mux_leader, next->mux_leader) ||
+        old->mux_leader_scancode != next->mux_leader_scancode ||
+        old->mux_leader_mods != next->mux_leader_mods ||
+        old->mux_leader_timeout_ms != next->mux_leader_timeout_ms ||
+        old->restore_session != next->restore_session ||
+        old->restore_scrollback != next->restore_scrollback ||
+        old->mux_mode != next->mux_mode ||
+        old->split_divider_width != next->split_divider_width ||
+        old->inactive_pane_dim != next->inactive_pane_dim)
+        diff |= SETTINGS_DIFF_MULTIPLEXER;
     return diff;
 }
 
@@ -1081,6 +1176,41 @@ void settings_format(const Settings *settings, char *out, size_t capacity)
                          strlen(escaped_action));
             append_piece(out, capacity, &used, "\"\n", 2);
         }
+    }
+
+    {
+        char leader_escaped[128];
+        char dim_buf[32];
+        char mux_block[512];
+        const char *mux_mode = "auto";
+
+        switch (settings->mux_mode) {
+        case SETTINGS_MUX_LOCAL: mux_mode = "local"; break;
+        case SETTINGS_MUX_DAEMON: mux_mode = "daemon"; break;
+        default: break;
+        }
+        escape_toml_string(settings->mux_leader, leader_escaped,
+                           sizeof leader_escaped);
+        format_float((double)settings->inactive_pane_dim, dim_buf,
+                     sizeof dim_buf);
+        snprintf(mux_block, sizeof mux_block,
+                 "\n"
+                 "[multiplexer]\n"
+                 "leader = \"%s\"\n"
+                 "leader_timeout_ms = %d\n"
+                 "restore_session = %s\n"
+                 "restore_scrollback = %s\n"
+                 "mux_mode = \"%s\"\n"
+                 "split_divider_width = %d\n"
+                 "inactive_pane_dim = %s\n",
+                 leader_escaped,
+                 settings->mux_leader_timeout_ms,
+                 settings->restore_session ? "true" : "false",
+                 settings->restore_scrollback ? "true" : "false",
+                 mux_mode,
+                 settings->split_divider_width,
+                 dim_buf);
+        append_piece(out, capacity, &used, mux_block, strlen(mux_block));
     }
 }
 
