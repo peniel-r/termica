@@ -42,7 +42,7 @@
 | **Tabs** | Multiple independent sessions, a tab strip and keyboard and mouse controls |
 | **Links** | OSC 8 and detected URLs, underlined on hover and opened with Ctrl+click for allowed schemes |
 | **Desktop** | Policy-gated notifications on Windows, Linux and macOS; taskbar progress on Windows and macOS |
-| **Status bar** | Starship-style `statusbar.toml`: directory, git branch and status, last command's exit code and duration, a busy spinner, a clock |
+| **Status bar** | Starship-style `statusbar.toml`: directory, git branch and status, last command's exit code and duration, a busy spinner, a clock, local RAM/CPU/filesystem usage |
 | **Diagnostics** | Version information, a local log and an unhandled-exception minidump on Windows |
 | **Config** | Validated TOML, live reload, and targeted UI saves that preserve comments |
 
@@ -249,8 +249,8 @@ opacity = 1.0          # 0..1
 backdrop = "mica"      # panel | mica | mica_alt | acrylic | glass | glass_dark
 decoration = "native"  # rounded | square | compact | native
 title_bar = true       # drawn title bar (ignored with "native")
-statusbar = true       # show the status bar (true | false)
-statusbar_position = "bottom" # bottom | top
+statusbar = true       # fixed bottom bar
+top_bar = false        # fixed top bar
 
 [terminal]
 copy_on_select = false
@@ -289,13 +289,16 @@ bell = "visual"        # visual | taskbar | none
 See the generated [configuration and key binding reference](docs/configuration.md)
 for every setting, module and action.
 
-### Status bar (`statusbar.toml`)
+### Status bars (`statusbar.toml` and `top_bar.toml`)
 
-The status bar can be enabled or hidden (`statusbar = true | false`) and placed
-at the `"bottom"` or `"top"` (`statusbar_position`) under `[window]` in
-`termica.toml`. Its layout and modules are configured in `statusbar.toml` in
-the same folder, using the [Starship](https://starship.rs) model: three
-containers made of `$module` tokens, and one table per module.
+The bottom status bar and top bar have independent visibility controls under
+`[window]` in `termica.toml`: `statusbar = true | false` and `top_bar = true | false`.
+The bottom bar is enabled by default; the top bar is hidden by default.
+Both positions are fixed; the previous position setting is no longer used.
+Configure each bar in its own file in the same configuration folder, using the
+[Starship](https://starship.rs) model: three containers made of `$module` tokens
+and one table per module. The top bar sits below the title/tab strip; both bars
+reserve space outside the terminal grid and reload live independently.
 
 ```toml
 format        = "$directory"
@@ -308,8 +311,20 @@ style  = "fg:#9ccfd8 bold"
 truncation_length = 1
 ```
 
+For example, enable `top_bar = true` under `[window]` and put this in `top_bar.toml`:
+
+```toml
+format = "$user@$hostname"
+center_format = "$ram $cpu"
+right_format = "$disk $time"
+height = 0 # automatic from this bar's font metrics; explicit logical pixels capped at 96
+```
+
+Both files support the same modules, styles, fonts, images, and height rules.
+Their configuration and runtime caches are independent.
+
 Modules: `directory`, `git_branch`, `git_status`, `cmd_status`,
-`cmd_duration`, `time`, `busy`, `user`, `hostname`, `cava` (live audio spectrum visualizer powered
+`cmd_duration`, `time`, `busy`, `user`, `hostname`, `ram`, `cpu`, `disk`, `cava` (live audio spectrum visualizer powered
 by an installed `cava` binary; only spawned when `$cava` is present in a format
 string), and named `[image.<name>]` SVG/pixmap modules
 referenced with `$image.<name>` (see
@@ -325,6 +340,38 @@ require shell integration or change when a shell connects over SSH. Values are
 cached at startup and hidden if unavailable. Add them to any container, e.g.
 `format = "$user@$hostname $directory"`. Both `[user]` and `[hostname]` support
 `format`, `symbol`, and `style`; the default layout is unchanged.
+
+Add local resource usage without changing the default layout:
+
+```toml
+right_format = "$ram $cpu $disk $time"
+
+[ram]
+symbol = "RAM "
+style = "fg:#9ccfd8 bold"
+format = "[$symbol$used/$total ($percentage)]($style)"
+
+[cpu]
+symbol = "CPU "
+style = "fg:#ebcb8b"
+
+[disk]
+symbol = "Disk "
+style = "fg:#c4a7e7"
+# path = "data"  # optional folder, relative to termica's startup directory
+```
+
+RAM and disk default to `used/total (percentage)`; CPU shows system-wide busy
+time across all cores, normalized to 0–100%. Byte units are decimal (1000),
+`B` through `EB`; percentages have one decimal place. All three support
+`format`, `style`, and `symbol`; `$percentage`, `$used`, `$total`, and `$free`
+work inside or outside styled groups (`$used`, `$total`, and `$free` are empty
+for CPU). Disk reports filesystem capacity, not folder size or I/O speed;
+`$free` is caller-available space and may exclude reserved blocks.
+The default disk folder is the active shell's reported working directory,
+falling back to termica's startup directory. Sampling runs once per second
+off the UI thread only when these modules appear in an enabled status bar;
+unavailable values hide. Metrics are always local, even in an SSH session.
 
 ### Shell integration
 

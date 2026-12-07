@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define CONFIG_WATCH_ALL (CONFIG_WATCH_SETTINGS | CONFIG_WATCH_STATUSBAR | CONFIG_WATCH_TOP_BAR)
+
 #ifdef _WIN32
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
@@ -78,30 +80,35 @@ unsigned config_watch_take(ConfigWatch *watch)
     if (!watch) return 0;
     if (!watch->pending) {
         if (!watch_arm(watch)) return 0;
-        return CONFIG_WATCH_SETTINGS | CONFIG_WATCH_STATUSBAR;
+        return CONFIG_WATCH_ALL;
     }
     if (!GetOverlappedResult(watch->directory, &watch->operation, &bytes, FALSE)) {
         if (GetLastError() == ERROR_IO_INCOMPLETE) return 0;
         watch->pending = false;
         watch_arm(watch);
-        return CONFIG_WATCH_SETTINGS | CONFIG_WATCH_STATUSBAR;
+        return CONFIG_WATCH_ALL;
     }
     watch->pending = false;
-    if (!bytes) flags = CONFIG_WATCH_SETTINGS | CONFIG_WATCH_STATUSBAR;
+    if (!bytes) flags = CONFIG_WATCH_ALL;
     else {
         DWORD offset = 0;
         while (offset < bytes) {
             FILE_NOTIFY_INFORMATION *entry = (FILE_NOTIFY_INFORMATION *)(watch->buffer.bytes + offset);
             size_t count = entry->FileNameLength / sizeof(wchar_t);
-            if (count == 12 && _wcsnicmp(entry->FileName, L"termica.toml", count) == 0)
+            if (count == sizeof L"termica.toml" / sizeof(wchar_t) - 1 &&
+                _wcsnicmp(entry->FileName, L"termica.toml", count) == 0)
                 flags |= CONFIG_WATCH_SETTINGS;
-            else if (count == 14 && _wcsnicmp(entry->FileName, L"statusbar.toml", count) == 0)
+            else if (count == sizeof L"statusbar.toml" / sizeof(wchar_t) - 1 &&
+                     _wcsnicmp(entry->FileName, L"statusbar.toml", count) == 0)
                 flags |= CONFIG_WATCH_STATUSBAR;
+            else if (count == sizeof L"top_bar.toml" / sizeof(wchar_t) - 1 &&
+                     _wcsnicmp(entry->FileName, L"top_bar.toml", count) == 0)
+                flags |= CONFIG_WATCH_TOP_BAR;
             if (!entry->NextEntryOffset || entry->NextEntryOffset > bytes - offset) break;
             offset += entry->NextEntryOffset;
         }
     }
-    if (!watch_arm(watch)) flags |= CONFIG_WATCH_SETTINGS | CONFIG_WATCH_STATUSBAR;
+    if (!watch_arm(watch)) flags |= CONFIG_WATCH_ALL;
     return flags;
 }
 
@@ -167,7 +174,7 @@ unsigned config_watch_take(ConfigWatch *watch)
     int reads;
     if (!watch) return 0;
     if (watch->directory < 0 && watch_arm(watch))
-        flags |= CONFIG_WATCH_SETTINGS | CONFIG_WATCH_STATUSBAR;
+        flags |= CONFIG_WATCH_ALL;
     /* A busy directory must not monopolize the UI thread. */
     for (reads = 0; reads < 4; ++reads) {
         ssize_t size = read(watch->fd, buffer.bytes, sizeof buffer.bytes);
@@ -175,7 +182,7 @@ unsigned config_watch_take(ConfigWatch *watch)
         if (size < 0) {
             if (errno == EINTR) continue;
             if (errno != EAGAIN && errno != EWOULDBLOCK)
-                flags |= CONFIG_WATCH_SETTINGS | CONFIG_WATCH_STATUSBAR;
+                flags |= CONFIG_WATCH_ALL;
             break;
         }
         if (!size) break;
@@ -184,22 +191,24 @@ unsigned config_watch_take(ConfigWatch *watch)
                 (const struct inotify_event *)(buffer.bytes + at);
             size_t record = sizeof *event + event->len;
             if (record > (size_t)size - at) {
-                flags |= CONFIG_WATCH_SETTINGS | CONFIG_WATCH_STATUSBAR;
+                flags |= CONFIG_WATCH_ALL;
                 break;
             }
             if (event->mask & IN_Q_OVERFLOW)
-                flags |= CONFIG_WATCH_SETTINGS | CONFIG_WATCH_STATUSBAR;
+                flags |= CONFIG_WATCH_ALL;
             if (event->wd == watch->directory) {
                 if (event->mask & (IN_IGNORED | IN_DELETE_SELF | IN_MOVE_SELF)) {
                     if (!(event->mask & IN_IGNORED))
                         (void)inotify_rm_watch(watch->fd, watch->directory);
                     watch->directory = -1;
-                    flags |= CONFIG_WATCH_SETTINGS | CONFIG_WATCH_STATUSBAR;
+                    flags |= CONFIG_WATCH_ALL;
                 } else if (event->len && memchr(event->name, '\0', event->len)) {
                     if (strcmp(event->name, "termica.toml") == 0)
                         flags |= CONFIG_WATCH_SETTINGS;
                     else if (strcmp(event->name, "statusbar.toml") == 0)
                         flags |= CONFIG_WATCH_STATUSBAR;
+                    else if (strcmp(event->name, "top_bar.toml") == 0)
+                        flags |= CONFIG_WATCH_TOP_BAR;
                 }
             }
             at += record;
@@ -225,7 +234,7 @@ void config_watch_stop(ConfigWatch *watch)
 struct ConfigWatch {
     int queue;
     int directory;
-    int files[2];
+    int files[3];
     char path[512];
 };
 
@@ -246,10 +255,10 @@ static int watch_open(ConfigWatch *watch, const char *path)
 
 static void watch_files(ConfigWatch *watch)
 {
-    static const char *names[] = { "termica.toml", "statusbar.toml" };
+    static const char *names[] = { "termica.toml", "statusbar.toml", "top_bar.toml" };
     char path[sizeof watch->path + 16];
     int i;
-    for (i = 0; i < 2; ++i) {
+    for (i = 0; i < 3; ++i) {
         if (watch->files[i] >= 0) close(watch->files[i]);
         snprintf(path, sizeof path, "%s/%s", watch->path, names[i]);
         watch->files[i] = watch_open(watch, path);
@@ -272,7 +281,7 @@ ConfigWatch *config_watch_start(void)
         close(watch->queue); free(watch); return NULL;
     }
     watch->directory = -1;
-    watch->files[0] = watch->files[1] = -1;
+    watch->files[0] = watch->files[1] = watch->files[2] = -1;
     watch->directory = watch_open(watch, watch->path);
     if (watch->directory >= 0) watch_files(watch);
     return watch;
@@ -290,15 +299,15 @@ unsigned config_watch_take(ConfigWatch *watch)
         watch->directory = watch_open(watch, watch->path);
         if (watch->directory >= 0) {
             watch_files(watch);
-            flags |= CONFIG_WATCH_SETTINGS | CONFIG_WATCH_STATUSBAR;
+            flags |= CONFIG_WATCH_ALL;
         }
     }
     count = kevent(watch->queue, NULL, 0, events, 16, &zero);
-    if (count < 0) return flags | CONFIG_WATCH_SETTINGS | CONFIG_WATCH_STATUSBAR;
+    if (count < 0) return flags | CONFIG_WATCH_ALL;
     for (i = 0; i < count; ++i) {
         int fd = (int)events[i].ident;
         if (fd == watch->directory) {
-            flags |= CONFIG_WATCH_SETTINGS | CONFIG_WATCH_STATUSBAR;
+            flags |= CONFIG_WATCH_ALL;
             refresh = true;
             if (events[i].fflags & (NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE)) {
                 close(watch->directory);
@@ -310,12 +319,15 @@ unsigned config_watch_take(ConfigWatch *watch)
         } else if (fd == watch->files[1]) {
             flags |= CONFIG_WATCH_STATUSBAR;
             if (events[i].fflags & (NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE)) refresh = true;
+        } else if (fd == watch->files[2]) {
+            flags |= CONFIG_WATCH_TOP_BAR;
+            if (events[i].fflags & (NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE)) refresh = true;
         }
     }
     if (refresh) {
         if (watch->directory >= 0) watch_files(watch);
         else {
-            for (i = 0; i < 2; ++i) {
+            for (i = 0; i < 3; ++i) {
                 if (watch->files[i] >= 0) close(watch->files[i]);
                 watch->files[i] = -1;
             }
@@ -328,7 +340,7 @@ void config_watch_stop(ConfigWatch *watch)
 {
     int i;
     if (!watch) return;
-    for (i = 0; i < 2; ++i) if (watch->files[i] >= 0) close(watch->files[i]);
+    for (i = 0; i < 3; ++i) if (watch->files[i] >= 0) close(watch->files[i]);
     if (watch->directory >= 0) close(watch->directory);
     close(watch->queue);
     free(watch);

@@ -27,6 +27,8 @@
 #include "statusbar.h"
 #include "style.h"
 
+#include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +37,7 @@
 int config_test(void);
 int search_selftest(void);
 int glyph_atlas_selftest(void);
+int resources_selftest(void);
 #ifndef _WIN32
 int pty_posix_selftest(void);
 int git_posix_selftest(void);
@@ -1971,6 +1974,236 @@ static void test_statusbar_identity(void)
           "zero-capacity identity buffers remain untouched");
 }
 
+static void test_statusbar_resources(void)
+{
+    Statusbar sb, again;
+    StatusbarState state = {0};
+    StatusbarUsage ram, cpu, disk, invalid;
+    StatusbarRun runs[32];
+    char out[2048], expected[2048], exported[32768], error[256];
+    bool changed, ram_style = false, cpu_style = false, disk_style = false;
+    int count, i;
+    const char *text =
+        "format = '$ram $cpu $disk'\n"
+        "[ram]\n"
+        "format = '[$symbol$percentage|$used|$total|$free]($style):$percentage|$used|$total|$free'\n"
+        "symbol = 'R:'\nstyle = 'fg:#112233 bold'\n"
+        "[cpu]\nformat = '[$symbol$percentage]($style):$percentage'\n"
+        "symbol = 'C:'\nstyle = 'fg:#445566 italic'\n"
+        "[disk]\nformat = '[$symbol$value]($style)'\n"
+        "symbol = 'D:'\nstyle = 'fg:#778899 underline'\n"
+        "path = 'data/Zoë'\n";
+    static const struct {
+        uint64_t bytes;
+        const char *text;
+    } boundaries[] = {
+        {UINT64_C(999), "999 B"}, {UINT64_C(1000), "1.0 KB"},
+        {UINT64_C(1000000), "1.0 MB"}, {UINT64_C(999000000), "999.0 MB"},
+        {UINT64_C(999999999), "1.0 GB"}, {UINT64_C(1000000000), "1.0 GB"},
+        {UINT64_C(999000000000), "999.0 GB"}, {UINT64_C(999999999999), "1.0 TB"},
+        {UINT64_C(1000000000000), "1.0 TB"}, {UINT64_C(1000000000000000), "1.0 PB"},
+        {UINT64_C(1000000000000000000), "1.0 EB"}, {UINT64_MAX, "18.4 EB"}
+    };
+    bool decimal_units = true;
+
+    for (i = 0; i < (int)(sizeof boundaries / sizeof boundaries[0]); i++) {
+        statusbar_usage(&ram, boundaries[i].bytes, boundaries[i].bytes, 0);
+        if (strcmp(ram.used, boundaries[i].text) != 0)
+            decimal_units = false;
+    }
+    check(decimal_units, "resource byte units use decimal boundaries through GB, TB and EB");
+
+    statusbar_usage(&ram, 0, 1000, 1000);
+    check(ram.value[0] && ram.used[0] && ram.total[0] && ram.free[0] &&
+          strcmp(ram.percentage, "0.0%") == 0,
+          "zero-used capacity is valid and displays zero percent");
+    statusbar_usage(&ram, 1000, 1000, 0);
+    check(strcmp(ram.percentage, "100.0%") == 0,
+          "full capacity displays one-decimal 100 percent");
+    statusbar_usage(&ram, 1, 3, 1);
+    snprintf(expected, sizeof expected, "%s/%s (33.3%%)", ram.used, ram.total);
+    check(strcmp(ram.percentage, "33.3%") == 0 &&
+          strcmp(ram.value, expected) == 0 && strcmp(ram.free, ram.used) == 0,
+          "capacity value rounds fractional percent and preserves caller-available free");
+    {
+        static const uint64_t invalid_capacities[][3] = {
+            {0, 0, 0}, {2, 1, 0}, {0, 1, 2}
+        };
+        bool empty = true;
+        for (i = 0; i < 3; i++) {
+            memset(&invalid, 'x', sizeof invalid);
+            statusbar_usage(&invalid, invalid_capacities[i][0],
+                           invalid_capacities[i][1], invalid_capacities[i][2]);
+            empty = empty && !invalid.value[0] && !invalid.percentage[0] &&
+                    !invalid.used[0] && !invalid.total[0] && !invalid.free[0];
+        }
+        check(empty, "invalid capacity clears every resource substitution");
+    }
+    statusbar_cpu_usage(&cpu, 0.0);
+    check(strcmp(cpu.value, "0.0%") == 0 && !cpu.used[0] &&
+          !cpu.total[0] && !cpu.free[0], "CPU zero is valid without capacity fields");
+    statusbar_cpu_usage(&cpu, 100.0);
+    check(strcmp(cpu.value, "100.0%") == 0 &&
+          strcmp(cpu.percentage, cpu.value) == 0, "CPU full utilization is normalized to 100 percent");
+    {
+        const double invalid_cpu[] = {-0.1, 100.1, NAN, INFINITY};
+        bool empty = true;
+        for (i = 0; i < 4; i++) {
+            memset(&invalid, 'x', sizeof invalid);
+            statusbar_cpu_usage(&invalid, invalid_cpu[i]);
+            empty = empty && !invalid.value[0] && !invalid.percentage[0] &&
+                    !invalid.used[0] && !invalid.total[0] && !invalid.free[0];
+        }
+        check(empty, "invalid, NaN and infinite CPU clear every resource substitution");
+    }
+
+    statusbar_default(&sb);
+    check(!statusbar_uses_module(&sb, STATUSBAR_RAM) &&
+          !statusbar_uses_module(&sb, STATUSBAR_CPU) &&
+          !statusbar_uses_module(&sb, STATUSBAR_DISK),
+          "default containers do not enable resource sampling");
+    snprintf(sb.format, sizeof sb.format, "%s", "$RAM");
+    snprintf(sb.center_format, sizeof sb.center_format, "%s", "$cpu");
+    snprintf(sb.right_format, sizeof sb.right_format, "%s", "$disk");
+    check(statusbar_uses_module(&sb, STATUSBAR_RAM) &&
+          statusbar_uses_module(&sb, STATUSBAR_CPU) &&
+          statusbar_uses_module(&sb, STATUSBAR_DISK),
+          "resource detection normalizes names and checks all containers");
+    snprintf(sb.format, sizeof sb.format, "%s", "$ram_extra $cpuLoad $disk2");
+    snprintf(sb.center_format, sizeof sb.center_format, "%s", "$image.ram $image.cpu");
+    snprintf(sb.right_format, sizeof sb.right_format, "%s", "$image.disk");
+    check(!statusbar_uses_module(&sb, STATUSBAR_RAM) &&
+          !statusbar_uses_module(&sb, STATUSBAR_CPU) &&
+          !statusbar_uses_module(&sb, STATUSBAR_DISK),
+          "module prefixes and image names do not enable resource sampling");
+    check(statusbar_reload_text(&sb, text, strlen(text), &changed, error,
+                                sizeof error), "resource templates, styles, symbols and UTF-8 disk path reload");
+    statusbar_usage(&ram, UINT64_C(1000000000), UINT64_C(3000000000), UINT64_C(1000000000));
+    statusbar_cpu_usage(&cpu, 12.34);
+    statusbar_usage(&disk, UINT64_C(1000000000000), UINT64_C(2000000000000), UINT64_C(500000000000));
+    state.ram.value = ram.value;
+    state.ram.usage = &ram;
+    state.cpu.value = cpu.value;
+    state.cpu.usage = &cpu;
+    state.disk.value = disk.value;
+    state.disk.usage = &disk;
+    snprintf(expected, sizeof expected,
+             "R:%s|%s|%s|%s:%s|%s|%s|%s C:12.3%%:12.3%% D:%s",
+             ram.percentage, ram.used, ram.total, ram.free,
+             ram.percentage, ram.used, ram.total, ram.free, disk.value);
+    count = statusbar_render(&sb, &state, sb.format, out, sizeof out, runs, 32);
+    check(strcmp(out, expected) == 0,
+          "resource symbols and all usage substitutions render inside and outside styled groups");
+    for (i = 0; i < count; i++) {
+        ram_style = ram_style || (runs[i].style.has_fg && runs[i].style.fg.r == 0x11 && runs[i].style.bold);
+        cpu_style = cpu_style || (runs[i].style.has_fg && runs[i].style.fg.r == 0x44 && runs[i].style.italic);
+        disk_style = disk_style || (runs[i].style.has_fg && runs[i].style.fg.r == 0x77 && runs[i].style.underline);
+    }
+    check(ram_style && cpu_style && disk_style, "all three resource modules retain configured styles");
+
+    state.ram.value = invalid.value;
+    state.ram.usage = &invalid;
+    state.cpu.value = NULL;
+    state.cpu.usage = NULL;
+    state.disk.value = NULL;
+    state.disk.usage = NULL;
+    count = statusbar_render(&sb, &state, sb.format, out, sizeof out, runs, 32);
+    check(count == 0 && !out[0], "unavailable resources collapse symbols, templates and spacing");
+    state.time.value = "12:00";
+    state.time.symbol = "";
+    statusbar_render(&sb, &state, "$ram $cpu $disk $time", out, sizeof out, runs, 32);
+    check(strcmp(out, "12:00") == 0, "unavailable resources leave no spaces before a populated module");
+
+    statusbar_format(&sb, exported, sizeof exported);
+    statusbar_default(&again);
+    check(statusbar_parse_toml(&again, exported, strlen(exported)) &&
+          strcmp(again.format, sb.format) == 0 &&
+          strcmp(again.modules[STATUSBAR_RAM].format, sb.modules[STATUSBAR_RAM].format) == 0 &&
+          strcmp(again.modules[STATUSBAR_RAM].symbol, "R:") == 0 &&
+          again.modules[STATUSBAR_RAM].parsed_style.bold &&
+          strcmp(again.modules[STATUSBAR_CPU].format, sb.modules[STATUSBAR_CPU].format) == 0 &&
+          strcmp(again.modules[STATUSBAR_CPU].symbol, "C:") == 0 &&
+          again.modules[STATUSBAR_CPU].parsed_style.italic &&
+          strcmp(again.modules[STATUSBAR_DISK].format, sb.modules[STATUSBAR_DISK].format) == 0 &&
+          strcmp(again.modules[STATUSBAR_DISK].symbol, "D:") == 0 &&
+          again.modules[STATUSBAR_DISK].parsed_style.underline &&
+          strcmp(again.modules[STATUSBAR_DISK].path, "data/Zoë") == 0,
+          "resource settings and disk path survive export and reparse");
+    text = "format = '$time'\n[ram]\nsymbol = 'changed'\n[disk]\npath = 7\n";
+    check(!statusbar_reload_text(&sb, text, strlen(text), &changed, error, sizeof error) &&
+          !changed && error[0] && strcmp(sb.format, "$ram $cpu $disk") == 0 &&
+          strcmp(sb.modules[STATUSBAR_RAM].symbol, "R:") == 0 &&
+          strcmp(sb.modules[STATUSBAR_DISK].path, "data/Zoë") == 0,
+          "non-string disk path rejects reload transactionally without partial changes");
+}
+
+static void test_dual_bars(void)
+{
+    App *app = calloc(1, sizeof *app);
+    StatusbarState state = {0};
+    StatusbarRun runs[16];
+    char out[256], error[256];
+    bool changed;
+    int i;
+    const char *top = "height = 200\nformat = '$user'\n[user]\nsymbol = 'TOP:'\nstyle = 'fg:#112233 bold'\n";
+    const char *bottom = "height = 18\nformat = '$hostname'\n[hostname]\nsymbol = 'BOTTOM:'\nstyle = 'fg:#445566'\n";
+    if (!app) { check(false, "allocate dual bar test state"); return; }
+    settings_default(&app->settings);
+    statusbar_default(&app->statusbar);
+    statusbar_default(&app->top_bar);
+    app->display_scale = 1.5f;
+    app->glyphs.cell_height = 20;
+    app->statusbar_glyphs.cell_height = 16;
+    app->top_bar_glyphs.cell_height = 24;
+    check(statusbar_reload_text(&app->top_bar, top, strlen(top), &changed, error, sizeof error) &&
+          statusbar_reload_text(&app->statusbar, bottom, strlen(bottom), &changed, error, sizeof error),
+          "both bars reuse module parsing and explicit height clamping");
+    for (i = 0; i < 4; i++) {
+        app->settings.statusbar = (i & 1) != 0;
+        app->settings.top_bar = (i & 2) != 0;
+        check(chrome_statusbar_height(app) == (app->settings.statusbar ? 27 : 0) &&
+              chrome_top_bar_height(app) == (app->settings.top_bar ? 144 : 0) &&
+              chrome_statusbar_bottom_height(app) == chrome_statusbar_height(app),
+              "independent visibility preserves fixed positions and scaled heights");
+    }
+    app->settings.statusbar = app->settings.top_bar = true;
+    app->statusbar.height = app->top_bar.height = 0;
+    check(chrome_statusbar_height(app) == 28 && chrome_top_bar_height(app) == 36,
+          "automatic heights use each bar's own font metrics and padding");
+    {
+        static const WindowDecoration decorations[] = { WINDOW_DECORATION_NATIVE,
+            WINDOW_DECORATION_SQUARE, WINDOW_DECORATION_COMPACT };
+        int decoration, tabs;
+        for (decoration = 0; decoration < 3; decoration++) {
+            app->decoration = decorations[decoration];
+            app->title_bar = true;
+            for (tabs = 1; tabs <= 2; tabs++) {
+                int without_top;
+                app->session_count = tabs;
+                app->settings.top_bar = false;
+                without_top = chrome_top(app);
+                app->settings.top_bar = true;
+                check(chrome_top(app) == without_top + chrome_top_bar_height(app),
+                      "top bar reserves its height after header without losing native or tab padding");
+            }
+        }
+    }
+    state.user.value = "alice";
+    state.hostname.value = "host";
+    statusbar_render(&app->top_bar, &state, app->top_bar.format, out, sizeof out, runs, 16);
+    check(strcmp(out, "TOP:alice") == 0 && runs[0].style.bold && runs[0].style.fg.r == 0x11,
+          "top bar renders its own modules and styles");
+    statusbar_render(&app->statusbar, &state, app->statusbar.format, out, sizeof out, runs, 16);
+    check(strcmp(out, "BOTTOM:host") == 0 && !runs[0].style.bold && runs[0].style.fg.r == 0x44,
+          "bottom bar retains independent modules and styles");
+    top = "height = -1\n[user]\nsymbol = 'changed'\n";
+    check(!statusbar_reload_text(&app->top_bar, top, strlen(top), &changed, error, sizeof error) &&
+          strcmp(app->top_bar.modules[STATUSBAR_USER].symbol, "TOP:") == 0 &&
+          strcmp(app->statusbar.modules[STATUSBAR_HOSTNAME].symbol, "BOTTOM:") == 0,
+          "invalid top bar reload preserves both live configurations");
+    free(app);
+}
+
 /* The pure statusbar helpers. */
 static void test_statusbar_helpers(void)
 {
@@ -2674,6 +2907,8 @@ int term_selftest(void)
     test_statusbar_settings();
     test_statusbar_render();
     test_statusbar_identity();
+    test_statusbar_resources();
+    test_dual_bars();
     test_statusbar_helpers();
     test_git_parser();
     test_term_pwd_and_prompts();
@@ -2690,6 +2925,7 @@ int term_selftest(void)
     failure_count += search_selftest();
     failure_count += diagnostics_selftest();
     failure_count += glyph_atlas_selftest();
+    failure_count += resources_selftest();
     failure_count += glass_selftest();
 #ifdef _WIN32
     test_pty();

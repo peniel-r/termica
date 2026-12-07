@@ -1,9 +1,9 @@
 /*
- * termica - the bottom status bar.
+ * termica - independently configured top and bottom status bars.
  *
- * The bar is configured by statusbar.toml, which lives next to
- * termica.toml and is parsed with tomlc17 the same way. The file uses the
- * Starship model: `format`, `center_format` and `right_format` are the left,
+ * The bottom bar uses statusbar.toml and the top bar uses top_bar.toml, both
+ * next to termica.toml and parsed with tomlc17 the same way. Both files use
+ * the Starship model: `format`, `center_format` and `right_format` are the left,
  * centre and right containers, each a string of `$module` tokens and literal
  * text, and one `[module]` table per module carries its own format, symbol,
  * style and options.
@@ -64,6 +64,9 @@ typedef enum {
     STATUSBAR_CAVA,
     STATUSBAR_USER,
     STATUSBAR_HOSTNAME,
+    STATUSBAR_RAM,
+    STATUSBAR_CPU,
+    STATUSBAR_DISK,
     STATUSBAR_MODULE_COUNT
 } StatusbarModuleId;
 
@@ -111,6 +114,9 @@ typedef struct StatusbarModule {
     bool hide_when_silent;     /* collapse module when all bars are 0  */
     char bar_chars[128];       /* UTF-8 height ramp, low to high       */
     char cava_path[512];       /* optional cava binary path, "" = PATH */
+
+    /* [disk]: empty follows the active shell directory. */
+    char path[4096];
 } StatusbarModule;
 
 #define STATUSBAR_HEIGHT_MAX      96   /* maximum bar / image height (logical px) */
@@ -156,10 +162,12 @@ void statusbar_format(const Statusbar *statusbar, char *out, size_t capacity);
 /* Where the file lives. False when no config directory could be worked
  * out, in which case nothing is read or written. */
 bool statusbar_path(char *out, size_t capacity);
+bool top_bar_path(char *out, size_t capacity);
 
 /* A missing file is not an error: the defaults stay in place and false is
  * returned so the app knows nothing was read. */
 bool statusbar_load(Statusbar *statusbar);
+bool top_bar_load(Statusbar *statusbar);
 
 /* Strict, transactional reload from defaults; unknown keys remain compatible.
  * On failure the live bar is untouched and error is suitable for a toast. */
@@ -167,6 +175,8 @@ bool statusbar_reload_text(Statusbar *statusbar, const char *text, size_t length
                            bool *changed, char *error, size_t error_capacity);
 bool statusbar_reload(Statusbar *statusbar, bool *changed,
                       char *error, size_t error_capacity);
+bool top_bar_reload(Statusbar *statusbar, bool *changed,
+                    char *error, size_t error_capacity);
 
 /* Parse a style string: `fg:#RRGGBB`, `bg:#RRGGBB`, `bold`, `italic`,
  * `underline`, `dim`. Returns false when nothing was recognised. */
@@ -214,8 +224,8 @@ const char *statusbar_busy_idle_default(void);
  * A `[busy] idle` override is drawn at its natural size. */
 float statusbar_busy_idle_scale(void);
 
-/* True when `$cava` appears in any of the three container format strings. */
-bool statusbar_uses_cava(const Statusbar *statusbar);
+/* True when the module appears in any of the three container formats. */
+bool statusbar_uses_module(const Statusbar *statusbar, StatusbarModuleId id);
 
 /* Number of distinct bar-height glyphs configured in `[cava] bar_chars`
  * (at least 2). The cava `ascii_max_range` should be `count - 1`. */
@@ -226,6 +236,20 @@ int statusbar_cava_glyph_count(const Statusbar *statusbar);
 void statusbar_cava_format_bars(const Statusbar *statusbar,
                                 const uint8_t *levels, int count,
                                 char *out, size_t capacity);
+
+/* Cached display values: decimal byte units and one decimal percentage.
+ * Invalid measurements clear all fields; a valid zero usage remains visible. */
+typedef struct StatusbarUsage {
+    char value[128];
+    char percentage[16];
+    char used[32];
+    char total[32];
+    char free[32];
+} StatusbarUsage;
+
+void statusbar_usage(StatusbarUsage *out, uint64_t used, uint64_t total,
+                     uint64_t available);
+void statusbar_cpu_usage(StatusbarUsage *out, double percent);
 
 /* ------------------------------------------------------------------------- */
 /* Rendering                                                                  */
@@ -240,6 +264,7 @@ typedef struct StatusbarModuleValue {
     const char *symbol;        /* substituted for $symbol, NULL = module's */
     const StatusbarStyle *style;
     float scale;               /* glyph scale, 0 = natural size       */
+    const StatusbarUsage *usage; /* $percentage, $used, $total, $free */
 } StatusbarModuleValue;
 
 typedef struct StatusbarState {
@@ -253,6 +278,9 @@ typedef struct StatusbarState {
     StatusbarModuleValue cava;
     StatusbarModuleValue user;
     StatusbarModuleValue hostname;
+    StatusbarModuleValue ram;
+    StatusbarModuleValue cpu;
+    StatusbarModuleValue disk;
 } StatusbarState;
 
 /* One styled run inside a rendered line. `start` and `length` index `out`

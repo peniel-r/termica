@@ -22,6 +22,10 @@ void ui_settings_save(App *app, const char *key)
     } else if (strcmp(key, "backdrop") == 0 && app->settings.backdrop >= 0 &&
                app->settings.backdrop < (int)SDL_arraysize(backdrops)) {
         SDL_strlcpy(value, backdrops[app->settings.backdrop], sizeof value);
+    } else if (strcmp(key, "statusbar") == 0) {
+        SDL_strlcpy(value, app->settings.statusbar ? "true" : "false", sizeof value);
+    } else if (strcmp(key, "top_bar") == 0) {
+        SDL_strlcpy(value, app->settings.top_bar ? "true" : "false", sizeof value);
     } else {
         return;
     }

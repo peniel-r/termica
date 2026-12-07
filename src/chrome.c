@@ -119,52 +119,57 @@ static int chrome_header_height(const App *app)
     return (int)((WINDOW_DRAG_STRIP + 4.0f) * app->display_scale);
 }
 
-/* The band the status bar occupies when enabled, from its own font metrics
- * plus a little breathing room above and below the text. */
-int chrome_statusbar_height(const App *app)
+/* Both bands use their own font metrics and the same logical height rules. */
+static int statusbar_height(const App *app, const Statusbar *bar,
+                            const Glyphs *glyphs, bool visible)
 {
     int cell;
 
-    if (!app || !app->settings.statusbar)
+    if (!app || !visible)
         return 0;
-    if (app->statusbar.height > 0) {
-        int h = app->statusbar.height;
+    if (bar->height > 0) {
+        int h = bar->height;
         if (h > STATUSBAR_HEIGHT_MAX)
             h = STATUSBAR_HEIGHT_MAX;
         return (int)((float)h * app->display_scale + 0.5f);
     }
-    cell = app->statusbar_glyphs.cell_height;
+    cell = glyphs->cell_height;
     if (cell < 1)
         cell = app->glyphs.cell_height;
     return cell + 2 * (int)(STATUSBAR_VPAD * app->display_scale);
 }
 
+int chrome_statusbar_height(const App *app)
+{
+    return app ? statusbar_height(app, &app->statusbar,
+                                  &app->statusbar_glyphs,
+                                  app->settings.statusbar) : 0;
+}
+
+int chrome_top_bar_height(const App *app)
+{
+    return app ? statusbar_height(app, &app->top_bar, &app->top_bar_glyphs,
+                                  app->settings.top_bar) : 0;
+}
+
 int chrome_statusbar_bottom_height(const App *app)
 {
-    if (!app || !app->settings.statusbar ||
-        app->settings.statusbar_position != SETTINGS_STATUSBAR_BOTTOM)
-        return 0;
     return chrome_statusbar_height(app);
 }
 
 int chrome_top(const App *app)
 {
-    int top_bar = (app && app->settings.statusbar &&
-                   app->settings.statusbar_position == SETTINGS_STATUSBAR_TOP)
-                      ? chrome_statusbar_height(app) : 0;
-
-    if (top_bar > 0)
-        return chrome_header_height(app) + top_bar;
+    int top_bar = chrome_top_bar_height(app);
 
     /* A native frame has no drag strip, only padding - unless multiple tabs
      * are open, in which case the tab strip sits at the top of the client. */
     if (!chrome_custom_frame(app)) {
         if (chrome_tab_strip_visible(app))
             return (int)(WINDOW_TAB_STRIP_HEIGHT * app->display_scale + 0.5f) +
-                   chrome_padding(app) / 2;
-        return chrome_padding(app);
+                   chrome_padding(app) / 2 + top_bar;
+        return chrome_padding(app) + top_bar;
     }
-    return chrome_header_height(app);
+    return chrome_header_height(app) + top_bar;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -855,8 +860,15 @@ static int utf8_codepoint_count(const char *text, size_t length)
     return count;
 }
 
+/* References only: rendering never replaces App state or copies a bar. */
+typedef struct StatusbarView {
+    const Statusbar *config;
+    Glyphs *glyphs;
+    StatusbarRuntime *runtime;
+} StatusbarView;
+
 /* Draw one styled run with the status bar font, advancing past it. */
-static float statusbar_draw_text(App *app, const char *text, size_t length,
+static float statusbar_draw_text(Glyphs *glyphs, const char *text, size_t length,
                                  float x, float y, bool bold, bool italic,
                                  SDL_Color color, float scale)
 {
@@ -872,10 +884,9 @@ static float statusbar_draw_text(App *app, const char *text, size_t length,
             break;
         term = SDL_UCS4ToUTF8(codepoint, utf8);
         *term = '\0';
-        glyphs_draw_text_scaled(&app->statusbar_glyphs, utf8,
-                                (size_t)(term - utf8), x, y, bold, italic,
-                                color, scale);
-        x += (float)app->statusbar_glyphs.cell_width;
+        glyphs_draw_text_scaled(glyphs, utf8, (size_t)(term - utf8),
+                                x, y, bold, italic, color, scale);
+        x += (float)glyphs->cell_width;
     }
     return x;
 }
@@ -895,16 +906,57 @@ typedef struct SbImageSlot {
     bool attempted;
 } SbImageSlot;
 
-static SbImageSlot sb_image_cache[STATUSBAR_MAX_IMAGES];
+typedef struct StatusbarImageCache {
+    SDL_Renderer *renderer;
+    SDL_Color foreground;
+    char config_path[512];
+    SbImageSlot slots[STATUSBAR_MAX_IMAGES];
+} StatusbarImageCache;
 
-void chrome_statusbar_images_invalidate(void)
+static void statusbar_image_slots_clear(StatusbarImageCache *cache)
 {
     int i;
     for (i = 0; i < STATUSBAR_MAX_IMAGES; i++) {
-        if (sb_image_cache[i].texture)
-            SDL_DestroyTexture(sb_image_cache[i].texture);
-        memset(&sb_image_cache[i], 0, sizeof sb_image_cache[i]);
+        if (cache->slots[i].texture)
+            SDL_DestroyTexture(cache->slots[i].texture);
+        memset(&cache->slots[i], 0, sizeof cache->slots[i]);
     }
+}
+
+void chrome_bar_images_invalidate(StatusbarRuntime *runtime)
+{
+    if (runtime->images) {
+        statusbar_image_slots_clear(runtime->images);
+        free(runtime->images);
+        runtime->images = NULL;
+    }
+}
+
+void chrome_statusbar_images_invalidate(App *app)
+{
+    chrome_bar_images_invalidate(&app->statusbar_runtime);
+    chrome_bar_images_invalidate(&app->top_bar_runtime);
+}
+
+static void statusbar_prepare_images(App *app, StatusbarRuntime *runtime,
+                                      const char *config_path,
+                                      SDL_Color foreground)
+{
+    StatusbarImageCache *cache = runtime->images;
+
+    if (!cache) {
+        cache = (StatusbarImageCache *)calloc(1, sizeof *cache);
+        if (!cache)
+            return;
+        runtime->images = cache;
+    } else if (cache->renderer != app->renderer ||
+               memcmp(&cache->foreground, &foreground, sizeof foreground) != 0 ||
+               strcmp(cache->config_path, config_path) != 0) {
+        statusbar_image_slots_clear(cache);
+    }
+    cache->renderer = app->renderer;
+    cache->foreground = foreground;
+    SDL_strlcpy(cache->config_path, config_path, sizeof cache->config_path);
 }
 
 static bool has_svg_extension(const char *path)
@@ -917,7 +969,8 @@ static bool has_svg_extension(const char *path)
            tolower((unsigned char)path[n - 1]) == 'g';
 }
 
-static bool resolve_image_path(const char *raw, char *out, size_t cap)
+static bool resolve_image_path(const char *raw, const char *config_path,
+                               char *out, size_t cap)
 {
     SDL_PathInfo info;
 
@@ -937,20 +990,21 @@ static bool resolve_image_path(const char *raw, char *out, size_t cap)
         SDL_strlcpy(out, raw, cap);
         return SDL_GetPathInfo(out, &info) && info.type == SDL_PATHTYPE_FILE;
     }
-    /* Relative path: check beside statusbar.toml first, then CWD. */
-    {
+    /* Relative paths belong to this bar's configuration directory. */
+    if (config_path[0]) {
         char cfg[512];
-        if (statusbar_path(cfg, sizeof cfg)) {
-            char *slash = strrchr(cfg, '\\');
-            char *fslash = strrchr(cfg, '/');
-            if (fslash && (!slash || fslash > slash))
-                slash = fslash;
-            if (slash) {
-                slash[1] = '\0';
-                snprintf(out, cap, "%s%s", cfg, raw);
-                if (SDL_GetPathInfo(out, &info) && info.type == SDL_PATHTYPE_FILE)
-                    return true;
-            }
+        char *slash;
+        char *fslash;
+        SDL_strlcpy(cfg, config_path, sizeof cfg);
+        slash = strrchr(cfg, '\\');
+        fslash = strrchr(cfg, '/');
+        if (fslash && (!slash || fslash > slash))
+            slash = fslash;
+        if (slash) {
+            slash[1] = '\0';
+            snprintf(out, cap, "%s%s", cfg, raw);
+            if (SDL_GetPathInfo(out, &info) && info.type == SDL_PATHTYPE_FILE)
+                return true;
         }
     }
     SDL_strlcpy(out, raw, cap);
@@ -1109,7 +1163,8 @@ static SDL_Texture *load_svg_texture(SDL_Renderer *renderer, const char *path,
 #endif
 }
 
-static SbImageSlot *statusbar_get_image(App *app, int index, int bar_height,
+static SbImageSlot *statusbar_get_image(App *app, const StatusbarView *view,
+                                        int index, int bar_height,
                                         SDL_Color default_fg,
                                         int *out_draw_w, int *out_draw_h)
 {
@@ -1119,10 +1174,10 @@ static SbImageSlot *statusbar_get_image(App *app, int index, int bar_height,
     int target_h;
     int target_w;
 
-    if (!app || index < 0 || index >= app->statusbar.image_count ||
-        index >= STATUSBAR_MAX_IMAGES)
+    if (index < 0 || index >= view->config->image_count ||
+        index >= STATUSBAR_MAX_IMAGES || !view->runtime->images)
         return NULL;
-    cfg = &app->statusbar.images[index];
+    cfg = &view->config->images[index];
     if (!cfg->path[0])
         return NULL;
     if (max_h < 1)
@@ -1139,7 +1194,7 @@ static SbImageSlot *statusbar_get_image(App *app, int index, int bar_height,
                    ? (int)((float)cfg->width * app->display_scale + 0.5f)
                    : 0;
 
-    slot = &sb_image_cache[index];
+    slot = &view->runtime->images->slots[index];
     if (!slot->attempted ||
         strcmp(slot->path, cfg->path) != 0 ||
         slot->target_h != target_h ||
@@ -1159,7 +1214,8 @@ static SbImageSlot *statusbar_get_image(App *app, int index, int bar_height,
         slot->scale_mode = cfg->scale_mode;
         slot->attempted = true;
 
-        if (resolve_image_path(cfg->path, resolved, sizeof resolved)) {
+        if (resolve_image_path(cfg->path, view->runtime->images->config_path,
+                               resolved, sizeof resolved)) {
             if (has_svg_extension(resolved))
                 slot->texture = load_svg_texture(app->renderer, resolved,
                                                  target_w, target_h, default_fg,
@@ -1188,9 +1244,9 @@ static SbImageSlot *statusbar_get_image(App *app, int index, int bar_height,
 }
 
 /* Draw every styled run of a rendered line, left to right from `x`. */
-static void statusbar_draw_runs(App *app, const char *line,
-                                const StatusbarRun *runs, int run_count,
-                                float x, float text_y,
+static void statusbar_draw_runs(App *app, const StatusbarView *view,
+                                const char *line, const StatusbarRun *runs,
+                                int run_count, float x, float text_y,
                                 int bar_top, int bar_height,
                                 SDL_Color default_fg)
 {
@@ -1200,7 +1256,7 @@ static void statusbar_draw_runs(App *app, const char *line,
         const StatusbarRun *run = &runs[index];
         if (run->image_index >= 0) {
             int dw = 0, dh = 0;
-            SbImageSlot *slot = statusbar_get_image(app, run->image_index,
+            SbImageSlot *slot = statusbar_get_image(app, view, run->image_index,
                                                     bar_height, default_fg,
                                                     &dw, &dh);
             if (slot && slot->texture) {
@@ -1218,7 +1274,7 @@ static void statusbar_draw_runs(App *app, const char *line,
             float scale = run->scale > 0.0f ? run->scale : 1.0f;
             int width = utf8_codepoint_count(line + run->start,
                                              (size_t)run->length) *
-                        app->statusbar_glyphs.cell_width;
+                        view->glyphs->cell_width;
 
             if (run->style.dim) {
                 color.r = (Uint8)(color.r * 0.5f);
@@ -1227,11 +1283,12 @@ static void statusbar_draw_runs(App *app, const char *line,
             }
             if (run->style.has_bg)
                 chrome_fill_rect(app->renderer, x, text_y, (float)width,
-                                 (float)app->statusbar_glyphs.cell_height,
+                                 (float)view->glyphs->cell_height,
                                  run->style.bg);
 
-            x = statusbar_draw_text(app, line + run->start, (size_t)run->length,
-                                    x, text_y, bold, italic, color, scale);
+            x = statusbar_draw_text(view->glyphs, line + run->start,
+                                    (size_t)run->length, x, text_y,
+                                    bold, italic, color, scale);
         }
     }
 }
@@ -1239,14 +1296,16 @@ static void statusbar_draw_runs(App *app, const char *line,
 /* Turn the app's current state into the module values the renderer needs.
  * The strings point into the caller's buffers, which must outlive the
  * render calls that follow. */
-static void statusbar_fill_state(App *app, StatusbarState *state,
+static void statusbar_fill_state(App *app, const StatusbarView *view,
+                                 StatusbarState *state,
                                  char *dir_buf, size_t dir_cap,
                                  char *git_buf, size_t git_cap,
                                  char *dur_buf, size_t dur_cap,
                                  char *time_buf, size_t time_cap,
                                  char *cava_buf, size_t cava_cap)
 {
-    const Statusbar *sb = &app->statusbar;
+    const Statusbar *sb = view->config;
+    const StatusbarRuntime *runtime = view->runtime;
     const Session *s = app_active_session_const(app);
     const Term *term = s ? &s->term : NULL;
     const char *pwd = term ? term_pwd(term) : NULL;
@@ -1256,6 +1315,18 @@ static void statusbar_fill_state(App *app, StatusbarState *state,
         state->user.value = app->statusbar_user;
     if (app->statusbar_hostname[0])
         state->hostname.value = app->statusbar_hostname;
+    if (runtime->resource_ram.value[0]) {
+        state->ram.value = runtime->resource_ram.value;
+        state->ram.usage = &runtime->resource_ram;
+    }
+    if (runtime->resource_cpu.value[0]) {
+        state->cpu.value = runtime->resource_cpu.value;
+        state->cpu.usage = &runtime->resource_cpu;
+    }
+    if (runtime->resource_disk.value[0]) {
+        state->disk.value = runtime->resource_disk.value;
+        state->disk.usage = &runtime->resource_disk;
+    }
     if (!term)
         return;
 
@@ -1310,13 +1381,13 @@ static void statusbar_fill_state(App *app, StatusbarState *state,
         }
     }
 
-    if (app->cava) {
+    if (runtime->cava) {
         const StatusbarModule *cava = &sb->modules[STATUSBAR_CAVA];
         uint8_t levels[CAVA_MAX_BARS];
         int count = 0;
         bool silent = true;
 
-        if (cava_snapshot(app->cava, levels, CAVA_MAX_BARS, &count, &silent) &&
+        if (cava_snapshot(runtime->cava, levels, CAVA_MAX_BARS, &count, &silent) &&
             count > 0 && !(cava->hide_when_silent && silent)) {
             statusbar_cava_format_bars(sb, levels, count, cava_buf, cava_cap);
             if (cava_buf[0])
@@ -1327,14 +1398,15 @@ static void statusbar_fill_state(App *app, StatusbarState *state,
 
 /* Render and draw one container line. mode is left, centered, or
  * right-aligned within the bar. */
-static void statusbar_draw_line(App *app, const StatusbarState *state,
+static void statusbar_draw_line(App *app, const StatusbarView *view,
+                                const StatusbarState *state,
                                 const char *format, float text_y,
                                 int bar_top, int bar_height, int mode,
                                 int pixel_width, SDL_Color default_fg)
 {
     char line[STATUSBAR_LINE_BYTES];
     StatusbarRun runs[STATUSBAR_MAX_RUNS];
-    int count = statusbar_render(&app->statusbar, state, format, line,
+    int count = statusbar_render(view->config, state, format, line,
                                  sizeof line, runs, STATUSBAR_MAX_RUNS);
     int width = 0;
     int index;
@@ -1346,13 +1418,13 @@ static void statusbar_draw_line(App *app, const StatusbarState *state,
     for (index = 0; index < count; index++) {
         if (runs[index].image_index >= 0) {
             int dw = 0, dh = 0;
-            if (statusbar_get_image(app, runs[index].image_index,
+            if (statusbar_get_image(app, view, runs[index].image_index,
                                     bar_height, default_fg, &dw, &dh))
                 width += dw;
         } else {
             width += utf8_codepoint_count(line + runs[index].start,
                                            (size_t)runs[index].length) *
-                     app->statusbar_glyphs.cell_width;
+                     view->glyphs->cell_width;
         }
     }
 
@@ -1370,59 +1442,172 @@ static void statusbar_draw_line(App *app, const StatusbarState *state,
     if (x < (float)chrome_padding(app))
         x = (float)chrome_padding(app);
 
-    statusbar_draw_runs(app, line, runs, count, x, text_y,
+    statusbar_draw_runs(app, view, line, runs, count, x, text_y,
                         bar_top, bar_height, default_fg);
 }
 
-void chrome_draw_statusbar(App *app, int pixel_width, int pixel_height,
-                           SDL_Color default_fg)
+static void statusbar_draw_bar(App *app, const StatusbarView *view,
+                               int top, int height, int pixel_width,
+                               bool top_bar, SDL_Color default_fg)
 {
-    int height = chrome_statusbar_height(app);
-    int top;
+    const Statusbar *sb = view->config;
     StatusbarState state;
     char dir_buf[512];
     char git_buf[256];
     char dur_buf[64];
     char time_buf[64];
     char cava_buf[512];
+    SDL_Rect old_clip;
+    SDL_Rect clip = { 0, top, pixel_width, height };
+    bool had_clip;
     float y;
 
     if (height <= 0)
         return;
-    top = app->settings.statusbar_position == SETTINGS_STATUSBAR_TOP
-              ? chrome_header_height(app)
-              : pixel_height - height;
+    if (sb->image_count > 0) {
+        char config_path[512] = "";
+        if (top_bar)
+            top_bar_path(config_path, sizeof config_path);
+        else
+            statusbar_path(config_path, sizeof config_path);
+        statusbar_prepare_images(app, view->runtime, config_path, default_fg);
+    }
 
-    /* The full-window panel draw already filled this band with the grid's
-     * backdrop (chrome_panel_fill_color() and CHROME_PANEL_BORDER, including
-     * the rounded bottom corners). Don't paint a separate opaque bar or
-     * separator over it, so the status bar shares the exact same backdrop as
-     * the grid. */
-
-    y = (float)top +
-        ((float)height - (float)app->statusbar_glyphs.cell_height) / 2.0f;
+    /* The panel supplies the shared backdrop; clip oversized fonts and runs
+     * to their own band rather than painting over the header or cell grid. */
+    had_clip = SDL_RenderClipEnabled(app->renderer);
+    SDL_GetRenderClipRect(app->renderer, &old_clip);
+    if (had_clip)
+        SDL_GetRectIntersection(&clip, &old_clip, &clip);
+    SDL_SetRenderClipRect(app->renderer, &clip);
+    y = (float)top + ((float)height - (float)view->glyphs->cell_height) / 2.0f;
     if (y < (float)top)
         y = (float)top;
 
-    statusbar_fill_state(app, &state, dir_buf, sizeof dir_buf, git_buf,
+    statusbar_fill_state(app, view, &state, dir_buf, sizeof dir_buf, git_buf,
                          sizeof git_buf, dur_buf, sizeof dur_buf, time_buf,
                          sizeof time_buf, cava_buf, sizeof cava_buf);
-
-    statusbar_draw_line(app, &state, app->statusbar.format, y,
+    statusbar_draw_line(app, view, &state, sb->format, y,
                         top, height, STATUSBAR_LEFT, pixel_width, default_fg);
-    if (app->statusbar.center_format[0])
-        statusbar_draw_line(app, &state, app->statusbar.center_format, y,
+    if (sb->center_format[0])
+        statusbar_draw_line(app, view, &state, sb->center_format, y,
                             top, height, STATUSBAR_CENTER, pixel_width, default_fg);
-    if (app->statusbar.right_format[0])
-        statusbar_draw_line(app, &state, app->statusbar.right_format, y,
+    if (sb->right_format[0])
+        statusbar_draw_line(app, view, &state, sb->right_format, y,
                             top, height, STATUSBAR_RIGHT, pixel_width, default_fg);
+    SDL_SetRenderClipRect(app->renderer, had_clip ? &old_clip : NULL);
 }
 
-/* Advance the spinner and refresh the clock when either actually changed. */
+void chrome_draw_statusbar(App *app, int pixel_width, int pixel_height,
+                           SDL_Color default_fg)
+{
+    StatusbarView bottom = { &app->statusbar, &app->statusbar_glyphs,
+                             &app->statusbar_runtime };
+    StatusbarView top = { &app->top_bar, &app->top_bar_glyphs,
+                          &app->top_bar_runtime };
+    int bottom_height = chrome_statusbar_height(app);
+
+    statusbar_draw_bar(app, &top, chrome_header_height(app),
+                       chrome_top_bar_height(app), pixel_width, true, default_fg);
+    statusbar_draw_bar(app, &bottom, pixel_height - bottom_height,
+                       bottom_height, pixel_width, false, default_fg);
+}
+
+static bool resource_usage_update(StatusbarUsage *cached, const ResourceUsage *raw)
+{
+    StatusbarUsage next = {0};
+    if (raw->valid)
+        statusbar_usage(&next, raw->used, raw->total, raw->free);
+    if (memcmp(cached, &next, sizeof next) == 0)
+        return false;
+    *cached = next;
+    return true;
+}
+
+/* Only the worker touches native statistics; this tick requests and consumes
+ * snapshots. Directory changes invalidate the old disk value immediately. */
+static bool statusbar_resources_tick(App *app, const Statusbar *sb,
+                                     StatusbarRuntime *runtime, bool visible)
+{
+    unsigned flags = 0;
+    const char *directory = "";
+    const Session *session = app_active_session_const(app);
+    ResourceStats result;
+    uint64_t now = SDL_GetTicks();
+    bool changed;
+    bool redraw = false;
+
+    if (visible) {
+        if (statusbar_uses_module(sb, STATUSBAR_RAM))
+            flags |= RESOURCES_RAM;
+        if (statusbar_uses_module(sb, STATUSBAR_CPU))
+            flags |= RESOURCES_CPU;
+        if (statusbar_uses_module(sb, STATUSBAR_DISK))
+            flags |= RESOURCES_DISK;
+    }
+    if (flags & RESOURCES_DISK) {
+        directory = sb->modules[STATUSBAR_DISK].path;
+        if (!directory[0]) {
+            directory = session ? term_pwd(&session->term) : NULL;
+            if (!directory)
+                directory = app->resource_startup_directory;
+            if (!directory)
+                directory = "";
+        }
+    }
+    changed = !runtime->resources_requested || flags != runtime->resource_flags ||
+              strcmp(directory, runtime->resource_directory) != 0;
+    if (changed) {
+        if (!(flags & RESOURCES_RAM))
+            memset(&runtime->resource_ram, 0, sizeof runtime->resource_ram);
+        if (!(flags & RESOURCES_CPU))
+            memset(&runtime->resource_cpu, 0, sizeof runtime->resource_cpu);
+        if (!(flags & RESOURCES_DISK) ||
+            strcmp(directory, runtime->resource_directory) != 0)
+            memset(&runtime->resource_disk, 0, sizeof runtime->resource_disk);
+        runtime->resource_flags = flags;
+        SDL_strlcpy(runtime->resource_directory, directory,
+                     sizeof runtime->resource_directory);
+        redraw = true;
+    }
+    if (flags && !runtime->resources_attempted) {
+        runtime->resources_attempted = true;
+        if (!resources_init(&runtime->resources))
+            fprintf(stderr, "statusbar: resource worker: %s\n", SDL_GetError());
+    }
+    if (changed || (flags && now - runtime->last_resource_request_ms >= 1000)) {
+        resources_request(runtime->resources, flags, directory);
+        runtime->last_resource_request_ms = now;
+        runtime->resources_requested = true;
+    }
+    if (resources_poll(runtime->resources, &result)) {
+        if (flags & RESOURCES_RAM)
+            redraw |= resource_usage_update(&runtime->resource_ram, &result.ram);
+        if (flags & RESOURCES_CPU) {
+            StatusbarUsage next = {0};
+            if (result.cpu_valid)
+                statusbar_cpu_usage(&next, result.cpu_percent);
+            if (memcmp(&runtime->resource_cpu, &next, sizeof next) != 0) {
+                runtime->resource_cpu = next;
+                redraw = true;
+            }
+        }
+        if ((flags & RESOURCES_DISK) && strcmp(result.directory, directory) == 0)
+            redraw |= resource_usage_update(&runtime->resource_disk, &result.disk);
+    }
+    return redraw;
+}
+
+/* Advance live modules and refresh the clock when their values changed. */
 void chrome_statusbar_tick(App *app)
 {
     const Session *s = app_active_session_const(app);
-    bool redraw = false;
+    bool redraw = statusbar_resources_tick(app, &app->statusbar,
+                                           &app->statusbar_runtime,
+                                           app->settings.statusbar);
+    redraw |= statusbar_resources_tick(app, &app->top_bar,
+                                       &app->top_bar_runtime,
+                                       app->settings.top_bar);
     time_t now;
     struct tm local;
     int second;
@@ -1430,7 +1615,7 @@ void chrome_statusbar_tick(App *app)
     if (s && search_pending(&s->search))
         redraw = true;
 
-    if (app->settings.statusbar) {
+    if (app->settings.statusbar || app->settings.top_bar) {
         if (s && s->term.command_running && app->busy_frame_count > 0) {
             app->busy_frame_index =
                 (app->busy_frame_index + 1) % app->busy_frame_count;

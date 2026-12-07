@@ -27,6 +27,8 @@ int config_test(void)
     const char *text;
 
     settings_default(&settings);
+    config_check(settings.statusbar && !settings.top_bar,
+                 "bottom visible and top hidden by default", &failures);
     config_check(settings.osc52 == SETTINGS_OSC52_DENY &&
                  settings.notifications == SETTINGS_OSC52_DENY &&
                  settings.scrollback_lines == SETTINGS_SCROLLBACK_DEFAULT &&
@@ -102,22 +104,20 @@ int config_test(void)
     settings_format(&settings, out, sizeof out);
     config_check(strstr(out, "backdrop = \"glass_dark\"") != NULL,
                  "glass_dark backdrop formats canonically", &failures);
-    text = "[window]\nstatusbar = false\nstatusbar_position = \"top\"\n";
+    text = "[window]\nstatusbar = false\ntop_bar = true\n";
     config_check(settings_reload_text(&settings, text, strlen(text), &diff,
                                       error, sizeof error) &&
                  (diff & SETTINGS_DIFF_WINDOW) != 0 &&
-                 !settings.statusbar &&
-                 settings.statusbar_position == SETTINGS_STATUSBAR_TOP,
-                 "statusbar visibility and top position reload cleanly", &failures);
+                 !settings.statusbar && settings.top_bar,
+                 "independent fixed bar visibility reloads cleanly", &failures);
     settings_format(&settings, out, sizeof out);
     config_check(strstr(out, "statusbar = false") != NULL &&
-                 strstr(out, "statusbar_position = \"top\"") != NULL,
-                 "statusbar settings format canonically", &failures);
-    text = "[window]\nstatusbar_position = \"left\"\n";
+                 strstr(out, "top_bar = true") != NULL,
+                 "both bar visibility settings format canonically", &failures);
+    text = "[window]\ntop_bar = 'yes'\n";
     config_check(!settings_reload_text(&settings, text, strlen(text), &diff,
-                                       error, sizeof error) &&
-                 settings.statusbar_position == SETTINGS_STATUSBAR_TOP,
-                 "invalid statusbar_position is refused", &failures);
+                                       error, sizeof error) && settings.top_bar,
+                 "nonboolean top bar visibility is refused transactionally", &failures);
 
     statusbar_default(&statusbar);
     text = "[font]\nsize = 16\n[directory]\ntruncation_length = 2\n";
@@ -180,7 +180,7 @@ int config_test(void)
                  "negative statusbar height is refused", &failures);
 
     statusbar_default(&statusbar);
-    config_check(!statusbar_uses_cava(&statusbar),
+    config_check(!statusbar_uses_module(&statusbar, STATUSBAR_CAVA),
                  "default statusbar does not activate cava", &failures);
     text = "center_format = \"$cava\"\n"
            "[cava]\n"
@@ -191,7 +191,7 @@ int config_test(void)
            "cava_path = \"/usr/bin/cava\"\n";
     config_check(statusbar_reload_text(&statusbar, text, strlen(text), &changed,
                                        error, sizeof error) &&
-                 statusbar_uses_cava(&statusbar) &&
+                 statusbar_uses_module(&statusbar, STATUSBAR_CAVA) &&
                  statusbar.modules[STATUSBAR_CAVA].bars == 16 &&
                  statusbar.modules[STATUSBAR_CAVA].framerate == 60 &&
                  statusbar.modules[STATUSBAR_CAVA].hide_when_silent &&

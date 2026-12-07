@@ -20,6 +20,7 @@
 #include "session.h"
 #include "settings.h"
 #include "statusbar.h"
+#include "resources.h"
 #include "window.h"
 
 /* Over a DWM backdrop the panel is only a light tint: the material is the
@@ -60,6 +61,25 @@ enum {
     APP_EVENT_CAVA       = 7
 };
 
+/* Each visible bar owns its sampling, audio and renderer resources. */
+typedef struct StatusbarRuntime {
+    struct StatusbarImageCache *images; /* private to chrome.c */
+    Resources       *resources;
+    bool             resources_attempted;
+    bool             resources_requested;
+    unsigned         resource_flags;
+    uint64_t         last_resource_request_ms;
+    char             resource_directory[4096];
+    StatusbarUsage   resource_ram;
+    StatusbarUsage   resource_cpu;
+    StatusbarUsage   resource_disk;
+    Cava            *cava;
+    int              cava_bars;
+    int              cava_framerate;
+    int              cava_max_level;
+    char             cava_path[512];
+} StatusbarRuntime;
+
 typedef struct App {
     SDL_Window      *window;
     SDL_Renderer    *renderer;
@@ -93,14 +113,14 @@ typedef struct App {
     Settings         settings;
     Statusbar        statusbar;
     Glyphs           statusbar_glyphs;
+    Statusbar        top_bar;
+    Glyphs           top_bar_glyphs;
+    StatusbarRuntime statusbar_runtime;
+    StatusbarRuntime top_bar_runtime;
     char             statusbar_user[1024];
     char             statusbar_hostname[1024];
+    char            *resource_startup_directory;
     Git             *git;
-    Cava            *cava;
-    int              cava_bars;
-    int              cava_framerate;
-    int              cava_max_level;
-    char             cava_path[512];
 
     /* Cached git result for the current directory, and when we last asked
      * for a refresh. */

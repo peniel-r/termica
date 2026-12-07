@@ -1100,7 +1100,7 @@ void render_frame(App *app)
     /* 6. The scrollback indicator, over the right edge of the grid. */
     chrome_draw_scrollbar(app);
 
-    /* 7. Status bar, in the band below the grid. */
+    /* 7. Both fixed bars, sharing the styled drawing path and panel backdrop. */
     chrome_draw_statusbar(app, pixel_width, pixel_height,
                           frame.default_foreground);
 

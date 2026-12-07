@@ -205,6 +205,8 @@ add_executable(termica
     src/console.c
     src/settings.c
     src/statusbar.c
+    src/resources.c
+    src/resources_test.c
     src/font_lookup.c
     src/selftest.c
     src/clipboard.c
@@ -243,6 +245,7 @@ add_executable(termica
     src/console.h
     src/settings.h
     src/statusbar.h
+    src/resources.h
     src/font_lookup.h
     src/clipboard.h
     src/config_watch.h

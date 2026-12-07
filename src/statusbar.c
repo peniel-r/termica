@@ -1,5 +1,5 @@
 /*
- * termica - the bottom status bar. See statusbar.h.
+ * termica - independently configured status bars. See statusbar.h.
  *
  * Initial loading uses the legacy tolerant parser. Live reload validates
  * recognized values transactionally, retaining the old bar on errors.
@@ -34,6 +34,7 @@
 #endif
 
 #define STATUSBAR_FILE_NAME "statusbar.toml"
+#define TOP_BAR_FILE_NAME "top_bar.toml"
 
 /* Longest file we are willing to read. */
 #define STATUSBAR_MAX_BYTES 65536
@@ -287,6 +288,19 @@ static void set_module_defaults(Statusbar *sb)
 
     m = &sb->modules[STATUSBAR_HOSTNAME];
     snprintf(m->style, sizeof m->style, "%s", "fg:#c4a7e7");
+
+    m = &sb->modules[STATUSBAR_RAM];
+    snprintf(m->symbol, sizeof m->symbol, "%s", "RAM ");
+    snprintf(m->style, sizeof m->style, "%s", "fg:#9ccfd8");
+
+    m = &sb->modules[STATUSBAR_CPU];
+    snprintf(m->symbol, sizeof m->symbol, "%s", "CPU ");
+    snprintf(m->style, sizeof m->style, "%s", "fg:#ebcb8b");
+
+    m = &sb->modules[STATUSBAR_DISK];
+    snprintf(m->symbol, sizeof m->symbol, "%s", "Disk ");
+    snprintf(m->style, sizeof m->style, "%s", "fg:#c4a7e7");
+    m->path[0] = '\0';
 }
 
 void statusbar_default(Statusbar *sb)
@@ -366,6 +380,12 @@ static int module_id(const char *name)
         return STATUSBAR_USER;
     if (key_is(name, "hostname"))
         return STATUSBAR_HOSTNAME;
+    if (key_is(name, "ram"))
+        return STATUSBAR_RAM;
+    if (key_is(name, "cpu"))
+        return STATUSBAR_CPU;
+    if (key_is(name, "disk"))
+        return STATUSBAR_DISK;
     return -1;
 }
 
@@ -395,6 +415,11 @@ static bool apply_module(Statusbar *sb, int id, toml_datum_t table)
                 statusbar_style_parse(m->style, &m->parsed_style);
                 changed = true;
             }
+        } else if (id == STATUSBAR_DISK && key_is(key, "path") &&
+                   value.type == TOML_STRING) {
+            if (set_string(m->path, sizeof m->path, value.u.str.ptr,
+                           value.u.str.len))
+                changed = true;
         } else if (id == STATUSBAR_DIRECTORY &&
                    key_is(key, "truncation_length")) {
             double number;
@@ -696,6 +721,7 @@ static bool statusbar_known_key(int id, const char *key)
     if (id == STATUSBAR_CMD_DURATION) return key_is(key, "min_time");
     if (id == STATUSBAR_TIME) return key_is(key, "time_format");
     if (id == STATUSBAR_BUSY) return key_is(key, "idle");
+    if (id == STATUSBAR_DISK) return key_is(key, "path");
     if (id == STATUSBAR_CAVA)
         return key_is(key, "bars") || key_is(key, "framerate") ||
                key_is(key, "hide_when_silent") || key_is(key, "bar_chars") ||
@@ -827,21 +853,42 @@ invalid:
     return true;
 }
 
-bool statusbar_reload(Statusbar *sb, bool *changed,
-                      char *error, size_t error_capacity)
+static bool bar_reload(const char *name, Statusbar *sb, bool *changed,
+                       char *error, size_t error_capacity)
 {
     char path[512];
     char *text;
     size_t length;
     bool ok;
     if (changed) *changed = false;
-    if (!statusbar_path(path, sizeof path) || !(text = SDL_LoadFile(path, &length))) {
-        if (error && error_capacity) snprintf(error, error_capacity, "cannot read statusbar.toml");
+    if (!sb) {
+        if (error && error_capacity) snprintf(error, error_capacity, "invalid %s settings", name);
+        return false;
+    }
+    if (!config_path(name, path, sizeof path) || !(text = SDL_LoadFile(path, &length))) {
+        if (error && error_capacity) snprintf(error, error_capacity, "cannot read %s", name);
+        return false;
+    }
+    if (length > STATUSBAR_MAX_BYTES) {
+        SDL_free(text);
+        if (error && error_capacity) snprintf(error, error_capacity, "%s: file is too large", name);
         return false;
     }
     ok = statusbar_reload_text(sb, text, length, changed, error, error_capacity);
     SDL_free(text);
     return ok;
+}
+
+bool statusbar_reload(Statusbar *sb, bool *changed,
+                      char *error, size_t error_capacity)
+{
+    return bar_reload(STATUSBAR_FILE_NAME, sb, changed, error, error_capacity);
+}
+
+bool top_bar_reload(Statusbar *sb, bool *changed,
+                    char *error, size_t error_capacity)
+{
+    return bar_reload(TOP_BAR_FILE_NAME, sb, changed, error, error_capacity);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1046,6 +1093,14 @@ void statusbar_format(const Statusbar *sb, char *out, size_t capacity)
                         &sb->modules[STATUSBAR_USER], true);
     append_module_table(out, capacity, &used, "hostname",
                         &sb->modules[STATUSBAR_HOSTNAME], true);
+    append_module_table(out, capacity, &used, "ram",
+                        &sb->modules[STATUSBAR_RAM], true);
+    append_module_table(out, capacity, &used, "cpu",
+                        &sb->modules[STATUSBAR_CPU], true);
+    append_module_table(out, capacity, &used, "disk",
+                        &sb->modules[STATUSBAR_DISK], true);
+    append_kv_string(out, capacity, &used, "path",
+                     sb->modules[STATUSBAR_DISK].path);
 
     {
         int idx;
@@ -1076,7 +1131,12 @@ bool statusbar_path(char *out, size_t capacity)
     return config_path(STATUSBAR_FILE_NAME, out, capacity);
 }
 
-bool statusbar_load(Statusbar *sb)
+bool top_bar_path(char *out, size_t capacity)
+{
+    return config_path(TOP_BAR_FILE_NAME, out, capacity);
+}
+
+static bool bar_load(const char *name, Statusbar *sb)
 {
     char path[512];
     char error[200];
@@ -1088,7 +1148,7 @@ bool statusbar_load(Statusbar *sb)
     if (!sb)
         return false;
     statusbar_default(sb);
-    if (!statusbar_path(path, sizeof path))
+    if (!config_path(name, path, sizeof path))
         return false;
 
     config_create_directory(path);
@@ -1099,15 +1159,25 @@ bool statusbar_load(Statusbar *sb)
         return false;
     if (length > STATUSBAR_MAX_BYTES) {
         SDL_free(contents);
-        fprintf(stderr, "statusbar: %s: file is too large\n", path);
+        fprintf(stderr, "%s: %s: file is too large\n", name, path);
         return false;
     }
 
     parsed = parse_toml(sb, contents, length, error, sizeof error);
     SDL_free(contents);
     if (error[0])
-        fprintf(stderr, "statusbar: %s: %s\n", path, error);
+        fprintf(stderr, "%s: %s: %s\n", name, path, error);
     return parsed;
+}
+
+bool statusbar_load(Statusbar *sb)
+{
+    return bar_load(STATUSBAR_FILE_NAME, sb);
+}
+
+bool top_bar_load(Statusbar *sb)
+{
+    return bar_load(TOP_BAR_FILE_NAME, sb);
 }
 
 void statusbar_identity(char *user, size_t user_capacity,
@@ -1386,6 +1456,48 @@ void statusbar_git_status_text(const Statusbar *sb, int ahead, int behind,
         append_field(out, capacity, &used, m->clean, 1);
 }
 
+static void usage_bytes(char *out, size_t capacity, uint64_t bytes)
+{
+    static const char *const units[] = { "B", "KB", "MB", "GB", "TB", "PB", "EB" };
+    double amount = (double)bytes;
+    size_t unit = 0;
+
+    while (unit + 1 < sizeof units / sizeof units[0] && amount >= 1000.0) {
+        amount /= 1000.0;
+        unit++;
+    }
+    /* Keep rounding from displaying 1000.0 of a smaller unit. */
+    if (unit && unit + 1 < sizeof units / sizeof units[0] && amount >= 999.95) {
+        amount /= 1000.0;
+        unit++;
+    }
+    snprintf(out, capacity, unit ? "%.1f %s" : "%.0f %s", amount, units[unit]);
+}
+
+void statusbar_usage(StatusbarUsage *out, uint64_t used, uint64_t total,
+                     uint64_t available)
+{
+    memset(out, 0, sizeof *out);
+    if (!total || used > total || available > total)
+        return;
+    usage_bytes(out->used, sizeof out->used, used);
+    usage_bytes(out->total, sizeof out->total, total);
+    usage_bytes(out->free, sizeof out->free, available);
+    snprintf(out->percentage, sizeof out->percentage, "%.1f%%",
+             100.0 * (double)used / (double)total);
+    snprintf(out->value, sizeof out->value, "%s/%s (%s)",
+             out->used, out->total, out->percentage);
+}
+
+void statusbar_cpu_usage(StatusbarUsage *out, double percent)
+{
+    memset(out, 0, sizeof *out);
+    if (!isfinite(percent) || percent < 0.0 || percent > 100.0)
+        return;
+    snprintf(out->percentage, sizeof out->percentage, "%.1f%%", percent);
+    snprintf(out->value, sizeof out->value, "%s", out->percentage);
+}
+
 int statusbar_busy_frames(char frames[][8], int max_frames)
 {
     int count = 0;
@@ -1410,7 +1522,7 @@ float statusbar_busy_idle_scale(void)
     return BUSY_IDLE_SCALE;
 }
 
-static bool format_contains_cava(const char *fmt)
+static bool format_contains_module(const char *fmt, StatusbarModuleId id)
 {
     const char *p = fmt ? fmt : "";
 
@@ -1427,7 +1539,7 @@ static bool format_contains_cava(const char *fmt)
                 q++;
             }
             name[n] = '\0';
-            if (n > 0 && key_is(name, "cava"))
+            if (n > 0 && module_id(name) == (int)id)
                 return true;
             p = q;
         } else {
@@ -1437,13 +1549,13 @@ static bool format_contains_cava(const char *fmt)
     return false;
 }
 
-bool statusbar_uses_cava(const Statusbar *sb)
+bool statusbar_uses_module(const Statusbar *sb, StatusbarModuleId id)
 {
-    if (!sb)
+    if (!sb || id < 0 || id >= STATUSBAR_MODULE_COUNT)
         return false;
-    return format_contains_cava(sb->format) ||
-           format_contains_cava(sb->center_format) ||
-           format_contains_cava(sb->right_format);
+    return format_contains_module(sb->format, id) ||
+           format_contains_module(sb->center_format, id) ||
+           format_contains_module(sb->right_format, id);
 }
 
 static int cava_extract_glyphs(const Statusbar *sb, char glyphs[32][8])
@@ -1578,26 +1690,48 @@ static bool render_append_image(RenderOut *out, int image_index)
     return true;
 }
 
-static void substitute(const char *text, const char *symbol,
-                       const char *content, char *out, size_t capacity)
+static void substitute(const char *text, size_t length, const char *symbol,
+                       const char *content, const StatusbarUsage *usage,
+                       char *out, size_t capacity)
 {
     size_t used = 0;
     const char *p = text;
+    const char *end = text + length;
 
     if (capacity == 0)
         return;
     out[0] = '\0';
-    while (*p) {
-        if (strncmp(p, "$symbol", 7) == 0) {
-            buf_append(out, capacity, &used, symbol, strlen(symbol));
-            p += 7;
-        } else if (strncmp(p, "$value", 6) == 0) {
-            buf_append(out, capacity, &used, content, strlen(content));
-            p += 6;
+    while (p < end) {
+        const char *q = p;
+        const char *replacement = NULL;
+        size_t token_length;
+        if (*p == '$') {
+            q++;
+            while (q < end && ((*q >= 'a' && *q <= 'z') ||
+                              (*q >= 'A' && *q <= 'Z') ||
+                              (*q >= '0' && *q <= '9') || *q == '_'))
+                q++;
+        }
+        token_length = (size_t)(q - p);
+        if (token_length == 7 && strncmp(p, "$symbol", 7) == 0)
+            replacement = symbol;
+        else if (token_length == 6 && strncmp(p, "$value", 6) == 0)
+            replacement = content;
+        else if (usage) {
+            if (token_length == 11 && strncmp(p, "$percentage", 11) == 0)
+                replacement = usage->percentage;
+            else if (token_length == 5 && strncmp(p, "$used", 5) == 0)
+                replacement = usage->used;
+            else if (token_length == 6 && strncmp(p, "$total", 6) == 0)
+                replacement = usage->total;
+            else if (token_length == 5 && strncmp(p, "$free", 5) == 0)
+                replacement = usage->free;
+        }
+        if (replacement) {
+            buf_append(out, capacity, &used, replacement, strlen(replacement));
+            p = q;
         } else {
-            char one[2] = { *p, '\0' };
-
-            buf_append(out, capacity, &used, one, 1);
+            buf_append(out, capacity, &used, p, 1);
             p++;
         }
     }
@@ -1615,6 +1749,8 @@ static bool render_module(const StatusbarModule *module,
      * configured symbol renders on its own: git_branch's default glyph would
      * otherwise be shown outside a repository, where there is no branch. */
     if (value && !value->value && !value->symbol)
+        return false;
+    if (value && value->usage && !value->usage->value[0])
         return false;
 
     symbol = value && value->symbol ? value->symbol : module->symbol;
@@ -1634,16 +1770,11 @@ static bool render_module(const StatusbarModule *module,
                 return true;
             }
             {
-                char inner[512];
                 char substituted[512];
                 size_t inner_len = (size_t)(close - (p + 1));
 
-                if (inner_len >= sizeof inner)
-                    inner_len = sizeof inner - 1;
-                memcpy(inner, p + 1, inner_len);
-                inner[inner_len] = '\0';
-
-                substitute(inner, symbol, content, substituted,
+                substitute(p + 1, inner_len, symbol, content,
+                           value ? value->usage : NULL, substituted,
                            sizeof substituted);
                 if (substituted[0]) {
                     StatusbarStyle style = plain;
@@ -1691,8 +1822,14 @@ static bool render_module(const StatusbarModule *module,
             while (*p && *p != '[')
                 p++;
             if (p > start) {
-                render_append(out, start, (size_t)(p - start), plain, scale);
-                emitted = true;
+                char substituted[512];
+                substitute(start, (size_t)(p - start), symbol, content,
+                           value ? value->usage : NULL, substituted,
+                           sizeof substituted);
+                if (substituted[0]) {
+                    render_append(out, substituted, strlen(substituted), plain, scale);
+                    emitted = true;
+                }
             }
         }
     }
@@ -1713,6 +1850,9 @@ static const StatusbarModuleValue *state_value(const StatusbarState *state,
     case STATUSBAR_CAVA: return &state->cava;
     case STATUSBAR_USER: return &state->user;
     case STATUSBAR_HOSTNAME: return &state->hostname;
+    case STATUSBAR_RAM: return &state->ram;
+    case STATUSBAR_CPU: return &state->cpu;
+    case STATUSBAR_DISK: return &state->disk;
     default: return NULL;
     }
 }

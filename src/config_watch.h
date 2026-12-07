@@ -7,12 +7,13 @@
 
 enum {
     CONFIG_WATCH_SETTINGS = 1u << 0,
-    CONFIG_WATCH_STATUSBAR = 1u << 1
+    CONFIG_WATCH_STATUSBAR = 1u << 1,
+    CONFIG_WATCH_TOP_BAR = 1u << 2
 };
 
 typedef struct ConfigWatch ConfigWatch;
 
-/* Start after SDL initialization. The directory is watched even if either file
+/* Start after SDL initialization. The directory is watched even if any file
  * does not yet exist. Poll on the main thread (e.g. on each timer wake), and
  * perform reloads/UI work there. Stop before SDL shutdown. */
 ConfigWatch *config_watch_start(void);

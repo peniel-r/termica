@@ -24,6 +24,7 @@ int chrome_padding(const App *app);
 int chrome_title_bar_height(const App *app);
 int chrome_top(const App *app);
 int chrome_statusbar_height(const App *app);
+int chrome_top_bar_height(const App *app);
 int chrome_statusbar_bottom_height(const App *app);
 SDL_Color chrome_panel_fill_color(const App *app);
 
@@ -70,9 +71,10 @@ enum {
 int chrome_search_hit(const App *app, float x, float y);
 void chrome_draw_search(App *app);
 
-/* Status bar timer tick and rendering. */
+/* Shared timer and rendering for the fixed top and bottom bars. */
 void chrome_statusbar_tick(App *app);
-void chrome_statusbar_images_invalidate(void);
+void chrome_bar_images_invalidate(StatusbarRuntime *runtime);
+void chrome_statusbar_images_invalidate(App *app);
 void chrome_draw_statusbar(App *app, int pixel_width, int pixel_height,
                            SDL_Color default_fg);
 

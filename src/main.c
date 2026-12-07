@@ -177,8 +177,8 @@ static void handle_display_scale_changed(App *app)
             glass_sync_window_rect(&app->glass, app->window);
         }
     }
-    glyphs_close(&app->statusbar_glyphs);
     open_statusbar_font(app, path);
+    chrome_statusbar_images_invalidate(app);
     fit_grid(app);
 }
 
@@ -364,38 +364,42 @@ static void on_cava_frame(void *userdata)
     SDL_PushEvent(&event);
 }
 
-/* Start, restart, or stop the background cava subprocess so it only runs when
- * the status bar is visible and `$cava` appears in one of its format strings. */
-static void sync_cava(App *app)
+/* Each bar's subprocess is configured independently and only runs while its
+ * visible formats use cava. Sharing raw frames would mix incompatible ramps. */
+static void sync_bar_cava(App *app, const Statusbar *sb,
+                           StatusbarRuntime *runtime, bool visible)
 {
-    const StatusbarModule *m = &app->statusbar.modules[STATUSBAR_CAVA];
-    bool want = app->settings.statusbar && statusbar_uses_cava(&app->statusbar);
-    int max_level = statusbar_cava_glyph_count(&app->statusbar) - 1;
+    const StatusbarModule *m = &sb->modules[STATUSBAR_CAVA];
+    bool want = visible && statusbar_uses_module(sb, STATUSBAR_CAVA);
+    int max_level;
 
     if (!want) {
-        if (app->cava) {
-            cava_close(app->cava);
-            app->cava = NULL;
-        }
+        cava_close(runtime->cava);
+        runtime->cava = NULL;
         return;
     }
-    if (app->cava &&
-        app->cava_bars == m->bars &&
-        app->cava_framerate == m->framerate &&
-        app->cava_max_level == max_level &&
-        strcmp(app->cava_path, m->cava_path) == 0)
+    max_level = statusbar_cava_glyph_count(sb) - 1;
+    if (runtime->cava && runtime->cava_bars == m->bars &&
+        runtime->cava_framerate == m->framerate &&
+        runtime->cava_max_level == max_level &&
+        strcmp(runtime->cava_path, m->cava_path) == 0)
         return;
 
-    if (app->cava) {
-        cava_close(app->cava);
-        app->cava = NULL;
-    }
-    app->cava_bars = m->bars;
-    app->cava_framerate = m->framerate;
-    app->cava_max_level = max_level;
-    SDL_strlcpy(app->cava_path, m->cava_path, sizeof app->cava_path);
-    app->cava = cava_open(m->bars, m->framerate, max_level, m->cava_path,
-                          on_cava_frame, app);
+    cava_close(runtime->cava);
+    runtime->cava_bars = m->bars;
+    runtime->cava_framerate = m->framerate;
+    runtime->cava_max_level = max_level;
+    SDL_strlcpy(runtime->cava_path, m->cava_path, sizeof runtime->cava_path);
+    runtime->cava = cava_open(m->bars, m->framerate, max_level, m->cava_path,
+                              on_cava_frame, app);
+}
+
+static void sync_cava(App *app)
+{
+    sync_bar_cava(app, &app->statusbar, &app->statusbar_runtime,
+                   app->settings.statusbar);
+    sync_bar_cava(app, &app->top_bar, &app->top_bar_runtime,
+                   app->settings.top_bar);
 }
 
 /* Kitty graphics animations ask for one redraw at a time. The frame computes
@@ -458,13 +462,14 @@ static const char *pick_font(const char *requested, const char *from_settings)
     return NULL;
 }
 
-/* The status bar font is separate: smaller (never below 9 pt) and, when
- * installed, Geist Mono NF. It falls back to the grid font and then the
- * built-in Lilex Nerd Font, so the bar always has Nerd glyphs. */
-static void open_statusbar_font(App *app, const char *grid_font_path)
+/* Prepare each bar's font before releasing its live metrics and glyph cache. */
+static void open_bar_font(App *app, const Statusbar *sb, Glyphs *glyphs,
+                           const char *grid_font_path)
 {
-    const char *face = app->statusbar.font[0] ? app->statusbar.font : NULL;
+    const char *face = sb->font[0] ? sb->font : NULL;
     const char *sb_font = NULL;
+    Glyphs next;
+    bool opened;
 #ifdef _WIN32
     char resolved[512];
 #endif
@@ -480,18 +485,23 @@ static void open_statusbar_font(App *app, const char *grid_font_path)
     if (!sb_font)
         sb_font = grid_font_path;
 
-    if (!glyphs_open_statusbar(&app->statusbar_glyphs, app->renderer, sb_font,
-                               app->statusbar.point_size, app->display_scale)) {
-        /* A bad statusbar face must not kill the app: retry the grid font,
-         * then give up quietly with an empty band. */
-        if (sb_font != grid_font_path &&
-            glyphs_open_statusbar(&app->statusbar_glyphs, app->renderer,
-                                  grid_font_path, app->statusbar.point_size,
-                                  app->display_scale)) {
-        } else {
-            fprintf(stderr, "statusbar font: %s\n", SDL_GetError());
-        }
+    opened = glyphs_open_statusbar(&next, app->renderer, sb_font,
+                                    sb->point_size, app->display_scale);
+    if (!opened && sb_font != grid_font_path)
+        opened = glyphs_open_statusbar(&next, app->renderer, grid_font_path,
+                                        sb->point_size, app->display_scale);
+    if (opened) {
+        glyphs_close(glyphs);
+        *glyphs = next;
+    } else {
+        fprintf(stderr, "statusbar font: %s\n", SDL_GetError());
     }
+}
+
+static void open_statusbar_font(App *app, const char *grid_font_path)
+{
+    open_bar_font(app, &app->statusbar, &app->statusbar_glyphs, grid_font_path);
+    open_bar_font(app, &app->top_bar, &app->top_bar_glyphs, grid_font_path);
 }
 
 /* Apply a validated file snapshot on the UI thread. Font resources are
@@ -501,7 +511,7 @@ static void reload_files(App *app, unsigned changes, const char *font_override,
                          bool size_override)
 {
     char error[256] = "Configuration reload failed";
-    bool reload_bar_font = false;
+    unsigned reload_bar_fonts = 0;
     bool refit = false;
 
     if (changes & CONFIG_WATCH_SETTINGS) {
@@ -546,7 +556,7 @@ static void reload_files(App *app, unsigned changes, const char *font_override,
                     render_invalidate(app);
                     app->base_point_size = next_size;
                     app->current_point_size = next_size;
-                    reload_bar_font = true;
+                    reload_bar_fonts |= CONFIG_WATCH_STATUSBAR | CONFIG_WATCH_TOP_BAR;
                     refit = true;
                 }
                 if (diff & SETTINGS_DIFF_LIGATURES) {
@@ -594,19 +604,31 @@ static void reload_files(App *app, unsigned changes, const char *font_override,
         if (!statusbar_reload(&app->statusbar, &changed, error, sizeof error))
             toast_show(TOAST_ERROR, error);
         else if (changed) {
-            app->busy_frame_count = statusbar_busy_frames(app->busy_frames,
-                                                           STATUSBAR_MAX_FRAMES);
-            chrome_statusbar_images_invalidate();
-            reload_bar_font = true;
+            chrome_bar_images_invalidate(&app->statusbar_runtime);
+            reload_bar_fonts |= CONFIG_WATCH_STATUSBAR;
             refit = true;
             app->needs_redraw = true;
         }
     }
-    if (reload_bar_font) {
-        glyphs_close(&app->statusbar_glyphs);
-        open_statusbar_font(app, app->font_path[0] ? app->font_path : NULL);
+    if (changes & CONFIG_WATCH_TOP_BAR) {
+        bool changed = false;
+        if (!top_bar_reload(&app->top_bar, &changed, error, sizeof error))
+            toast_show(TOAST_ERROR, error);
+        else if (changed) {
+            chrome_bar_images_invalidate(&app->top_bar_runtime);
+            reload_bar_fonts |= CONFIG_WATCH_TOP_BAR;
+            refit = true;
+            app->needs_redraw = true;
+        }
     }
+    if (reload_bar_fonts & CONFIG_WATCH_STATUSBAR)
+        open_bar_font(app, &app->statusbar, &app->statusbar_glyphs,
+                       app->font_path[0] ? app->font_path : NULL);
+    if (reload_bar_fonts & CONFIG_WATCH_TOP_BAR)
+        open_bar_font(app, &app->top_bar, &app->top_bar_glyphs,
+                       app->font_path[0] ? app->font_path : NULL);
     sync_cava(app);
+    chrome_statusbar_tick(app);
     if (refit)
         fit_grid(app);
 }
@@ -715,15 +737,17 @@ static void dispatch_event(App *app, const SDL_Event *event)
         handle_display_scale_changed(app);
         break;
     case SDL_EVENT_RENDER_TARGETS_RESET:
-        chrome_statusbar_images_invalidate();
+        chrome_statusbar_images_invalidate(app);
         render_invalidate(app);
         glass_invalidate(&app->glass);
         app->needs_redraw = true;
         break;
     case SDL_EVENT_RENDER_DEVICE_RESET:
+        chrome_statusbar_images_invalidate(app);
         render_free(app);
         glyphs_reset(&app->glyphs);
         glyphs_reset(&app->statusbar_glyphs);
+        glyphs_reset(&app->top_bar_glyphs);
         panel_free(&app->panel);
         glass_free(&app->glass);
         images_free(&app->images);
@@ -916,6 +940,7 @@ int main(int argc, char **argv)
     app.last_time_second = -1;
     settings_load(&app.settings);
     statusbar_load(&app.statusbar);
+    top_bar_load(&app.top_bar);
 
     /* Command-line arguments win over the file: the file is what the app
      * remembers, the arguments are what the user asked for this once. */
@@ -1034,6 +1059,7 @@ int main(int argc, char **argv)
     app.busy_frame_count =
         statusbar_busy_frames(app.busy_frames, STATUSBAR_MAX_FRAMES);
     sync_cava(&app);
+    app.resource_startup_directory = SDL_GetCurrentDirectory();
 
     /* Open the initial tab (measures the grid, spawns the shell, requests
      * initial git status). */
@@ -1041,6 +1067,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "libghostty-vt setup failed\n");
         goto cleanup;
     }
+    chrome_statusbar_tick(&app);
     watch = config_watch_start();
     if (!watch)
         toast_show(TOAST_WARNING, "Configuration watcher could not start");
@@ -1152,20 +1179,25 @@ cleanup:
     if (app.cursor)
         SDL_DestroyCursor(app.cursor);
     git_close(app.git);
-    cava_close(app.cava);
+    cava_close(app.statusbar_runtime.cava);
+    cava_close(app.top_bar_runtime.cava);
+    resources_close(app.statusbar_runtime.resources);
+    resources_close(app.top_bar_runtime.resources);
+    SDL_free(app.resource_startup_directory);
     for (index = 0; index < app.session_count; index++) {
         session_free(app.sessions[index]);
         free(app.sessions[index]);
         app.sessions[index] = NULL;
     }
     app.session_count = 0;
-    chrome_statusbar_images_invalidate();
+    chrome_statusbar_images_invalidate(&app);
     render_free(&app);
     images_free(&app.images);
     glass_free(&app.glass);
     panel_free(&app.panel);
     glyphs_close(&app.glyphs);
     glyphs_close(&app.statusbar_glyphs);
+    glyphs_close(&app.top_bar_glyphs);
     if (app.renderer)
         SDL_DestroyRenderer(app.renderer);
     if (app.window)
