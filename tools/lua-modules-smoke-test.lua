@@ -38,6 +38,11 @@ package.preload["termica"] = function()
                 cb = opts
                 opts = {}
             end
+            assert(type(argv) == "table" and #argv >= 1, "spawn_async: argv must be non-empty")
+            for i = 1, #argv do
+                assert(type(argv[i]) == "string" and (i > 1 or argv[i] ~= ""),
+                       string.format("spawn_async: invalid argv[%d] (%s)", i, type(argv[i])))
+            end
             local q = package.loaded["termica"].spawn_Queue
             q[#q + 1] = { argv = argv, opts = opts or {}, cb = cb }
             return true
@@ -610,6 +615,20 @@ do
     check(stm_icon == "\u{F0593}" and stm_sev == "crit", "weather_bar maps thunderstorm to critical severity")
 
     -- Setup on top_bar with `display_mode = "temp"`, trigger update -> curl spawn_async -> statusbar.set.
+    -- Regression check: Windows uncached setup must pass strict string-only argv to spawn_async.
+    termica_mod.platform = "windows"
+    termica_mod.spawn_Queue = {}
+    weather_bar.setup({}, {
+        bar = "top_bar",
+        location = "Monterrey",
+        cache_path = "C:/nonexistent-termica-test/integrations/weather/wttr-cache.txt",
+        now = function() return fake_now end,
+    })
+    check(#termica_mod.spawn_Queue == 1 and termica_mod.spawn_Queue[1].argv[1] == "cmd.exe" and
+          #termica_mod.spawn_Queue[1].argv == 4,
+          "weather_bar Windows ensure_parent_dir passes 4 string args without gsub count leak")
+    termica_mod.platform = "linux"
+
     termica_mod.spawn_Queue = {}
     local w_cfg = {}
     weather_bar.setup(w_cfg, {

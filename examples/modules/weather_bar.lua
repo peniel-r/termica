@@ -37,7 +37,7 @@ local ICONS = {
 }
 
 local function trim(s)
-    return (s or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    return ((s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
 local function is_windows()
@@ -64,7 +64,14 @@ end
 
 local function ensure_parent_dir(file_path)
     local dir = file_path:gsub("\\", "/"):match("^(.*)/[^/]+$")
-    if not dir or dir == "" or type(termica.spawn_async) ~= "function" then
+    if not dir or dir == "" then
+        return
+    end
+    if type(termica.mkdir) == "function" then
+        termica.mkdir(dir)
+        return
+    end
+    if type(termica.spawn_async) ~= "function" then
         return
     end
     if is_windows() then
@@ -73,7 +80,8 @@ local function ensure_parent_dir(file_path)
             f:close()
             return
         end
-        termica.spawn_async({ "cmd.exe", "/c", "mkdir", dir:gsub("/", "\\") },
+        local win_dir = (dir:gsub("/", "\\"))
+        termica.spawn_async({ "cmd.exe", "/c", "mkdir", win_dir },
                             { timeout_ms = 2000 }, function() end)
     else
         termica.spawn_async({ "mkdir", "-p", dir },
@@ -234,7 +242,10 @@ local function save_cache(path, ts, raw_line)
     local f = io.open(path, "wb")
     if not f then
         ensure_parent_dir(path)
-        return
+        f = io.open(path, "wb")
+        if not f then
+            return
+        end
     end
     f:write(tostring(ts) .. "\n" .. raw_line .. "\n")
     f:close()

@@ -1337,6 +1337,20 @@ static void pump_async_procs(LuaEngine *engine, uint64_t now_ms)
     }
 }
 
+static int l_termica_mkdir(lua_State *L)
+{
+    LuaEngine *engine = engine_from_lua(L);
+    const char *raw = luaL_checkstring(L, 1);
+    char resolved[512];
+
+    if (!raw[0] || !resolve_toml_load_path(engine, raw, resolved, sizeof resolved)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    lua_pushboolean(L, SDL_CreateDirectory(resolved) ? 1 : 0);
+    return 1;
+}
+
 static void push_color_preset_table(lua_State *L, const char *name)
 {
     ColorScheme scheme = {};
@@ -1391,6 +1405,7 @@ static int luaopen_termica(lua_State *L)
         { "parse_toml",                     l_termica_parse_toml },
         { "load_toml",                      l_termica_load_toml },
         { "spawn_async",                    l_termica_spawn_async },
+        { "mkdir",                          l_termica_mkdir },
         { "toast",                          l_termica_toast },
         { "log_info",                       l_termica_log_info },
         { "log_warn",                       l_termica_log_warn },

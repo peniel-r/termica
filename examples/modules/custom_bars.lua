@@ -31,7 +31,7 @@ local function read_first_line(path)
     if not line then
         return nil
     end
-    return line:gsub("^%s+", ""):gsub("%s+$", "")
+    return (line:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
 local function detect_venv(cwd)
