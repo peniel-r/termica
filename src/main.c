@@ -580,6 +580,8 @@ static void reload_files(App *app, unsigned changes, const char *font_override,
                         term_set_colors(&app->sessions[i]->term, &next.colors);
                 }
                 if (diff & SETTINGS_DIFF_TERMINAL) {
+                    if (next.cursor_shape != old.cursor_shape)
+                        render_invalidate(app);
                     for (i = 0; i < app->session_count; i++)
                         term_set_scrollback_lines(&app->sessions[i]->term,
                                                   (size_t)next.scrollback_lines);

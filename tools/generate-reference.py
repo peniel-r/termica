@@ -89,6 +89,7 @@ def settings_reference(settings, header):
         'terminal.osc52': ('osc52', '`ask`, `allow`, or `deny` for OSC 52 clipboard reads and writes.'),
         'terminal.notifications': ('notifications', '`ask`, `allow`, or `deny` for OSC 9/777 notifications.'),
         'terminal.bell': ('bell', '`visual`, `taskbar`, or `none`.'),
+        'terminal.cursor_shape': ('cursor_shape', '`auto` follows the program\'s DECSCUSR shape; otherwise `block`, `bar` (also `beam`), `underline` (also `underscore`), or `block_hollow` (also `hollow`, `outline`).'),
         'terminal.command': (None, 'Array of up to SETTINGS_MAX_ARGS argument strings; nonempty argv[0]. Overrides `shell`; no shell string splitting.'),
         'terminal.cwd': (None, 'Working directory string; empty inherits the parent directory.'),
         'terminal.env': (None, 'Table of up to SETTINGS_MAX_ENV string variables overlaid on the child environment.'),
@@ -120,7 +121,7 @@ def settings_reference(settings, header):
         assignment = require(r'settings->' + field + r'\s*=\s*([^;]+);', init, 'default ' + field).group(1).strip()
         if assignment in constants:
             assignment = constants[assignment]
-        if field in ('shell', 'osc52', 'notifications', 'bell', 'backdrop', 'decoration'):
+        if field in ('shell', 'osc52', 'notifications', 'bell', 'cursor_shape', 'backdrop', 'decoration'):
             switch = require(r'switch\s*\(settings->' + field + r'\)\s*\{(.*?)\n\s*\}', fmt,
                              'format switch ' + field, re.S).group(1)
             cases = dict(re.findall(r'case\s+([\w]+)\s*:\s*' + field + r'\s*=\s*"([^"]+)"', switch))

@@ -21,6 +21,7 @@
  *   osc52 = "deny"
  *   notifications = "deny"
  *   scrollback_lines = 10000
+ *   cursor_shape = "auto"
  *
  * The legacy overlay parser ignores individual unknown or invalid values.
  * Live reload validates recognized values before committing the new state.
@@ -65,6 +66,7 @@ void settings_default(Settings *settings)
     settings->notifications = SETTINGS_OSC52_DENY;
     settings->scrollback_lines = SETTINGS_SCROLLBACK_DEFAULT;
     settings->bell = SETTINGS_BELL_VISUAL;
+    settings->cursor_shape = SETTINGS_CURSOR_AUTO;
     colors_preset(&settings->colors, "dark");
     keys_default(&settings->keys);
 }
@@ -394,6 +396,27 @@ static bool apply_terminal(Settings *settings, toml_datum_t table)
                 settings->bell = SETTINGS_BELL_NONE;
                 changed = true;
             }
+        } else if (key_is(key, "cursor_shape") && value.type == TOML_STRING) {
+            if (strcmp(value.u.s, "auto") == 0) {
+                settings->cursor_shape = SETTINGS_CURSOR_AUTO;
+                changed = true;
+            } else if (strcmp(value.u.s, "block") == 0) {
+                settings->cursor_shape = SETTINGS_CURSOR_BLOCK;
+                changed = true;
+            } else if (strcmp(value.u.s, "bar") == 0 ||
+                       strcmp(value.u.s, "beam") == 0) {
+                settings->cursor_shape = SETTINGS_CURSOR_BAR;
+                changed = true;
+            } else if (strcmp(value.u.s, "underline") == 0 ||
+                       strcmp(value.u.s, "underscore") == 0) {
+                settings->cursor_shape = SETTINGS_CURSOR_UNDERLINE;
+                changed = true;
+            } else if (strcmp(value.u.s, "block_hollow") == 0 ||
+                       strcmp(value.u.s, "hollow") == 0 ||
+                       strcmp(value.u.s, "outline") == 0) {
+                settings->cursor_shape = SETTINGS_CURSOR_BLOCK_HOLLOW;
+                changed = true;
+            }
         } else if (key_is(key, "command")) {
             if (apply_terminal_command(settings, value))
                 changed = true;
@@ -629,7 +652,7 @@ static bool settings_known_key(const char *table, const char *key)
 {
     static const char *const font[] = { "face", "path", "size", "ligatures", "fallback" };
     static const char *const window[] = { "opacity", "backdrop", "decoration", "title_bar", "tab_bar", "statusbar", "top_bar" };
-    static const char *const terminal[] = { "copy_on_select", "shell", "osc52", "notifications", "bell", "command", "cwd", "env", "scrollback_lines" };
+    static const char *const terminal[] = { "copy_on_select", "shell", "osc52", "notifications", "bell", "cursor_shape", "command", "cwd", "env", "scrollback_lines" };
     static const char *const colors[] = { "scheme", "palette", "foreground", "background", "cursor", "selection_foreground", "selection_fg", "selection_background", "selection_bg" };
     const char *const *names = NULL;
     size_t count = 0, i;
@@ -732,6 +755,7 @@ static unsigned settings_diff(const Settings *old, const Settings *next)
     if (old->copy_on_select != next->copy_on_select || old->shell != next->shell ||
         old->osc52 != next->osc52 || old->notifications != next->notifications ||
         old->bell != next->bell || old->scrollback_lines != next->scrollback_lines ||
+        old->cursor_shape != next->cursor_shape ||
         old->command_argc != next->command_argc || strcmp(old->cwd, next->cwd) ||
         old->env_count != next->env_count)
         diff |= SETTINGS_DIFF_TERMINAL;
@@ -866,6 +890,7 @@ void settings_format(const Settings *settings, char *out, size_t capacity)
     const char *osc52 = "ask";
     const char *notifications = "ask";
     const char *bell = "visual";
+    const char *cursor_shape = "auto";
     const char *backdrop = "panel";
     const char *decoration = "rounded";
     char font[3072];
@@ -897,6 +922,13 @@ void settings_format(const Settings *settings, char *out, size_t capacity)
     switch (settings->bell) {
     case SETTINGS_BELL_TASKBAR: bell = "taskbar"; break;
     case SETTINGS_BELL_NONE: bell = "none"; break;
+    default: break;
+    }
+    switch (settings->cursor_shape) {
+    case SETTINGS_CURSOR_BLOCK: cursor_shape = "block"; break;
+    case SETTINGS_CURSOR_BAR: cursor_shape = "bar"; break;
+    case SETTINGS_CURSOR_UNDERLINE: cursor_shape = "underline"; break;
+    case SETTINGS_CURSOR_BLOCK_HOLLOW: cursor_shape = "block_hollow"; break;
     default: break;
     }
     switch (settings->backdrop) {
@@ -967,6 +999,7 @@ void settings_format(const Settings *settings, char *out, size_t capacity)
                  "osc52 = \"%s\"\n"
                  "notifications = \"%s\"\n"
                  "bell = \"%s\"\n"
+                 "cursor_shape = \"%s\"\n"
                  "scrollback_lines = %d\n",
                  opacity, backdrop, decoration,
                  settings->title_bar ? "true" : "false",
@@ -974,7 +1007,8 @@ void settings_format(const Settings *settings, char *out, size_t capacity)
                  settings->statusbar ? "true" : "false",
                  settings->top_bar ? "true" : "false",
                  settings->copy_on_select ? "true" : "false",
-                 shell, osc52, notifications, bell, settings->scrollback_lines);
+                 shell, osc52, notifications, bell, cursor_shape,
+                 settings->scrollback_lines);
         append_piece(out, capacity, &used, middle, strlen(middle));
     }
 

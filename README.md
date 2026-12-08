@@ -267,6 +267,7 @@ osc52 = "deny"         # ask | allow | deny, for clipboard reads and writes
 notifications = "deny" # ask | allow | deny, for OSC 9/777 notifications
 scrollback_lines = 10000 # 0..1000000, retained in page-sized increments
 bell = "visual"        # visual | taskbar | none
+cursor_shape = "auto"  # auto | block | bar | underline | block_hollow
 
 # [terminal.env]
 # EDITOR = "nvim"

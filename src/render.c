@@ -982,6 +982,24 @@ void render_frame(App *app)
             cursor_valid = true;
         }
     }
+    /* A configured shape wins over what the program asked for. Auto keeps
+     * the DECSCUSR style from the render state. */
+    switch (app->settings.cursor_shape) {
+    case SETTINGS_CURSOR_BLOCK:
+        frame.cursor_style = GHOSTTY_CURSOR_STYLE_BLOCK;
+        break;
+    case SETTINGS_CURSOR_BAR:
+        frame.cursor_style = GHOSTTY_CURSOR_STYLE_BAR;
+        break;
+    case SETTINGS_CURSOR_UNDERLINE:
+        frame.cursor_style = GHOSTTY_CURSOR_STYLE_UNDERLINE;
+        break;
+    case SETTINGS_CURSOR_BLOCK_HOLLOW:
+        frame.cursor_style = GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW;
+        break;
+    default:
+        break;
+    }
     /* A blinking cursor is only drawn half the time. */
     if (app->cursor_blinks && !app->cursor_lit)
         cursor_drawn = false;

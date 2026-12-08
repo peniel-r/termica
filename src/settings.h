@@ -71,6 +71,16 @@ typedef enum {
     SETTINGS_BELL_NONE
 } SettingsBell;
 
+/* Which cursor indicator to draw. Auto follows DECSCUSR from the program;
+ * the others override it. */
+typedef enum {
+    SETTINGS_CURSOR_AUTO = 0,
+    SETTINGS_CURSOR_BLOCK,
+    SETTINGS_CURSOR_BAR,
+    SETTINGS_CURSOR_UNDERLINE,
+    SETTINGS_CURSOR_BLOCK_HOLLOW
+} SettingsCursor;
+
 /* How much frame the window draws around the terminal. */
 typedef enum {
     SETTINGS_DECORATION_ROUNDED = 0,  /* the custom rounded panel  */
@@ -97,6 +107,7 @@ typedef struct Settings {
     SettingsOsc52 osc52;   /* default deny                           */
     SettingsOsc52 notifications; /* OSC 9/777 policy, default deny */
     SettingsBell bell;     /* default visual                         */
+    SettingsCursor cursor_shape; /* default auto: follow the program  */
     int scrollback_lines;  /* 0..SETTINGS_SCROLLBACK_MAX             */
 
     /* Colour scheme (PLAN 1.6). */

@@ -80,6 +80,20 @@ int config_test(void)
     config_check(!settings_reload_text(&settings, text, strlen(text), &diff,
                                        error, sizeof error),
                  "scrollback upper bound enforced", &failures);
+    text = "[terminal]\ncursor_shape = \"underscore\"\n";
+    config_check(settings_reload_text(&settings, text, strlen(text), &diff,
+                                      error, sizeof error) &&
+                 (diff & SETTINGS_DIFF_TERMINAL) != 0 &&
+                 settings.cursor_shape == SETTINGS_CURSOR_UNDERLINE,
+                 "underscore cursor shape reloads", &failures);
+    settings_format(&settings, out, sizeof out);
+    config_check(strstr(out, "cursor_shape = \"underline\"") != NULL,
+                 "cursor shape formats canonically", &failures);
+    text = "[terminal]\ncursor_shape = \"triangle\"\n";
+    config_check(!settings_reload_text(&settings, text, strlen(text), &diff,
+                                       error, sizeof error) &&
+                 settings.cursor_shape == SETTINGS_CURSOR_UNDERLINE,
+                 "unknown cursor shape is refused transactionally", &failures);
     settings.scrollback_lines = SETTINGS_SCROLLBACK_MAX;
     settings_format(&settings, out, sizeof out);
     config_check(strstr(out, "scrollback_lines = 1000000") != NULL,
