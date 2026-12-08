@@ -1,0 +1,39 @@
+# Default top bar configuration for termica.
+# Enable via `config.window.top_bar = true` in termica.lua and copy to
+# %APPDATA%\termica\top_bar.toml (or ~/.config/termica/top_bar.toml).
+
+format        = "$user@$hostname"
+center_format = "$ram  $cpu"
+right_format  = "$copilot  $disk  $time"
+height        = 0
+
+[font]
+face = ""
+size = 11
+
+[ram]
+format = "[$symbol$percentage]($style)"
+style  = "fg:#9ccfd8"
+
+[cpu]
+format = "[$symbol$percentage]($style)"
+style  = "fg:#ebcb8b"
+
+[disk]
+format = "[$symbol$percentage]($style)"
+style  = "fg:#c4a7e7"
+
+[copilot]
+format           = "[$symbol$value]($style)"
+symbol           = "Copilot "
+style            = "fg:#9ece6a"
+style_warning    = "fg:#e0af68"
+style_critical   = "fg:#f7768e bold"
+warn_percent     = 25
+critical_percent = 10
+# path = ""  # defaults to %APPDATA%\termica\integrations\copilot\copilot-usage.json
+
+[time]
+format = "[$value]($style)"
+style  = "fg:#908caa"
+time_format = "%H:%M"

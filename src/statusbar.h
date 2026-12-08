@@ -67,6 +67,7 @@ typedef enum {
     STATUSBAR_RAM,
     STATUSBAR_CPU,
     STATUSBAR_DISK,
+    STATUSBAR_COPILOT,
     STATUSBAR_MODULE_COUNT
 } StatusbarModuleId;
 
@@ -117,6 +118,14 @@ typedef struct StatusbarModule {
 
     /* [disk]: empty follows the active shell directory. */
     char path[4096];
+
+    /* [copilot]: warning/critical styles & thresholds; path overrides snapshot file. */
+    char style_warning[64];
+    char style_critical[64];
+    StatusbarStyle parsed_warning;
+    StatusbarStyle parsed_critical;
+    int  warn_percent;
+    int  critical_percent;
 } StatusbarModule;
 
 #define STATUSBAR_HEIGHT_MAX      96   /* maximum bar / image height (logical px) */
@@ -251,6 +260,19 @@ void statusbar_usage(StatusbarUsage *out, uint64_t used, uint64_t total,
                      uint64_t available);
 void statusbar_cpu_usage(StatusbarUsage *out, double percent);
 
+/* Parse a Copilot usage JSON snapshot (from integrations/copilot/ghe-usage-poll)
+ * into `out` ($value, $percentage, $used, $total, $free) and set *out_severity
+ * (0 = normal, 1 = warning, 2 = critical) using warn_pct / crit_pct thresholds.
+ * Returns true if usable data was parsed. */
+bool statusbar_copilot_parse_json(const char *json, size_t length,
+                                  int warn_pct, int crit_pct,
+                                  StatusbarUsage *out, int *out_severity);
+
+/* Read the Copilot usage snapshot file (custom_path or platform default). */
+bool statusbar_copilot_read_file(const char *custom_path,
+                                 int warn_pct, int crit_pct,
+                                 StatusbarUsage *out, int *out_severity);
+
 /* ------------------------------------------------------------------------- */
 /* Rendering                                                                  */
 /* ------------------------------------------------------------------------- */
@@ -281,6 +303,7 @@ typedef struct StatusbarState {
     StatusbarModuleValue ram;
     StatusbarModuleValue cpu;
     StatusbarModuleValue disk;
+    StatusbarModuleValue copilot;
 } StatusbarState;
 
 /* One styled run inside a rendered line. `start` and `length` index `out`

@@ -30,7 +30,7 @@ right_format  = "$disk $time"
 height        = 0  # 0 = automatic from bar font metrics; explicit logical px capped at 96
 ```
 
-- **Available modules:** `directory`, `git_branch`, `git_status`, `cmd_status`, `cmd_duration`, `time`, `busy`, `user`, `hostname`, `ram`, `cpu`, `disk`, `cava`, and named `$image.<name>` modules (`[image.<name>]`).
+- **Available modules:** `directory`, `git_branch`, `git_status`, `cmd_status`, `cmd_duration`, `time`, `busy`, `user`, `hostname`, `ram`, `cpu`, `disk`, `copilot`, `cava`, and named `$image.<name>` modules (`[image.<name>]`).
 - **Styling:** `[text]($style)` groups accept `fg:#RRGGBB bg:#RRGGBB bold italic underline dim`. A space immediately following an empty module is collapsed automatically.
 - **Fonts & height:** Each bar has its own `[font]` (`face`, `size >= 9`) and `height` (`0..96` logical px).
 - **Resource metrics (`$ram`, `$cpu`, `$disk`):** Sampled locally once per second on a worker thread only when present in a visible bar (never reflects remote SSH hosts). Supports `$percentage`, `$used`, `$total`, and `$free` with decimal (`1000`) units.

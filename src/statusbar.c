@@ -301,6 +301,15 @@ static void set_module_defaults(Statusbar *sb)
     snprintf(m->symbol, sizeof m->symbol, "%s", "Disk ");
     snprintf(m->style, sizeof m->style, "%s", "fg:#c4a7e7");
     m->path[0] = '\0';
+
+    m = &sb->modules[STATUSBAR_COPILOT];
+    snprintf(m->symbol, sizeof m->symbol, "%s", "Copilot ");
+    snprintf(m->style, sizeof m->style, "%s", "fg:#9ece6a");
+    snprintf(m->style_warning, sizeof m->style_warning, "%s", "fg:#e0af68");
+    snprintf(m->style_critical, sizeof m->style_critical, "%s", "fg:#f7768e bold");
+    m->warn_percent = 25;
+    m->critical_percent = 10;
+    m->path[0] = '\0';
 }
 
 void statusbar_default(Statusbar *sb)
@@ -325,6 +334,10 @@ void statusbar_default(Statusbar *sb)
                           &sb->modules[STATUSBAR_CMD_STATUS].parsed_success);
     statusbar_style_parse(sb->modules[STATUSBAR_CMD_STATUS].style_failure,
                           &sb->modules[STATUSBAR_CMD_STATUS].parsed_failure);
+    statusbar_style_parse(sb->modules[STATUSBAR_COPILOT].style_warning,
+                          &sb->modules[STATUSBAR_COPILOT].parsed_warning);
+    statusbar_style_parse(sb->modules[STATUSBAR_COPILOT].style_critical,
+                          &sb->modules[STATUSBAR_COPILOT].parsed_critical);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -386,6 +399,8 @@ static int module_id(const char *name)
         return STATUSBAR_CPU;
     if (key_is(name, "disk"))
         return STATUSBAR_DISK;
+    if (key_is(name, "copilot"))
+        return STATUSBAR_COPILOT;
     return -1;
 }
 
@@ -415,11 +430,39 @@ static bool apply_module(Statusbar *sb, int id, toml_datum_t table)
                 statusbar_style_parse(m->style, &m->parsed_style);
                 changed = true;
             }
-        } else if (id == STATUSBAR_DISK && key_is(key, "path") &&
-                   value.type == TOML_STRING) {
+        } else if ((id == STATUSBAR_DISK || id == STATUSBAR_COPILOT) &&
+                   key_is(key, "path") && value.type == TOML_STRING) {
             if (set_string(m->path, sizeof m->path, value.u.str.ptr,
                            value.u.str.len))
                 changed = true;
+        } else if (id == STATUSBAR_COPILOT) {
+            if (key_is(key, "style_warning") && value.type == TOML_STRING) {
+                if (set_string(m->style_warning, sizeof m->style_warning,
+                               value.u.str.ptr, value.u.str.len)) {
+                    statusbar_style_parse(m->style_warning, &m->parsed_warning);
+                    changed = true;
+                }
+            } else if (key_is(key, "style_critical") && value.type == TOML_STRING) {
+                if (set_string(m->style_critical, sizeof m->style_critical,
+                               value.u.str.ptr, value.u.str.len)) {
+                    statusbar_style_parse(m->style_critical, &m->parsed_critical);
+                    changed = true;
+                }
+            } else if (key_is(key, "warn_percent")) {
+                double number;
+                if (number_value(value, &number) && isfinite(number) &&
+                    number >= 0.0 && number <= 100.0) {
+                    m->warn_percent = (int)number;
+                    changed = true;
+                }
+            } else if (key_is(key, "critical_percent")) {
+                double number;
+                if (number_value(value, &number) && isfinite(number) &&
+                    number >= 0.0 && number <= 100.0) {
+                    m->critical_percent = (int)number;
+                    changed = true;
+                }
+            }
         } else if (id == STATUSBAR_DIRECTORY &&
                    key_is(key, "truncation_length")) {
             double number;
@@ -722,6 +765,10 @@ static bool statusbar_known_key(int id, const char *key)
     if (id == STATUSBAR_TIME) return key_is(key, "time_format");
     if (id == STATUSBAR_BUSY) return key_is(key, "idle");
     if (id == STATUSBAR_DISK) return key_is(key, "path");
+    if (id == STATUSBAR_COPILOT)
+        return key_is(key, "path") || key_is(key, "style_warning") ||
+               key_is(key, "style_critical") || key_is(key, "warn_percent") ||
+               key_is(key, "critical_percent");
     if (id == STATUSBAR_CAVA)
         return key_is(key, "bars") || key_is(key, "framerate") ||
                key_is(key, "hide_when_silent") || key_is(key, "bar_chars") ||
@@ -1101,6 +1148,18 @@ void statusbar_format(const Statusbar *sb, char *out, size_t capacity)
                         &sb->modules[STATUSBAR_DISK], true);
     append_kv_string(out, capacity, &used, "path",
                      sb->modules[STATUSBAR_DISK].path);
+    append_module_table(out, capacity, &used, "copilot",
+                        &sb->modules[STATUSBAR_COPILOT], true);
+    append_kv_string(out, capacity, &used, "style_warning",
+                     sb->modules[STATUSBAR_COPILOT].style_warning);
+    append_kv_string(out, capacity, &used, "style_critical",
+                     sb->modules[STATUSBAR_COPILOT].style_critical);
+    append_kv_int(out, capacity, &used, "warn_percent",
+                  sb->modules[STATUSBAR_COPILOT].warn_percent);
+    append_kv_int(out, capacity, &used, "critical_percent",
+                  sb->modules[STATUSBAR_COPILOT].critical_percent);
+    append_kv_string(out, capacity, &used, "path",
+                     sb->modules[STATUSBAR_COPILOT].path);
 
     {
         int idx;
@@ -1853,6 +1912,7 @@ static const StatusbarModuleValue *state_value(const StatusbarState *state,
     case STATUSBAR_RAM: return &state->ram;
     case STATUSBAR_CPU: return &state->cpu;
     case STATUSBAR_DISK: return &state->disk;
+    case STATUSBAR_COPILOT: return &state->copilot;
     default: return NULL;
     }
 }
@@ -1934,4 +1994,179 @@ int statusbar_render(const Statusbar *sb, const StatusbarState *state,
         }
     }
     return ro.run_count;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Copilot budget snapshot reader                                            */
+/* ------------------------------------------------------------------------- */
+
+static const char *copilot_find_key(const char *json, size_t len, const char *key)
+{
+    char needle[64];
+    int nlen = snprintf(needle, sizeof needle, "\"%s\"", key);
+    const char *p;
+    const char *end = json + len;
+
+    if (nlen <= 0 || (size_t)nlen >= sizeof needle)
+        return NULL;
+    p = strstr(json, needle);
+    if (!p || p >= end)
+        return NULL;
+    p += nlen;
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n'))
+        p++;
+    if (p >= end || *p != ':')
+        return NULL;
+    p++;
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n'))
+        p++;
+    return p < end ? p : NULL;
+}
+
+static bool copilot_json_num(const char *json, size_t len, const char *key,
+                             double *out)
+{
+    const char *p = copilot_find_key(json, len, key);
+    char *endptr = NULL;
+    double v;
+
+    if (!p)
+        return false;
+    v = strtod(p, &endptr);
+    if (!endptr || endptr == p || !isfinite(v))
+        return false;
+    *out = v;
+    return true;
+}
+
+static bool copilot_json_bool(const char *json, size_t len, const char *key,
+                              bool *out)
+{
+    const char *p = copilot_find_key(json, len, key);
+    if (!p)
+        return false;
+    if (strncmp(p, "true", 4) == 0) {
+        *out = true;
+        return true;
+    }
+    if (strncmp(p, "false", 5) == 0) {
+        *out = false;
+        return true;
+    }
+    return false;
+}
+
+static bool copilot_json_str(const char *json, size_t len, const char *key,
+                             char *out, size_t cap)
+{
+    const char *p = copilot_find_key(json, len, key);
+    const char *end = json + len;
+    size_t i = 0;
+
+    if (!p || *p != '"' || !out || cap == 0)
+        return false;
+    p++;
+    while (p < end && *p != '"') {
+        if (*p == '\\' && p + 1 < end)
+            p++;
+        if (i + 1 < cap)
+            out[i++] = *p;
+        p++;
+    }
+    out[i] = '\0';
+    return true;
+}
+
+bool statusbar_copilot_parse_json(const char *json, size_t length,
+                                  int warn_pct, int crit_pct,
+                                  StatusbarUsage *out, int *out_severity)
+{
+    double rem = -1.0;
+    double ent = 0.0;
+    double pct = -1.0;
+    bool unlimited = false;
+    char err_msg[128] = "";
+
+    if (!out)
+        return false;
+    memset(out, 0, sizeof *out);
+    if (out_severity)
+        *out_severity = 0;
+    if (!json || length == 0)
+        return false;
+
+    (void)copilot_json_str(json, length, "error", err_msg, sizeof err_msg);
+    if (err_msg[0]) {
+        snprintf(out->value, sizeof out->value, "auth");
+        if (out_severity)
+            *out_severity = 1;
+        return true;
+    }
+
+    (void)copilot_json_bool(json, length, "unlimited", &unlimited);
+    if (unlimited) {
+        snprintf(out->value, sizeof out->value, "\xE2\x88\x9E");
+        snprintf(out->percentage, sizeof out->percentage, "100%%");
+        snprintf(out->free, sizeof out->free, "\xE2\x88\x9E");
+        snprintf(out->total, sizeof out->total, "\xE2\x88\x9E");
+        snprintf(out->used, sizeof out->used, "0");
+        return true;
+    }
+
+    if (!copilot_json_num(json, length, "remaining", &rem) ||
+        !copilot_json_num(json, length, "entitlement", &ent) ||
+        ent <= 0.0 || rem < 0.0)
+        return false;
+
+    if (!copilot_json_num(json, length, "percent_remaining", &pct) || pct < 0.0)
+        pct = (100.0 * rem) / ent;
+    if (pct > 100.0)
+        pct = 100.0;
+
+    long long rem_i = (long long)(rem + 0.5);
+    long long ent_i = (long long)(ent + 0.5);
+    long long used_i = ent_i >= rem_i ? (ent_i - rem_i) : 0;
+
+    snprintf(out->free, sizeof out->free, "%lld", rem_i);
+    snprintf(out->used, sizeof out->used, "%lld", used_i);
+    snprintf(out->total, sizeof out->total, "%lld", ent_i);
+    snprintf(out->percentage, sizeof out->percentage, "%.0f%%", pct);
+    snprintf(out->value, sizeof out->value, "%lld/%lld (%.0f%%)",
+             rem_i, ent_i, pct);
+
+    if (out_severity) {
+        if (pct <= (double)crit_pct)
+            *out_severity = 2;
+        else if (pct <= (double)warn_pct)
+            *out_severity = 1;
+        else
+            *out_severity = 0;
+    }
+    return true;
+}
+
+bool statusbar_copilot_read_file(const char *custom_path,
+                                 int warn_pct, int crit_pct,
+                                 StatusbarUsage *out, int *out_severity)
+{
+    char path[512];
+    char buf[4096];
+    FILE *fp;
+    size_t n;
+
+    if (custom_path && custom_path[0]) {
+        snprintf(path, sizeof path, "%s", custom_path);
+    } else {
+        if (!config_path("integrations/copilot/copilot-usage.json",
+                         path, sizeof path))
+            return false;
+    }
+
+    fp = fopen(path, "rb");
+    if (!fp)
+        return false;
+    n = fread(buf, 1, sizeof buf - 1, fp);
+    fclose(fp);
+    buf[n] = '\0';
+    return statusbar_copilot_parse_json(buf, n, warn_pct, crit_pct, out, out_severity);
 }

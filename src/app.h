@@ -84,6 +84,9 @@ typedef struct StatusbarRuntime {
     int              cava_bars;
     int              cava_framerate;
     int              cava_max_level;
+    StatusbarUsage   copilot_usage;
+    int              copilot_severity;
+    uint64_t         last_copilot_check_ms;
     char             cava_path[512];
 } StatusbarRuntime;
 

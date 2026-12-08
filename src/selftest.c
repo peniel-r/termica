@@ -2925,6 +2925,46 @@ static void test_user_vars_and_readback(void)
     term_free(&term);
 }
 
+static void test_statusbar_copilot(void)
+{
+    Statusbar sb;
+    StatusbarState state = { 0 };
+    StatusbarUsage usage = { 0 };
+    StatusbarRun runs[16];
+    char line[256];
+    int sev = 0;
+    const char *toml =
+        "right_format = \"$copilot\"\n"
+        "[copilot]\n"
+        "symbol = \"CP \"\n"
+        "warn_percent = 25\n"
+        "critical_percent = 10\n";
+    const char *json_ok =
+        "{\"host\":\"aptv.ghe.com\",\"remaining\":245,\"entitlement\":300,"
+        "\"percent_remaining\":81.7,\"unlimited\":false,\"error\":\"\"}";
+    const char *json_crit =
+        "{\"host\":\"aptv.ghe.com\",\"remaining\":15,\"entitlement\":300,"
+        "\"percent_remaining\":5.0,\"unlimited\":false,\"error\":\"\"}";
+
+    statusbar_default(&sb);
+    check(statusbar_parse_toml(&sb, toml, strlen(toml)) &&
+          statusbar_uses_module(&sb, STATUSBAR_COPILOT),
+          "statusbar parses $copilot token and [copilot] table");
+    check(statusbar_copilot_parse_json(json_ok, strlen(json_ok), 25, 10, &usage, &sev) &&
+          sev == 0 && strcmp(usage.value, "245/300 (82%)") == 0 &&
+          strcmp(usage.free, "245") == 0 && strcmp(usage.used, "55") == 0 &&
+          strcmp(usage.total, "300") == 0,
+          "statusbar_copilot_parse_json computes remaining/used/total/percentage");
+    state.copilot.value = usage.value;
+    state.copilot.usage = &usage;
+    check(statusbar_render(&sb, &state, sb.right_format, line, sizeof line, runs, 16) > 0 &&
+          strstr(line, "CP 245/300 (82%)") != NULL,
+          "statusbar renders $copilot module into bar line");
+    check(statusbar_copilot_parse_json(json_crit, strlen(json_crit), 25, 10, &usage, &sev) &&
+          sev == 2,
+          "statusbar_copilot_parse_json flags critical severity below threshold");
+}
+
 int term_selftest(void)
 {
     printf("termica self test (libghostty-vt)\n\n");
@@ -2965,6 +3005,7 @@ int term_selftest(void)
     test_kitty_graphics();
     test_image_draw();
     test_user_vars_and_readback();
+    test_statusbar_copilot();
     failure_count += config_test();
     failure_count += desktop_signal_selftest();
     failure_count += hyperlink_selftest();

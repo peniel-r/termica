@@ -110,3 +110,66 @@ Pass `--socket <path>` to target a specific instance; otherwise `termica ctl` us
 - **IPC is off by default** (`config.terminal.ipc = false`).
 - When enabled, Windows uses a local-only Named Pipe (`PIPE_REJECT_REMOTE_CLIENTS`) and Linux/macOS uses an owner-only Unix domain socket (`0600`).
 - Desktop notifications remain gated by `config.terminal.notifications` (`"deny"` by default).
+
+---
+
+## GitHub Enterprise Copilot Budget / Remaining Usage HUD
+
+For GitHub Enterprise accounts (e.g. `https://aptv.ghe.com/settings/copilot/features`), Termica includes a non-blocking usage poller and overlay HUD (`examples/modules/copilot_usage.lua`) that displays your remaining Copilot quota, percentage bar, and reset date without ever blocking the 4 ms Lua render hook.
+
+### 1. Authenticate once with GitHub CLI
+
+```powershell
+gh auth login --hostname aptv.ghe.com
+```
+
+(Alternatively, set `GH_TOKEN` / `GITHUB_TOKEN`, or rely on an existing local Copilot CLI / VS Code OAuth token in `%LOCALAPPDATA%\github-copilot\apps.json`.)
+
+### 2. Run the poller (one-shot or background)
+
+```powershell
+# One-shot test
+pwsh -NoProfile -File integrations/copilot/ghe-usage-poll.ps1 -HostName aptv.ghe.com -Once
+
+# Background poller (refreshes every 5 minutes)
+Start-Process pwsh -WindowStyle Hidden -ArgumentList @(
+  "-NoProfile", "-File", "C:\path\to\termica\integrations\copilot\ghe-usage-poll.ps1",
+  "-HostName", "aptv.ghe.com", "-IntervalSeconds", "300"
+)
+```
+
+On Linux/macOS, use `sh integrations/copilot/ghe-usage-poll.sh --host aptv.ghe.com --interval 300 &`.
+
+### 3. Enable the HUD in `termica.lua`
+
+```lua
+require("modules.copilot_usage").setup(config, {
+  host = "aptv.ghe.com",
+  position = "bottom_right", -- "top_right" | "bottom_right"
+  warn_percent = 25,
+  critical_percent = 10,
+  detail_key = "Ctrl+Shift+U",
+})
+```
+
+The poller queries `https://api.<host>/copilot_internal/user` and writes only non-sensitive quota metrics (`remaining`, `entitlement`, `percent_remaining`, `overage`, `reset_date`) to `%APPDATA%\termica\integrations\copilot\copilot-usage.json` (`$XDG_CONFIG_HOME/termica/integrations/copilot/copilot-usage.json` on Unix). No tokens are ever written to disk or logged.
+
+### 4. Or display live in `top_bar.toml` / `statusbar.toml` (native `$copilot` module)
+
+Add `$copilot` to `format`, `center_format`, or `right_format` in `top_bar.toml` or `statusbar.toml`:
+
+```toml
+right_format = "$copilot  $time"
+
+[copilot]
+format = "[$symbol$value]($style)"   # also supports $free, $used, $total, $percentage
+symbol = " "
+style = "fg:#9ece6a"
+style_warning = "fg:#e0af68"
+style_critical = "fg:#f7768e bold"
+warn_percent = 25
+critical_percent = 10
+# path = ""  # optional custom JSON snapshot path
+```
+
+The bar polls the local JSON snapshot every 5 seconds only when `$copilot` is present in a visible bar (and falls back to the active tab's `COPILOT_BUDGET` user variable if no snapshot file exists).

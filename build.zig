@@ -161,6 +161,19 @@ pub fn build(b: *std.Build) !void {
     for ([_][]const u8{ "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md" }) |path| installBin(b, b.path(path), path);
     installFile(b, b.path("assets/licenses/Lua.txt"), "licenses/Lua.txt");
     installFile(b, b.path("assets/fonts/LICENSE.txt"), "licenses/fonts.txt");
+    installFile(b, b.path("examples/termica.lua"), "termica.lua");
+    installFile(b, b.path("examples/statusbar.toml"), "statusbar.toml");
+    installFile(b, b.path("examples/top_bar.toml"), "top_bar.toml");
+    b.installDirectory(.{
+        .source_dir = b.path("examples"),
+        .install_dir = .prefix,
+        .install_subdir = "examples",
+    });
+    b.installDirectory(.{
+        .source_dir = b.path("integrations"),
+        .install_dir = .prefix,
+        .install_subdir = "integrations",
+    });
     @import("graphics").installLicenses(b, graphics);
 
     const installed_exe: std.Build.LazyPath = .{ .relative = .{

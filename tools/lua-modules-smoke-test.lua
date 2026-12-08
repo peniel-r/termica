@@ -412,4 +412,46 @@ do
           "agent_hub overlay HUD rendered active agent badge")
 end
 
+-- Copilot Usage HUD: snapshot parsing, overlay pill + bar, low-budget toast, detail hotkey.
+do
+    local tmp_dir = os.getenv("TEMP") or os.getenv("TMPDIR") or "/tmp"
+    local usage_file = tmp_dir .. "/termica-copilot-usage-smoke.json"
+    write_file(usage_file,
+        '{"host":"aptv.ghe.com","plan":"enterprise","remaining":42,"entitlement":300,' ..
+        '"percent_remaining":14.0,"unlimited":false,"overage":0,' ..
+        '"reset_date":"2026-12-31T00:00:00Z","updated_at":1733660000,"error":""}')
+
+    local u_cfg = { keys = {} }
+    local copilot_usage = require("modules.copilot_usage")
+    copilot_usage.setup(u_cfg, {
+        host = "aptv.ghe.com",
+        cache_path = usage_file,
+        poll_ms = 1000,
+        warn_percent = 25,
+        critical_percent = 10,
+        detail_key = "Ctrl+Shift+U",
+    })
+
+    local u_ctx = new_ctx(true)
+    u_ctx.time_ms = 5000
+    hooks["render-overlay"](u_ctx)
+    check(has_command(u_ctx, "text", function(args)
+              return tostring(args[1]):find("Copilot 42/300 (14%)", 1, true) ~= nil
+          end),
+          "copilot_usage rendered remaining quota and percentage")
+    check(has_command(u_ctx, "fill_rect", function() return true end),
+          "copilot_usage rendered progress bar")
+    check(toasts[#toasts]:find("Copilot budget low", 1, true) ~= nil,
+          "copilot_usage fired low-budget warning toast")
+
+    local u_win = { toasts = {}, redraws = 0 }
+    function u_win:toast(level, msg) table.insert(self.toasts, level .. ":" .. msg) end
+    function u_win:request_redraw() self.redraws = self.redraws + 1 end
+    u_cfg.keys["Ctrl+Shift+U"].__termica_callback(u_win, nil)
+    check(#u_win.toasts == 1 and u_win.toasts[1]:find("aptv.ghe.com", 1, true) ~= nil and
+          u_win.toasts[1]:find("Dec 31", 1, true) ~= nil,
+          "copilot_usage detail hotkey showed host and reset date")
+    os.remove(usage_file)
+end
+
 print(string.format("PASS: %d module smoke checks", checks))

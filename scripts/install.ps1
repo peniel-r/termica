@@ -11,7 +11,10 @@
     are neither needed nor used.
 
     Running it again over an existing installation upgrades it in place.
-    Settings in %APPDATA%\termica are never touched, by install or uninstall.
+    Missing starter configs (`termica.lua`, `statusbar.toml`, `top_bar.toml`,
+    `modules/`, `integrations/`) are seeded into `%APPDATA%\termica` (or
+    `~/.config/termica` fallback) without overwriting existing files. Uninstall
+    never deletes user settings.
 
     Run it from the extracted release zip:
 
@@ -156,6 +159,55 @@ function Assert-OwnedDirectory([string] $dir) {
     }
 }
 
+function Get-TermicaConfigDir {
+    if ($env:APPDATA) { return Join-Path $env:APPDATA 'termica' }
+    if ($env:XDG_CONFIG_HOME) { return Join-Path $env:XDG_CONFIG_HOME 'termica' }
+    $homeDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+    return Join-Path $homeDir '.config\termica'
+}
+
+function Copy-MissingTree([string] $srcDir, [string] $dstDir) {
+    if (-not (Test-Path -LiteralPath $srcDir)) { return 0 }
+    $copied = 0
+    $srcRoot = [IO.Path]::GetFullPath($srcDir).TrimEnd('\')
+    foreach ($file in Get-ChildItem -LiteralPath $srcRoot -Recurse -File) {
+        $rel = $file.FullName.Substring($srcRoot.Length).TrimStart('\')
+        $target = Join-Path $dstDir $rel
+        if (-not (Test-Path -LiteralPath $target)) {
+            $parent = Split-Path -Parent $target
+            if (-not (Test-Path -LiteralPath $parent)) {
+                New-Item -ItemType Directory -Path $parent -Force | Out-Null
+            }
+            Copy-Item -LiteralPath $file.FullName -Destination $target
+            $copied++
+        }
+    }
+    return $copied
+}
+
+function Seed-ConfigDirectory([string] $installDir) {
+    $configDir = Get-TermicaConfigDir
+    if (-not (Test-Path -LiteralPath $configDir)) {
+        New-Item -ItemType Directory -Path $configDir -Force | Out-Null
+    }
+    $seeded = 0
+    foreach ($name in 'termica.lua', 'statusbar.toml', 'top_bar.toml') {
+        $src = Join-Path $installDir $name
+        $dst = Join-Path $configDir $name
+        if ((Test-Path -LiteralPath $src) -and -not (Test-Path -LiteralPath $dst)) {
+            Copy-Item -LiteralPath $src -Destination $dst
+            $seeded++
+        }
+    }
+    $seeded += Copy-MissingTree (Join-Path $installDir 'examples\modules') (Join-Path $configDir 'modules')
+    $seeded += Copy-MissingTree (Join-Path $installDir 'integrations') (Join-Path $configDir 'integrations')
+    if ($seeded -gt 0) {
+        Write-Host "  seeded $seeded missing config/integration file(s) into $configDir"
+    } else {
+        Write-Host "  kept existing configuration in $configDir"
+    }
+}
+
 function Uninstall-Termica {
     Assert-OwnedDirectory $InstallDir
     Assert-NotRunning $InstallDir
@@ -242,6 +294,8 @@ function Install-Termica {
             Write-Host "  added $InstallDir to the user PATH (new shells pick it up)"
         }
     }
+
+    Seed-ConfigDirectory $InstallDir
 
     $sizeKb = [int]((Get-ChildItem -LiteralPath $InstallDir -Recurse -File |
         Measure-Object -Property Length -Sum).Sum / 1KB)

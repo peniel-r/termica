@@ -270,9 +270,21 @@ bool config_directory(char *out, size_t capacity)
 
 #ifdef _WIN32
     base = SDL_getenv("APPDATA");
+    if (base && base[0]) {
+        written = snprintf(out, capacity, "%s\\%s", base, SETTINGS_APP_DIR);
+        return written >= 0 && (size_t)written < capacity;
+    }
+    base = SDL_getenv("XDG_CONFIG_HOME");
+    if (base && base[0]) {
+        written = snprintf(out, capacity, "%s\\%s", base, SETTINGS_APP_DIR);
+        return written >= 0 && (size_t)written < capacity;
+    }
+    base = SDL_getenv("USERPROFILE");
+    if (!base || !base[0])
+        base = SDL_getenv("HOME");
     if (!base || !base[0])
         return false;
-    written = snprintf(out, capacity, "%s/%s", base, SETTINGS_APP_DIR);
+    written = snprintf(out, capacity, "%s\\.config\\%s", base, SETTINGS_APP_DIR);
 #else
     base = SDL_getenv("XDG_CONFIG_HOME");
     if (base && base[0]) {

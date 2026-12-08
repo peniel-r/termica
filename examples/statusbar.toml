@@ -1,0 +1,37 @@
+# Default bottom status bar configuration for termica.
+# Copy to %APPDATA%\termica\statusbar.toml (or ~/.config/termica/statusbar.toml).
+
+format        = "$directory"
+center_format = "$git_branch $git_status"
+right_format  = "$cmd_duration $cmd_status $time  $busy"
+
+[font]
+face = ""
+size = 11
+
+[directory]
+format = "[$symbol $value]($style)"
+style  = "fg:#9ccfd8 bold"
+truncation_length = 1
+
+[git_branch]
+format = "[$symbol $value]($style)"
+style  = "fg:#c4a7e7 bold"
+
+[git_status]
+format = "[$value]($style)"
+style  = "fg:#ebbcba"
+
+[cmd_duration]
+format = "[$value]($style)"
+style  = "fg:#f6c177"
+min_time = 2000
+
+[cmd_status]
+style_success = "fg:#9ece6a"
+style_failure = "fg:#f7768e bold"
+
+[time]
+format = "[$value]($style)"
+style  = "fg:#908caa"
+time_format = "%H:%M"

@@ -90,7 +90,8 @@ Move-Item -LiteralPath $stage -Destination $releaseStage
 $stage = $releaseStage
 
 $required = 'termica.exe', 'ghostty-vt.dll', 'conpty.dll', 'OpenConsole.exe',
-            'install.ps1', 'VERSION', 'ARCH', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'licenses'
+            'install.ps1', 'VERSION', 'ARCH', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
+            'licenses', 'examples', 'integrations', 'termica.lua', 'statusbar.toml', 'top_bar.toml'
 foreach ($file in $required) {
     if (-not (Test-Path -LiteralPath (Join-Path $stage $file))) {
         throw "The staged package lacks $file"

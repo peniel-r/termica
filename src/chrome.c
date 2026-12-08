@@ -1388,6 +1388,19 @@ static void statusbar_fill_state(App *app, const StatusbarView *view,
         state->disk.value = runtime->resource_disk.value;
         state->disk.usage = &runtime->resource_disk;
     }
+    if (runtime->copilot_usage.value[0]) {
+        const StatusbarModule *cm = &sb->modules[STATUSBAR_COPILOT];
+        state->copilot.value = runtime->copilot_usage.value;
+        state->copilot.usage = &runtime->copilot_usage;
+        if (runtime->copilot_severity == 2)
+            state->copilot.style = &cm->parsed_critical;
+        else if (runtime->copilot_severity == 1)
+            state->copilot.style = &cm->parsed_warning;
+    } else if (term) {
+        const char *uv = term_get_user_var(term, "COPILOT_BUDGET");
+        if (uv && uv[0])
+            state->copilot.value = uv;
+    }
     if (!term)
         return;
 
@@ -1659,6 +1672,40 @@ static bool statusbar_resources_tick(App *app, const Statusbar *sb,
     return redraw;
 }
 
+static bool statusbar_copilot_tick(const Statusbar *sb,
+                                   StatusbarRuntime *runtime, bool visible)
+{
+    uint64_t now;
+    StatusbarUsage next = { 0 };
+    int severity = 0;
+    const StatusbarModule *m;
+
+    if (!visible || !statusbar_uses_module(sb, STATUSBAR_COPILOT)) {
+        if (runtime->copilot_usage.value[0]) {
+            memset(&runtime->copilot_usage, 0, sizeof runtime->copilot_usage);
+            runtime->copilot_severity = 0;
+            return true;
+        }
+        return false;
+    }
+    now = SDL_GetTicks();
+    if (runtime->last_copilot_check_ms != 0 &&
+        now - runtime->last_copilot_check_ms < 5000)
+        return false;
+    runtime->last_copilot_check_ms = now;
+
+    m = &sb->modules[STATUSBAR_COPILOT];
+    (void)statusbar_copilot_read_file(m->path, m->warn_percent,
+                                      m->critical_percent, &next, &severity);
+    if (memcmp(&runtime->copilot_usage, &next, sizeof next) != 0 ||
+        runtime->copilot_severity != severity) {
+        runtime->copilot_usage = next;
+        runtime->copilot_severity = severity;
+        return true;
+    }
+    return false;
+}
+
 /* Advance live modules and refresh the clock when their values changed. */
 void chrome_statusbar_tick(App *app)
 {
@@ -1669,6 +1716,10 @@ void chrome_statusbar_tick(App *app)
     redraw |= statusbar_resources_tick(app, &app->top_bar,
                                        &app->top_bar_runtime,
                                        app->settings.top_bar);
+    redraw |= statusbar_copilot_tick(&app->statusbar, &app->statusbar_runtime,
+                                     app->settings.statusbar);
+    redraw |= statusbar_copilot_tick(&app->top_bar, &app->top_bar_runtime,
+                                     app->settings.top_bar);
     time_t now;
     struct tm local;
     int second;
