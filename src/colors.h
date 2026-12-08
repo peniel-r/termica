@@ -16,8 +16,10 @@ typedef struct ColorRgb {
     uint8_t b;
 } ColorRgb;
 
+#define COLOR_SCHEME_NAME_MAX 128
+
 typedef struct ColorScheme {
-    char     scheme_name[32];    /* "", "dark", or "light" */
+    char     scheme_name[COLOR_SCHEME_NAME_MAX]; /* preset or theme id */
     ColorRgb foreground;
     ColorRgb background;
     ColorRgb cursor;
@@ -25,8 +27,10 @@ typedef struct ColorScheme {
     ColorRgb selection_fg;
     bool     has_selection_bg;
     ColorRgb selection_bg;
+    bool     has_accent;
+    ColorRgb accent;
     ColorRgb palette[16];
-    bool     custom;             /* true if user configured [colors] */
+    bool     custom;             /* true if user configured [colors] or theme */
 } ColorScheme;
 
 /* Load a bundled preset ("dark" or "light"). Unknown names return false and

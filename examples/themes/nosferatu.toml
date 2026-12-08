@@ -1,0 +1,32 @@
+# Converted from Helix theme: nosferatu.toml
+name = "Nosferatu"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#fbe8cf"
+background = "#1b1926"
+cursor = "#b48cfa"
+accent = "#fbe8cf"
+selection_foreground = "#fbe8cf"
+selection_background = "#3e284e"
+
+[colors.normal]
+black   = "#1f1d2c"
+red     = "#fa8c8c"
+green   = "#8cfa97"
+yellow  = "#f1fa8c"
+blue    = "#8cfaf3"
+magenta = "#b48cfa"
+cyan    = "#8cfaf3"
+white   = "#fbe8cf"
+
+[colors.bright]
+black   = "#666666"
+red     = "#facc8c"
+green   = "#a2ffad"
+yellow  = "#ffffa2"
+blue    = "#a2ffff"
+magenta = "#ed8cfa"
+cyan    = "#a2ffff"
+white   = "#fff8df"

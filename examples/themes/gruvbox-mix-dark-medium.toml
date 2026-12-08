@@ -1,0 +1,32 @@
+# Converted from Helix theme: gruvbox_mix_dark_medium.toml
+name = "Gruvbox Mix Dark Medium"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#e2cca9"
+background = "#282828"
+cursor = "#e2cca9"
+accent = "#e2cca9"
+selection_foreground = "#e2cca9"
+selection_background = "#45403d"
+
+[colors.normal]
+black   = "#282828"
+red     = "#f2594b"
+green   = "#b0b846"
+yellow  = "#e9b143"
+blue    = "#80aa9e"
+magenta = "#d3869b"
+cyan    = "#8bba7f"
+white   = "#e2cca9"
+
+[colors.bright]
+black   = "#7c6f64"
+red     = "#f28534"
+green   = "#c6ce5c"
+yellow  = "#ffc759"
+blue    = "#96c0b4"
+magenta = "#e99cb1"
+cyan    = "#a1d095"
+white   = "#e2cca9"

@@ -16,6 +16,7 @@
 #include "settings.h"
 #include "toast.h"
 #include "statusbar.h"
+#include "theme.h"
 #include "tomlc17.h"
 #include "ui_settings.h"
 #include "window.h"
@@ -1351,47 +1352,126 @@ static int l_termica_mkdir(lua_State *L)
     return 1;
 }
 
-static void push_color_preset_table(lua_State *L, const char *name)
+static void push_color_scheme_table(lua_State *L, const ColorScheme *scheme,
+                                    const ThemeMeta *meta)
 {
-    ColorScheme scheme = {};
     char hex[16];
 
-    colors_preset(&scheme, name);
     lua_newtable(L);
 
-    lua_pushstring(L, scheme.scheme_name);
+    lua_pushstring(L, scheme->scheme_name);
     lua_setfield(L, -2, "scheme");
 
-    colors_format_hex(scheme.foreground, hex, sizeof hex);
+    if (meta) {
+        lua_pushstring(L, meta->id);
+        lua_setfield(L, -2, "id");
+        lua_pushstring(L, meta->name);
+        lua_setfield(L, -2, "name");
+        lua_pushstring(L, meta->author);
+        lua_setfield(L, -2, "author");
+        lua_pushstring(L, meta->variant);
+        lua_setfield(L, -2, "variant");
+        lua_pushstring(L, meta->source_path);
+        lua_setfield(L, -2, "path");
+    }
+
+    colors_format_hex(scheme->foreground, hex, sizeof hex);
     lua_pushstring(L, hex);
     lua_setfield(L, -2, "foreground");
 
-    colors_format_hex(scheme.background, hex, sizeof hex);
+    colors_format_hex(scheme->background, hex, sizeof hex);
     lua_pushstring(L, hex);
     lua_setfield(L, -2, "background");
 
-    colors_format_hex(scheme.cursor, hex, sizeof hex);
+    colors_format_hex(scheme->cursor, hex, sizeof hex);
     lua_pushstring(L, hex);
     lua_setfield(L, -2, "cursor");
 
-    if (scheme.has_selection_fg) {
-        colors_format_hex(scheme.selection_fg, hex, sizeof hex);
+    if (scheme->has_selection_fg) {
+        colors_format_hex(scheme->selection_fg, hex, sizeof hex);
         lua_pushstring(L, hex);
         lua_setfield(L, -2, "selection_foreground");
     }
-    if (scheme.has_selection_bg) {
-        colors_format_hex(scheme.selection_bg, hex, sizeof hex);
+    if (scheme->has_selection_bg) {
+        colors_format_hex(scheme->selection_bg, hex, sizeof hex);
         lua_pushstring(L, hex);
         lua_setfield(L, -2, "selection_background");
+    }
+    if (scheme->has_accent) {
+        colors_format_hex(scheme->accent, hex, sizeof hex);
+        lua_pushstring(L, hex);
+        lua_setfield(L, -2, "accent");
     }
 
     lua_createtable(L, 16, 0);
     for (int i = 0; i < 16; i++) {
-        colors_format_hex(scheme.palette[i], hex, sizeof hex);
+        colors_format_hex(scheme->palette[i], hex, sizeof hex);
         lua_pushstring(L, hex);
         lua_rawseti(L, -2, i + 1);
     }
     lua_setfield(L, -2, "palette");
+}
+
+static void push_color_preset_table(lua_State *L, const char *name)
+{
+    ColorScheme scheme = {};
+    colors_preset(&scheme, name);
+    push_color_scheme_table(L, &scheme, nullptr);
+}
+
+static int l_themes_dirs(lua_State *L)
+{
+    char dirs[THEME_MAX_DIRS][512];
+    int count = theme_search_dirs(dirs, THEME_MAX_DIRS);
+
+    lua_createtable(L, count, 0);
+    for (int i = 0; i < count; i++) {
+        lua_pushstring(L, dirs[i]);
+        lua_rawseti(L, -2, i + 1);
+    }
+    return 1;
+}
+
+static int l_themes_list(lua_State *L)
+{
+    ThemeMeta *items = (ThemeMeta *)calloc((size_t)THEME_MAX_LIST, sizeof *items);
+    if (!items)
+        return luaL_error(L, "out of memory listing themes");
+    int count = theme_list(items, THEME_MAX_LIST);
+
+    lua_createtable(L, count, 0);
+    for (int i = 0; i < count; i++) {
+        lua_createtable(L, 0, 5);
+        lua_pushstring(L, items[i].id);
+        lua_setfield(L, -2, "id");
+        lua_pushstring(L, items[i].name);
+        lua_setfield(L, -2, "name");
+        lua_pushstring(L, items[i].author);
+        lua_setfield(L, -2, "author");
+        lua_pushstring(L, items[i].variant);
+        lua_setfield(L, -2, "variant");
+        lua_pushstring(L, items[i].source_path);
+        lua_setfield(L, -2, "path");
+        lua_rawseti(L, -2, i + 1);
+    }
+    free(items);
+    return 1;
+}
+
+static int l_themes_load(lua_State *L)
+{
+    const char *name = luaL_checkstring(L, 1);
+    ColorScheme scheme = {};
+    ThemeMeta meta = {};
+    char err[256] = "";
+
+    if (!theme_load(name, &scheme, &meta, err, sizeof err)) {
+        lua_pushnil(L);
+        lua_pushstring(L, err[0] ? err : "failed to load theme");
+        return 2;
+    }
+    push_color_scheme_table(L, &scheme, &meta);
+    return 1;
 }
 
 static int luaopen_termica(lua_State *L)
@@ -1450,6 +1530,15 @@ static int luaopen_termica(lua_State *L)
     };
     luaL_newlib(L, statusbar_funcs);
     lua_setfield(L, -2, "statusbar");
+
+    static const luaL_Reg theme_funcs[] = {
+        { "list", l_themes_list },
+        { "load", l_themes_load },
+        { "dirs", l_themes_dirs },
+        { nullptr, nullptr }
+    };
+    luaL_newlib(L, theme_funcs);
+    lua_setfield(L, -2, "themes");
 
     if (luaL_loadbuffer(L, (const char *)TERMICA_INIT_LUA,
                         sizeof TERMICA_INIT_LUA, "@termica_init.lua") != LUA_OK) {
@@ -1565,6 +1654,40 @@ static int l_win_set_font_size(lua_State *L)
         return luaL_error(L, "font size must be in (0, 200]");
     app_set_font_size(app, (float)pt);
     return 0;
+}
+
+static int l_win_set_theme(lua_State *L)
+{
+    LuaWindowProxy *p = check_window_proxy(L, 1);
+    App *app = require_live_app(L, p);
+    const char *name = luaL_checkstring(L, 2);
+    char err[256] = "";
+
+    if (!app_apply_theme(app, name, err, sizeof err)) {
+        lua_pushboolean(L, 0);
+        lua_pushstring(L, err[0] ? err : "failed to apply theme");
+        return 2;
+    }
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+static int l_win_get_theme(lua_State *L)
+{
+    LuaWindowProxy *p = check_window_proxy(L, 1);
+    App *app = require_live_app(L, p);
+    lua_pushstring(L, app->settings.colors.scheme_name);
+    return 1;
+}
+
+static int l_win_cycle_theme(lua_State *L)
+{
+    LuaWindowProxy *p = check_window_proxy(L, 1);
+    App *app = require_live_app(L, p);
+    int delta = lua_isnoneornil(L, 2) ? 1 : (int)luaL_checkinteger(L, 2);
+    app_cycle_theme(app, delta);
+    lua_pushstring(L, app->settings.colors.scheme_name);
+    return 1;
 }
 
 static void push_user_vars_table(lua_State *L, const Term *term)
@@ -1964,6 +2087,9 @@ static void register_proxy_metatables(lua_State *L)
         { "set_opacity",    l_win_set_opacity },
         { "set_backdrop",   l_win_set_backdrop },
         { "set_font_size",  l_win_set_font_size },
+        { "set_theme",        l_win_set_theme },
+        { "get_theme",        l_win_get_theme },
+        { "cycle_theme",      l_win_cycle_theme },
         { "new_tab",          l_win_new_tab },
         { "close_tab",        l_win_close_tab },
         { "activate_tab",     l_win_activate_tab },
@@ -2389,9 +2515,26 @@ static bool extract_terminal(lua_State *L, int table_idx, Settings *s,
     return true;
 }
 
-static bool extract_colors(lua_State *L, int table_idx, Settings *s,
-                           char *err, size_t cap)
+static bool load_named_theme(LuaEngine *engine, const char *name,
+                             Settings *s, char *err, size_t cap)
 {
+    ThemeMeta meta = {};
+    char theme_err[256] = "";
+
+    if (!theme_load(name, &s->colors, &meta, theme_err, sizeof theme_err)) {
+        set_error(err, cap, theme_err[0] ? theme_err : "invalid colors.scheme");
+        return false;
+    }
+    if (meta.source_path[0])
+        track_watched_path(engine, meta.source_path);
+    s->colors.custom = true;
+    return true;
+}
+
+static bool extract_colors(lua_State *L, int table_idx, const char *top_theme,
+                           Settings *s, char *err, size_t cap)
+{
+    LuaEngine *engine = engine_from_lua(L);
     static const char *const palette_names[16] = {
         "black", "red", "green", "yellow",
         "blue", "magenta", "cyan", "white",
@@ -2399,20 +2542,24 @@ static bool extract_colors(lua_State *L, int table_idx, Settings *s,
         "bright_blue", "bright_magenta", "bright_cyan", "bright_white"
     };
 
-    /* Pass 1: apply scheme preset first so individual overrides win. */
-    lua_getfield(L, table_idx, "scheme");
-    if (!lua_isnil(L, -1)) {
-        const char *scheme = nullptr;
-        if (!read_strict_string(L, -1, &scheme, nullptr) ||
-            !colors_preset(&s->colors, scheme)) {
-            set_error(err, cap, "invalid colors.scheme");
-            lua_pop(L, 1);
+    /* Pass 1: apply theme / scheme preset first so individual overrides win. */
+    if (top_theme && top_theme[0]) {
+        if (!load_named_theme(engine, top_theme, s, err, cap))
             return false;
+    } else {
+        lua_getfield(L, table_idx, "scheme");
+        if (!lua_isnil(L, -1)) {
+            const char *scheme = nullptr;
+            if (!read_strict_string(L, -1, &scheme, nullptr) ||
+                !load_named_theme(engine, scheme, s, err, cap)) {
+                if (err && !err[0])
+                    set_error(err, cap, "invalid colors.scheme");
+                lua_pop(L, 1);
+                return false;
+            }
         }
-        s->colors.custom = true;
+        lua_pop(L, 1);
     }
-    lua_pop(L, 1);
-
     /* Pass 2: palette array and individual colors. */
     lua_pushnil(L);
     while (lua_next(L, table_idx) != 0) {
@@ -2451,6 +2598,7 @@ static bool extract_colors(lua_State *L, int table_idx, Settings *s,
                 bool is_color_key = strcmp(key, "foreground") == 0 ||
                                     strcmp(key, "background") == 0 ||
                                     strcmp(key, "cursor") == 0 ||
+                                    strcmp(key, "accent") == 0 ||
                                     strcmp(key, "selection_foreground") == 0 ||
                                     strcmp(key, "selection_fg") == 0 ||
                                     strcmp(key, "selection_background") == 0 ||
@@ -2484,6 +2632,9 @@ static bool extract_colors(lua_State *L, int table_idx, Settings *s,
                         s->colors.background = rgb;
                     } else if (strcmp(key, "cursor") == 0) {
                         s->colors.cursor = rgb;
+                    } else if (strcmp(key, "accent") == 0) {
+                        s->colors.accent = rgb;
+                        s->colors.has_accent = true;
                     } else if (strcmp(key, "selection_foreground") == 0 ||
                                strcmp(key, "selection_fg") == 0) {
                         s->colors.selection_fg = rgb;
@@ -2924,9 +3075,25 @@ static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
                                  char *err, size_t cap)
 {
     LuaEngine *engine = engine_from_lua(L);
+    char top_theme_buf[THEME_NAME_MAX] = "";
+    const char *top_theme = nullptr;
+    bool colors_seen = false;
     static const char *const sections[] = {
         "font", "window", "terminal", "colors", "keys"
     };
+
+    lua_getfield(L, cfg_idx, "theme");
+    if (!lua_isnil(L, -1)) {
+        const char *raw_theme = nullptr;
+        if (!read_strict_string(L, -1, &raw_theme, nullptr)) {
+            set_error(err, cap, "theme must be a string");
+            lua_pop(L, 1);
+            return false;
+        }
+        SDL_strlcpy(top_theme_buf, raw_theme, sizeof top_theme_buf);
+        top_theme = top_theme_buf;
+    }
+    lua_pop(L, 1);
 
     for (size_t i = 0; i < SDL_arraysize(sections); i++) {
         const char *name = sections[i];
@@ -2947,9 +3114,10 @@ static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
                 ok = extract_window(L, abs_idx, s, err, cap);
             else if (strcmp(name, "terminal") == 0)
                 ok = extract_terminal(L, abs_idx, s, err, cap);
-            else if (strcmp(name, "colors") == 0)
-                ok = extract_colors(L, abs_idx, s, err, cap);
-            else if (strcmp(name, "keys") == 0)
+            else if (strcmp(name, "colors") == 0) {
+                colors_seen = true;
+                ok = extract_colors(L, abs_idx, top_theme, s, err, cap);
+            } else if (strcmp(name, "keys") == 0)
                 ok = extract_keys(L, abs_idx, s, err, cap);
             if (!ok) {
                 lua_pop(L, 1);
@@ -2959,6 +3127,10 @@ static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
         lua_pop(L, 1);
     }
 
+    if (!colors_seen && top_theme && top_theme[0]) {
+        if (!load_named_theme(engine, top_theme, s, err, cap))
+            return false;
+    }
     const char *bar_sections[2] = { "statusbar", "top_bar" };
     for (int b = 0; b < 2; b++) {
         lua_getfield(L, cfg_idx, bar_sections[b]);

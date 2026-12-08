@@ -1,0 +1,32 @@
+# Converted from Helix theme: kanabox_default.toml
+name = "Kanabox Default"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#dcd7ba"
+background = "#1f1f28"
+cursor = "#9cabca"
+accent = "#9cabca"
+selection_foreground = "#dcd7ba"
+selection_background = "#2a3d5a"
+
+[colors.normal]
+black   = "#171720"
+red     = "#ff5d62"
+green   = "#76946a"
+yellow  = "#e6c384"
+blue    = "#7e9cd8"
+magenta = "#957fb8"
+cyan    = "#7fb4ca"
+white   = "#dcd7ba"
+
+[colors.bright]
+black   = "#717c7c"
+red     = "#ff7378"
+green   = "#8caa80"
+yellow  = "#fcd99a"
+blue    = "#94b2ee"
+magenta = "#ab95ce"
+cyan    = "#95cae0"
+white   = "#ece7ca"

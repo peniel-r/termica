@@ -1,0 +1,32 @@
+# Converted from Helix theme: doomone.toml
+name = "Doomone"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#51afef"
+background = "#282c34"
+cursor = "#51afef"
+accent = "#bfbfbf"
+selection_foreground = "#51afef"
+selection_background = "#1c1e24"
+
+[colors.normal]
+black   = "#20242c"
+red     = "#ff6c6b"
+green   = "#98be65"
+yellow  = "#ecbe7b"
+blue    = "#51afef"
+magenta = "#c678dd"
+cyan    = "#5b6268"
+white   = "#51afef"
+
+[colors.bright]
+black   = "#5b6268"
+red     = "#da8548"
+green   = "#aed47b"
+yellow  = "#ffd491"
+blue    = "#67c5ff"
+magenta = "#dc8ef3"
+cyan    = "#71787e"
+white   = "#61bfff"

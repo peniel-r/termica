@@ -1,0 +1,32 @@
+# Converted from Helix theme: rose_pine_transparent.toml
+name = "Rose Pine Transparent"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#e0def4"
+background = "#191724"
+cursor = "#6e6a86"
+accent = "#e0def4"
+selection_foreground = "#e0def4"
+selection_background = "#403d52"
+
+[colors.normal]
+black   = "#110f1c"
+red     = "#ebbcba"
+green   = "#31748f"
+yellow  = "#f6c177"
+blue    = "#9ccfd8"
+magenta = "#c4a7e7"
+cyan    = "#c4a7e7"
+white   = "#e0def4"
+
+[colors.bright]
+black   = "#6e6a86"
+red     = "#ffd2d0"
+green   = "#478aa5"
+yellow  = "#ffd78d"
+blue    = "#b2e5ee"
+magenta = "#dabdfd"
+cyan    = "#dabdfd"
+white   = "#f0eeff"

@@ -519,6 +519,10 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
             app->needs_redraw = true;
         }
         return;
+    case KEY_ACTION_CYCLE_THEME:
+        if (!event->repeat)
+            app_cycle_theme(app, 1);
+        return;
     case KEY_ACTION_FONT_SIZE_UP:
         app_set_font_size(app, app->current_point_size + 1.0f);
         return;

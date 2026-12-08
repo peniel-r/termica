@@ -1,0 +1,32 @@
+# Converted from Helix theme: edge_light.toml
+name = "Edge Light"
+author = "Helix (imported)"
+variant = "light"
+
+[colors]
+foreground = "#4b505b"
+background = "#fafafa"
+cursor = "#4b505b"
+accent = "#4b505b"
+selection_foreground = "#4b505b"
+selection_background = "#dde2e7"
+
+[colors.normal]
+black   = "#dde2e7"
+red     = "#d05858"
+green   = "#608e32"
+yellow  = "#be7e05"
+blue    = "#5079be"
+magenta = "#b05ccc"
+cyan    = "#3a8b84"
+white   = "#4b505b"
+
+[colors.bright]
+black   = "#8790a0"
+red     = "#c76d3f"
+green   = "#4e7c20"
+yellow  = "#ac6c00"
+blue    = "#3e67ac"
+magenta = "#9e4aba"
+cyan    = "#287972"
+white   = "#3b404b"

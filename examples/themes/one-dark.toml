@@ -1,0 +1,32 @@
+# One Dark theme for Termica
+name = "One Dark"
+author = "Atom"
+variant = "dark"
+
+[colors]
+foreground = "#abb2bf"
+background = "#282c34"
+cursor = "#528bff"
+accent = "#61afef"
+selection_foreground = "#abb2bf"
+selection_background = "#3e4451"
+
+[colors.normal]
+black   = "#282c34"
+red     = "#e06c75"
+green   = "#98c379"
+yellow  = "#e5c07b"
+blue    = "#61afef"
+magenta = "#c678dd"
+cyan    = "#56b6c2"
+white   = "#abb2bf"
+
+[colors.bright]
+black   = "#5c6370"
+red     = "#e06c75"
+green   = "#98c379"
+yellow  = "#e5c07b"
+blue    = "#61afef"
+magenta = "#c678dd"
+cyan    = "#56b6c2"
+white   = "#ffffff"

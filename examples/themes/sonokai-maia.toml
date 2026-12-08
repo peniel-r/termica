@@ -1,0 +1,32 @@
+# Converted from Helix theme: sonokai_maia.toml
+name = "Sonokai Maia"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#e1e2e3"
+background = "#273136"
+cursor = "#e1e2e3"
+accent = "#e1e2e3"
+selection_foreground = "#e1e2e3"
+selection_background = "#414b53"
+
+[colors.normal]
+black   = "#1c1e1f"
+red     = "#f76c7c"
+green   = "#9cd57b"
+yellow  = "#e3d367"
+blue    = "#78cee9"
+magenta = "#baa0f8"
+cyan    = "#8ed4c0"
+white   = "#e1e2e3"
+
+[colors.bright]
+black   = "#82878b"
+red     = "#f3a96a"
+green   = "#b2eb91"
+yellow  = "#f9e97d"
+blue    = "#8ee4ff"
+magenta = "#d0b6ff"
+cyan    = "#a4ead6"
+white   = "#f1f2f3"

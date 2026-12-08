@@ -1,0 +1,32 @@
+# Converted from Helix theme: neoncity.toml
+name = "Neoncity"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#e4d2e6"
+background = "#0c0a20"
+cursor = "#d35fed"
+accent = "#74bcd4"
+selection_foreground = "#e4d2e6"
+selection_background = "#c7b8ea"
+
+[colors.normal]
+black   = "#040218"
+red     = "#fb4284"
+green   = "#83ff47"
+yellow  = "#e6c62f"
+blue    = "#74bcd4"
+magenta = "#dc396a"
+cyan    = "#39bcd8"
+white   = "#f1f1f1"
+
+[colors.bright]
+black   = "#616782"
+red     = "#ff589a"
+green   = "#99ff5d"
+yellow  = "#fcdc45"
+blue    = "#8ad2ea"
+magenta = "#f24f80"
+cyan    = "#4fd2ee"
+white   = "#ffffff"

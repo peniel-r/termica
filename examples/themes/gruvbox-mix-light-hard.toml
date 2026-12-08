@@ -1,0 +1,32 @@
+# Converted from Helix theme: gruvbox_mix_light_hard.toml
+name = "Gruvbox Mix Light Hard"
+author = "Helix (imported)"
+variant = "light"
+
+[colors]
+foreground = "#514036"
+background = "#f9f5d7"
+cursor = "#514036"
+accent = "#514036"
+selection_foreground = "#514036"
+selection_background = "#f2e5bc"
+
+[colors.normal]
+black   = "#f9f5d7"
+red     = "#af2528"
+green   = "#72761e"
+yellow  = "#b4730e"
+blue    = "#266b79"
+magenta = "#924f79"
+cyan    = "#477a5b"
+white   = "#514036"
+
+[colors.bright]
+black   = "#a89984"
+red     = "#b94c07"
+green   = "#60640c"
+yellow  = "#a26100"
+blue    = "#145967"
+magenta = "#803d67"
+cyan    = "#356849"
+white   = "#514036"

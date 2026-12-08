@@ -1,0 +1,32 @@
+# Converted from Helix theme: edge_default.toml
+name = "Edge Default"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#c5cdd9"
+background = "#2c2e34"
+cursor = "#c5cdd9"
+accent = "#c5cdd9"
+selection_foreground = "#c5cdd9"
+selection_background = "#414550"
+
+[colors.normal]
+black   = "#202023"
+red     = "#ec7279"
+green   = "#a0c980"
+yellow  = "#deb974"
+blue    = "#6cb6eb"
+magenta = "#d38aea"
+cyan    = "#5dbbc1"
+white   = "#c5cdd9"
+
+[colors.bright]
+black   = "#7f8490"
+red     = "#e59b77"
+green   = "#b6df96"
+yellow  = "#f4cf8a"
+blue    = "#82ccff"
+magenta = "#e9a0ff"
+cyan    = "#73d1d7"
+white   = "#d5dde9"

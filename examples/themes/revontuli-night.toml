@@ -1,0 +1,32 @@
+# Converted from Helix theme: revontuli-night.toml
+name = "Revontuli Night"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#ffffff"
+background = "#151515"
+cursor = "#ffffff"
+accent = "#151515"
+selection_foreground = "#ffffff"
+selection_background = "#144364"
+
+[colors.normal]
+black   = "#0d0d0d"
+red     = "#ff3344"
+green   = "#00ee00"
+yellow  = "#ffe033"
+blue    = "#33bbff"
+magenta = "#d970ff"
+cyan    = "#33ffff"
+white   = "#ffffff"
+
+[colors.bright]
+black   = "#101010"
+red     = "#ff9233"
+green   = "#16ff16"
+yellow  = "#fff649"
+blue    = "#49d1ff"
+magenta = "#ef86ff"
+cyan    = "#49ffff"
+white   = "#ffffff"

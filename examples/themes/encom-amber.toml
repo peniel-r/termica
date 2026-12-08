@@ -1,0 +1,32 @@
+# Converted from Helix theme: encom-amber.toml
+name = "Encom Amber"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#f7dabe"
+background = "#0f1014"
+cursor = "#f1c091"
+accent = "#f7dabe"
+selection_foreground = "#f7dabe"
+selection_background = "#3e322a"
+
+[colors.normal]
+black   = "#07080c"
+red     = "#c71585"
+green   = "#00a595"
+yellow  = "#b0e0e6"
+blue    = "#00a595"
+magenta = "#f7dabe"
+cyan    = "#00d8c3"
+white   = "#f7dabe"
+
+[colors.bright]
+black   = "#f1c091"
+red     = "#dd2b9b"
+green   = "#16bbab"
+yellow  = "#c6f6fc"
+blue    = "#16bbab"
+magenta = "#fff0d4"
+cyan    = "#16eed9"
+white   = "#ffeace"

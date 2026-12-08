@@ -41,6 +41,7 @@
 #include "input.h"
 #include "image.h"
 #include "lua_engine.h"
+#include "theme.h"
 #include "lua_render.h"
 #include "render.h"
 #include "ui_settings.h"
@@ -405,6 +406,71 @@ void app_toggle_tab_bar(App *app)
     app->needs_redraw = true;
 }
 
+bool app_apply_theme(App *app, const char *name, char *error, size_t error_cap)
+{
+    ColorScheme next_colors = {};
+    ThemeMeta meta = {};
+    int i;
+
+    if (!app || !name || !name[0])
+        return false;
+    if (!theme_load(name, &next_colors, &meta, error, error_cap))
+        return false;
+
+    app->settings.colors = next_colors;
+    for (i = 0; i < app->session_count; i++)
+        term_set_colors(&app->sessions[i]->term, &app->settings.colors);
+    render_invalidate(app);
+    if (app->lua_render)
+        lua_render_invalidate(app->lua_render);
+    ui_settings_save(app, "theme");
+    app->needs_redraw = true;
+    return true;
+}
+
+void app_cycle_theme(App *app, int delta)
+{
+    ThemeMeta *list;
+    int count;
+    int current = -1;
+    int next_idx;
+    char err[256] = "";
+
+    if (!app)
+        return;
+    if (delta == 0)
+        delta = 1;
+    list = (ThemeMeta *)calloc((size_t)THEME_MAX_LIST, sizeof *list);
+    if (!list)
+        return;
+    count = theme_list(list, THEME_MAX_LIST);
+    if (count <= 0) {
+        free(list);
+        return;
+    }
+    for (int i = 0; i < count; i++) {
+        if (SDL_strcasecmp(list[i].id, app->settings.colors.scheme_name) == 0) {
+            current = i;
+            break;
+        }
+    }
+    if (current < 0)
+        next_idx = 0;
+    else
+        next_idx = ((current + delta) % count + count) % count;
+
+    if (app_apply_theme(app, list[next_idx].id, err, sizeof err)) {
+        char msg[192];
+        const char *label = list[next_idx].name[0]
+            ? list[next_idx].name : list[next_idx].id;
+        snprintf(msg, sizeof msg, "Theme: %s", label);
+        toast_show(TOAST_INFO, msg);
+    } else if (err[0]) {
+        toast_show(TOAST_ERROR, err);
+    }
+    free(list);
+}
+
 /* The reader thread only announces that bytes are waiting. SDL_PushEvent is
  * thread-safe; a full queue means the main thread is already awake, so
  * retry briefly and let it drain. */
@@ -622,11 +688,32 @@ static void open_statusbar_font(App *app, const char *grid_font_path)
     open_bar_font(app, &app->top_bar, &app->top_bar_glyphs, grid_font_path);
 }
 
-static void sync_watch_extra_paths(ConfigWatch *watch, const LuaEngine *lua)
+static void sync_watch_extra_paths(ConfigWatch *watch, const App *app)
 {
-    const char *const *paths = nullptr;
-    int count = lua_engine_watched_paths(lua, &paths);
-    config_watch_set_extra_paths(watch, paths, count);
+    const char *const *lua_paths = nullptr;
+    int count = lua_engine_watched_paths(app ? app->lua : nullptr, &lua_paths);
+    const char *combined[LUA_MAX_WATCHED_FILES];
+    char theme_path[512] = "";
+    int out_count = 0;
+
+    for (int i = 0; i < count && out_count < LUA_MAX_WATCHED_FILES; i++)
+        combined[out_count++] = lua_paths[i];
+
+    if (app && app->settings.colors.scheme_name[0] &&
+        out_count < LUA_MAX_WATCHED_FILES &&
+        theme_resolve_path(app->settings.colors.scheme_name,
+                           theme_path, sizeof theme_path)) {
+        bool already = false;
+        for (int i = 0; i < out_count; i++) {
+            if (strcmp(combined[i], theme_path) == 0) {
+                already = true;
+                break;
+            }
+        }
+        if (!already)
+            combined[out_count++] = theme_path;
+    }
+    config_watch_set_extra_paths(watch, combined, out_count);
 }
 
 /* Compose an effective Statusbar from its disk TOML snapshot (`base_*`),
@@ -721,7 +808,7 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                     (void)ui_overrides_save(&app->ui_overrides);
                 lua_engine_destroy(app->lua);
                 app->lua = next_lua;
-                sync_watch_extra_paths(watch, app->lua);
+                sync_watch_extra_paths(watch, app);
                 if (app->lua_render)
                     lua_render_invalidate(app->lua_render);
                 invalidate_lua_tab_titles(app);
@@ -1330,7 +1417,7 @@ int main(int argc, char **argv)
     if (!watch)
         toast_show(TOAST_WARNING, "Configuration watcher could not start");
     else
-        sync_watch_extra_paths(watch, app.lua);
+        sync_watch_extra_paths(watch, &app);
     if (startup_lua_err[0])
         toast_show(TOAST_ERROR, startup_lua_err);
 

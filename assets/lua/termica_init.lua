@@ -36,6 +36,7 @@ function termica.config_builder()
       cwd = "",
       env = {},
     },
+    theme = "",
     colors = {
       scheme = "dark",
     },
@@ -57,6 +58,7 @@ termica.action = {
   OpacityUp = "opacity_up",
   OpacityDown = "opacity_down",
   CycleBackdrop = "cycle_backdrop",
+  CycleTheme = "cycle_theme",
   FontSizeUp = "font_size_up",
   FontSizeDown = "font_size_down",
   FontSizeReset = "font_size_reset",

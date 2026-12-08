@@ -1,0 +1,32 @@
+# Converted from Helix theme: giffany.toml
+name = "Giffany"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#d3d3d3"
+background = "#1d0908"
+cursor = "#ff4500"
+accent = "#00bfff"
+selection_foreground = "#d3d3d3"
+selection_background = "#d3d3d3"
+
+[colors.normal]
+black   = "#1d0908"
+red     = "#ffd700"
+green   = "#ff4500"
+yellow  = "#ffd700"
+blue    = "#00bfff"
+magenta = "#ff00ff"
+cyan    = "#ffffff"
+white   = "#ffffff"
+
+[colors.bright]
+black   = "#ffb7d5"
+red     = "#ffed16"
+green   = "#ff5b16"
+yellow  = "#ffed16"
+blue    = "#16d5ff"
+magenta = "#ff16ff"
+cyan    = "#ffffff"
+white   = "#ffffff"

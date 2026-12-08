@@ -13,6 +13,7 @@ static const ColorScheme PRESET_DARK = {
     { 216, 222, 233 }, /* cursor */
     false, { 0, 0, 0 },
     false, { 0, 0, 0 },
+    false, { 0, 0, 0 },
     {
         {  29,  32,  33 }, /* 0  black          */
         { 191,  97, 106 }, /* 1  red            */
@@ -41,6 +42,7 @@ static const ColorScheme PRESET_LIGHT = {
     {  46,  52,  64 }, /* cursor */
     true,  { 245, 246, 248 },
     true,  {  76,  86, 106 },
+    false, { 0, 0, 0 },
     {
         {  46,  52,  64 }, /* 0  black          */
         { 178,  58,  72 }, /* 1  red            */

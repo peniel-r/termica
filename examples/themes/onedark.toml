@@ -1,0 +1,32 @@
+# Converted from Helix theme: onedark.toml
+name = "Onedark"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#abb2bf"
+background = "#282c34"
+cursor = "#abb2bf"
+accent = "#abb2bf"
+selection_foreground = "#abb2bf"
+selection_background = "#3e4452"
+
+[colors.normal]
+black   = "#282c34"
+red     = "#e06c75"
+green   = "#98c379"
+yellow  = "#e5c07b"
+blue    = "#61afef"
+magenta = "#c678dd"
+cyan    = "#56b6c2"
+white   = "#abb2bf"
+
+[colors.bright]
+black   = "#3e4452"
+red     = "#f6828b"
+green   = "#aed98f"
+yellow  = "#fbd691"
+blue    = "#77c5ff"
+magenta = "#dc8ef3"
+cyan    = "#6cccd8"
+white   = "#bbc2cf"

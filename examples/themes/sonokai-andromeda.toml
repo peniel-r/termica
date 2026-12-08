@@ -1,0 +1,32 @@
+# Converted from Helix theme: sonokai_andromeda.toml
+name = "Sonokai Andromeda"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#e1e3e4"
+background = "#2b2d3a"
+cursor = "#e1e3e4"
+accent = "#e1e3e4"
+selection_foreground = "#e1e3e4"
+selection_background = "#3f445b"
+
+[colors.normal]
+black   = "#181a1c"
+red     = "#fb617e"
+green   = "#9ed06c"
+yellow  = "#edc763"
+blue    = "#6dcae8"
+magenta = "#bb97ee"
+cyan    = "#ef9062"
+white   = "#e1e3e4"
+
+[colors.bright]
+black   = "#7e8294"
+red     = "#f89860"
+green   = "#b4e682"
+yellow  = "#ffdd79"
+blue    = "#83e0fe"
+magenta = "#d1adff"
+cyan    = "#ffa678"
+white   = "#f1f3f4"

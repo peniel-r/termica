@@ -52,15 +52,27 @@ On Windows, files live in `%APPDATA%\termica\`: `termica.lua`, `statusbar.toml`,
 | `copilot_host` | unset | GitHub Enterprise or GitHub.com hostname (e.g. `aptv.ghe.com`) to auto-run the background Copilot usage poller; empty disables auto-polling. |
 | `copilot_poll_seconds` | `60` | Integer from 15 to 86400; refresh interval in seconds for the managed Copilot usage poller. |
 
-### `config.colors`
+### `config.theme` and `config.colors`
+
+Termica includes a TOML theme engine. Place `<name>.toml` theme files in:
+
+- **Windows**: `%APPDATA%\termica\themes` (fallback: `~/.config/termica/themes`)
+- **Linux / macOS**: `$XDG_CONFIG_HOME/termica/themes` (fallback: `~/.config/termica/themes`)
+
+Select a theme in `termica.lua` with either `config.theme = "tokyo-night"` or `config.colors.scheme = "tokyo-night"`. Any individual `config.colors.*` keys override the loaded theme, and edits to the active theme `.toml` file automatically trigger live reload. Built-in presets (`dark`, `default`, `light`) remain available as fallbacks. See [`examples/themes/`](../examples/themes/) for sample themes.
+
+Theme `.toml` files support optional metadata (`name`, `author`, `variant = "dark" | "light"`), `[colors]` (or flat top-level keys), `palette = [...]`, named ANSI keys (`black`..`bright_white`), and Alacritty/WezTerm-style subtables (`[colors.primary]`, `[colors.cursor]`, `[colors.selection]`, `[colors.normal]`, `[colors.bright]`), plus an optional `accent` hex color for the active tab indicator.
+
+Runtime Lua APIs: `termica.themes.list()`, `termica.themes.load(name)`, `termica.themes.dirs()`, `window:set_theme(name)`, `window:get_theme()`, `window:cycle_theme([delta])`, and key action `cycle_theme` (`termica.action.CycleTheme`). Runtime theme switches persist to `ui_overrides.toml` and reconcile automatically when `termica.lua` changes the configured theme.
 
 | Key | Default | Meaning / accepted value |
 | --- | --- | --- |
-| `scheme` | `dark preset` | `dark`, `default` (alias for dark), or `light`; applied before individual overrides. |
+| `scheme` | `dark preset` | Theme name (from `themes/*.toml`) or built-in preset (`dark`, `default`, `light`); applied before individual overrides. |
 | `palette` | `dark preset` | Array of up to 16 `#RRGGBB` strings in ANSI order; entries override the scheme. |
 | `foreground` | `dark preset` | Default foreground; `#RRGGBB`. |
 | `background` | `dark preset` | Default background; `#RRGGBB`. |
 | `cursor` | `dark preset` | Cursor colour; `#RRGGBB`. |
+| `accent` | default frost | Optional active tab accent colour; `#RRGGBB`. |
 | `selection_foreground` | `dark preset` | Selection foreground; `#RRGGBB`. |
 | `selection_fg` | `dark preset` | Alias for `selection_foreground`. |
 | `selection_background` | `dark preset` | Selection background; `#RRGGBB`. |

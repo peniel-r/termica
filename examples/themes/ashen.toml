@@ -1,0 +1,32 @@
+# Converted from Helix theme: ashen.toml
+name = "Ashen"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#b4b4b4"
+background = "#121212"
+cursor = "#b4b4b4"
+accent = "#737373"
+selection_foreground = "#b4b4b4"
+selection_background = "#322119"
+
+[colors.normal]
+black   = "#0a0a0a"
+red     = "#c53030"
+green   = "#737373"
+yellow  = "#e5a72a"
+blue    = "#4a8b8b"
+magenta = "#b14242"
+cyan    = "#a7a7a7"
+white   = "#b4b4b4"
+
+[colors.bright]
+black   = "#737373"
+red     = "#db4646"
+green   = "#898989"
+yellow  = "#fbbd40"
+blue    = "#60a1a1"
+magenta = "#c75858"
+cyan    = "#bdbdbd"
+white   = "#c4c4c4"

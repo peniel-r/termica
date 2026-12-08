@@ -9,6 +9,7 @@
 #include "app.h"
 #include "settings.h"
 #include "toast.h"
+#include "theme.h"
 #include "tomlc17.h"
 
 #include <SDL3/SDL.h>
@@ -23,7 +24,7 @@ constexpr size_t UI_OVERRIDES_MAX_BYTES = 16384;
 static bool overrides_empty(const UiOverrides *ov)
 {
     return !ov->has_opacity && !ov->has_backdrop && !ov->has_statusbar &&
-           !ov->has_top_bar && !ov->has_tab_bar;
+           !ov->has_top_bar && !ov->has_tab_bar && !ov->has_theme;
 }
 
 static bool toml_number(toml_datum_t value, double *out)
@@ -104,6 +105,17 @@ bool ui_overrides_load_path(const char *path, UiOverrides *out)
             }
         }
     }
+    {
+        toml_datum_t colors = toml_get(doc.toptab, "colors");
+        if (colors.type == TOML_TABLE) {
+            toml_datum_t theme = toml_get(colors, "theme");
+            if (theme.type == TOML_STRING && theme.u.s[0] &&
+                strlen(theme.u.s) < sizeof out->theme) {
+                out->has_theme = true;
+                SDL_strlcpy(out->theme, theme.u.s, sizeof out->theme);
+            }
+        }
+    }
     toml_free(doc);
     return true;
 }
@@ -171,6 +183,11 @@ bool ui_overrides_save_path(const char *path, const UiOverrides *ov)
                                  "tab_bar = %s\n",
                                  ov->tab_bar ? "true" : "false");
     }
+    if (ov->has_theme && ov->theme[0] && used < sizeof buf) {
+        used += (size_t)snprintf(buf + used, sizeof buf - used,
+                                 "\n[colors]\ntheme = \"%s\"\n",
+                                 ov->theme);
+    }
     if (used >= sizeof buf)
         return false;
 
@@ -222,6 +239,11 @@ void ui_overrides_apply(const UiOverrides *ov, Settings *settings)
         settings->top_bar = ov->top_bar;
     if (ov->has_tab_bar)
         settings->tab_bar = ov->tab_bar;
+    if (ov->has_theme && ov->theme[0]) {
+        ColorScheme loaded = {};
+        if (theme_load(ov->theme, &loaded, nullptr, nullptr, 0))
+            settings->colors = loaded;
+    }
 }
 
 bool ui_overrides_reconcile(UiOverrides *ov, const Settings *prev_base,
@@ -252,6 +274,12 @@ bool ui_overrides_reconcile(UiOverrides *ov, const Settings *prev_base,
         ov->has_tab_bar = false;
         cleared = true;
     }
+    if (ov->has_theme &&
+        strcmp(prev_base->colors.scheme_name, next_base->colors.scheme_name) != 0) {
+        ov->has_theme = false;
+        ov->theme[0] = '\0';
+        cleared = true;
+    }
     return cleared;
 }
 
@@ -274,6 +302,10 @@ void ui_settings_save(App *app, const char *key)
     } else if (strcmp(key, "tab_bar") == 0) {
         app->ui_overrides.has_tab_bar = true;
         app->ui_overrides.tab_bar = app->settings.tab_bar;
+    } else if (strcmp(key, "theme") == 0) {
+        app->ui_overrides.has_theme = true;
+        SDL_strlcpy(app->ui_overrides.theme, app->settings.colors.scheme_name,
+                    sizeof app->ui_overrides.theme);
     } else {
         return;
     }

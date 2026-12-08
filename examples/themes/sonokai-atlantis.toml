@@ -1,0 +1,32 @@
+# Converted from Helix theme: sonokai_atlantis.toml
+name = "Sonokai Atlantis"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#e1e3e4"
+background = "#2a2f38"
+cursor = "#e1e3e4"
+accent = "#e1e3e4"
+selection_foreground = "#e1e3e4"
+selection_background = "#424b5b"
+
+[colors.normal]
+black   = "#181a1c"
+red     = "#ff6578"
+green   = "#9dd274"
+yellow  = "#eacb64"
+blue    = "#72cce8"
+magenta = "#ba9cf3"
+cyan    = "#8cd1bd"
+white   = "#e1e3e4"
+
+[colors.bright]
+black   = "#828a9a"
+red     = "#f69c5e"
+green   = "#b3e88a"
+yellow  = "#ffe17a"
+blue    = "#88e2fe"
+magenta = "#d0b2ff"
+cyan    = "#a2e7d3"
+white   = "#f1f3f4"

@@ -1,0 +1,32 @@
+# Converted from Helix theme: strangelove.toml
+name = "Strangelove"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#e0e0e0"
+background = "#212125"
+cursor = "#e0e0e0"
+accent = "#c0c0c0"
+selection_foreground = "#e0e0e0"
+selection_background = "#3f3f3f"
+
+[colors.normal]
+black   = "#19191d"
+red     = "#f198b0"
+green   = "#b6e2b2"
+yellow  = "#f5c2e7"
+blue    = "#f7e6c2"
+magenta = "#aac3eb"
+cyan    = "#706f6e"
+white   = "#e0e0e0"
+
+[colors.bright]
+black   = "#706f6e"
+red     = "#ffaec6"
+green   = "#ccf8c8"
+yellow  = "#ffd8fd"
+blue    = "#fffcd8"
+magenta = "#c0d9ff"
+cyan    = "#868584"
+white   = "#f0f0f0"

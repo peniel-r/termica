@@ -1,0 +1,32 @@
+# Converted from Helix theme: everforest_dark_medium.toml
+name = "Everforest Dark Medium"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#d3c6aa"
+background = "#2f383e"
+cursor = "#d3c6aa"
+accent = "#d3c6aa"
+selection_foreground = "#d3c6aa"
+selection_background = "#4a555b"
+
+[colors.normal]
+black   = "#2f383e"
+red     = "#e67e80"
+green   = "#a7c080"
+yellow  = "#dbbc7f"
+blue    = "#7fbbb3"
+magenta = "#d699b6"
+cyan    = "#83c092"
+white   = "#d3c6aa"
+
+[colors.bright]
+black   = "#7a8478"
+red     = "#e69875"
+green   = "#bdd696"
+yellow  = "#f1d295"
+blue    = "#95d1c9"
+magenta = "#ecafcc"
+cyan    = "#99d6a8"
+white   = "#e3d6ba"

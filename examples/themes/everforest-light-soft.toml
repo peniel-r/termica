@@ -1,0 +1,32 @@
+# Converted from Helix theme: everforest_light_soft.toml
+name = "Everforest Light Soft"
+author = "Helix (imported)"
+variant = "light"
+
+[colors]
+foreground = "#5c6a72"
+background = "#f8f0dc"
+cursor = "#5c6a72"
+accent = "#5c6a72"
+selection_foreground = "#5c6a72"
+selection_background = "#e1ddc9"
+
+[colors.normal]
+black   = "#f8f0dc"
+red     = "#f85552"
+green   = "#8da101"
+yellow  = "#dfa000"
+blue    = "#3a94c5"
+magenta = "#df69ba"
+cyan    = "#35a77c"
+white   = "#5c6a72"
+
+[colors.bright]
+black   = "#a6b0a0"
+red     = "#f57d26"
+green   = "#7b8f00"
+yellow  = "#cd8e00"
+blue    = "#2882b3"
+magenta = "#cd57a8"
+cyan    = "#23956a"
+white   = "#4c5a62"

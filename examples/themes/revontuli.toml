@@ -1,0 +1,32 @@
+# Converted from Helix theme: revontuli.toml
+name = "Revontuli"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#ffffff"
+background = "#202020"
+cursor = "#ffffff"
+accent = "#202020"
+selection_foreground = "#ffffff"
+selection_background = "#144364"
+
+[colors.normal]
+black   = "#000000"
+red     = "#ff3344"
+green   = "#00ee00"
+yellow  = "#ffe033"
+blue    = "#33bbff"
+magenta = "#d970ff"
+cyan    = "#33ffff"
+white   = "#ffffff"
+
+[colors.bright]
+black   = "#353535"
+red     = "#ff9233"
+green   = "#16ff16"
+yellow  = "#fff649"
+blue    = "#49d1ff"
+magenta = "#ef86ff"
+cyan    = "#49ffff"
+white   = "#ffffff"

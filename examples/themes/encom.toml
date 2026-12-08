@@ -1,0 +1,32 @@
+# Converted from Helix theme: encom.toml
+name = "Encom"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#b0e0e6"
+background = "#000000"
+cursor = "#69868a"
+accent = "#b0e0e6"
+selection_foreground = "#b0e0e6"
+selection_background = "#303340"
+
+[colors.normal]
+black   = "#000000"
+red     = "#c71585"
+green   = "#00a595"
+yellow  = "#d9c400"
+blue    = "#00a595"
+magenta = "#b0e0e6"
+cyan    = "#00d8c3"
+white   = "#b0e0e6"
+
+[colors.bright]
+black   = "#69868a"
+red     = "#dd2b9b"
+green   = "#16bbab"
+yellow  = "#efda16"
+blue    = "#16bbab"
+magenta = "#c6f6fc"
+cyan    = "#16eed9"
+white   = "#c0f0f6"

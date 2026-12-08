@@ -1,0 +1,32 @@
+# Converted from Helix theme: solarized_dark_transparent.toml
+name = "Solarized Dark Transparent"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#93a1a1"
+background = "#2aa198"
+cursor = "#93a1a1"
+accent = "#2aa198"
+selection_foreground = "#93a1a1"
+selection_background = "#2c4f59"
+
+[colors.normal]
+black   = "#229990"
+red     = "#dc322f"
+green   = "#859900"
+yellow  = "#b58900"
+blue    = "#268bd2"
+magenta = "#d33682"
+cyan    = "#2aa198"
+white   = "#93a1a1"
+
+[colors.bright]
+black   = "#586e75"
+red     = "#cb4b16"
+green   = "#9baf16"
+yellow  = "#cb9f16"
+blue    = "#3ca1e8"
+magenta = "#e94c98"
+cyan    = "#40b7ae"
+white   = "#a3b1b1"

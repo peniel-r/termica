@@ -129,6 +129,7 @@ static const NamedAction ACTION_NAMES[] = {
     { "opacity_up",       KEY_ACTION_OPACITY_UP },
     { "opacity_down",     KEY_ACTION_OPACITY_DOWN },
     { "cycle_backdrop",   KEY_ACTION_CYCLE_BACKDROP },
+    { "cycle_theme",      KEY_ACTION_CYCLE_THEME },
     { "font_size_up",     KEY_ACTION_FONT_SIZE_UP },
     { "font_size_down",   KEY_ACTION_FONT_SIZE_DOWN },
     { "font_size_reset",  KEY_ACTION_FONT_SIZE_RESET },

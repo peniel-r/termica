@@ -1,0 +1,32 @@
+# Converted from Helix theme: sonokai_shusia.toml
+name = "Sonokai Shusia"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#e3e1e4"
+background = "#2d2a2e"
+cursor = "#e3e1e4"
+accent = "#e3e1e4"
+selection_foreground = "#e3e1e4"
+selection_background = "#49464e"
+
+[colors.normal]
+black   = "#1a181a"
+red     = "#f85e84"
+green   = "#9ecd6f"
+yellow  = "#e5c463"
+blue    = "#7accd7"
+magenta = "#ab9df2"
+cyan    = "#8ecdae"
+white   = "#e3e1e4"
+
+[colors.bright]
+black   = "#848089"
+red     = "#ef9062"
+green   = "#b4e385"
+yellow  = "#fbda79"
+blue    = "#90e2ed"
+magenta = "#c1b3ff"
+cyan    = "#a4e3c4"
+white   = "#f3f1f4"

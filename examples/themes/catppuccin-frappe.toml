@@ -1,0 +1,32 @@
+# Catppuccin Frappe theme for Termica
+name = "Catppuccin Frappe"
+author = "Catppuccin"
+variant = "dark"
+
+[colors]
+foreground = "#c6d0f5"
+background = "#303446"
+cursor = "#f2d5cf"
+accent = "#8caaee"
+selection_foreground = "#c6d0f5"
+selection_background = "#626880"
+
+[colors.normal]
+black   = "#51576d"
+red     = "#e78284"
+green   = "#a6d189"
+yellow  = "#e5c890"
+blue    = "#8caaee"
+magenta = "#f4b8e4"
+cyan    = "#81c8be"
+white   = "#b5bfe2"
+
+[colors.bright]
+black   = "#626880"
+red     = "#e78284"
+green   = "#a6d189"
+yellow  = "#e5c890"
+blue    = "#8caaee"
+magenta = "#f4b8e4"
+cyan    = "#81c8be"
+white   = "#a5adce"

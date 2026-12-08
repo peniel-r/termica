@@ -5,6 +5,7 @@
 #include "lua_render.h"
 #include "settings.h"
 #include "statusbar.h"
+#include "theme.h"
 #include "ui_settings.h"
 
 #include <SDL3/SDL.h>
@@ -884,6 +885,251 @@ int config_test(void)
                          &failures);
         }
         SDL_RemovePath(base_dir);
+    }
+
+    /* TOML Theme Engine: search dirs, fallback priority, parsing, listing,
+     * Lua API, and ui_overrides persistence/reconciliation */
+    {
+        char dirs[THEME_MAX_DIRS][512];
+        int dcount = theme_search_dirs(dirs, THEME_MAX_DIRS);
+        config_check(dcount >= 1,
+                     "theme_search_dirs returns at least one directory",
+                     &failures);
+#ifdef _WIN32
+        {
+            const char *appdata = SDL_getenv("APPDATA");
+            if (appdata && appdata[0]) {
+                config_check(strstr(dirs[0], "termica\\themes") != nullptr,
+                             "Windows primary theme dir is under APPDATA\\termica\\themes",
+                             &failures);
+            }
+            const char *home = SDL_getenv("USERPROFILE");
+            if (!home || !home[0]) home = SDL_getenv("HOME");
+            if (home && home[0] && dcount >= 2) {
+                bool has_dot_config = false;
+                for (int di = 1; di < dcount; di++) {
+                    if (strstr(dirs[di], ".config\\termica\\themes") != nullptr)
+                        has_dot_config = true;
+                }
+                config_check(has_dot_config,
+                             "Windows theme search dirs include ~/.config/termica/themes fallback",
+                             &failures);
+            }
+        }
+#endif
+
+        /* Path traversal and invalid name rejection */
+        {
+            char stem[THEME_NAME_MAX];
+            config_check(theme_normalize_name("tokyo-night", stem, sizeof stem) &&
+                         strcmp(stem, "tokyo-night") == 0,
+                         "theme_normalize_name accepts valid theme name", &failures);
+            config_check(theme_normalize_name("tokyo-night.toml", stem, sizeof stem) &&
+                         strcmp(stem, "tokyo-night") == 0,
+                         "theme_normalize_name strips .toml suffix", &failures);
+            config_check(!theme_normalize_name("../secret", stem, sizeof stem) &&
+                         !theme_normalize_name("a/b", stem, sizeof stem) &&
+                         !theme_normalize_name("a\\b", stem, sizeof stem) &&
+                         !theme_normalize_name("", stem, sizeof stem),
+                         "theme_normalize_name rejects path traversal and separators",
+                         &failures);
+        }
+
+        /* Direct TOML parsing: [colors], [colors.normal], [colors.bright],
+         * [colors.selection], accent, metadata, light variant inheritance */
+        {
+            const char *doc =
+                "name = 'Midnight Test'\n"
+                "author = 'termica'\n"
+                "variant = 'light'\n"
+                "[colors]\n"
+                "foreground = '#102030'\n"
+                "background = '#fafbfc'\n"
+                "cursor = '#ff5500'\n"
+                "accent = '#7aa2f7'\n"
+                "[colors.selection]\n"
+                "foreground = '#ffffff'\n"
+                "background = '#334455'\n"
+                "[colors.normal]\n"
+                "red = '#e01122'\n"
+                "[colors.bright]\n"
+                "blue = '#4488ff'\n";
+            ColorScheme sc = {};
+            ThemeMeta meta = {};
+            config_check(theme_parse_toml(doc, strlen(doc), "midnight-test",
+                                          &sc, &meta, error, sizeof error),
+                         "theme_parse_toml parses full TOML theme", &failures);
+            config_check(strcmp(sc.scheme_name, "midnight-test") == 0 &&
+                         strcmp(meta.name, "Midnight Test") == 0 &&
+                         strcmp(meta.author, "termica") == 0 &&
+                         strcmp(meta.variant, "light") == 0 &&
+                         sc.foreground.r == 0x10 && sc.background.r == 0xfa &&
+                         sc.cursor.r == 0xff && sc.has_accent &&
+                         sc.accent.r == 0x7a && sc.accent.g == 0xa2 &&
+                         sc.accent.b == 0xf7 &&
+                         sc.has_selection_fg && sc.selection_fg.r == 0xff &&
+                         sc.has_selection_bg && sc.selection_bg.r == 0x33 &&
+                         sc.palette[1].r == 0xe0 && sc.palette[12].r == 0x44,
+                         "theme_parse_toml populates colors, accent, selection, palette, meta",
+                         &failures);
+
+            /* Flat top-level keys without [colors] */
+            const char *flat =
+                "foreground = '#aabbcc'\n"
+                "palette = ['#010203', '#112233']\n"
+                "red = '#cc0000'\n";
+            ColorScheme flat_sc = {};
+            config_check(theme_parse_toml(flat, strlen(flat), "flat",
+                                          &flat_sc, nullptr, error, sizeof error) &&
+                         flat_sc.foreground.r == 0xaa &&
+                         flat_sc.palette[0].r == 0x01 &&
+                         flat_sc.palette[1].r == 0xcc,
+                         "theme_parse_toml accepts flat keys and named override over palette",
+                         &failures);
+
+            /* Invalid hex rejected */
+            const char *bad = "[colors]\nforeground = 'not-a-color'\n";
+            config_check(!theme_parse_toml(bad, strlen(bad), "bad",
+                                           &flat_sc, nullptr, error, sizeof error) &&
+                         error[0] != '\0',
+                         "theme_parse_toml rejects invalid hex color", &failures);
+        }
+
+        /* Primary vs fallback directory resolution & listing */
+        {
+            char troot[512], primary_dir[512], fallback_dir[512];
+            char p_shared[512], f_shared[512], f_only[512];
+            unsigned long long stamp = (unsigned long long)SDL_GetTicks();
+            snprintf(troot, sizeof troot, "termica-theme-test-%llu", stamp);
+            snprintf(primary_dir, sizeof primary_dir, "%s/primary", troot);
+            snprintf(fallback_dir, sizeof fallback_dir, "%s/fallback", troot);
+            snprintf(p_shared, sizeof p_shared, "%s/shared.toml", primary_dir);
+            snprintf(f_shared, sizeof f_shared, "%s/shared.toml", fallback_dir);
+            snprintf(f_only, sizeof f_only, "%s/fallback-only.toml", fallback_dir);
+
+            if (SDL_CreateDirectory(troot) &&
+                SDL_CreateDirectory(primary_dir) &&
+                SDL_CreateDirectory(fallback_dir) &&
+                write_text_file(p_shared,
+                                "name = 'Primary Shared'\n[colors]\nbackground = '#111111'\n") &&
+                write_text_file(f_shared,
+                                "name = 'Fallback Shared'\n[colors]\nbackground = '#222222'\n") &&
+                write_text_file(f_only,
+                                "name = 'Fallback Only'\n[colors]\nbackground = '#333333'\n")) {
+                const char *search[2] = { primary_dir, fallback_dir };
+                ColorScheme sc = {};
+                ThemeMeta meta = {};
+
+                config_check(theme_load_from_dirs("shared", search, 2, &sc, &meta,
+                                                  error, sizeof error) &&
+                             sc.background.r == 0x11 &&
+                             strcmp(meta.name, "Primary Shared") == 0,
+                             "primary theme dir overrides fallback dir on collision",
+                             &failures);
+                config_check(theme_load_from_dirs("fallback-only", search, 2, &sc, &meta,
+                                                  error, sizeof error) &&
+                             sc.background.r == 0x33 &&
+                             strcmp(meta.name, "Fallback Only") == 0,
+                             "theme engine falls back to secondary dir when absent in primary",
+                             &failures);
+                config_check(theme_load_from_dirs("light", search, 2, &sc, &meta,
+                                                  error, sizeof error) &&
+                             strcmp(sc.scheme_name, "light") == 0,
+                             "theme engine falls back to built-in light preset",
+                             &failures);
+                config_check(!theme_load_from_dirs("does-not-exist", search, 2, &sc, &meta,
+                                                   error, sizeof error) &&
+                             error[0] != '\0',
+                             "theme engine reports error for unknown theme",
+                             &failures);
+
+                ThemeMeta list[16];
+                int listed = theme_list_from_dirs(search, 2, list, 16);
+                bool saw_dark = false, saw_light = false, saw_shared = false,
+                     saw_fallback = false, shared_is_primary = false;
+                for (int li = 0; li < listed; li++) {
+                    if (strcmp(list[li].id, "dark") == 0) saw_dark = true;
+                    if (strcmp(list[li].id, "light") == 0) saw_light = true;
+                    if (strcmp(list[li].id, "fallback-only") == 0) saw_fallback = true;
+                    if (strcmp(list[li].id, "shared") == 0) {
+                        saw_shared = true;
+                        shared_is_primary = strcmp(list[li].name, "Primary Shared") == 0;
+                    }
+                }
+                config_check(listed == 4 && saw_dark && saw_light &&
+                             saw_shared && saw_fallback && shared_is_primary,
+                             "theme_list_from_dirs merges, deduplicates, and includes built-ins",
+                             &failures);
+            } else {
+                config_check(false, "created temporary theme test directories", &failures);
+            }
+            SDL_RemovePath(p_shared);
+            SDL_RemovePath(f_shared);
+            SDL_RemovePath(f_only);
+            SDL_RemovePath(primary_dir);
+            SDL_RemovePath(fallback_dir);
+            SDL_RemovePath(troot);
+        }
+
+        /* Lua API: config.theme, config.colors.accent, termica.themes.* */
+        {
+            Settings ts = {};
+            LuaEngine *teng = nullptr;
+            const char *lua_code =
+                "local termica = require('termica')\n"
+                "local dirs = termica.themes.dirs()\n"
+                "assert(type(dirs) == 'table' and #dirs >= 1)\n"
+                "local list = termica.themes.list()\n"
+                "assert(type(list) == 'table' and #list >= 2)\n"
+                "local loaded = termica.themes.load('light')\n"
+                "assert(loaded and loaded.scheme == 'light' and #loaded.palette == 16)\n"
+                "local missing, merr = termica.themes.load('__no_such_theme__')\n"
+                "assert(missing == nil and type(merr) == 'string')\n"
+                "local cfg = termica.config_builder()\n"
+                "cfg.theme = 'light'\n"
+                "cfg.colors.accent = '#ffaa22'\n"
+                "return cfg\n";
+            settings_default(&ts);
+            config_check(reload_lua_string(&ts, &teng, lua_code, &diff,
+                                           error, sizeof error) &&
+                         strcmp(ts.colors.scheme_name, "light") == 0 &&
+                         ts.colors.has_accent &&
+                         ts.colors.accent.r == 0xff &&
+                         ts.colors.accent.g == 0xaa &&
+                         ts.colors.accent.b == 0x22,
+                         "Lua config.theme, colors.accent, and termica.themes.* work",
+                         &failures);
+            lua_engine_destroy(teng);
+        }
+
+        /* ui_overrides.toml theme persistence & reconciliation */
+        {
+            char ov_path[128];
+            UiOverrides ov = {}, loaded_ov = {};
+            Settings base1 = {}, base2 = {}, eff = {};
+            snprintf(ov_path, sizeof ov_path, "termica-theme-ov-%llu.toml",
+                     (unsigned long long)SDL_GetTicks());
+            ov.has_theme = true;
+            SDL_strlcpy(ov.theme, "light", sizeof ov.theme);
+            config_check(ui_overrides_save_path(ov_path, &ov) &&
+                         ui_overrides_load_path(ov_path, &loaded_ov) &&
+                         loaded_ov.has_theme &&
+                         strcmp(loaded_ov.theme, "light") == 0,
+                         "ui_overrides.toml saves and reloads theme override",
+                         &failures);
+            settings_default(&eff);
+            ui_overrides_apply(&loaded_ov, &eff);
+            config_check(strcmp(eff.colors.scheme_name, "light") == 0,
+                         "ui_overrides_apply applies persisted theme", &failures);
+            settings_default(&base1);
+            settings_default(&base2);
+            colors_preset(&base2.colors, "light");
+            config_check(ui_overrides_reconcile(&loaded_ov, &base1, &base2) &&
+                         !loaded_ov.has_theme,
+                         "ui_overrides_reconcile clears theme override when termica.lua changes it",
+                         &failures);
+            SDL_RemovePath(ov_path);
+        }
     }
 
     if (failures) printf("config tests: %d failure(s)\n", failures);

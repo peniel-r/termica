@@ -1,0 +1,32 @@
+# Everforest Dark (Medium) theme for Termica
+name = "Everforest Dark"
+author = "sainnhe"
+variant = "dark"
+
+[colors]
+foreground = "#d3c6aa"
+background = "#2d353b"
+cursor = "#d3c6aa"
+accent = "#a7c080"
+selection_foreground = "#d3c6aa"
+selection_background = "#543a48"
+
+[colors.normal]
+black   = "#475258"
+red     = "#e67e80"
+green   = "#a7c080"
+yellow  = "#dbbc7f"
+blue    = "#7fbbb3"
+magenta = "#d699b6"
+cyan    = "#83c092"
+white   = "#d3c6aa"
+
+[colors.bright]
+black   = "#56635f"
+red     = "#e67e80"
+green   = "#a7c080"
+yellow  = "#dbbc7f"
+blue    = "#7fbbb3"
+magenta = "#d699b6"
+cyan    = "#83c092"
+white   = "#d3c6aa"

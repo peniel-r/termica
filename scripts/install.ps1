@@ -12,9 +12,9 @@
 
     Running it again over an existing installation upgrades it in place.
     Missing starter configs (`termica.lua`, `statusbar.toml`, `top_bar.toml`,
-    `modules/`, `integrations/`) are seeded into `%APPDATA%\termica` (or
-    `~/.config/termica` fallback) without overwriting existing files. Uninstall
-    never deletes user settings.
+    `modules/`, `bars/`, `themes/`, `integrations/`) are seeded into
+    `%APPDATA%\termica` (or `~/.config/termica` fallback) without overwriting
+    existing files. Uninstall never deletes user settings.
 
     Run it from the extracted release zip:
 
@@ -201,6 +201,7 @@ function Seed-ConfigDirectory([string] $installDir) {
     }
     $seeded += Copy-MissingTree (Join-Path $installDir 'examples\modules') (Join-Path $configDir 'modules')
     $seeded += Copy-MissingTree (Join-Path $installDir 'examples\bars') (Join-Path $configDir 'bars')
+    $seeded += Copy-MissingTree (Join-Path $installDir 'examples\themes') (Join-Path $configDir 'themes')
     $seeded += Copy-MissingTree (Join-Path $installDir 'integrations') (Join-Path $configDir 'integrations')
     if ($seeded -gt 0) {
         Write-Host "  seeded $seeded missing config/integration file(s) into $configDir"

@@ -1,0 +1,32 @@
+# Converted from Helix theme: gruvchest.toml
+name = "Gruvchest"
+author = "Helix (imported)"
+variant = "dark"
+
+[colors]
+foreground = "#c7b89d"
+background = "#202020"
+cursor = "#c3b499"
+accent = "#d1b171"
+selection_foreground = "#c7b89d"
+selection_background = "#393c3d"
+
+[colors.normal]
+black   = "#202020"
+red     = "#ec6b64"
+green   = "#89b482"
+yellow  = "#d6b676"
+blue    = "#6d8dad"
+magenta = "#9385b4"
+cyan    = "#82b3a8"
+white   = "#c7b89d"
+
+[colors.bright]
+black   = "#484b4c"
+red     = "#e78a4e"
+green   = "#9fca98"
+yellow  = "#eccc8c"
+blue    = "#83a3c3"
+magenta = "#ff75a0"
+cyan    = "#98c9be"
+white   = "#d7c8ad"

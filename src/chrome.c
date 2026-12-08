@@ -501,7 +501,11 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
         bool active = (i == app->active_session);
         bool hovered = (i == app->tab_hover);
         SDL_Color bg = { 255, 255, 255, active ? 32 : (hovered ? 18 : 6) };
-        SDL_Color accent = { 136, 192, 208, 220 };
+        SDL_Color accent = app->settings.colors.has_accent
+            ? (SDL_Color){ app->settings.colors.accent.r,
+                           app->settings.colors.accent.g,
+                           app->settings.colors.accent.b, 220 }
+            : (SDL_Color){ 136, 192, 208, 220 };
         SDL_Color fg = active ? CHROME_TITLE_TEXT : CHROME_STATUS_TEXT;
         char label[128];
         const char *p;

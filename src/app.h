@@ -219,4 +219,11 @@ void app_switch_tab(App *app, int index);
 void app_next_tab(App *app, int delta);
 void app_toggle_tab_bar(App *app);
 
+/* Apply a named theme (TOML file or built-in preset) live across all tabs,
+ * persist to ui_overrides.toml, and trigger redraw. */
+bool app_apply_theme(App *app, const char *name, char *error, size_t error_cap);
+
+/* Cycle through available themes (built-in + TOML files) by `delta`. */
+void app_cycle_theme(App *app, int delta);
+
 #endif /* TERMICA_APP_H */
