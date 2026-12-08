@@ -1115,76 +1115,159 @@ static bool draw_block_element(Glyphs *glyphs, Uint32 codepoint, float x,
     return false;
 }
 
-/* Procedural rendering for single-line Box Drawing characters
- * (U+2500 - U+257F). The font rasterizes each form into its own hinted
- * bitmap whose height and bearings differ slightly from the cell, so a
- * border that repeats a vertical or joins it to a tee shows seams and a
- * shifting stem. Drawing the strokes on the cell grid keeps every stem in
- * the same column, every arm meeting at a cell edge, and adjacent rows
- * connected. Double-line and mixed-weight forms keep their font glyphs. */
+/* Procedural rendering for Box Drawing characters (U+2500 - U+257B except the
+ * mixed-weight half-lines U+257C - U+257F). The font rasterizes each form into
+ * its own hinted bitmap whose height and bearings differ slightly from the
+ * cell, so a border that repeats a vertical or joins it to a tee shows seams
+ * and a shifting stem. Drawing the strokes on the cell grid keeps every stem
+ * in the same column, every arm meeting at a cell edge, and adjacent rows
+ * connected. Single, heavy, doubled and mixed single/double forms all use
+ * the same grid so a plain stroke, a junction and a doubled junction share
+ * one stem column and one pair of rails. */
 #define BOX_UP    1u
 #define BOX_DOWN  2u
 #define BOX_LEFT  4u
 #define BOX_RIGHT 8u
 
+#define BOX_LIGHT  1u
+#define BOX_HEAVY  2u
+#define BOX_DOUBLE 3u
+
 typedef struct BoxShape {
     Uint32 codepoint;
     Uint8  sides;
-    Uint8  weight; /* 1 = light, 2 = heavy */
+    Uint8  h;      /* horizontal style: BOX_LIGHT/HEAVY/DOUBLE or 0 */
+    Uint8  v;      /* vertical style: BOX_LIGHT/HEAVY/DOUBLE or 0 */
     Uint8  dashes; /* 0 = solid, otherwise dashes per cell */
 } BoxShape;
 
 static const BoxShape box_shapes[] = {
-    { 0x2500, BOX_LEFT | BOX_RIGHT, 1, 0 },
-    { 0x2501, BOX_LEFT | BOX_RIGHT, 2, 0 },
-    { 0x2502, BOX_UP | BOX_DOWN, 1, 0 },
-    { 0x2503, BOX_UP | BOX_DOWN, 2, 0 },
-    { 0x2504, BOX_LEFT | BOX_RIGHT, 1, 3 },
-    { 0x2505, BOX_LEFT | BOX_RIGHT, 2, 3 },
-    { 0x2506, BOX_UP | BOX_DOWN, 1, 3 },
-    { 0x2507, BOX_UP | BOX_DOWN, 2, 3 },
-    { 0x2508, BOX_LEFT | BOX_RIGHT, 1, 4 },
-    { 0x2509, BOX_LEFT | BOX_RIGHT, 2, 4 },
-    { 0x250A, BOX_UP | BOX_DOWN, 1, 4 },
-    { 0x250B, BOX_UP | BOX_DOWN, 2, 4 },
-    { 0x250C, BOX_DOWN | BOX_RIGHT, 1, 0 },
-    { 0x250F, BOX_DOWN | BOX_RIGHT, 2, 0 },
-    { 0x2510, BOX_DOWN | BOX_LEFT, 1, 0 },
-    { 0x2513, BOX_DOWN | BOX_LEFT, 2, 0 },
-    { 0x2514, BOX_UP | BOX_RIGHT, 1, 0 },
-    { 0x2517, BOX_UP | BOX_RIGHT, 2, 0 },
-    { 0x2518, BOX_UP | BOX_LEFT, 1, 0 },
-    { 0x251B, BOX_UP | BOX_LEFT, 2, 0 },
-    { 0x251C, BOX_UP | BOX_DOWN | BOX_RIGHT, 1, 0 },
-    { 0x2523, BOX_UP | BOX_DOWN | BOX_RIGHT, 2, 0 },
-    { 0x2524, BOX_UP | BOX_DOWN | BOX_LEFT, 1, 0 },
-    { 0x252B, BOX_UP | BOX_DOWN | BOX_LEFT, 2, 0 },
-    { 0x252C, BOX_DOWN | BOX_LEFT | BOX_RIGHT, 1, 0 },
-    { 0x2533, BOX_DOWN | BOX_LEFT | BOX_RIGHT, 2, 0 },
-    { 0x2534, BOX_UP | BOX_LEFT | BOX_RIGHT, 1, 0 },
-    { 0x253B, BOX_UP | BOX_LEFT | BOX_RIGHT, 2, 0 },
-    { 0x253C, BOX_UP | BOX_DOWN | BOX_LEFT | BOX_RIGHT, 1, 0 },
-    { 0x254B, BOX_UP | BOX_DOWN | BOX_LEFT | BOX_RIGHT, 2, 0 },
-    { 0x256D, BOX_DOWN | BOX_RIGHT, 1, 0 },
-    { 0x256E, BOX_DOWN | BOX_LEFT, 1, 0 },
-    { 0x256F, BOX_UP | BOX_LEFT, 1, 0 },
-    { 0x2570, BOX_UP | BOX_RIGHT, 1, 0 },
+    { 0x2500, BOX_LEFT | BOX_RIGHT, BOX_LIGHT, 0, 0 },
+    { 0x2501, BOX_LEFT | BOX_RIGHT, BOX_HEAVY, 0, 0 },
+    { 0x2502, BOX_UP | BOX_DOWN, 0, BOX_LIGHT, 0 },
+    { 0x2503, BOX_UP | BOX_DOWN, 0, BOX_HEAVY, 0 },
+    { 0x2504, BOX_LEFT | BOX_RIGHT, BOX_LIGHT, 0, 3 },
+    { 0x2505, BOX_LEFT | BOX_RIGHT, BOX_HEAVY, 0, 3 },
+    { 0x2506, BOX_UP | BOX_DOWN, 0, BOX_LIGHT, 3 },
+    { 0x2507, BOX_UP | BOX_DOWN, 0, BOX_HEAVY, 3 },
+    { 0x2508, BOX_LEFT | BOX_RIGHT, BOX_LIGHT, 0, 4 },
+    { 0x2509, BOX_LEFT | BOX_RIGHT, BOX_HEAVY, 0, 4 },
+    { 0x250A, BOX_UP | BOX_DOWN, 0, BOX_LIGHT, 4 },
+    { 0x250B, BOX_UP | BOX_DOWN, 0, BOX_HEAVY, 4 },
+    { 0x250C, BOX_DOWN | BOX_RIGHT, BOX_LIGHT, BOX_LIGHT, 0 },
+    { 0x250F, BOX_DOWN | BOX_RIGHT, BOX_HEAVY, BOX_HEAVY, 0 },
+    { 0x2510, BOX_DOWN | BOX_LEFT, BOX_LIGHT, BOX_LIGHT, 0 },
+    { 0x2513, BOX_DOWN | BOX_LEFT, BOX_HEAVY, BOX_HEAVY, 0 },
+    { 0x2514, BOX_UP | BOX_RIGHT, BOX_LIGHT, BOX_LIGHT, 0 },
+    { 0x2517, BOX_UP | BOX_RIGHT, BOX_HEAVY, BOX_HEAVY, 0 },
+    { 0x2518, BOX_UP | BOX_LEFT, BOX_LIGHT, BOX_LIGHT, 0 },
+    { 0x251B, BOX_UP | BOX_LEFT, BOX_HEAVY, BOX_HEAVY, 0 },
+    { 0x251C, BOX_UP | BOX_DOWN | BOX_RIGHT, BOX_LIGHT, BOX_LIGHT, 0 },
+    { 0x2523, BOX_UP | BOX_DOWN | BOX_RIGHT, BOX_HEAVY, BOX_HEAVY, 0 },
+    { 0x2524, BOX_UP | BOX_DOWN | BOX_LEFT, BOX_LIGHT, BOX_LIGHT, 0 },
+    { 0x252B, BOX_UP | BOX_DOWN | BOX_LEFT, BOX_HEAVY, BOX_HEAVY, 0 },
+    { 0x252C, BOX_DOWN | BOX_LEFT | BOX_RIGHT, BOX_LIGHT, BOX_LIGHT, 0 },
+    { 0x2533, BOX_DOWN | BOX_LEFT | BOX_RIGHT, BOX_HEAVY, BOX_HEAVY, 0 },
+    { 0x2534, BOX_UP | BOX_LEFT | BOX_RIGHT, BOX_LIGHT, BOX_LIGHT, 0 },
+    { 0x253B, BOX_UP | BOX_LEFT | BOX_RIGHT, BOX_HEAVY, BOX_HEAVY, 0 },
+    { 0x253C, BOX_UP | BOX_DOWN | BOX_LEFT | BOX_RIGHT, BOX_LIGHT, BOX_LIGHT, 0 },
+    { 0x254B, BOX_UP | BOX_DOWN | BOX_LEFT | BOX_RIGHT, BOX_HEAVY, BOX_HEAVY, 0 },
+    { 0x2550, BOX_LEFT | BOX_RIGHT, BOX_DOUBLE, 0, 0 },
+    { 0x2551, BOX_UP | BOX_DOWN, 0, BOX_DOUBLE, 0 },
+    { 0x2552, BOX_DOWN | BOX_RIGHT, BOX_DOUBLE, BOX_LIGHT, 0 },
+    { 0x2553, BOX_DOWN | BOX_RIGHT, BOX_LIGHT, BOX_DOUBLE, 0 },
+    { 0x2554, BOX_DOWN | BOX_RIGHT, BOX_DOUBLE, BOX_DOUBLE, 0 },
+    { 0x2555, BOX_DOWN | BOX_LEFT, BOX_DOUBLE, BOX_LIGHT, 0 },
+    { 0x2556, BOX_DOWN | BOX_LEFT, BOX_LIGHT, BOX_DOUBLE, 0 },
+    { 0x2557, BOX_DOWN | BOX_LEFT, BOX_DOUBLE, BOX_DOUBLE, 0 },
+    { 0x2558, BOX_UP | BOX_RIGHT, BOX_DOUBLE, BOX_LIGHT, 0 },
+    { 0x2559, BOX_UP | BOX_RIGHT, BOX_LIGHT, BOX_DOUBLE, 0 },
+    { 0x255A, BOX_UP | BOX_RIGHT, BOX_DOUBLE, BOX_DOUBLE, 0 },
+    { 0x255B, BOX_UP | BOX_LEFT, BOX_DOUBLE, BOX_LIGHT, 0 },
+    { 0x255C, BOX_UP | BOX_LEFT, BOX_LIGHT, BOX_DOUBLE, 0 },
+    { 0x255D, BOX_UP | BOX_LEFT, BOX_DOUBLE, BOX_DOUBLE, 0 },
+    { 0x255E, BOX_UP | BOX_DOWN | BOX_RIGHT, BOX_DOUBLE, BOX_LIGHT, 0 },
+    { 0x255F, BOX_UP | BOX_DOWN | BOX_RIGHT, BOX_LIGHT, BOX_DOUBLE, 0 },
+    { 0x2560, BOX_UP | BOX_DOWN | BOX_RIGHT, BOX_DOUBLE, BOX_DOUBLE, 0 },
+    { 0x2561, BOX_UP | BOX_DOWN | BOX_LEFT, BOX_DOUBLE, BOX_LIGHT, 0 },
+    { 0x2562, BOX_UP | BOX_DOWN | BOX_LEFT, BOX_LIGHT, BOX_DOUBLE, 0 },
+    { 0x2563, BOX_UP | BOX_DOWN | BOX_LEFT, BOX_DOUBLE, BOX_DOUBLE, 0 },
+    { 0x2564, BOX_DOWN | BOX_LEFT | BOX_RIGHT, BOX_DOUBLE, BOX_LIGHT, 0 },
+    { 0x2565, BOX_DOWN | BOX_LEFT | BOX_RIGHT, BOX_LIGHT, BOX_DOUBLE, 0 },
+    { 0x2566, BOX_DOWN | BOX_LEFT | BOX_RIGHT, BOX_DOUBLE, BOX_DOUBLE, 0 },
+    { 0x2567, BOX_UP | BOX_LEFT | BOX_RIGHT, BOX_DOUBLE, BOX_LIGHT, 0 },
+    { 0x2568, BOX_UP | BOX_LEFT | BOX_RIGHT, BOX_LIGHT, BOX_DOUBLE, 0 },
+    { 0x2569, BOX_UP | BOX_LEFT | BOX_RIGHT, BOX_DOUBLE, BOX_DOUBLE, 0 },
+    { 0x256A, BOX_UP | BOX_DOWN | BOX_LEFT | BOX_RIGHT, BOX_DOUBLE, BOX_LIGHT, 0 },
+    { 0x256B, BOX_UP | BOX_DOWN | BOX_LEFT | BOX_RIGHT, BOX_LIGHT, BOX_DOUBLE, 0 },
+    { 0x256C, BOX_UP | BOX_DOWN | BOX_LEFT | BOX_RIGHT, BOX_DOUBLE, BOX_DOUBLE, 0 },
+    { 0x256D, BOX_DOWN | BOX_RIGHT, BOX_LIGHT, BOX_LIGHT, 0 },
+    { 0x256E, BOX_DOWN | BOX_LEFT, BOX_LIGHT, BOX_LIGHT, 0 },
+    { 0x256F, BOX_UP | BOX_LEFT, BOX_LIGHT, BOX_LIGHT, 0 },
+    { 0x2570, BOX_UP | BOX_RIGHT, BOX_LIGHT, BOX_LIGHT, 0 },
+    { 0x2574, BOX_LEFT, BOX_LIGHT, 0, 0 },
+    { 0x2575, BOX_UP, 0, BOX_LIGHT, 0 },
+    { 0x2576, BOX_RIGHT, BOX_LIGHT, 0, 0 },
+    { 0x2577, BOX_DOWN, 0, BOX_LIGHT, 0 },
+    { 0x2578, BOX_LEFT, BOX_HEAVY, 0, 0 },
+    { 0x2579, BOX_UP, 0, BOX_HEAVY, 0 },
+    { 0x257A, BOX_RIGHT, BOX_HEAVY, 0, 0 },
+    { 0x257B, BOX_DOWN, 0, BOX_HEAVY, 0 },
 };
+
+/* The strokes for one axis. A light/heavy axis is a single band; a doubled
+ * axis is two thin bands straddling the same centre, so a doubled rail lines
+ * up with a plain one and both sides of a mixed junction keep one grid. */
+typedef struct BoxBand {
+    int pos[2];
+    int thick[2];
+    int count;
+} BoxBand;
+
+static BoxBand box_band(int length, unsigned style)
+{
+    BoxBand band = { { 0, 0 }, { 1, 1 }, 1 };
+    int thickness;
+
+    if (style == BOX_DOUBLE) {
+        int p = (length - 3) / 2;
+
+        if (p < 0)
+            p = 0;
+        band.count = 2;
+        band.pos[0] = p;
+        band.pos[1] = p + 2;
+        if (band.pos[1] >= length && length > 0)
+            band.pos[1] = length - 1;
+    } else {
+        thickness = style == BOX_HEAVY ? 2 : 1;
+        if (thickness > length)
+            thickness = length > 0 ? length : 1;
+        band.pos[0] = (length - thickness) / 2;
+        if (band.pos[0] < 0)
+            band.pos[0] = 0;
+        band.thick[0] = thickness;
+    }
+    return band;
+}
 
 static bool draw_box_drawing(Glyphs *glyphs, Uint32 codepoint, float x,
                              float y, SDL_Color color, float scale)
 {
-    int cell_w, cell_h, cx, cy, thickness;
-    unsigned sides = 0, dashes = 0;
-    unsigned weight = 0;
-    bool up, down, left, right, rounded;
-    size_t i;
+    int cell_w, cell_h;
+    unsigned sides = 0, dashes = 0, h_style = 0, v_style = 0;
+    bool up, down, left, right, rounded, corner;
+    int side_count, h_outer, h_inner, v_outer, v_inner;
+    BoxBand hb, vb;
+    int i, j;
+    size_t k;
 
-    for (i = 0; i < SDL_arraysize(box_shapes); i++) {
-        if (box_shapes[i].codepoint == codepoint) {
-            sides = box_shapes[i].sides;
-            weight = box_shapes[i].weight;
-            dashes = box_shapes[i].dashes;
+    for (k = 0; k < SDL_arraysize(box_shapes); k++) {
+        if (box_shapes[k].codepoint == codepoint) {
+            sides = box_shapes[k].sides;
+            h_style = box_shapes[k].h;
+            v_style = box_shapes[k].v;
+            dashes = box_shapes[k].dashes;
             break;
         }
     }
@@ -1197,16 +1280,21 @@ static bool draw_box_drawing(Glyphs *glyphs, Uint32 codepoint, float x,
         x -= ((float)cell_w * scale - (float)cell_w) / 2.0f;
         y -= ((float)cell_h * scale - (float)cell_h) / 2.0f;
     }
-    thickness = (int)weight;
-    cx = (cell_w - thickness) / 2;
-    cy = (cell_h - thickness) / 2;
     up = (sides & BOX_UP) != 0;
     down = (sides & BOX_DOWN) != 0;
     left = (sides & BOX_LEFT) != 0;
     right = (sides & BOX_RIGHT) != 0;
     rounded = codepoint >= 0x256D && codepoint <= 0x2570;
+    side_count = (up ? 1 : 0) + (down ? 1 : 0) +
+                 (left ? 1 : 0) + (right ? 1 : 0);
+    corner = !rounded && side_count == 2 && !(up && down) && !(left && right);
+
+    hb = box_band(cell_h, h_style);
+    vb = box_band(cell_w, v_style);
 
     if (rounded) {
+        int cx = vb.pos[0], cy = hb.pos[0];
+        int thickness = hb.thick[0];
         int radius = 2;
         int sx = right ? 1 : -1;
         int sy = down ? 1 : -1;
@@ -1246,7 +1334,10 @@ static bool draw_box_drawing(Glyphs *glyphs, Uint32 codepoint, float x,
     }
 
     if (dashes) {
-        int span = (left || right) ? cell_w : cell_h;
+        bool vertical = v_style != 0 && h_style == 0;
+        int span = vertical ? cell_h : cell_w;
+        int center = vertical ? vb.pos[0] : hb.pos[0];
+        int thickness = vertical ? vb.thick[0] : hb.thick[0];
         int period = span / (int)dashes;
         int on = period > 1 ? period - 1 : 1;
         int dash;
@@ -1261,15 +1352,15 @@ static bool draw_box_drawing(Glyphs *glyphs, Uint32 codepoint, float x,
                 break;
             if (start + length > span)
                 length = span - start;
-            if (left || right)
+            if (!vertical)
                 fill_block_rect(glyphs->renderer,
                                 x + (float)start * scale,
-                                y + (float)cy * scale,
+                                y + (float)center * scale,
                                 (float)length * scale,
                                 (float)thickness * scale, color);
             else
                 fill_block_rect(glyphs->renderer,
-                                x + (float)cx * scale,
+                                x + (float)center * scale,
                                 y + (float)start * scale,
                                 (float)thickness * scale,
                                 (float)length * scale, color);
@@ -1277,22 +1368,107 @@ static bool draw_box_drawing(Glyphs *glyphs, Uint32 codepoint, float x,
         return true;
     }
 
-    if (left || right) {
-        int x0 = left ? 0 : cx;
-        int x1 = right ? cell_w : cx + thickness;
+    /* Half-lines (U+2574..U+257B) stop at the cell centre. They are the
+     * terminal cap of a border, so they must share the full stroke's band
+     * exactly; otherwise the last row shows a seam and a 1px width change. */
+    if (side_count == 1) {
+        if (h_style) {
+            int x0 = left ? 0 : cell_w / 2;
+            int x1 = right ? cell_w : (cell_w + 1) / 2;
 
-        fill_block_rect(glyphs->renderer, x + (float)x0 * scale,
-                        y + (float)cy * scale,
-                        (float)(x1 - x0) * scale,
-                        (float)thickness * scale, color);
+            for (i = 0; i < hb.count; i++)
+                fill_block_rect(glyphs->renderer,
+                                x + (float)x0 * scale,
+                                y + (float)hb.pos[i] * scale,
+                                (float)(x1 - x0) * scale,
+                                (float)hb.thick[i] * scale, color);
+            return true;
+        }
+        if (v_style) {
+            int y0 = up ? 0 : cell_h / 2;
+            int y1 = down ? cell_h : (cell_h + 1) / 2;
+
+            for (j = 0; j < vb.count; j++)
+                fill_block_rect(glyphs->renderer,
+                                x + (float)vb.pos[j] * scale,
+                                y + (float)y0 * scale,
+                                (float)vb.thick[j] * scale,
+                                (float)(y1 - y0) * scale, color);
+            return true;
+        }
     }
-    if (up || down) {
-        int y0 = up ? 0 : cy;
-        int y1 = down ? cell_h : cy + thickness;
 
-        fill_block_rect(glyphs->renderer, x + (float)cx * scale,
-                        y + (float)y0 * scale, (float)thickness * scale,
-                        (float)(y1 - y0) * scale, color);
+    /* A doubled axis is two rails around the same centre as a plain stroke.
+     * The outer rail of a corner joins the outer rail of the other axis and
+     * the inner rail joins the inner, so mixed corners nest cleanly. */
+    h_outer = down ? 0 : hb.count - 1;
+    h_inner = down ? hb.count - 1 : 0;
+    v_outer = right ? 0 : vb.count - 1;
+    v_inner = right ? vb.count - 1 : 0;
+
+    if (h_style) {
+        for (i = 0; i < hb.count; i++) {
+            int x0, x1;
+
+            if (left && right) {
+                x0 = 0;
+                x1 = cell_w;
+            } else if (corner) {
+                bool outer = hb.count == 1 || i == h_outer;
+                int vidx = outer ? v_outer : v_inner;
+
+                if (left) {
+                    x0 = 0;
+                    x1 = vb.pos[vidx] + vb.thick[vidx];
+                } else {
+                    x0 = vb.pos[vidx];
+                    x1 = cell_w;
+                }
+            } else if (left) {
+                x0 = 0;
+                x1 = vb.pos[0] + vb.thick[0];
+            } else {
+                x0 = vb.pos[vb.count - 1];
+                x1 = cell_w;
+            }
+            fill_block_rect(glyphs->renderer,
+                            x + (float)x0 * scale,
+                            y + (float)hb.pos[i] * scale,
+                            (float)(x1 - x0) * scale,
+                            (float)hb.thick[i] * scale, color);
+        }
+    }
+    if (v_style) {
+        for (j = 0; j < vb.count; j++) {
+            int y0, y1;
+
+            if (up && down) {
+                y0 = 0;
+                y1 = cell_h;
+            } else if (corner) {
+                bool outer = vb.count == 1 || j == v_outer;
+                int hidx = outer ? h_outer : h_inner;
+
+                if (up) {
+                    y0 = 0;
+                    y1 = hb.pos[hidx] + hb.thick[hidx];
+                } else {
+                    y0 = hb.pos[hidx];
+                    y1 = cell_h;
+                }
+            } else if (up) {
+                y0 = 0;
+                y1 = hb.pos[0] + hb.thick[0];
+            } else {
+                y0 = hb.pos[hb.count - 1];
+                y1 = cell_h;
+            }
+            fill_block_rect(glyphs->renderer,
+                            x + (float)vb.pos[j] * scale,
+                            y + (float)y0 * scale,
+                            (float)vb.thick[j] * scale,
+                            (float)(y1 - y0) * scale, color);
+        }
     }
     return true;
 }

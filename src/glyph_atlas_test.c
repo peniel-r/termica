@@ -577,7 +577,7 @@ int glyph_atlas_selftest(void)
              * boundaries because their height differs from the cell. */
             {
                 static const Uint32 border_cps[] = {
-                    0x2502, 0x2524, 0x2502, 0x251C, 0x253C
+                    0x2502, 0x2524, 0x256A, 0x2502, 0x251C, 0x253C
                 };
                 const int rows = (int)SDL_arraysize(border_cps);
                 const int base_x = 8;
@@ -697,6 +697,182 @@ int glyph_atlas_selftest(void)
                 }
                 check(seamless,
                       "box-drawing horizontal rule is seamless across cells");
+            }
+
+            /* The doubled rail used for table headers must line up with the
+             * single vertical stem at a mixed junction and stay continuous
+             * with adjacent doubled segments on both rails. */
+            {
+                static const Uint32 header_cps[] = {
+                    0x2550, 0x256A, 0x2550, 0x256A, 0x2550
+                };
+                const int cells = (int)SDL_arraysize(header_cps);
+                const int base_x = 6;
+                const int base_y = 3;
+                const int cell_w = glyphs.cell_width;
+                const int cell_h = glyphs.cell_height;
+                const int p = (cell_h - 3) / 2;
+                const int rails[2] = { p, p + 2 };
+                SDL_Color ink = {255, 255, 255, 255};
+                SDL_Surface *strip;
+                bool seamless = true;
+                int x, c, r;
+
+                clear_frame(renderer);
+                for (c = 0; c < cells; c++) {
+                    char utf8[8];
+                    char *end = SDL_UCS4ToUTF8(header_cps[c], utf8);
+
+                    glyphs_draw_text(&glyphs, utf8, (size_t)(end - utf8),
+                                     (float)(base_x + c * cell_w),
+                                     (float)base_y, false, false, ink);
+                }
+                SDL_RenderPresent(renderer);
+                strip = SDL_DuplicateSurface(frame);
+                if (strip) {
+                    int pitch = strip->pitch;
+                    const Uint8 *pixels = (const Uint8 *)strip->pixels;
+
+                    for (r = 0; r < 2 && seamless; r++) {
+                        for (x = 0; x < cells * cell_w; x++) {
+                            const Uint8 *px = pixels +
+                                (size_t)(base_y + rails[r]) * pitch +
+                                (size_t)(base_x + x) * 4;
+
+                            if (!(px[0] > 200 && px[1] > 200 && px[2] > 200)) {
+                                seamless = false;
+                                break;
+                            }
+                        }
+                    }
+                    SDL_DestroySurface(strip);
+                } else {
+                    seamless = false;
+                }
+                check(seamless,
+                      "doubled horizontal rail is seamless at a mixed junction");
+            }
+
+            /* Two doubled vertical rails must keep the same two columns
+             * through plain and crossed cells. */
+            {
+                static const Uint32 rail_cps[] = {
+                    0x2551, 0x256B, 0x2551, 0x256B, 0x2551
+                };
+                const int cells = (int)SDL_arraysize(rail_cps);
+                const int base_x = 6;
+                const int base_y = 2;
+                const int cell_w = glyphs.cell_width;
+                const int cell_h = glyphs.cell_height;
+                const int p = (cell_w - 3) / 2;
+                const int rails[2] = { p, p + 2 };
+                SDL_Color ink = {255, 255, 255, 255};
+                SDL_Surface *strip;
+                bool continuous = true;
+                int r, y, k;
+
+                clear_frame(renderer);
+                for (r = 0; r < cells; r++) {
+                    char utf8[8];
+                    char *end = SDL_UCS4ToUTF8(rail_cps[r], utf8);
+
+                    glyphs_draw_text(&glyphs, utf8, (size_t)(end - utf8),
+                                     (float)base_x,
+                                     (float)(base_y + r * cell_h), false, false,
+                                     ink);
+                }
+                SDL_RenderPresent(renderer);
+                strip = SDL_DuplicateSurface(frame);
+                if (strip) {
+                    int pitch = strip->pitch;
+                    const Uint8 *pixels = (const Uint8 *)strip->pixels;
+
+                    for (k = 0; k < 2 && continuous; k++) {
+                        for (r = 0; r < cells && continuous; r++) {
+                            for (y = 0; y < cell_h; y++) {
+                                const Uint8 *px = pixels +
+                                    (size_t)(base_y + r * cell_h + y) * pitch +
+                                    (size_t)(base_x + rails[k]) * 4;
+
+                                if (!(px[0] > 200 && px[1] > 200 &&
+                                      px[2] > 200)) {
+                                    continuous = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    SDL_DestroySurface(strip);
+                } else {
+                    continuous = false;
+                }
+                check(continuous,
+                      "doubled vertical rails stay in two columns across rows");
+            }
+
+            /* A heavy border terminated by a half-line cap (a prompt rail
+             * drawn with U+2503 over U+2579) must share the full stroke's
+             * band and stop cleanly at the cell centre. */
+            {
+                const int base_x = 6;
+                const int base_y = 2;
+                const int cell_w = glyphs.cell_width;
+                const int cell_h = glyphs.cell_height;
+                const int stem = (cell_w - 2) / 2;
+                const int cap_end = cell_h + (cell_h + 1) / 2;
+                SDL_Color ink = {255, 255, 255, 255};
+                SDL_Surface *strip;
+                bool continuous = true;
+                bool capped = true;
+                int y, k;
+
+                clear_frame(renderer);
+                {
+                    char utf8[8];
+                    char *end = SDL_UCS4ToUTF8(0x2503, utf8);
+
+                    glyphs_draw_text(&glyphs, utf8, (size_t)(end - utf8),
+                                     (float)base_x, (float)base_y,
+                                     false, false, ink);
+                    end = SDL_UCS4ToUTF8(0x2579, utf8);
+                    glyphs_draw_text(&glyphs, utf8, (size_t)(end - utf8),
+                                     (float)base_x,
+                                     (float)(base_y + cell_h),
+                                     false, false, ink);
+                }
+                SDL_RenderPresent(renderer);
+                strip = SDL_DuplicateSurface(frame);
+                if (strip) {
+                    int pitch = strip->pitch;
+                    const Uint8 *pixels = (const Uint8 *)strip->pixels;
+
+                    for (k = 0; k < 2 && continuous; k++) {
+                        for (y = 0; y < cap_end; y++) {
+                            const Uint8 *p = pixels +
+                                (size_t)(base_y + y) * pitch +
+                                (size_t)(base_x + stem + k) * 4;
+
+                            if (!(p[0] > 200 && p[1] > 200 && p[2] > 200)) {
+                                continuous = false;
+                                break;
+                            }
+                        }
+                    }
+                    for (k = 0; k < 2; k++) {
+                        const Uint8 *p = pixels +
+                            (size_t)(base_y + cap_end + 1) * pitch +
+                            (size_t)(base_x + stem + k) * 4;
+
+                        if (p[0] > 200 && p[1] > 200 && p[2] > 200)
+                            capped = false;
+                    }
+                    SDL_DestroySurface(strip);
+                } else {
+                    continuous = capped = false;
+                }
+                check(continuous,
+                      "heavy border joins its half-line cap without a seam");
+                check(capped, "half-line cap stops at the cell centre");
             }
             glyphs_close(&sb_glyphs);
         }
