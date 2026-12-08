@@ -100,6 +100,46 @@ Callbacks receive short-lived `(window, pane)` proxies that become invalid as so
 
 Colors accept `"#RRGGBB"`, `"#RRGGBBAA"`, or `{ r, g, b [, a] }` (`0..255`).
 
+## Example modules
+
+[`examples/modules/`](../examples/modules/) contains small optional modules that
+showcase the embedded Lua engine. Copy the folder next to `termica.lua` and
+`require()` the ones you want:
+
+| Module | Exercises |
+|---|---|
+| `overlay.lua` | Composing multiple `render-overlay` callbacks behind termica's single hook, with per-layer `pcall` isolation |
+| `hud_clock.lua` | Overlay text/rounded rectangles, alpha colours, and `ctx:request_redraw()` for a live clock |
+| `focus_glow.lua` | `ctx.focused`, animated alpha borders, and optional dimming |
+| `cheatsheet.lua` | Persistent Lua state, a `config.keys` callback, `window:request_redraw()`, and a centred panel |
+| `key_tools.lua` | Pane/Window proxies: `get_cwd`, `get_title`, `get_dimensions`, `is_command_running`, `toast`, and `send_text` |
+| `pomodoro.lua` | A stateful countdown, timed redraws, progress-bar drawing, and `termica.toast` notifications |
+| `quick_actions.lua` | A numbered launcher overlay using `window:new_tab()`, `window:reload_config()`, and `pane:send_text()` |
+| `tab_titles.lua` | `format-tab-title` caching, path shortening, and reading `.git/HEAD` with `io.open` |
+| `theme.lua` | Config-time composition of `termica.color_presets` plus font/opacity overrides |
+| `watermark.lua` | `ctx:image()` with a cached relative SVG/PNG/BMP/JPEG and configurable alpha |
+
+`termica.on` stores one callback per event. Overlay modules share the hook
+through `overlay.lua`, so they can be combined with custom layers:
+
+```lua
+require("modules.hud_clock").setup({ show_date = true })
+require("modules.focus_glow").setup({ color = "#7aa2f7" })
+
+local overlay = require("modules.overlay")
+overlay.add(function(ctx)
+  -- custom DrawContext commands
+end)
+```
+
+See the [module README](../examples/modules/README.md) for options and notes on
+hook ownership, the 4 ms hook budget, and the retained draw-list limits. The
+headless smoke test is [`tools/lua-modules-smoke-test.lua`](../tools/lua-modules-smoke-test.lua):
+
+```bash
+lua tools/lua-modules-smoke-test.lua
+```
+
 ## Interactive UI overrides (`ui_overrides.toml`)
 
 Because `termica.lua` can contain arbitrary Lua expressions, Termica never rewrites `termica.lua`. Instead, interactive hotkeys (`opacity`, `backdrop`, `statusbar`, `top_bar`, `tab_bar`) persist atomically to a companion `ui_overrides.toml` file in the same config directory. When you edit and reload `termica.lua` and change one of those base values, Termica automatically clears the corresponding override in `ui_overrides.toml` so your Lua edit takes effect.

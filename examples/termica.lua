@@ -57,11 +57,29 @@ termica.on("format-tab-title", function(tab)
   return string.format(" %d: %s ", tab.tab_index, label)
 end)
 
--- Optional 2D overlay drawing (retained and cached until state changes):
-termica.on("render-overlay", function(ctx)
-  if not ctx.focused then
-    ctx:stroke_rect(0, 0, ctx.width, ctx.height, "#4c566a80", 2)
-  end
-end)
+-- Optional 2D overlay drawing (retained and cached until state changes).
+-- `termica.on` keeps one callback per event; modules/overlay.lua fans that
+-- single hook out to several layers so it composes with the modules below:
+--
+-- local overlay = require("modules.overlay")
+-- overlay.add(function(ctx)
+--   if not ctx.focused then
+--     ctx:stroke_rect(0, 0, ctx.width, ctx.height, "#4c566a80", 2)
+--   end
+-- end)
+
+-- Optional module showcase. Copy examples/modules next to this file first;
+-- see examples/modules/README.md. `tab_titles` replaces the format-tab-title
+-- hook above, so comment that one out before enabling it.
+--
+-- require("modules.hud_clock").setup({ position = "top_right", show_date = true })
+-- require("modules.focus_glow").setup({ color = "#7aa2f7" })
+-- require("modules.cheatsheet").setup(config, { key = "F1" })
+-- require("modules.key_tools").setup(config)
+-- require("modules.pomodoro").setup(config, { key = "F6", reset_key = "F7" })
+-- require("modules.quick_actions").setup(config)
+-- require("modules.theme").apply(config, { preset = "dark" })
+-- require("modules.watermark").setup({ path = "termica-banner.svg" })
+-- require("modules.tab_titles").setup({ show_git = true })
 
 return config
