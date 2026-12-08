@@ -8,8 +8,8 @@ not shell prompts: they run inside the terminal and use the `termica.lua` hooks
 Copy this directory next to your `termica.lua`:
 
 ```text
-%APPDATA%\termica\            (Windows)
-$XDG_CONFIG_HOME/termica/     (Linux/macOS)
+%APPDATA%\termica\            (Windows; falls back to ~/.config/termica/)
+$XDG_CONFIG_HOME/termica/     (Linux/macOS; defaults to ~/.config/termica/)
 ├── termica.lua
 └── modules\
     ├── overlay.lua
@@ -21,7 +21,9 @@ $XDG_CONFIG_HOME/termica/     (Linux/macOS)
     ├── quick_actions.lua
     ├── tab_titles.lua
     ├── theme.lua
-    └── watermark.lua
+    ├── watermark.lua
+    ├── agent_hub.lua
+    └── copilot_usage.lua
 ```
 
 Then enable any combination from `termica.lua`:
@@ -96,6 +98,8 @@ return config
 | `tab_titles.lua` | `format-tab-title` caching, path shortening, a running-command marker, and reading `.git/HEAD` with `io.open`. |
 | `theme.lua` | Config-time composition of `termica.color_presets`, palette copying, and font/opacity overrides. |
 | `watermark.lua` | `ctx:image()` with a cached relative SVG/PNG/BMP/JPEG, configurable placement, aspect ratio, and alpha. |
+| `agent_hub.lua` | Agentic LLM harness HUD, `user-var-changed` background attention toasts, tab status badges, 7-harness launcher (`window:new_tab(opts)`), and send-selection-to-agent (`pane:get_selection`, `window:send_text_to_tab`). |
+| `copilot_usage.lua` | GitHub Enterprise / Copilot remaining quota HUD pill with color-coded progress bar, low-budget warning toasts, and `Ctrl+Shift+U` detail view. |
 
 ## Hook ownership
 

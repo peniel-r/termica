@@ -1,8 +1,8 @@
 # Status Bars & Shell Integration
 
 Termica supports two independent, live-reloading bars outside the terminal grid:
-- **Bottom status bar:** `%APPDATA%\termica\statusbar.toml` (enabled by default via `config.window.statusbar = true` in `termica.lua`)
-- **Top bar:** `%APPDATA%\termica\top_bar.toml` (disabled by default; enable via `config.window.top_bar = true` in `termica.lua`)
+- **Bottom status bar:** `%APPDATA%\termica\statusbar.toml` (enabled by default via `config.window.statusbar = true` in `termica.lua`; falls back to `~/.config/termica/statusbar.toml`)
+- **Top bar:** `%APPDATA%\termica\top_bar.toml` (disabled by default; enable via `config.window.top_bar = true` in `termica.lua`; falls back to `~/.config/termica/top_bar.toml`)
 
 On Linux and macOS, both live under `$XDG_CONFIG_HOME/termica/` or `~/.config/termica/`.
 
@@ -35,6 +35,7 @@ height        = 0  # 0 = automatic from bar font metrics; explicit logical px ca
 - **Fonts & height:** Each bar has its own `[font]` (`face`, `size >= 9`) and `height` (`0..96` logical px).
 - **Resource metrics (`$ram`, `$cpu`, `$disk`):** Sampled locally once per second on a worker thread only when present in a visible bar (never reflects remote SSH hosts). Supports `$percentage`, `$used`, `$total`, and `$free` with decimal (`1000`) units.
 - **Audio visualizer (`$cava`):** Spawns `cava` only when `$cava` appears in a visible bar.
+- **Copilot quota (`$copilot`):** Reads the local JSON snapshot written by `integrations/copilot/ghe-usage-poll.ps1` (or `.sh`) every 5 seconds only when `$copilot` appears in a visible bar. Supports `$value`, `$free`, `$used`, `$total`, and `$percentage`, with automatic `style_warning` / `style_critical` thresholds. See [docs/agent-integrations.md](agent-integrations.md#github-enterprise-copilot-budget--remaining-usage-hud).
 - **Inline images (`$image.<name>`):** Supports SVG via PlutoSVG (`currentColor` bound to the active foreground) and raster pixmaps. See [`examples/statusbar-images.toml`](../examples/statusbar-images.toml) and [`examples/termica-banner.svg`](../examples/termica-banner.svg).
 
 See [`docs/configuration.md`](configuration.md#statusbartoml-and-top_bartoml) for every option and default.

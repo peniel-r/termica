@@ -22,8 +22,8 @@
 - **Native transports & tabs:** ConPTY on Windows (with bundled OpenConsole for Kitty graphics) and native POSIX PTYs on Linux and macOS, with multi-tab management.
 - **Sharp rendering & backdrops:** 24-bit color, HarfBuzz-shaped ligatures, five underline styles, Kitty graphics, embedded Lilex & Symbols Nerd Fonts, plus Mica, Acrylic and Liquid Glass on Windows.
 - **Programmable `termica.lua`:** Embedded Lua 5.4 configuration with `require()` module splitting, keybinding callbacks, `format-tab-title`, retained 2D background/overlay drawing, and live reload.
-- **Independent status bars:** Starship-style [`statusbar.toml` and `top_bar.toml`](docs/status-bar.md) with git, shell duration/status, local CPU/RAM/disk metrics, Cava visualizer, and SVG/pixmap images.
-
+- **Independent status bars:** Starship-style [`statusbar.toml` and `top_bar.toml`](docs/status-bar.md) with git, shell duration/status, local CPU/RAM/disk metrics, live `$copilot` quota, Cava visualizer, and SVG/pixmap images.
+- **Agentic LLM harness integrations:** Streaming OSC 1337 `SetUserVar`, opt-in local IPC, `termica ctl` CLI, built-in stdio MCP server (`termica ctl mcp`), `agent_hub.lua` / `copilot_usage.lua` HUDs, and ready-to-use configs for [OpenCode, OMP, Pi, Claude Code, Codex CLI, Antigravity-CLI, and GitHub Copilot](docs/agent-integrations.md).
 ## Quick start (Windows)
 
 ```powershell
@@ -43,7 +43,7 @@ See [docs/building.md](docs/building.md) for **Linux**, **macOS**, **WSLg**, **r
 
 ## Configuration
 
-Main configuration lives in `%APPDATA%\termica\termica.lua` (`$XDG_CONFIG_HOME/termica/termica.lua` or `~/.config/termica/termica.lua` on Unix) and reloads live alongside any imported `.lua` modules:
+Main configuration lives in `%APPDATA%\termica\termica.lua` on Windows (falling back to `~/.config/termica/termica.lua` on both Windows and Unix, or `$XDG_CONFIG_HOME/termica/termica.lua`) and reloads live alongside any imported `.lua` modules:
 
 ```lua
 local termica = require("termica")
@@ -63,7 +63,7 @@ return config
 ```
 
 - See [`examples/termica.lua`](examples/termica.lua) for a full template with custom callbacks and 2D render hooks.
-- [`examples/modules/`](examples/modules/) has small drop-in modules for clocks, overlays, tab titles, pane key helpers, a focus timer, a quick-action launcher, theme presets, and SVG watermarks.
+- [`examples/modules/`](examples/modules/) has small drop-in modules for clocks, overlays, tab titles, pane key helpers, a focus timer, a quick-action launcher, theme presets, SVG watermarks, an agentic LLM hub (`agent_hub.lua`), and a Copilot budget HUD (`copilot_usage.lua`).
 - Interactive hotkeys (opacity, backdrop, bar/tab visibility) persist separately in `ui_overrides.toml` without overwriting `termica.lua`.
 - See [docs/scripting.md](docs/scripting.md) for the Lua API, `DrawContext` primitives, and watchdog limits, and [docs/status-bar.md](docs/status-bar.md) for `statusbar.toml` / `top_bar.toml` and shell integration.
 

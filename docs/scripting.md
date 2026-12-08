@@ -2,7 +2,7 @@
 
 Termica embeds a **PUC-Rio Lua 5.4** engine for main configuration, multi-module imports, custom key callbacks, tab-title formatting, and retained 2D background/overlay rendering.
 
-- **Windows:** `%APPDATA%\termica\termica.lua`
+- **Windows:** `%APPDATA%\termica\termica.lua` (falls back to `%XDG_CONFIG_HOME%\termica\termica.lua`, then `~/.config/termica/termica.lua`)
 - **Linux / macOS:** `$XDG_CONFIG_HOME/termica/termica.lua` or `~/.config/termica/termica.lua`
 
 See [`examples/termica.lua`](../examples/termica.lua) for a complete starting template and [`docs/configuration.md`](configuration.md) for every field and default.
@@ -118,6 +118,7 @@ showcase the embedded Lua engine. Copy the folder next to `termica.lua` and
 | `theme.lua` | Config-time composition of `termica.color_presets` plus font/opacity overrides |
 | `watermark.lua` | `ctx:image()` with a cached relative SVG/PNG/BMP/JPEG and configurable alpha |
 | `agent_hub.lua` | Agentic LLM harness HUD, tab status badges, 7-harness launcher, and send-selection-to-agent (`docs/agent-integrations.md`) |
+| `copilot_usage.lua` | GitHub Enterprise / Copilot remaining quota HUD pill, progress bar, and low-budget toasts (`docs/agent-integrations.md`) |
 
 `termica.on` stores one callback per event. Overlay modules share the hook
 through `overlay.lua`, so they can be combined with custom layers:

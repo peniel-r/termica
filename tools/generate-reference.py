@@ -57,7 +57,7 @@ def settings_reference(settings, lua_engine, header):
     tables = {
         'font': ['face', 'size', 'ligatures', 'fallback'],
         'window': ['opacity', 'backdrop', 'decoration', 'title_bar', 'tab_bar', 'statusbar', 'top_bar'],
-        'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines'],
+        'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines', 'ipc', 'ipc_path'],
         'colors': ['scheme', 'palette', 'foreground', 'background', 'cursor', 'selection_foreground', 'selection_fg', 'selection_background', 'selection_bg'],
     }
     extract_tbl = function(lua_engine, 'extract_config_table')
@@ -100,6 +100,8 @@ def settings_reference(settings, lua_engine, header):
         'terminal.cwd': (None, 'Working directory string; empty inherits the parent directory.'),
         'terminal.env': (None, 'Table of up to SETTINGS_MAX_ENV string variables overlaid on the child environment.'),
         'terminal.scrollback_lines': ('scrollback_lines', 'Integer from 0 to SETTINGS_SCROLLBACK_MAX; retained in page-sized increments.'),
+        'terminal.ipc': ('ipc', 'Boolean; start the opt-in local IPC control server (Windows named pipe / POSIX Unix domain socket) for `termica ctl` and `termica ctl mcp`.'),
+        'terminal.ipc_path': (None, 'Optional custom IPC pipe/socket path; empty uses a per-instance default and writes the discovery file.'),
         'colors.scheme': ('preset', '`dark`, `default` (alias for dark), or `light`; applied before individual overrides.'),
         'colors.palette': ('preset', 'Array of up to 16 `#RRGGBB` strings in ANSI order; entries override the scheme.'),
         'colors.foreground': ('preset', 'Default foreground; `#RRGGBB`.'),
@@ -240,6 +242,10 @@ def statusbar_reference(status, header):
         'bar_chars': 'UTF-8 glyph ramp from lowest to highest level (at least 2 glyphs).',
         'cava_path': 'Optional path to the `cava` binary; empty searches `PATH`.',
         'path': 'UTF-8 folder; empty follows the active shell working directory, falling back to the application startup directory. Relative paths resolve from the application startup directory.',
+        'style_warning': 'Style applied when remaining quota is at or below `warn_percent` (or on auth error).',
+        'style_critical': 'Style applied when remaining quota is at or below `critical_percent`.',
+        'warn_percent': 'Warning threshold percentage (0–100).',
+        'critical_percent': 'Critical threshold percentage (0–100).',
     }
     for name, identifier in modules:
         names = [key for key in common if key != 'symbol' or identifier != 'BUSY']
@@ -257,6 +263,8 @@ def statusbar_reference(status, header):
                 'disk': 'Capacity of the filesystem containing the selected folder, not directory size or I/O throughput. Used is physical total minus filesystem free blocks; `$free` is space available to the caller, so reserved blocks can make it differ from total minus used.',
             }
             lines.extend([notes[name], ''])
+        if name == 'copilot':
+            lines.extend(['Remaining GitHub Enterprise / Copilot quota read from the local JSON snapshot written by `integrations/copilot/ghe-usage-poll.ps1` (or `.sh`) every 5 seconds when `$copilot` is present in a visible bar. Supports `$value`, `$free`, `$used`, `$total`, and `$percentage`, falling back to the active tab\'s `COPILOT_BUDGET` user variable. `path` defaults to `%APPDATA%\\termica\\integrations\\copilot\\copilot-usage.json` (or `~/.config/termica/integrations/copilot/copilot-usage.json`).', ''])
         rows = []
         for key in names:
             field = 'min_time_ms' if key == 'min_time' else key
