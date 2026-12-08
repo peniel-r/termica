@@ -36,6 +36,7 @@ void settings_default(Settings *settings)
         .cursor_shape     = SETTINGS_CURSOR_AUTO,
         .scrollback_lines = SETTINGS_SCROLLBACK_DEFAULT,
         .ipc              = false,
+        .copilot_poll_seconds = 300,
     };
     colors_preset(&settings->colors, "dark");
     keys_default(&settings->keys);
@@ -246,7 +247,9 @@ unsigned settings_diff(const Settings *old, const Settings *next)
         strcmp(old->cwd, next->cwd) != 0 ||
         old->env_count != next->env_count ||
         old->ipc != next->ipc ||
-        strcmp(old->ipc_path, next->ipc_path) != 0)
+        strcmp(old->ipc_path, next->ipc_path) != 0 ||
+        strcmp(old->copilot_host, next->copilot_host) != 0 ||
+        old->copilot_poll_seconds != next->copilot_poll_seconds)
         diff |= SETTINGS_DIFF_TERMINAL;
     for (int i = 0; i < old->command_argc && i < next->command_argc; i++) {
         if (strcmp(old->command[i], next->command[i]))

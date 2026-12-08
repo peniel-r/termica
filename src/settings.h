@@ -106,6 +106,8 @@ typedef struct Settings {
     int            scrollback_lines; /* 0..SETTINGS_SCROLLBACK_MAX               */
     bool           ipc;              /* opt-in local IPC server, default false   */
     char           ipc_path[256];    /* custom pipe/socket path, empty = auto    */
+    char           copilot_host[256]; /* GHE/GitHub host for auto poller, "" = off */
+    int            copilot_poll_seconds; /* 30..86400, default 300                   */
 
     /* Colour scheme. */
     ColorScheme    colors;

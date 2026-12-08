@@ -25,6 +25,7 @@
 #include "keys.h"
 #include "lua_engine.h"
 #include "ipc.h"
+#include "copilot_poll.h"
 #include "settings.h"
 #include "statusbar.h"
 #include "style.h"
@@ -2963,6 +2964,10 @@ static void test_statusbar_copilot(void)
     check(statusbar_copilot_parse_json(json_crit, strlen(json_crit), 25, 10, &usage, &sev) &&
           sev == 2,
           "statusbar_copilot_parse_json flags critical severity below threshold");
+    check(copilot_poll_valid_host("aptv.ghe.com") &&
+          !copilot_poll_valid_host("bad host;rm -rf /") &&
+          !copilot_poll_valid_host(""),
+          "copilot_poll_valid_host accepts valid hostnames and rejects shell metacharacters");
 }
 
 int term_selftest(void)

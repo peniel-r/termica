@@ -57,7 +57,7 @@ def settings_reference(settings, lua_engine, header):
     tables = {
         'font': ['face', 'size', 'ligatures', 'fallback'],
         'window': ['opacity', 'backdrop', 'decoration', 'title_bar', 'tab_bar', 'statusbar', 'top_bar'],
-        'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines', 'ipc', 'ipc_path'],
+        'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines', 'ipc', 'ipc_path', 'copilot_host', 'copilot_poll_seconds'],
         'colors': ['scheme', 'palette', 'foreground', 'background', 'cursor', 'selection_foreground', 'selection_fg', 'selection_background', 'selection_bg'],
     }
     extract_tbl = function(lua_engine, 'extract_config_table')
@@ -102,6 +102,8 @@ def settings_reference(settings, lua_engine, header):
         'terminal.scrollback_lines': ('scrollback_lines', 'Integer from 0 to SETTINGS_SCROLLBACK_MAX; retained in page-sized increments.'),
         'terminal.ipc': ('ipc', 'Boolean; start the opt-in local IPC control server (Windows named pipe / POSIX Unix domain socket) for `termica ctl` and `termica ctl mcp`.'),
         'terminal.ipc_path': (None, 'Optional custom IPC pipe/socket path; empty uses a per-instance default and writes the discovery file.'),
+        'terminal.copilot_host': (None, 'GitHub Enterprise or GitHub.com hostname (e.g. `aptv.ghe.com`) to auto-run the background Copilot usage poller; empty disables auto-polling.'),
+        'terminal.copilot_poll_seconds': ('copilot_poll_seconds', 'Integer from 30 to 86400; refresh interval in seconds for the managed Copilot usage poller.'),
         'colors.scheme': ('preset', '`dark`, `default` (alias for dark), or `light`; applied before individual overrides.'),
         'colors.palette': ('preset', 'Array of up to 16 `#RRGGBB` strings in ANSI order; entries override the scheme.'),
         'colors.foreground': ('preset', 'Default foreground; `#RRGGBB`.'),

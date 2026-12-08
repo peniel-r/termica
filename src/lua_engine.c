@@ -1276,6 +1276,29 @@ static bool extract_terminal(lua_State *L, int table_idx, Settings *s,
                     return false;
                 }
                 memcpy(s->ipc_path, str, len + 1);
+            } else if (strcmp(key, "copilot_host") == 0) {
+                const char *str = nullptr;
+                size_t len = 0;
+                if (!read_strict_string(L, -1, &str, &len) ||
+                    len >= sizeof s->copilot_host) {
+                    set_error(err, cap, "invalid terminal.copilot_host");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                memcpy(s->copilot_host, str, len + 1);
+            } else if (strcmp(key, "copilot_poll_seconds") == 0) {
+                if (lua_type(L, -1) != LUA_TNUMBER || !lua_isinteger(L, -1)) {
+                    set_error(err, cap, "invalid terminal.copilot_poll_seconds");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                lua_Integer v = lua_tointeger(L, -1);
+                if (v < 30 || v > 86400) {
+                    set_error(err, cap, "invalid terminal.copilot_poll_seconds");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->copilot_poll_seconds = (int)v;
             } else if (strcmp(key, "cwd") == 0) {
                 const char *str = nullptr;
                 size_t len = 0;

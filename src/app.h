@@ -27,6 +27,7 @@
 typedef struct LuaEngine LuaEngine;
 typedef struct LuaRenderState LuaRenderState;
 typedef struct IpcServer IpcServer;
+typedef struct CopilotPoll CopilotPoll;
 
 /* Over a DWM backdrop the panel is only a light tint: the material is the
  * background, the tint just keeps the text readable. Liquid Glass uses a
@@ -124,6 +125,7 @@ typedef struct App {
     Settings         settings;
     Settings         lua_base_settings;
     UiOverrides      ui_overrides;
+    CopilotPoll     *copilot_poll;
     LuaEngine       *lua;
     LuaRenderState  *lua_render;
     IpcServer       *ipc;

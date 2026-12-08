@@ -33,6 +33,7 @@
 #include "diagnostics.h"
 #include "config_watch.h"
 #include "ipc.h"
+#include "copilot_poll.h"
 #include "toast.h"
 #include "console.h"
 #include "embed.h"
@@ -303,6 +304,28 @@ static void sync_ipc(App *app)
                          err, sizeof err);
     if (!app->ipc)
         toast_show(TOAST_WARNING, err[0] ? err : "Could not start local IPC server");
+}
+
+static void sync_copilot_poll(App *app)
+{
+    const char *host = app->settings.copilot_host;
+    int interval = app->settings.copilot_poll_seconds;
+
+    if (!host[0]) {
+        if (app->copilot_poll) {
+            copilot_poll_stop(app->copilot_poll);
+            app->copilot_poll = NULL;
+        }
+        return;
+    }
+    if (app->copilot_poll &&
+        strcmp(copilot_poll_host(app->copilot_poll), host) == 0 &&
+        copilot_poll_interval(app->copilot_poll) == interval)
+        return;
+    copilot_poll_stop(app->copilot_poll);
+    app->copilot_poll = copilot_poll_start(host, interval);
+    if (!app->copilot_poll)
+        toast_show(TOAST_WARNING, "Could not start Copilot usage poller");
 }
 
 void app_close_tab(App *app, int index)
@@ -698,6 +721,7 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                         term_set_scrollback_lines(&app->sessions[i]->term,
                                                   (size_t)next.scrollback_lines);
                     sync_ipc(app);
+                    sync_copilot_poll(app);
                 }
                 if (diff & SETTINGS_DIFF_WINDOW) {
                     WindowDecoration decoration = (WindowDecoration)next.decoration;
@@ -1226,6 +1250,7 @@ int main(int argc, char **argv)
     sync_cava(&app);
     app.resource_startup_directory = SDL_GetCurrentDirectory();
     sync_ipc(&app);
+    sync_copilot_poll(&app);
 
     /* Open the initial tab (measures the grid, spawns the shell, requests
      * initial git status). */
@@ -1379,6 +1404,8 @@ cleanup:
     config_watch_stop(watch);
     ipc_stop(app.ipc);
     app.ipc = NULL;
+    copilot_poll_stop(app.copilot_poll);
+    app.copilot_poll = NULL;
     if (app.statusbar_timer)
         SDL_RemoveTimer(app.statusbar_timer);
     if (app.blink_timer)

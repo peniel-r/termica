@@ -125,21 +125,16 @@ gh auth login --hostname aptv.ghe.com
 
 (Alternatively, set `GH_TOKEN` / `GITHUB_TOKEN`, or rely on an existing local Copilot CLI / VS Code OAuth token in `%LOCALAPPDATA%\github-copilot\apps.json`.)
 
-### 2. Run the poller (one-shot or background)
+### 2. Enable automatic background polling in `termica.lua`
 
-```powershell
-# One-shot test
-pwsh -NoProfile -File integrations/copilot/ghe-usage-poll.ps1 -HostName aptv.ghe.com -Once
+Termica can automatically launch and stop the hidden poller for you (no manual background process needed):
 
-# Background poller (refreshes every 5 minutes)
-Start-Process pwsh -WindowStyle Hidden -ArgumentList @(
-  "-NoProfile", "-File", "C:\path\to\termica\integrations\copilot\ghe-usage-poll.ps1",
-  "-HostName", "aptv.ghe.com", "-IntervalSeconds", "300"
-)
+```lua
+config.terminal.copilot_host = "aptv.ghe.com"
+config.terminal.copilot_poll_seconds = 300 -- 30..86400 (default 300)
 ```
 
-On Linux/macOS, use `sh integrations/copilot/ghe-usage-poll.sh --host aptv.ghe.com --interval 300 &`.
-
+(Or run a manual one-shot check: `pwsh -NoProfile -File "$env:APPDATA\termica\integrations\copilot\ghe-usage-poll.ps1" -HostName aptv.ghe.com -Once`.)
 ### 3. Enable the HUD in `termica.lua`
 
 ```lua
