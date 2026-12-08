@@ -76,6 +76,29 @@ function termica.action_callback(fn)
   return { __termica_callback = fn }
 end
 
+termica.statusbar = termica.statusbar or {}
+
+-- Deep-merge `src` into `dst` (useful for combining `termica.load_toml(...)`
+-- presets and module fragments before assigning `config.statusbar` / `config.top_bar`).
+function termica.statusbar.merge(dst, src)
+  if type(dst) ~= "table" then
+    dst = {}
+  end
+  if type(src) ~= "table" then
+    return dst
+  end
+  for k, v in pairs(src) do
+    if type(v) == "table" and type(dst[k]) == "table" then
+      termica.statusbar.merge(dst[k], v)
+    elseif type(v) == "table" then
+      dst[k] = termica.statusbar.merge({}, v)
+    else
+      dst[k] = v
+    end
+  end
+  return dst
+end
+
 -- Wrap Lua's standard file searcher so every `require()`d module path is
 -- automatically registered with the live-reload file watcher.
 local orig_lua_searcher = package.searchers[2]

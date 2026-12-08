@@ -27,7 +27,7 @@ zig build -Doptimize=Debug
 zig build -Dtarget=aarch64-windows-gnu
 ```
 
-The default is **ReleaseFast**, version **0.3.0-dev**. `-Drelease=true` produces **0.3.0**. Optimization choices are `Debug`, `ReleaseSafe`, `ReleaseFast`, and `ReleaseSmall`. The wrapper equivalents are `-Optimize Debug`, `-Target aarch64-windows-gnu`, and `-Sanitize $true`.
+The default is **ReleaseFast**, version **0.3.1-dev**. `-Drelease=true` produces **0.3.1**. Optimization choices are `Debug`, `ReleaseSafe`, `ReleaseFast`, and `ReleaseSmall`. The wrapper equivalents are `-Optimize Debug`, `-Target aarch64-windows-gnu`, and `-Sanitize $true`.
 
 `build.ps1 -BuildDir <directory>` (also `-Prefix`) selects a development install prefix; pass the same `-BuildDir` to `run.ps1`. Native `run.ps1` builds first and accepts `-Optimize`, `-Sanitize`, and `-ZigPath`; `-NoBuild` skips compilation. `build.ps1 -Release` delegates to release packaging with the same compiler selection; its temporary package layout is independent of `-BuildDir`.
 

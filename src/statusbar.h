@@ -139,6 +139,8 @@ typedef struct StatusbarModule {
 #define STATUSBAR_HEIGHT_MAX      96   /* maximum bar / image height (logical px) */
 #define STATUSBAR_IMAGE_WIDTH_MAX 512  /* maximum explicit banner width (logical px) */
 #define STATUSBAR_MAX_IMAGES      16   /* maximum named [image.<name>] modules */
+#define STATUSBAR_MAX_CUSTOM      16   /* maximum named [custom.<name>] modules */
+#define STATUSBAR_MAX_BYTES 65536 /* maximum TOML bar document size */
 
 typedef enum {
     STATUSBAR_SCALE_LINEAR = 0,
@@ -153,6 +155,19 @@ typedef struct StatusbarImage {
     StatusbarScaleMode scale_mode;
 } StatusbarImage;
 
+typedef struct StatusbarCustomModule {
+    char name[64];
+    char format[256];          /* default "[$symbol$value]($style)"    */
+    char symbol[32];
+    char style[64];
+    StatusbarStyle parsed_style;
+    char style_warning[64];
+    char style_critical[64];
+    StatusbarStyle parsed_warning;
+    StatusbarStyle parsed_critical;
+    StatusbarDisplayMode display;
+} StatusbarCustomModule;
+
 typedef struct Statusbar {
     char font[512];            /* empty = built-in Lilex Nerd Font           */
     float point_size;          /* default 11, never below 9            */
@@ -163,6 +178,8 @@ typedef struct Statusbar {
     StatusbarModule modules[STATUSBAR_MODULE_COUNT];
     StatusbarImage  images[STATUSBAR_MAX_IMAGES];
     int             image_count;
+    StatusbarCustomModule custom[STATUSBAR_MAX_CUSTOM];
+    int                   custom_count;
 } Statusbar;
 
 void statusbar_default(Statusbar *statusbar);
@@ -188,6 +205,10 @@ bool top_bar_load(Statusbar *statusbar);
 
 /* Strict, transactional reload from defaults; unknown keys remain compatible.
  * On failure the live bar is untouched and error is suitable for a toast. */
+/* Strictly validate and overlay a TOML document onto an existing Statusbar
+ * (preserving unspecified fields). On error `statusbar` is untouched. */
+bool statusbar_overlay_toml(Statusbar *statusbar, const char *text,
+                            size_t length, char *error, size_t error_capacity);
 bool statusbar_reload_text(Statusbar *statusbar, const char *text, size_t length,
                            bool *changed, char *error, size_t error_capacity);
 bool statusbar_reload(Statusbar *statusbar, bool *changed,
@@ -243,6 +264,9 @@ float statusbar_busy_idle_scale(void);
 
 /* True when the module appears in any of the three container formats. */
 bool statusbar_uses_module(const Statusbar *statusbar, StatusbarModuleId id);
+bool statusbar_uses_custom(const Statusbar *statusbar, const char *name);
+bool statusbar_seed_custom(Statusbar *statusbar,
+                           const StatusbarCustomModule *defaults);
 
 /* Number of distinct bar-height glyphs configured in `[cava] bar_chars`
  * (at least 2). The cava `ascii_max_range` should be `count - 1`. */
@@ -298,6 +322,19 @@ typedef struct StatusbarModuleValue {
     const StatusbarUsage *usage; /* $percentage, $used, $total, $free */
 } StatusbarModuleValue;
 
+typedef struct StatusbarCustomValue {
+    char           name[64];
+    bool           active;
+    char           value[256];
+    bool           has_symbol;
+    char           symbol[32];
+    bool           has_style_override;
+    StatusbarStyle parsed_override;
+    int            severity;   /* 0 = ok, 1 = warning, 2 = critical    */
+    bool           has_usage;
+    StatusbarUsage usage;
+} StatusbarCustomValue;
+
 typedef struct StatusbarState {
     StatusbarModuleValue directory;
     StatusbarModuleValue git_branch;
@@ -313,6 +350,8 @@ typedef struct StatusbarState {
     StatusbarModuleValue cpu;
     StatusbarModuleValue disk;
     StatusbarModuleValue copilot;
+    const StatusbarCustomValue *custom;
+    int                         custom_count;
 } StatusbarState;
 
 /* One styled run inside a rendered line. `start` and `length` index `out`

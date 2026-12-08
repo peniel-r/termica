@@ -68,7 +68,7 @@ if ($LASTEXITCODE -ne 0) { throw "zig build release failed ($LASTEXITCODE). Stag
 
 $bin = Join-Path $stage 'bin'
 $version = (Get-Content -LiteralPath (Join-Path $bin 'VERSION') -TotalCount 1).Trim()
-if ($version -ne '0.3.0') { throw "Expected release VERSION 0.3.0; staged '$version'." }
+if ($version -ne '0.3.1') { throw "Expected release VERSION 0.3.1; staged '$version'." }
 $stagedArch = (Get-Content -LiteralPath (Join-Path $bin 'ARCH') -TotalCount 1).Trim()
 switch ($stagedArch) {
     { $_ -in 'x86_64', 'x64' } { $arch = 'x64' }

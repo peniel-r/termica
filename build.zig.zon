@@ -1,7 +1,7 @@
 .{
     .name = .termica,
     .fingerprint = 0xa44fb0db2ce1891e, // Changing this has security and trust implications.
-    .version = "0.3.0",
+    .version = "0.3.1",
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .graphics = .{ .path = "build-support/graphics" },

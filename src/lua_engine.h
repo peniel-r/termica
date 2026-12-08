@@ -14,6 +14,8 @@
 typedef struct App App;
 typedef struct Session Session;
 typedef struct Settings Settings;
+typedef struct Statusbar Statusbar;
+typedef struct StatusbarCustomValue StatusbarCustomValue;
 typedef struct lua_State lua_State;
 
 enum LuaHookKind : uint8_t {
@@ -98,6 +100,19 @@ void lua_engine_emit_user_var_changed(LuaEngine *engine, App *app,
                                       Session *session, const char *name,
                                       const char *value);
 
+/* Statusbar / top_bar composition and throttled custom Lua bar modules. */
+void lua_engine_seed_bar_defaults(const LuaEngine *engine, Statusbar *statusbar);
+bool lua_engine_bar_inherits_base(const LuaEngine *engine, bool top_bar);
+bool lua_engine_apply_bar_overlay(const LuaEngine *engine, bool top_bar,
+                                  Statusbar *statusbar,
+                                  char *error, size_t error_cap);
+bool lua_engine_tick_statusbar(LuaEngine *engine, App *app,
+                               const Statusbar *bottom, bool bottom_visible,
+                               const Statusbar *top, bool top_visible);
+void lua_engine_mark_statusbar_dirty(LuaEngine *engine);
+bool lua_engine_statusbar_is_dirty(const LuaEngine *engine);
+int  lua_engine_custom_statusbar_values(const LuaEngine *engine,
+                                        const StatusbarCustomValue **out_values);
 
 /* Run a small incremental GC step during idle ticks. */
 void lua_engine_gc_step(LuaEngine *engine);

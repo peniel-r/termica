@@ -19,7 +19,7 @@ pub fn build(b: *std.Build) !void {
     if (os != .windows and os != .linux and os != .macos) return error.UnsupportedOperatingSystem;
     if (os == .windows and target.result.cpu.arch != .x86_64 and target.result.cpu.arch != .aarch64)
         return error.UnsupportedWindowsArchitecture;
-    const version: []const u8 = if (release) "0.3.0" else "0.3.0-dev";
+    const version: []const u8 = if (release) "0.3.1" else "0.3.1-dev";
 
     const graphics = b.dependency("graphics", .{
         .target = target,

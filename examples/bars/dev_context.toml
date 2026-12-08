@@ -1,0 +1,22 @@
+# Reusable TOML statusbar module fragment loaded via `termica.load_toml(...)`.
+# Combine with `examples/modules/custom_bars.lua` (or your own `termica.lua`) to
+# layer custom Lua-powered `$custom.<name>` segments over `statusbar.toml` or `top_bar.toml`.
+
+right_format = "$custom.venv $custom.node $custom.agent $cmd_duration $cmd_status $time  $busy"
+
+[custom.venv]
+format = "[$symbol$value]($style)"
+symbol = " "
+style  = "fg:#a6e3a1 bold"
+
+[custom.node]
+format = "[$symbol$value]($style)"
+symbol = " "
+style  = "fg:#94e2d5"
+
+[custom.agent]
+format         = "[$symbol$value]($style)"
+symbol         = "󰚩 "
+style          = "fg:#89b4fa bold"
+style_warning  = "fg:#f9e2af bold"
+style_critical = "fg:#f38ba8 bold"

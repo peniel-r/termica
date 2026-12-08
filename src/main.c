@@ -209,6 +209,7 @@ static void refresh_git_for_active(App *app)
         git_request(app->git, term_pwd(&s->term));
         app->last_git_request_ms = SDL_GetTicks();
     }
+    lua_engine_mark_statusbar_dirty(app->lua);
 }
 
 int app_find_tab_by_id(const App *app, uint64_t tab_id)
@@ -628,6 +629,34 @@ static void sync_watch_extra_paths(ConfigWatch *watch, const LuaEngine *lua)
     config_watch_set_extra_paths(watch, paths, count);
 }
 
+/* Compose an effective Statusbar from its disk TOML snapshot (`base_*`),
+ * custom Lua module defaults, and any `config.statusbar` / `config.top_bar`
+ * Lua overlay without mutating `statusbar.toml` or `top_bar.toml` on disk. */
+static bool compose_effective_bar(App *app, bool top_bar, bool *out_changed,
+                                  char *error, size_t error_cap)
+{
+    Statusbar *dst = top_bar ? &app->top_bar : &app->statusbar;
+    const Statusbar *base = top_bar ? &app->base_top_bar : &app->base_statusbar;
+    Statusbar next;
+    bool changed;
+
+    if (lua_engine_bar_inherits_base(app->lua, top_bar))
+        next = *base;
+    else
+        statusbar_default(&next);
+
+    lua_engine_seed_bar_defaults(app->lua, &next);
+    if (!lua_engine_apply_bar_overlay(app->lua, top_bar, &next,
+                                      error, error_cap))
+        return false;
+
+    changed = memcmp(dst, &next, sizeof next) != 0;
+    *dst = next;
+    if (out_changed)
+        *out_changed = changed;
+    return true;
+}
+
 /* Apply a validated file snapshot on the UI thread. Font resources are
  * prepared before replacing the old ones, so a failed load keeps the live
  * configuration and grid intact. */
@@ -742,6 +771,30 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                         glass_sync_window_rect(&app->glass, app->window);
                     refit = true;
                 }
+                {
+                    bool sb_changed = false;
+                    bool tb_changed = false;
+                    char bar_err[256] = "";
+
+                    if (!compose_effective_bar(app, false, &sb_changed,
+                                               bar_err, sizeof bar_err)) {
+                        toast_show(TOAST_WARNING, bar_err);
+                        warned = true;
+                    } else if (sb_changed) {
+                        chrome_bar_images_invalidate(&app->statusbar_runtime);
+                        reload_bar_fonts |= CONFIG_WATCH_STATUSBAR;
+                        refit = true;
+                    }
+                    if (!compose_effective_bar(app, true, &tb_changed,
+                                               bar_err, sizeof bar_err)) {
+                        toast_show(TOAST_WARNING, bar_err);
+                        warned = true;
+                    } else if (tb_changed) {
+                        chrome_bar_images_invalidate(&app->top_bar_runtime);
+                        reload_bar_fonts |= CONFIG_WATCH_TOP_BAR;
+                        refit = true;
+                    }
+                }
                 if (!warned)
                     toast_show(TOAST_INFO, "Configuration reloaded");
                 lua_engine_emit_simple_event(app->lua, app,
@@ -751,10 +804,14 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
         }
     }
     if (changes & CONFIG_WATCH_STATUSBAR) {
-        bool changed = false;
-        if (!statusbar_reload(&app->statusbar, &changed, error, sizeof error))
+        bool base_changed = false;
+        bool eff_changed = false;
+        if (!statusbar_reload(&app->base_statusbar, &base_changed,
+                              error, sizeof error) ||
+            !compose_effective_bar(app, false, &eff_changed,
+                                   error, sizeof error))
             toast_show(TOAST_ERROR, error);
-        else if (changed) {
+        else if (base_changed || eff_changed) {
             chrome_bar_images_invalidate(&app->statusbar_runtime);
             reload_bar_fonts |= CONFIG_WATCH_STATUSBAR;
             refit = true;
@@ -762,10 +819,14 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
         }
     }
     if (changes & CONFIG_WATCH_TOP_BAR) {
-        bool changed = false;
-        if (!top_bar_reload(&app->top_bar, &changed, error, sizeof error))
+        bool base_changed = false;
+        bool eff_changed = false;
+        if (!top_bar_reload(&app->base_top_bar, &base_changed,
+                            error, sizeof error) ||
+            !compose_effective_bar(app, true, &eff_changed,
+                                   error, sizeof error))
             toast_show(TOAST_ERROR, error);
-        else if (changed) {
+        else if (base_changed || eff_changed) {
             chrome_bar_images_invalidate(&app->top_bar_runtime);
             reload_bar_fonts |= CONFIG_WATCH_TOP_BAR;
             refit = true;
@@ -993,6 +1054,7 @@ static bool sync_session_and_git(App *app)
                 app->needs_redraw = true;
                 lua_engine_emit_user_var_changed(app->lua, app, s,
                                                  uv.key, uv.value);
+                lua_engine_mark_statusbar_dirty(app->lua);
             }
         }
 
@@ -1052,9 +1114,12 @@ static bool sync_session_and_git(App *app)
         app->git_have = false;
         app->git_refresh_pending = true;
         app->needs_redraw = true;
+        lua_engine_mark_statusbar_dirty(app->lua);
     }
-    if (app->command_was_running && !active->term.command_running)
+    if (app->command_was_running && !active->term.command_running) {
         app->git_refresh_pending = true;
+        lua_engine_mark_statusbar_dirty(app->lua);
+    }
     app->command_was_running = active->term.command_running;
 
     /* Drain obsolete results before submitting the next request. */
@@ -1126,8 +1191,10 @@ int main(int argc, char **argv)
     ui_overrides_load(&app.ui_overrides);
     app.settings = app.lua_base_settings;
     ui_overrides_apply(&app.ui_overrides, &app.settings);
-    statusbar_load(&app.statusbar);
-    top_bar_load(&app.top_bar);
+    statusbar_load(&app.base_statusbar);
+    top_bar_load(&app.base_top_bar);
+    (void)compose_effective_bar(&app, false, nullptr, nullptr, 0);
+    (void)compose_effective_bar(&app, true, nullptr, nullptr, 0);
 
     /* Command-line arguments win over the file: the file is what the app
      * remembers, the arguments are what the user asked for this once. */
@@ -1315,6 +1382,11 @@ int main(int argc, char **argv)
             }
         }
         if (toast_tick())
+            app.needs_redraw = true;
+        if (lua_engine_statusbar_is_dirty(app.lua) &&
+            lua_engine_tick_statusbar(app.lua, &app,
+                                      &app.statusbar, app.settings.statusbar,
+                                      &app.top_bar, app.settings.top_bar))
             app.needs_redraw = true;
 
         /* Coalesce micro-bursts (e.g. ConPTY passthrough splitting a single

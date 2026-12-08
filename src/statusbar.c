@@ -37,7 +37,9 @@
 #define TOP_BAR_FILE_NAME "top_bar.toml"
 
 /* Longest file we are willing to read. */
+#ifndef STATUSBAR_MAX_BYTES
 #define STATUSBAR_MAX_BYTES 65536
+#endif
 
 /* The spinner is fixed: these are the only frames it shows, and this is the
  * resting icon when the user has not set `[busy] idle`. U+F1807 is a
@@ -688,6 +690,130 @@ static bool apply_images(Statusbar *sb, toml_datum_t table)
     }
     return changed;
 }
+static void init_custom_module_defaults(StatusbarCustomModule *cm,
+                                        const char *name)
+{
+    memset(cm, 0, sizeof *cm);
+    if (name)
+        SDL_strlcpy(cm->name, name, sizeof cm->name);
+    snprintf(cm->format, sizeof cm->format, "%s", "[$symbol$value]($style)");
+    snprintf(cm->style_warning, sizeof cm->style_warning, "%s", "fg:#e0af68");
+    snprintf(cm->style_critical, sizeof cm->style_critical, "%s", "fg:#f7768e bold");
+    statusbar_style_parse(cm->style_warning, &cm->parsed_warning);
+    statusbar_style_parse(cm->style_critical, &cm->parsed_critical);
+    cm->display = STATUSBAR_DISPLAY_BOTH;
+}
+
+static int find_or_add_custom(Statusbar *sb, const char *name)
+{
+    int i;
+
+    if (!sb || !name || !name[0])
+        return -1;
+    for (i = 0; i < sb->custom_count; i++) {
+        if (key_is(sb->custom[i].name, name))
+            return i;
+    }
+    if (sb->custom_count >= STATUSBAR_MAX_CUSTOM)
+        return -1;
+    i = sb->custom_count++;
+    init_custom_module_defaults(&sb->custom[i], name);
+    return i;
+}
+
+bool statusbar_seed_custom(Statusbar *sb, const StatusbarCustomModule *defaults)
+{
+    int idx;
+
+    if (!sb || !defaults || !defaults->name[0])
+        return false;
+    idx = find_or_add_custom(sb, defaults->name);
+    if (idx < 0)
+        return false;
+    sb->custom[idx] = *defaults;
+    statusbar_style_parse(sb->custom[idx].style, &sb->custom[idx].parsed_style);
+    statusbar_style_parse(sb->custom[idx].style_warning,
+                          &sb->custom[idx].parsed_warning);
+    statusbar_style_parse(sb->custom[idx].style_critical,
+                          &sb->custom[idx].parsed_critical);
+    return true;
+}
+
+static bool apply_custom_entry(Statusbar *sb, const char *mod_name,
+                               toml_datum_t table)
+{
+    int idx;
+    int i;
+    bool changed = false;
+
+    if (table.type != TOML_TABLE)
+        return false;
+    idx = find_or_add_custom(sb, mod_name);
+    if (idx < 0)
+        return false;
+    for (i = 0; i < table.u.tab.size; i++) {
+        const char *key = table.u.tab.key[i];
+        toml_datum_t value = table.u.tab.value[i];
+        StatusbarCustomModule *cm = &sb->custom[idx];
+
+        if (key_is(key, "format") && value.type == TOML_STRING) {
+            if (set_string(cm->format, sizeof cm->format,
+                           value.u.str.ptr, value.u.str.len))
+                changed = true;
+        } else if (key_is(key, "symbol") && value.type == TOML_STRING) {
+            if (set_string(cm->symbol, sizeof cm->symbol,
+                           value.u.str.ptr, value.u.str.len))
+                changed = true;
+        } else if (key_is(key, "style") && value.type == TOML_STRING) {
+            if (set_string(cm->style, sizeof cm->style,
+                           value.u.str.ptr, value.u.str.len)) {
+                statusbar_style_parse(cm->style, &cm->parsed_style);
+                changed = true;
+            }
+        } else if (key_is(key, "style_warning") && value.type == TOML_STRING) {
+            if (set_string(cm->style_warning, sizeof cm->style_warning,
+                           value.u.str.ptr, value.u.str.len)) {
+                statusbar_style_parse(cm->style_warning, &cm->parsed_warning);
+                changed = true;
+            }
+        } else if (key_is(key, "style_critical") && value.type == TOML_STRING) {
+            if (set_string(cm->style_critical, sizeof cm->style_critical,
+                           value.u.str.ptr, value.u.str.len)) {
+                statusbar_style_parse(cm->style_critical, &cm->parsed_critical);
+                changed = true;
+            }
+        } else if (key_is(key, "display") && value.type == TOML_STRING) {
+            if (key_is(value.u.str.ptr, "both")) {
+                cm->display = STATUSBAR_DISPLAY_BOTH;
+                changed = true;
+            } else if (key_is(value.u.str.ptr, "percent") ||
+                       key_is(value.u.str.ptr, "percentage")) {
+                cm->display = STATUSBAR_DISPLAY_PERCENT;
+                changed = true;
+            } else if (key_is(value.u.str.ptr, "quantity") ||
+                       key_is(value.u.str.ptr, "quantities")) {
+                cm->display = STATUSBAR_DISPLAY_QUANTITY;
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
+static bool apply_customs(Statusbar *sb, toml_datum_t table)
+{
+    int i;
+    bool changed = false;
+
+    if (table.type != TOML_TABLE)
+        return false;
+    for (i = 0; i < table.u.tab.size; i++) {
+        if (apply_custom_entry(sb, table.u.tab.key[i], table.u.tab.value[i]))
+            changed = true;
+    }
+    return changed;
+}
+
 
 static bool apply_table(Statusbar *sb, const char *name, toml_datum_t table)
 {
@@ -699,6 +825,8 @@ static bool apply_table(Statusbar *sb, const char *name, toml_datum_t table)
         return apply_font(sb, table);
     if (key_is(name, "image"))
         return apply_images(sb, table);
+    if (key_is(name, "custom"))
+        return apply_customs(sb, table);
     id = module_id(name);
     if (id >= 0)
         return apply_module(sb, id, table);
@@ -811,13 +939,12 @@ static bool valid_style(const char *text)
     return true;
 }
 
-bool statusbar_reload_text(Statusbar *sb, const char *text, size_t length,
-                           bool *changed, char *error, size_t error_capacity)
+bool statusbar_overlay_toml(Statusbar *sb, const char *text, size_t length,
+                            char *error, size_t error_capacity)
 {
     toml_result_t document;
     Statusbar candidate;
     int i, j;
-    if (changed) *changed = false;
     if (error && error_capacity) error[0] = '\0';
     if (!sb || !text || length > STATUSBAR_MAX_BYTES) {
         if (error && error_capacity) snprintf(error, error_capacity, "invalid or oversized statusbar settings");
@@ -829,7 +956,7 @@ bool statusbar_reload_text(Statusbar *sb, const char *text, size_t length,
         toml_free(document);
         return false;
     }
-    statusbar_default(&candidate);
+    candidate = *sb;
     for (i = 0; i < document.toptab.u.tab.size; i++) {
         const char *name = document.toptab.u.tab.key[i];
         toml_datum_t value = document.toptab.u.tab.value[i];
@@ -883,6 +1010,42 @@ bool statusbar_reload_text(Statusbar *sb, const char *text, size_t length,
                     }
                 }
             }
+        } else if (key_is(name, "custom")) {
+            int k;
+            if (value.type != TOML_TABLE)
+                goto invalid;
+            for (k = 0; k < value.u.tab.size; k++) {
+                const char *mod_name = value.u.tab.key[k];
+                toml_datum_t mod_tab = value.u.tab.value[k];
+                if (mod_tab.type != TOML_TABLE ||
+                    find_or_add_custom(&candidate, mod_name) < 0) {
+                    if (error && error_capacity)
+                        snprintf(error, error_capacity, "invalid custom.%s", mod_name);
+                    toml_free(document);
+                    return false;
+                }
+                for (j = 0; j < mod_tab.u.tab.size; j++) {
+                    const char *key = mod_tab.u.tab.key[j];
+                    toml_datum_t one = mod_tab;
+                    bool is_style = key_is(key, "style") ||
+                                    key_is(key, "style_warning") ||
+                                    key_is(key, "style_critical");
+                    bool known = key_is(key, "format") || key_is(key, "symbol") ||
+                                 is_style || key_is(key, "display");
+                    if (!known) continue;
+                    one.u.tab.size = 1;
+                    one.u.tab.key = &mod_tab.u.tab.key[j];
+                    one.u.tab.value = &mod_tab.u.tab.value[j];
+                    if (!apply_custom_entry(&candidate, mod_name, one) ||
+                        (is_style && !valid_style(mod_tab.u.tab.value[j].u.s))) {
+                        if (error && error_capacity)
+                            snprintf(error, error_capacity, "invalid custom.%s.%s",
+                                     mod_name, key);
+                        toml_free(document);
+                        return false;
+                    }
+                }
+            }
         } else if (font || id >= 0) {
             if (value.type != TOML_TABLE) goto invalid;
             for (j = 0; j < value.u.tab.size; j++) {
@@ -896,7 +1059,9 @@ bool statusbar_reload_text(Statusbar *sb, const char *text, size_t length,
                 one.u.tab.value = &value.u.tab.value[j];
                 if (!apply_table(&candidate, name, one) ||
                     ((!font && (key_is(key, "style") || key_is(key, "style_success") ||
-                                 key_is(key, "style_failure"))) &&
+                                 key_is(key, "style_failure") ||
+                                 key_is(key, "style_warning") ||
+                                 key_is(key, "style_critical"))) &&
                      !valid_style(value.u.tab.value[j].u.s))) {
                     if (error && error_capacity) snprintf(error, error_capacity, "invalid %s.%s", name, key);
                     toml_free(document);
@@ -911,6 +1076,22 @@ invalid:
         return false;
     }
     toml_free(document);
+    *sb = candidate;
+    return true;
+}
+
+bool statusbar_reload_text(Statusbar *sb, const char *text, size_t length,
+                           bool *changed, char *error, size_t error_capacity)
+{
+    Statusbar candidate;
+    if (changed) *changed = false;
+    if (!sb) {
+        if (error && error_capacity) snprintf(error, error_capacity, "invalid statusbar settings");
+        return false;
+    }
+    statusbar_default(&candidate);
+    if (!statusbar_overlay_toml(&candidate, text, length, error, error_capacity))
+        return false;
     if (changed) *changed = memcmp(sb, &candidate, sizeof candidate) != 0;
     *sb = candidate;
     return true;
@@ -1199,6 +1380,25 @@ void statusbar_format(const Statusbar *sb, char *out, size_t capacity)
             append_kv_string(out, capacity, &used, "scale_mode",
                              img->scale_mode == STATUSBAR_SCALE_NEAREST
                                  ? "nearest" : "linear");
+        }
+    }
+    {
+        int idx;
+        for (idx = 0; idx < sb->custom_count; idx++) {
+            const StatusbarCustomModule *cm = &sb->custom[idx];
+            char header[128];
+
+            snprintf(header, sizeof header, "\n[custom.%s]\n", cm->name);
+            buf_append(out, capacity, &used, header, strlen(header));
+            append_kv_string(out, capacity, &used, "format", cm->format);
+            append_kv_string(out, capacity, &used, "symbol", cm->symbol);
+            append_kv_string(out, capacity, &used, "style", cm->style);
+            append_kv_string(out, capacity, &used, "style_warning",
+                             cm->style_warning);
+            append_kv_string(out, capacity, &used, "style_critical",
+                             cm->style_critical);
+            append_kv_string(out, capacity, &used, "display",
+                             display_names[cm->display]);
         }
     }
 }
@@ -1640,6 +1840,55 @@ bool statusbar_uses_module(const Statusbar *sb, StatusbarModuleId id)
            format_contains_module(sb->center_format, id) ||
            format_contains_module(sb->right_format, id);
 }
+static bool format_contains_custom(const char *fmt, const char *target)
+{
+    const char *p = fmt ? fmt : "";
+
+    while (*p) {
+        if (*p == '$') {
+            char name[32];
+            size_t n = 0;
+            const char *q = p + 1;
+
+            while ((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') ||
+                   (*q >= '0' && *q <= '9') || *q == '_') {
+                if (n + 1 < sizeof name)
+                    name[n++] = *q;
+                q++;
+            }
+            name[n] = '\0';
+            if (key_is(name, "custom") && *q == '.') {
+                char mod_name[64];
+                size_t m = 0;
+
+                q++;
+                while ((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') ||
+                       (*q >= '0' && *q <= '9') || *q == '_' || *q == '-') {
+                    if (m + 1 < sizeof mod_name)
+                        mod_name[m++] = *q;
+                    q++;
+                }
+                mod_name[m] = '\0';
+                if (m > 0 && key_is(mod_name, target))
+                    return true;
+            }
+            p = q;
+        } else {
+            p++;
+        }
+    }
+    return false;
+}
+
+bool statusbar_uses_custom(const Statusbar *sb, const char *name)
+{
+    if (!sb || !name || !name[0])
+        return false;
+    return format_contains_custom(sb->format, name) ||
+           format_contains_custom(sb->center_format, name) ||
+           format_contains_custom(sb->right_format, name);
+}
+
 
 static int cava_extract_glyphs(const Statusbar *sb, char glyphs[32][8])
 {
@@ -1948,6 +2197,66 @@ static const StatusbarModuleValue *state_value(const StatusbarState *state,
     default: return NULL;
     }
 }
+static bool render_custom_module(const Statusbar *sb,
+                                 const StatusbarState *state,
+                                 const char *mod_name, RenderOut *out)
+{
+    const StatusbarCustomValue *cv = NULL;
+    const StatusbarCustomModule *cm = NULL;
+    StatusbarCustomModule fallback;
+    StatusbarModule mod_view;
+    StatusbarModuleValue val_view;
+    int i;
+
+    if (!sb || !state || !mod_name || !mod_name[0])
+        return false;
+    for (i = 0; i < state->custom_count; i++) {
+        if (key_is(state->custom[i].name, mod_name)) {
+            cv = &state->custom[i];
+            break;
+        }
+    }
+    if (!cv || !cv->active)
+        return false;
+
+    for (i = 0; i < sb->custom_count; i++) {
+        if (key_is(sb->custom[i].name, mod_name)) {
+            cm = &sb->custom[i];
+            break;
+        }
+    }
+    if (!cm) {
+        init_custom_module_defaults(&fallback, mod_name);
+        cm = &fallback;
+    }
+
+    memset(&mod_view, 0, sizeof mod_view);
+    SDL_strlcpy(mod_view.format, cm->format, sizeof mod_view.format);
+    SDL_strlcpy(mod_view.symbol, cm->symbol, sizeof mod_view.symbol);
+    SDL_strlcpy(mod_view.style, cm->style, sizeof mod_view.style);
+    mod_view.parsed_style = cm->parsed_style;
+    mod_view.display = cm->display;
+
+    memset(&val_view, 0, sizeof val_view);
+    if (cv->value[0])
+        val_view.value = cv->value;
+    if (cv->has_symbol && cv->symbol[0])
+        val_view.symbol = cv->symbol;
+    if (cv->has_usage) {
+        val_view.usage = &cv->usage;
+        if (!val_view.value && cv->usage.value[0])
+            val_view.value = cv->usage.value;
+    }
+    if (cv->has_style_override)
+        val_view.style = &cv->parsed_override;
+    else if (cv->severity == 2)
+        val_view.style = &cm->parsed_critical;
+    else if (cv->severity == 1)
+        val_view.style = &cm->parsed_warning;
+
+    return render_module(&mod_view, &val_view, out);
+}
+
 
 int statusbar_render(const Statusbar *sb, const StatusbarState *state,
                      const char *format, char *out, size_t out_capacity,
@@ -2005,6 +2314,20 @@ int statusbar_render(const Statusbar *sb, const StatusbarState *state,
                             break;
                         }
                     }
+                } else if (key_is(name, "custom") && *q == '.') {
+                    char custom_name[64];
+                    size_t m = 0;
+
+                    q++;
+                    while ((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') ||
+                           (*q >= '0' && *q <= '9') || *q == '_' || *q == '-') {
+                        if (m + 1 < sizeof custom_name)
+                            custom_name[m++] = *q;
+                        q++;
+                    }
+                    custom_name[m] = '\0';
+                    if (m > 0)
+                        rendered = render_custom_module(sb, state, custom_name, &ro);
                 } else {
                     int id = module_id(name);
                     if (id >= 0)

@@ -15,6 +15,8 @@
 #include "session.h"
 #include "settings.h"
 #include "toast.h"
+#include "statusbar.h"
+#include "tomlc17.h"
 #include "ui_settings.h"
 #include "window.h"
 
@@ -36,6 +38,42 @@ static const unsigned char TERMICA_INIT_LUA[] = {
 #define LUA_WINDOW_MT "termica.Window"
 #define LUA_PANE_MT   "termica.Pane"
 
+#define LUA_TOML_GUARD_MT "termica.TomlGuard"
+
+constexpr size_t   LUA_TOML_MAX_BYTES         = 256u * 1024u;
+constexpr int      LUA_TOML_MAX_DEPTH         = 32;
+constexpr uint32_t LUA_CUSTOM_MIN_INTERVAL_MS = 250u;
+constexpr uint32_t LUA_CUSTOM_DEF_INTERVAL_MS = 5000u;
+constexpr int      LUA_MAX_ASYNC_PROCS      = 8;
+constexpr size_t   LUA_ASYNC_MAX_STDOUT     = 64u * 1024u;
+constexpr int      LUA_ASYNC_MAX_ARGS       = 32;
+constexpr uint32_t LUA_ASYNC_DEF_TIMEOUT_MS = 15000u;
+constexpr uint32_t LUA_ASYNC_MAX_TIMEOUT_MS = 60000u;
+
+typedef struct LuaAsyncProc {
+    SDL_Process *proc;
+    int          cb_ref;
+    char        *buf;
+    size_t       len;
+    size_t       cap;
+    uint64_t     start_ms;
+    uint32_t     timeout_ms;
+} LuaAsyncProc;
+
+typedef struct TomlDocGuard {
+    toml_result_t doc;
+    bool          active;
+} TomlDocGuard;
+
+typedef struct LuaCustomBarModule {
+    StatusbarCustomModule defaults;
+    int                   update_ref;
+    uint32_t              interval_ms;
+    bool                  on_change;
+    bool                  disabled;
+    bool                  dirty;
+    uint64_t              last_run_ms;
+} LuaCustomBarModule;
 typedef struct LuaAllocState {
     LuaEngine *owner;
     size_t     used;
@@ -56,6 +94,25 @@ struct LuaEngine {
     char          watched_paths[LUA_MAX_WATCHED_FILES][512];
     const char   *watched_ptrs[LUA_MAX_WATCHED_FILES];
     int           watched_count;
+
+    LuaCustomBarModule    custom_modules[STATUSBAR_MAX_CUSTOM];
+    StatusbarCustomValue  custom_values[STATUSBAR_MAX_CUSTOM];
+    int                   custom_count;
+    bool                  statusbar_dirty;
+    bool                  statusbar_value_changed;
+
+    bool                  has_statusbar_overlay;
+    bool                  statusbar_inherit;
+    char                 *statusbar_overlay;
+    size_t                statusbar_overlay_len;
+
+    bool                  has_top_bar_overlay;
+    bool                  top_bar_inherit;
+    char                 *top_bar_overlay;
+    size_t                top_bar_overlay_len;
+
+    LuaAsyncProc          async_procs[LUA_MAX_ASYNC_PROCS];
+    int                   active_async_count;
 };
 
 typedef struct LuaWindowProxy {
@@ -309,6 +366,977 @@ static int l_termica_reload_config(lua_State *L)
     return 0;
 }
 
+/* ------------------------------------------------------------------------- */
+/* C-backed TOML loader (`termica.parse_toml` / `termica.load_toml`)         */
+/* ------------------------------------------------------------------------- */
+
+static int l_toml_guard_gc(lua_State *L)
+{
+    TomlDocGuard *g = (TomlDocGuard *)luaL_checkudata(L, 1, LUA_TOML_GUARD_MT);
+    if (g->active) {
+        toml_free(g->doc);
+        g->active = false;
+    }
+    return 0;
+}
+
+static void push_toml_datum(lua_State *L, toml_datum_t d, int depth)
+{
+    char ts_buf[64];
+
+    if (depth > LUA_TOML_MAX_DEPTH)
+        luaL_error(L, "TOML document exceeds maximum nesting depth");
+    luaL_checkstack(L, 6, "out of Lua stack converting TOML");
+
+    switch (d.type) {
+    case TOML_STRING:
+        lua_pushlstring(L, d.u.str.ptr ? d.u.str.ptr : "",
+                        d.u.str.len > 0 ? (size_t)d.u.str.len : 0u);
+        break;
+    case TOML_INT64:
+        lua_pushinteger(L, (lua_Integer)d.u.int64);
+        break;
+    case TOML_FP64:
+        lua_pushnumber(L, d.u.fp64);
+        break;
+    case TOML_BOOLEAN:
+        lua_pushboolean(L, d.u.boolean ? 1 : 0);
+        break;
+    case TOML_DATE:
+        snprintf(ts_buf, sizeof ts_buf, "%04d-%02d-%02d",
+                 (int)d.u.ts.year, (int)d.u.ts.month, (int)d.u.ts.day);
+        lua_pushstring(L, ts_buf);
+        break;
+    case TOML_TIME:
+        snprintf(ts_buf, sizeof ts_buf, "%02d:%02d:%02d",
+                 (int)d.u.ts.hour, (int)d.u.ts.minute, (int)d.u.ts.second);
+        lua_pushstring(L, ts_buf);
+        break;
+    case TOML_DATETIME:
+        snprintf(ts_buf, sizeof ts_buf, "%04d-%02d-%02dT%02d:%02d:%02d",
+                 (int)d.u.ts.year, (int)d.u.ts.month, (int)d.u.ts.day,
+                 (int)d.u.ts.hour, (int)d.u.ts.minute, (int)d.u.ts.second);
+        lua_pushstring(L, ts_buf);
+        break;
+    case TOML_DATETIMETZ: {
+        int tz = (int)d.u.ts.tz;
+        if (tz == 0) {
+            snprintf(ts_buf, sizeof ts_buf, "%04d-%02d-%02dT%02d:%02d:%02dZ",
+                     (int)d.u.ts.year, (int)d.u.ts.month, (int)d.u.ts.day,
+                     (int)d.u.ts.hour, (int)d.u.ts.minute, (int)d.u.ts.second);
+        } else {
+            char sign = tz < 0 ? '-' : '+';
+            int atz = tz < 0 ? -tz : tz;
+            snprintf(ts_buf, sizeof ts_buf,
+                     "%04d-%02d-%02dT%02d:%02d:%02d%c%02d:%02d",
+                     (int)d.u.ts.year, (int)d.u.ts.month, (int)d.u.ts.day,
+                     (int)d.u.ts.hour, (int)d.u.ts.minute, (int)d.u.ts.second,
+                     sign, atz / 60, atz % 60);
+        }
+        lua_pushstring(L, ts_buf);
+        break;
+    }
+    case TOML_ARRAY:
+        lua_createtable(L, d.u.arr.size > 0 ? d.u.arr.size : 0, 0);
+        for (int32_t i = 0; i < d.u.arr.size; i++) {
+            push_toml_datum(L, d.u.arr.elem[i], depth + 1);
+            lua_rawseti(L, -2, (lua_Integer)i + 1);
+        }
+        break;
+    case TOML_TABLE:
+        lua_createtable(L, 0, d.u.tab.size > 0 ? d.u.tab.size : 0);
+        for (int32_t i = 0; i < d.u.tab.size; i++) {
+            const char *k = d.u.tab.key[i] ? d.u.tab.key[i] : "";
+            size_t klen = (d.u.tab.len && d.u.tab.len[i] >= 0)
+                              ? (size_t)d.u.tab.len[i]
+                              : strlen(k);
+            lua_pushlstring(L, k, klen);
+            push_toml_datum(L, d.u.tab.value[i], depth + 1);
+            lua_rawset(L, -3);
+        }
+        break;
+    default:
+        lua_pushnil(L);
+        break;
+    }
+}
+
+static int l_termica_parse_toml(lua_State *L)
+{
+    size_t len = 0;
+    const char *src = luaL_checklstring(L, 1, &len);
+
+    if (len > LUA_TOML_MAX_BYTES)
+        return luaL_error(L, "TOML input exceeds %d bytes", (int)LUA_TOML_MAX_BYTES);
+
+    TomlDocGuard *g = (TomlDocGuard *)lua_newuserdatauv(L, sizeof *g, 0);
+    g->active = false;
+    luaL_setmetatable(L, LUA_TOML_GUARD_MT);
+
+    g->doc = toml_parse(src, (int)len);
+    g->active = true;
+    if (!g->doc.ok) {
+        char errmsg[220];
+        SDL_strlcpy(errmsg, g->doc.errmsg, sizeof errmsg);
+        toml_free(g->doc);
+        g->active = false;
+        return luaL_error(L, "TOML parse error: %s", errmsg);
+    }
+
+    push_toml_datum(L, g->doc.toptab, 0);
+    toml_free(g->doc);
+    g->active = false;
+    lua_remove(L, -2);
+    return 1;
+}
+
+static bool resolve_toml_load_path(const LuaEngine *engine, const char *raw,
+                                   char *out, size_t cap)
+{
+    SDL_PathInfo info;
+
+    if (!raw || !raw[0] || !out || cap == 0)
+        return false;
+    if (raw[0] == '~' && (raw[1] == '/' || raw[1] == '\\')) {
+#ifdef _WIN32
+        const char *home = getenv("USERPROFILE");
+        if (!home || !home[0])
+            home = getenv("HOME");
+#else
+        const char *home = getenv("HOME");
+#endif
+        if (!home || !home[0])
+            return false;
+        if (snprintf(out, cap, "%s/%s", home, raw + 2) >= (int)cap)
+            return false;
+        normalize_path_separators(out);
+        return true;
+    }
+    if (!is_absolute_path(raw) && engine && engine->config_dir[0]) {
+        if (snprintf(out, cap, "%s/%s", engine->config_dir, raw) < (int)cap) {
+            normalize_path_separators(out);
+            if (SDL_GetPathInfo(out, &info) && info.type == SDL_PATHTYPE_FILE)
+                return true;
+        }
+        if (SDL_GetPathInfo(raw, &info) && info.type == SDL_PATHTYPE_FILE) {
+            if (snprintf(out, cap, "%s", raw) >= (int)cap)
+                return false;
+            normalize_path_separators(out);
+            return true;
+        }
+        if (snprintf(out, cap, "%s/%s", engine->config_dir, raw) >= (int)cap)
+            return false;
+        normalize_path_separators(out);
+        return true;
+    }
+    if (snprintf(out, cap, "%s", raw) >= (int)cap)
+        return false;
+    normalize_path_separators(out);
+    return true;
+}
+
+static int l_termica_load_toml(lua_State *L)
+{
+    LuaEngine *engine = engine_from_lua(L);
+    const char *raw_path = luaL_checkstring(L, 1);
+    char resolved[512];
+    size_t len = 0;
+    char *contents;
+
+    if (!resolve_toml_load_path(engine, raw_path, resolved, sizeof resolved))
+        return luaL_error(L, "load_toml: invalid path '%s'", raw_path);
+
+    track_watched_path(engine, resolved);
+
+    TomlDocGuard *g = (TomlDocGuard *)lua_newuserdatauv(L, sizeof *g, 0);
+    g->active = false;
+    luaL_setmetatable(L, LUA_TOML_GUARD_MT);
+
+    contents = (char *)SDL_LoadFile(resolved, &len);
+    if (!contents)
+        return luaL_error(L, "load_toml: cannot read '%s'", resolved);
+    if (len > LUA_TOML_MAX_BYTES) {
+        SDL_free(contents);
+        return luaL_error(L, "load_toml: '%s' exceeds %d bytes",
+                          resolved, (int)LUA_TOML_MAX_BYTES);
+    }
+
+    g->doc = toml_parse_named(contents, (int)len, resolved);
+    SDL_free(contents);
+    g->active = true;
+
+    if (!g->doc.ok) {
+        char errmsg[240];
+        SDL_strlcpy(errmsg, g->doc.errmsg, sizeof errmsg);
+        toml_free(g->doc);
+        g->active = false;
+        return luaL_error(L, "load_toml '%s': %s", raw_path, errmsg);
+    }
+
+    push_toml_datum(L, g->doc.toptab, 0);
+    toml_free(g->doc);
+    g->active = false;
+    lua_remove(L, -2);
+    return 1;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Custom statusbar Lua modules (`termica.statusbar.*`)                      */
+/* ------------------------------------------------------------------------- */
+
+static bool is_valid_bar_ident(const char *s)
+{
+    size_t i = 0;
+    if (!s || !s[0])
+        return false;
+    for (; s[i]; i++) {
+        char c = s[i];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '_' || c == '-';
+        if (!ok || i >= 63)
+            return false;
+    }
+    return true;
+}
+
+static bool ident_equals_ci(const char *a, const char *b)
+{
+    if (!a || !b)
+        return false;
+    while (*a && *b) {
+        char ca = (*a >= 'A' && *a <= 'Z') ? (char)(*a - 'A' + 'a') : *a;
+        char cb = (*b >= 'A' && *b <= 'Z') ? (char)(*b - 'A' + 'a') : *b;
+        if (ca == '-') ca = '_';
+        if (cb == '-') cb = '_';
+        if (ca != cb)
+            return false;
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static bool strict_bar_style(const char *text)
+{
+    const char *p = text ? text : "";
+    while (*p) {
+        char token[64];
+        size_t n = 0;
+        StatusbarStyle st;
+        while (*p == ' ')
+            p++;
+        if (!*p)
+            break;
+        while (*p && *p != ' ') {
+            if (n + 1 >= sizeof token)
+                return false;
+            token[n++] = *p++;
+        }
+        token[n] = '\0';
+        if (!statusbar_style_parse(token, &st))
+            return false;
+    }
+    return true;
+}
+
+static int find_or_create_custom_slot(LuaEngine *engine, const char *name)
+{
+    if (!engine || !is_valid_bar_ident(name))
+        return -1;
+    for (int i = 0; i < engine->custom_count; i++) {
+        if (ident_equals_ci(engine->custom_modules[i].defaults.name, name))
+            return i;
+    }
+    if (engine->custom_count >= STATUSBAR_MAX_CUSTOM)
+        return -1;
+    int slot = engine->custom_count++;
+    LuaCustomBarModule *m = &engine->custom_modules[slot];
+    memset(m, 0, sizeof *m);
+    SDL_strlcpy(m->defaults.name, name, sizeof m->defaults.name);
+    snprintf(m->defaults.format, sizeof m->defaults.format, "%s",
+             "[$symbol$value]($style)");
+    snprintf(m->defaults.style_warning, sizeof m->defaults.style_warning, "%s",
+             "fg:#e0af68");
+    snprintf(m->defaults.style_critical, sizeof m->defaults.style_critical, "%s",
+             "fg:#f7768e bold");
+    m->defaults.display = STATUSBAR_DISPLAY_BOTH;
+    m->update_ref = LUA_NOREF;
+    m->interval_ms = LUA_CUSTOM_DEF_INTERVAL_MS;
+    m->on_change = true;
+    m->dirty = true;
+
+    memset(&engine->custom_values[slot], 0, sizeof engine->custom_values[slot]);
+    SDL_strlcpy(engine->custom_values[slot].name, name,
+                sizeof engine->custom_values[slot].name);
+    return slot;
+}
+
+static bool scalar_to_buf(lua_State *L, int idx, char *out, size_t cap)
+{
+    int t = lua_type(L, idx);
+    if (t == LUA_TSTRING) {
+        size_t len = 0;
+        const char *s = lua_tolstring(L, idx, &len);
+        if (!s || memchr(s, '\0', len))
+            return false;
+        if (len >= cap)
+            len = cap - 1;
+        memcpy(out, s, len);
+        out[len] = '\0';
+        return true;
+    }
+    if (t == LUA_TNUMBER) {
+        if (lua_isinteger(L, idx)) {
+            snprintf(out, cap, "%lld", (long long)lua_tointeger(L, idx));
+            return true;
+        }
+        double d = lua_tonumber(L, idx);
+        if (!isfinite(d))
+            return false;
+        snprintf(out, cap, "%.1f", d);
+        return true;
+    }
+    return false;
+}
+
+static bool parse_custom_value(lua_State *L, int idx, const char *name,
+                               StatusbarCustomValue *out)
+{
+    int abs_idx = lua_absindex(L, idx);
+    int t = lua_type(L, abs_idx);
+
+    memset(out, 0, sizeof *out);
+    SDL_strlcpy(out->name, name, sizeof out->name);
+
+    if (t == LUA_TNIL || (t == LUA_TBOOLEAN && !lua_toboolean(L, abs_idx))) {
+        out->active = false;
+        return true;
+    }
+    if (t == LUA_TSTRING || t == LUA_TNUMBER) {
+        if (!scalar_to_buf(L, abs_idx, out->value, sizeof out->value))
+            return false;
+        out->active = out->value[0] != '\0';
+        return true;
+    }
+    if (t != LUA_TTABLE)
+        return false;
+
+    lua_getfield(L, abs_idx, "symbol");
+    if (!lua_isnil(L, -1)) {
+        if (scalar_to_buf(L, -1, out->symbol, sizeof out->symbol))
+            out->has_symbol = true;
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "style");
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        const char *st = lua_tostring(L, -1);
+        if (st && st[0] && statusbar_style_parse(st, &out->parsed_override))
+            out->has_style_override = true;
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "severity");
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        const char *sev = lua_tostring(L, -1);
+        if (ident_equals_ci(sev, "warn") || ident_equals_ci(sev, "warning"))
+            out->severity = 1;
+        else if (ident_equals_ci(sev, "crit") || ident_equals_ci(sev, "critical") ||
+                 ident_equals_ci(sev, "error"))
+            out->severity = 2;
+    } else if (lua_isinteger(L, -1)) {
+        lua_Integer sv = lua_tointeger(L, -1);
+        if (sv >= 0 && sv <= 2)
+            out->severity = (int)sv;
+    }
+    lua_pop(L, 1);
+
+    /* Optional usage fields (`used`, `total`, `free`, `remaining`, `percentage`, `quantity`). */
+    bool has_num_total = false;
+    double num_total = 0.0, num_used = -1.0, num_rem = -1.0;
+    bool bytes_mode = false;
+
+    lua_getfield(L, abs_idx, "bytes");
+    if (lua_type(L, -1) == LUA_TBOOLEAN)
+        bytes_mode = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "total");
+    if (lua_type(L, -1) == LUA_TNUMBER) {
+        num_total = lua_tonumber(L, -1);
+        has_num_total = isfinite(num_total) && num_total > 0.0;
+    }
+    scalar_to_buf(L, -1, out->usage.total, sizeof out->usage.total);
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "used");
+    if (lua_type(L, -1) == LUA_TNUMBER) {
+        double d = lua_tonumber(L, -1);
+        if (isfinite(d) && d >= 0.0)
+            num_used = d;
+    }
+    scalar_to_buf(L, -1, out->usage.used, sizeof out->usage.used);
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "free");
+    scalar_to_buf(L, -1, out->usage.free, sizeof out->usage.free);
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "remaining");
+    if (lua_type(L, -1) == LUA_TNUMBER) {
+        double d = lua_tonumber(L, -1);
+        if (isfinite(d) && d >= 0.0)
+            num_rem = d;
+    }
+    if (!out->usage.free[0])
+        scalar_to_buf(L, -1, out->usage.free, sizeof out->usage.free);
+    lua_pop(L, 1);
+
+    if (bytes_mode && has_num_total && num_used >= 0.0 && num_used <= num_total) {
+        uint64_t u = (uint64_t)num_used;
+        uint64_t tot = (uint64_t)num_total;
+        uint64_t avail = num_rem >= 0.0 && num_rem <= num_total
+                             ? (uint64_t)num_rem
+                             : (tot - u);
+        statusbar_usage(&out->usage, u, tot, avail);
+        out->has_usage = out->usage.value[0] != '\0';
+    } else if (has_num_total && (num_used >= 0.0 || num_rem >= 0.0)) {
+        double primary = (num_rem >= 0.0) ? num_rem : num_used;
+        double pct = (primary / num_total) * 100.0;
+        if (pct < 0.0) pct = 0.0;
+        if (pct > 100.0) pct = 100.0;
+        if (num_rem >= 0.0 && num_used < 0.0) {
+            double u = num_total - num_rem;
+            if (u < 0.0) u = 0.0;
+            snprintf(out->usage.used, sizeof out->usage.used, "%.0f", u);
+        } else if (num_used >= 0.0 && !out->usage.free[0]) {
+            double f = num_total - num_used;
+            if (f < 0.0) f = 0.0;
+            snprintf(out->usage.free, sizeof out->usage.free, "%.0f", f);
+        }
+        snprintf(out->usage.quantity, sizeof out->usage.quantity, "%.0f/%.0f",
+                 primary, num_total);
+        snprintf(out->usage.percentage, sizeof out->usage.percentage, "%.0f%%",
+                 pct);
+        snprintf(out->usage.value, sizeof out->usage.value, "%s (%s)",
+                 out->usage.quantity, out->usage.percentage);
+        out->has_usage = true;
+    }
+
+    lua_getfield(L, abs_idx, "percentage");
+    if (lua_type(L, -1) == LUA_TNUMBER) {
+        double p = lua_tonumber(L, -1);
+        if (isfinite(p)) {
+            double rounded = round(p);
+            if (fabs(p - rounded) < 0.05)
+                snprintf(out->usage.percentage, sizeof out->usage.percentage,
+                         "%.0f%%", rounded);
+            else
+                snprintf(out->usage.percentage, sizeof out->usage.percentage,
+                         "%.1f%%", p);
+            out->has_usage = true;
+        }
+    } else if (lua_type(L, -1) == LUA_TSTRING) {
+        if (scalar_to_buf(L, -1, out->usage.percentage,
+                          sizeof out->usage.percentage) &&
+            out->usage.percentage[0])
+            out->has_usage = true;
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "quantity");
+    if (!lua_isnil(L, -1)) {
+        if (scalar_to_buf(L, -1, out->usage.quantity,
+                          sizeof out->usage.quantity) &&
+            out->usage.quantity[0])
+            out->has_usage = true;
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "value");
+    if (!lua_isnil(L, -1))
+        scalar_to_buf(L, -1, out->value, sizeof out->value);
+    lua_pop(L, 1);
+
+    if (out->has_usage && !out->usage.value[0]) {
+        if (out->value[0]) {
+            SDL_strlcpy(out->usage.value, out->value, sizeof out->usage.value);
+        } else if (out->usage.quantity[0] && out->usage.percentage[0]) {
+            snprintf(out->usage.value, sizeof out->usage.value, "%s (%s)",
+                     out->usage.quantity, out->usage.percentage);
+        } else if (out->usage.quantity[0]) {
+            SDL_strlcpy(out->usage.value, out->usage.quantity,
+                        sizeof out->usage.value);
+        } else if (out->usage.percentage[0]) {
+            SDL_strlcpy(out->usage.value, out->usage.percentage,
+                        sizeof out->usage.value);
+        }
+    } else if (out->has_usage && out->value[0]) {
+        SDL_strlcpy(out->usage.value, out->value, sizeof out->usage.value);
+    }
+
+    if (!out->value[0] && out->has_usage && out->usage.value[0])
+        SDL_strlcpy(out->value, out->usage.value, sizeof out->value);
+
+    out->active = out->value[0] != '\0' ||
+                  (out->has_symbol && out->symbol[0] != '\0') ||
+                  (out->has_usage && out->usage.value[0] != '\0');
+    return true;
+}
+
+static bool read_strict_string(lua_State *L, int idx, const char **out_ptr,
+                               size_t *out_len);
+
+static bool configure_custom_slot_from_table(LuaEngine *engine, lua_State *L,
+                                             int opts_idx, const char *name,
+                                             char *err, size_t err_cap)
+{
+    int abs_idx = lua_absindex(L, opts_idx);
+    int slot = find_or_create_custom_slot(engine, name);
+    if (slot < 0) {
+        set_error(err, err_cap, "invalid or too many custom statusbar modules");
+        return false;
+    }
+    LuaCustomBarModule *m = &engine->custom_modules[slot];
+
+    lua_getfield(L, abs_idx, "format");
+    if (!lua_isnil(L, -1)) {
+        const char *s = nullptr;
+        size_t len = 0;
+        if (!read_strict_string(L, -1, &s, &len) || len >= sizeof m->defaults.format) {
+            lua_pop(L, 1);
+            set_error(err, err_cap, "invalid custom module format");
+            return false;
+        }
+        memcpy(m->defaults.format, s, len + 1);
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "symbol");
+    if (!lua_isnil(L, -1)) {
+        const char *s = nullptr;
+        size_t len = 0;
+        if (!read_strict_string(L, -1, &s, &len) || len >= sizeof m->defaults.symbol) {
+            lua_pop(L, 1);
+            set_error(err, err_cap, "invalid custom module symbol");
+            return false;
+        }
+        memcpy(m->defaults.symbol, s, len + 1);
+    }
+    lua_pop(L, 1);
+
+    const char *style_keys[] = { "style", "style_warning", "style_critical" };
+    char *style_dsts[] = { m->defaults.style, m->defaults.style_warning,
+                           m->defaults.style_critical };
+    size_t style_caps[] = { sizeof m->defaults.style,
+                            sizeof m->defaults.style_warning,
+                            sizeof m->defaults.style_critical };
+    for (int k = 0; k < 3; k++) {
+        lua_getfield(L, abs_idx, style_keys[k]);
+        if (!lua_isnil(L, -1)) {
+            const char *s = nullptr;
+            size_t len = 0;
+            if (!read_strict_string(L, -1, &s, &len) || len >= style_caps[k] ||
+                !strict_bar_style(s)) {
+                lua_pop(L, 1);
+                set_error(err, err_cap, "invalid custom module style");
+                return false;
+            }
+            memcpy(style_dsts[k], s, len + 1);
+        }
+        lua_pop(L, 1);
+    }
+
+    lua_getfield(L, abs_idx, "display");
+    if (!lua_isnil(L, -1)) {
+        const char *s = nullptr;
+        if (!read_strict_string(L, -1, &s, nullptr)) {
+            lua_pop(L, 1);
+            set_error(err, err_cap, "invalid custom module display");
+            return false;
+        }
+        if (ident_equals_ci(s, "both"))
+            m->defaults.display = STATUSBAR_DISPLAY_BOTH;
+        else if (ident_equals_ci(s, "percent") || ident_equals_ci(s, "percentage"))
+            m->defaults.display = STATUSBAR_DISPLAY_PERCENT;
+        else if (ident_equals_ci(s, "quantity") || ident_equals_ci(s, "quantities"))
+            m->defaults.display = STATUSBAR_DISPLAY_QUANTITY;
+        else {
+            lua_pop(L, 1);
+            set_error(err, err_cap, "invalid custom module display");
+            return false;
+        }
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "interval_ms");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TNUMBER || !lua_isinteger(L, -1)) {
+            lua_pop(L, 1);
+            set_error(err, err_cap, "custom module interval_ms must be an integer");
+            return false;
+        }
+        lua_Integer iv = lua_tointeger(L, -1);
+        if (iv < 0 || iv > 86'400'000) {
+            lua_pop(L, 1);
+            set_error(err, err_cap, "custom module interval_ms out of range");
+            return false;
+        }
+        if (iv == 0)
+            m->interval_ms = 0;
+        else if (iv < (lua_Integer)LUA_CUSTOM_MIN_INTERVAL_MS)
+            m->interval_ms = LUA_CUSTOM_MIN_INTERVAL_MS;
+        else
+            m->interval_ms = (uint32_t)iv;
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "on_change");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TBOOLEAN) {
+            lua_pop(L, 1);
+            set_error(err, err_cap, "custom module on_change must be a boolean");
+            return false;
+        }
+        m->on_change = lua_toboolean(L, -1) != 0;
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, abs_idx, "update");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TFUNCTION) {
+            lua_pop(L, 1);
+            set_error(err, err_cap, "custom module update must be a function");
+            return false;
+        }
+        if (m->update_ref != LUA_NOREF)
+            luaL_unref(L, LUA_REGISTRYINDEX, m->update_ref);
+        m->update_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        m->disabled = false;
+        m->dirty = true;
+    } else {
+        lua_pop(L, 1);
+    }
+
+    lua_getfield(L, abs_idx, "value");
+    if (!lua_isnil(L, -1)) {
+        StatusbarCustomValue init_val;
+        if (!parse_custom_value(L, -1, m->defaults.name, &init_val)) {
+            lua_pop(L, 1);
+            set_error(err, err_cap, "invalid custom module initial value");
+            return false;
+        }
+        engine->custom_values[slot] = init_val;
+        engine->statusbar_dirty = true;
+        engine->statusbar_value_changed = true;
+    }
+    lua_pop(L, 1);
+
+    return true;
+}
+
+static int l_statusbar_register(lua_State *L)
+{
+    LuaEngine *engine = engine_from_lua(L);
+    const char *name = luaL_checkstring(L, 1);
+    char err[128] = "";
+
+    if (!is_valid_bar_ident(name))
+        return luaL_error(L, "statusbar.register: invalid module name '%s'", name);
+
+    if (lua_type(L, 2) == LUA_TFUNCTION) {
+        int slot = find_or_create_custom_slot(engine, name);
+        if (slot < 0)
+            return luaL_error(L, "statusbar.register: maximum (%d) custom modules reached",
+                              STATUSBAR_MAX_CUSTOM);
+        LuaCustomBarModule *m = &engine->custom_modules[slot];
+        if (m->update_ref != LUA_NOREF)
+            luaL_unref(L, LUA_REGISTRYINDEX, m->update_ref);
+        lua_pushvalue(L, 2);
+        m->update_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        m->disabled = false;
+        m->dirty = true;
+        engine->statusbar_dirty = true;
+        return 0;
+    }
+
+    luaL_checktype(L, 2, LUA_TTABLE);
+    if (!configure_custom_slot_from_table(engine, L, 2, name, err, sizeof err))
+        return luaL_error(L, "statusbar.register '%s': %s", name, err);
+    engine->statusbar_dirty = true;
+    return 0;
+}
+
+static int l_statusbar_set(lua_State *L)
+{
+    LuaEngine *engine = engine_from_lua(L);
+    const char *name = luaL_checkstring(L, 1);
+    StatusbarCustomValue next;
+
+    if (!is_valid_bar_ident(name))
+        return luaL_error(L, "statusbar.set: invalid module name '%s'", name);
+    int slot = find_or_create_custom_slot(engine, name);
+    if (slot < 0)
+        return luaL_error(L, "statusbar.set: maximum (%d) custom modules reached",
+                          STATUSBAR_MAX_CUSTOM);
+    if (lua_gettop(L) < 2)
+        lua_pushnil(L);
+    if (!parse_custom_value(L, 2, engine->custom_modules[slot].defaults.name, &next))
+        return luaL_error(L, "statusbar.set '%s': invalid value", name);
+    if (memcmp(&engine->custom_values[slot], &next, sizeof next) != 0) {
+        engine->custom_values[slot] = next;
+        engine->statusbar_dirty = true;
+        engine->statusbar_value_changed = true;
+    }
+    return 0;
+}
+
+static int l_statusbar_refresh(lua_State *L)
+{
+    LuaEngine *engine = engine_from_lua(L);
+    if (!engine)
+        return 0;
+    if (lua_isnoneornil(L, 1)) {
+        for (int i = 0; i < engine->custom_count; i++)
+            engine->custom_modules[i].dirty = true;
+        engine->statusbar_dirty = true;
+        return 0;
+    }
+    const char *name = luaL_checkstring(L, 1);
+    for (int i = 0; i < engine->custom_count; i++) {
+        if (ident_equals_ci(engine->custom_modules[i].defaults.name, name)) {
+            engine->custom_modules[i].dirty = true;
+            engine->statusbar_dirty = true;
+            break;
+        }
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Non-blocking background subprocesses (`termica.spawn_async`)              */
+/* ------------------------------------------------------------------------- */
+
+static void async_proc_append_output(LuaAsyncProc *job, const char *data, size_t n)
+{
+    if (!job || !data || n == 0 || job->len >= LUA_ASYNC_MAX_STDOUT)
+        return;
+    if (n > LUA_ASYNC_MAX_STDOUT - job->len)
+        n = LUA_ASYNC_MAX_STDOUT - job->len;
+    size_t needed = job->len + n + 1u;
+    if (needed > job->cap) {
+        size_t next_cap = job->cap ? job->cap * 2u : 512u;
+        while (next_cap < needed)
+            next_cap *= 2u;
+        if (next_cap > LUA_ASYNC_MAX_STDOUT + 1u)
+            next_cap = LUA_ASYNC_MAX_STDOUT + 1u;
+        char *np = (char *)realloc(job->buf, next_cap);
+        if (!np)
+            return;
+        job->buf = np;
+        job->cap = next_cap;
+    }
+    memcpy(job->buf + job->len, data, n);
+    job->len += n;
+    job->buf[job->len] = '\0';
+}
+
+static void async_proc_drain_stdout(LuaAsyncProc *job)
+{
+    if (!job || !job->proc)
+        return;
+    SDL_PropertiesID props = SDL_GetProcessProperties(job->proc);
+    SDL_IOStream *io = props
+        ? (SDL_IOStream *)SDL_GetPointerProperty(props, SDL_PROP_PROCESS_STDOUT_POINTER, nullptr)
+        : nullptr;
+    if (!io)
+        return;
+    char chunk[4096];
+    for (;;) {
+        size_t got = SDL_ReadIO(io, chunk, sizeof chunk);
+        if (got == 0)
+            break;
+        async_proc_append_output(job, chunk, got);
+    }
+}
+
+static int l_termica_spawn_async(lua_State *L)
+{
+    LuaEngine *engine = engine_from_lua(L);
+    const char *argv[LUA_ASYNC_MAX_ARGS + 1] = {};
+    const char *cwd = nullptr;
+    uint32_t timeout_ms = LUA_ASYNC_DEF_TIMEOUT_MS;
+    int cb_idx = 2;
+
+    if (!engine)
+        return luaL_error(L, "spawn_async: unavailable Lua engine");
+    luaL_checktype(L, 1, LUA_TTABLE);
+
+    if (lua_type(L, 2) == LUA_TTABLE) {
+        cb_idx = 3;
+        lua_getfield(L, 2, "timeout_ms");
+        if (!lua_isnil(L, -1)) {
+            lua_Integer t = luaL_checkinteger(L, -1);
+            if (t < 500)
+                timeout_ms = 500u;
+            else if (t > (lua_Integer)LUA_ASYNC_MAX_TIMEOUT_MS)
+                timeout_ms = LUA_ASYNC_MAX_TIMEOUT_MS;
+            else
+                timeout_ms = (uint32_t)t;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 2, "cwd");
+        if (lua_type(L, -1) == LUA_TSTRING)
+            cwd = lua_tostring(L, -1);
+        lua_pop(L, 1);
+    }
+    luaL_checktype(L, cb_idx, LUA_TFUNCTION);
+
+    lua_Integer argc = (lua_Integer)lua_rawlen(L, 1);
+    if (argc < 1 || argc > LUA_ASYNC_MAX_ARGS)
+        return luaL_error(L, "spawn_async: argv must have 1..%d string arguments",
+                          LUA_ASYNC_MAX_ARGS);
+    for (lua_Integer i = 1; i <= argc; i++) {
+        lua_rawgeti(L, 1, i);
+        const char *arg = nullptr;
+        size_t alen = 0;
+        if (!read_strict_string(L, -1, &arg, &alen) ||
+            (i == 1 && alen == 0)) {
+            lua_pop(L, 1);
+            return luaL_error(L, "spawn_async: invalid argv[%d]", (int)i);
+        }
+        argv[i - 1] = arg;
+        lua_pop(L, 1);
+    }
+    argv[argc] = nullptr;
+
+    int slot = -1;
+    for (int i = 0; i < LUA_MAX_ASYNC_PROCS; i++) {
+        if (!engine->async_procs[i].proc) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        lua_pushboolean(L, 0);
+        lua_pushstring(L, "too many concurrent async processes");
+        return 2;
+    }
+
+    SDL_PropertiesID props = SDL_CreateProperties();
+    if (!props) {
+        lua_pushboolean(L, 0);
+        lua_pushstring(L, SDL_GetError());
+        return 2;
+    }
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)argv);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+    if (cwd && cwd[0])
+        SDL_SetStringProperty(props, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING, cwd);
+
+    SDL_Process *proc = SDL_CreateProcessWithProperties(props);
+    SDL_DestroyProperties(props);
+    if (!proc) {
+        lua_pushboolean(L, 0);
+        lua_pushstring(L, SDL_GetError());
+        return 2;
+    }
+
+    LuaAsyncProc *job = &engine->async_procs[slot];
+    free(job->buf);
+    job->buf = nullptr;
+    job->len = 0;
+    job->cap = 0;
+    if (job->cb_ref != 0 && job->cb_ref != LUA_NOREF)
+        luaL_unref(L, LUA_REGISTRYINDEX, job->cb_ref);
+    lua_pushvalue(L, cb_idx);
+    job->cb_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    job->proc = proc;
+    job->start_ms = SDL_GetTicks() ? SDL_GetTicks() : 1u;
+    job->timeout_ms = timeout_ms;
+    engine->active_async_count++;
+
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+static void pump_async_procs(LuaEngine *engine, uint64_t now_ms)
+{
+    if (!engine || !engine->L || engine->active_async_count <= 0)
+        return;
+    lua_State *L = engine->L;
+
+    for (int i = 0; i < LUA_MAX_ASYNC_PROCS; i++) {
+        LuaAsyncProc *job = &engine->async_procs[i];
+        if (!job->proc)
+            continue;
+
+        async_proc_drain_stdout(job);
+
+        int exit_code = -1;
+        bool exited = SDL_WaitProcess(job->proc, false, &exit_code);
+        bool timed_out = false;
+        if (!exited && now_ms >= job->start_ms &&
+            now_ms - job->start_ms >= job->timeout_ms) {
+            timed_out = true;
+            (void)SDL_KillProcess(job->proc, true);
+            (void)SDL_WaitProcess(job->proc, false, &exit_code);
+            exited = true;
+            exit_code = -1;
+        }
+        if (!exited)
+            continue;
+
+        async_proc_drain_stdout(job);
+        SDL_DestroyProcess(job->proc);
+        job->proc = nullptr;
+        if (engine->active_async_count > 0)
+            engine->active_async_count--;
+
+        int cb_ref = job->cb_ref;
+        job->cb_ref = LUA_NOREF;
+        if (cb_ref == 0 || cb_ref == LUA_NOREF) {
+            free(job->buf);
+            job->buf = nullptr;
+            job->len = 0;
+            job->cap = 0;
+            continue;
+        }
+
+        lua_rawgeti(L, LUA_REGISTRYINDEX, cb_ref);
+        luaL_unref(L, LUA_REGISTRYINDEX, cb_ref);
+        if (lua_type(L, -1) != LUA_TFUNCTION) {
+            lua_pop(L, 1);
+            free(job->buf);
+            job->buf = nullptr;
+            job->len = 0;
+            job->cap = 0;
+            continue;
+        }
+
+        lua_pushinteger(L, (lua_Integer)exit_code);
+        lua_pushlstring(L, job->buf ? job->buf : "", job->len);
+        free(job->buf);
+        job->buf = nullptr;
+        job->len = 0;
+        job->cap = 0;
+        lua_pushboolean(L, timed_out ? 1 : 0);
+
+        begin_budget(engine, LUA_HOOK_BUDGET_NS);
+        int status = lua_pcall(L, 3, 0, 0);
+        end_budget(engine);
+        if (status != LUA_OK) {
+            const char *err = lua_tostring(L, -1);
+            fprintf(stderr, "lua spawn_async callback: %s\n", err ? err : "error");
+            lua_pop(L, 1);
+        }
+    }
+}
+
 static void push_color_preset_table(lua_State *L, const char *name)
 {
     ColorScheme scheme = {};
@@ -360,6 +1388,9 @@ static int luaopen_termica(lua_State *L)
         { "on",                             l_termica_on },
         { "add_to_config_reload_watch_list", l_termica_add_watch },
         { "_track_module",                  l_termica_add_watch },
+        { "parse_toml",                     l_termica_parse_toml },
+        { "load_toml",                      l_termica_load_toml },
+        { "spawn_async",                    l_termica_spawn_async },
         { "toast",                          l_termica_toast },
         { "log_info",                       l_termica_log_info },
         { "log_warn",                       l_termica_log_warn },
@@ -385,7 +1416,7 @@ static int luaopen_termica(lua_State *L)
 #ifdef TERMICA_VERSION
     lua_pushstring(L, TERMICA_VERSION);
 #else
-    lua_pushstring(L, "0.3.0");
+    lua_pushstring(L, "0.3.1");
 #endif
     lua_setfield(L, -2, "version");
 
@@ -395,6 +1426,15 @@ static int luaopen_termica(lua_State *L)
     push_color_preset_table(L, "light");
     lua_setfield(L, -2, "light");
     lua_setfield(L, -2, "color_presets");
+
+    static const luaL_Reg statusbar_funcs[] = {
+        { "register", l_statusbar_register },
+        { "set",      l_statusbar_set },
+        { "refresh",  l_statusbar_refresh },
+        { nullptr, nullptr }
+    };
+    luaL_newlib(L, statusbar_funcs);
+    lua_setfield(L, -2, "statusbar");
 
     if (luaL_loadbuffer(L, (const char *)TERMICA_INIT_LUA,
                         sizeof TERMICA_INIT_LUA, "@termica_init.lua") != LUA_OK) {
@@ -948,6 +1988,12 @@ static void register_proxy_metatables(lua_State *L)
     if (luaL_newmetatable(L, LUA_PANE_MT)) {
         luaL_newlib(L, pane_methods);
         lua_setfield(L, -2, "__index");
+    }
+    lua_pop(L, 1);
+
+    if (luaL_newmetatable(L, LUA_TOML_GUARD_MT)) {
+        lua_pushcfunction(L, l_toml_guard_gc);
+        lua_setfield(L, -2, "__gc");
     }
     lua_pop(L, 1);
 }
@@ -1558,9 +2604,311 @@ static bool extract_keys(lua_State *L, int table_idx, Settings *s,
     return true;
 }
 
+typedef struct BarTomlBuf {
+    char  *data;
+    size_t len;
+    size_t cap;
+} BarTomlBuf;
+
+static bool bar_buf_append(BarTomlBuf *b, const char *s, size_t n)
+{
+    size_t needed = 0;
+    if (ckd_add(&needed, b->len, n) || ckd_add(&needed, needed, 1u) ||
+        needed > STATUSBAR_MAX_BYTES)
+        return false;
+    if (needed > b->cap) {
+        size_t next_cap = b->cap ? b->cap * 2u : 512u;
+        while (next_cap < needed)
+            next_cap *= 2u;
+        if (next_cap > STATUSBAR_MAX_BYTES + 1u)
+            next_cap = STATUSBAR_MAX_BYTES + 1u;
+        char *np = (char *)realloc(b->data, next_cap);
+        if (!np)
+            return false;
+        b->data = np;
+        b->cap = next_cap;
+    }
+    memcpy(b->data + b->len, s, n);
+    b->len += n;
+    b->data[b->len] = '\0';
+    return true;
+}
+
+static bool bar_buf_append_cstr(BarTomlBuf *b, const char *s)
+{
+    return bar_buf_append(b, s, strlen(s));
+}
+
+static bool bar_buf_append_toml_kv(lua_State *L, int val_idx, const char *key,
+                                   BarTomlBuf *b, const char *ctx_label,
+                                   char *err, size_t err_cap)
+{
+    char num_buf[64];
+    int t = lua_type(L, val_idx);
+
+    if (!is_valid_bar_ident(key)) {
+        snprintf(err, err_cap, "invalid key in %s", ctx_label);
+        return false;
+    }
+    if (!bar_buf_append_cstr(b, key) || !bar_buf_append_cstr(b, " = "))
+        goto overflow;
+
+    if (t == LUA_TSTRING) {
+        const char *str = nullptr;
+        size_t len = 0;
+        if (!read_strict_string(L, val_idx, &str, &len)) {
+            snprintf(err, err_cap, "invalid %s.%s", ctx_label, key);
+            return false;
+        }
+        if (!bar_buf_append_cstr(b, "\""))
+            goto overflow;
+        for (size_t i = 0; i < len; i++) {
+            unsigned char c = (unsigned char)str[i];
+            const char *esc = nullptr;
+            char hex[8];
+            switch (c) {
+            case '\\': esc = "\\\\"; break;
+            case '"':  esc = "\\\""; break;
+            case '\b': esc = "\\b"; break;
+            case '\t': esc = "\\t"; break;
+            case '\n': esc = "\\n"; break;
+            case '\f': esc = "\\f"; break;
+            case '\r': esc = "\\r"; break;
+            default:
+                if (c < 0x20 || c == 0x7f) {
+                    snprintf(hex, sizeof hex, "\\u%04X", (unsigned)c);
+                    esc = hex;
+                }
+                break;
+            }
+            if (esc) {
+                if (!bar_buf_append_cstr(b, esc))
+                    goto overflow;
+            } else if (!bar_buf_append(b, (const char *)&c, 1)) {
+                goto overflow;
+            }
+        }
+        if (!bar_buf_append_cstr(b, "\"\n"))
+            goto overflow;
+        return true;
+    }
+    if (t == LUA_TBOOLEAN) {
+        if (!bar_buf_append_cstr(b, lua_toboolean(L, val_idx) ? "true\n" : "false\n"))
+            goto overflow;
+        return true;
+    }
+    if (t == LUA_TNUMBER) {
+        if (lua_isinteger(L, val_idx)) {
+            snprintf(num_buf, sizeof num_buf, "%lld\n",
+                     (long long)lua_tointeger(L, val_idx));
+        } else {
+            double d = lua_tonumber(L, val_idx);
+            if (!isfinite(d)) {
+                snprintf(err, err_cap, "invalid %s.%s", ctx_label, key);
+                return false;
+            }
+            snprintf(num_buf, sizeof num_buf, "%.6g", d);
+            if (!strchr(num_buf, '.') && !strchr(num_buf, 'e') &&
+                !strchr(num_buf, 'E'))
+                SDL_strlcat(num_buf, ".0", sizeof num_buf);
+            SDL_strlcat(num_buf, "\n", sizeof num_buf);
+        }
+        if (!bar_buf_append_cstr(b, num_buf))
+            goto overflow;
+        return true;
+    }
+
+    snprintf(err, err_cap, "invalid %s.%s", ctx_label, key);
+    return false;
+
+overflow:
+    set_error(err, err_cap, "statusbar table exceeds maximum size");
+    return false;
+}
+
+static bool extract_bar_overlay(LuaEngine *engine, lua_State *L, int table_idx,
+                                bool top_bar, char *err, size_t err_cap)
+{
+    const char *bar_name = top_bar ? "top_bar" : "statusbar";
+    bool inherit = true;
+    BarTomlBuf buf = {};
+    Statusbar test_sb;
+    char sub_err[192] = "";
+
+    lua_getfield(L, table_idx, "inherit");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TBOOLEAN) {
+            lua_pop(L, 1);
+            snprintf(err, err_cap, "invalid %s.inherit", bar_name);
+            return false;
+        }
+        inherit = lua_toboolean(L, -1) != 0;
+    }
+    lua_pop(L, 1);
+
+    if (!bar_buf_append_cstr(&buf, "# lua overlay\n")) {
+        set_error(err, err_cap, "out of memory serializing bar table");
+        return false;
+    }
+
+    /* Pass 1: root scalar keys (`format`, `center_format`, `right_format`, `height`). */
+    lua_pushnil(L);
+    while (lua_next(L, table_idx) != 0) {
+        if (lua_type(L, -2) != LUA_TSTRING) {
+            lua_pop(L, 2);
+            free(buf.data);
+            snprintf(err, err_cap, "non-string key in %s", bar_name);
+            return false;
+        }
+        const char *k = lua_tostring(L, -2);
+        if (strcmp(k, "inherit") != 0 && lua_type(L, -1) != LUA_TTABLE) {
+            if (!bar_buf_append_toml_kv(L, lua_absindex(L, -1), k, &buf,
+                                        bar_name, err, err_cap)) {
+                lua_pop(L, 2);
+                free(buf.data);
+                return false;
+            }
+        }
+        lua_pop(L, 1);
+    }
+
+    /* Pass 2: section tables (`font`, `<module>`, `image.<name>`, `custom.<name>`). */
+    lua_pushnil(L);
+    while (lua_next(L, table_idx) != 0) {
+        const char *sec = lua_tostring(L, -2);
+        if (strcmp(sec, "inherit") != 0 && lua_type(L, -1) == LUA_TTABLE) {
+            int sec_idx = lua_absindex(L, -1);
+            if (!is_valid_bar_ident(sec)) {
+                lua_pop(L, 2);
+                free(buf.data);
+                snprintf(err, err_cap, "invalid section %s.%s", bar_name, sec);
+                return false;
+            }
+            if (ident_equals_ci(sec, "image") || ident_equals_ci(sec, "custom")) {
+                bool is_custom = ident_equals_ci(sec, "custom");
+                lua_pushnil(L);
+                while (lua_next(L, sec_idx) != 0) {
+                    if (lua_type(L, -2) != LUA_TSTRING ||
+                        lua_type(L, -1) != LUA_TTABLE) {
+                        lua_pop(L, 4);
+                        free(buf.data);
+                        snprintf(err, err_cap, "invalid %s.%s entry", bar_name, sec);
+                        return false;
+                    }
+                    const char *sub = lua_tostring(L, -2);
+                    int sub_idx = lua_absindex(L, -1);
+                    if (!is_valid_bar_ident(sub)) {
+                        lua_pop(L, 4);
+                        free(buf.data);
+                        snprintf(err, err_cap, "invalid %s.%s.%s", bar_name, sec, sub);
+                        return false;
+                    }
+                    if (is_custom &&
+                        !configure_custom_slot_from_table(engine, L, sub_idx,
+                                                          sub, err, err_cap)) {
+                        lua_pop(L, 4);
+                        free(buf.data);
+                        return false;
+                    }
+                    char hdr[160];
+                    char ctx_lbl[160];
+                    snprintf(hdr, sizeof hdr, "\n[%s.%s]\n", sec, sub);
+                    snprintf(ctx_lbl, sizeof ctx_lbl, "%s.%s.%s", bar_name, sec, sub);
+                    if (!bar_buf_append_cstr(&buf, hdr)) {
+                        lua_pop(L, 4);
+                        free(buf.data);
+                        set_error(err, err_cap, "statusbar table exceeds maximum size");
+                        return false;
+                    }
+                    lua_pushnil(L);
+                    while (lua_next(L, sub_idx) != 0) {
+                        if (lua_type(L, -2) != LUA_TSTRING) {
+                            lua_pop(L, 6);
+                            free(buf.data);
+                            snprintf(err, err_cap, "non-string key in %s", ctx_lbl);
+                            return false;
+                        }
+                        const char *fk = lua_tostring(L, -2);
+                        bool runtime_only = is_custom &&
+                            (strcmp(fk, "update") == 0 ||
+                             strcmp(fk, "interval_ms") == 0 ||
+                             strcmp(fk, "on_change") == 0 ||
+                             strcmp(fk, "value") == 0);
+                        if (!runtime_only) {
+                            if (!bar_buf_append_toml_kv(L, lua_absindex(L, -1),
+                                                        fk, &buf, ctx_lbl,
+                                                        err, err_cap)) {
+                                lua_pop(L, 6);
+                                free(buf.data);
+                                return false;
+                            }
+                        }
+                        lua_pop(L, 1);
+                    }
+                    lua_pop(L, 1);
+                }
+            } else {
+                char hdr[96];
+                char ctx_lbl[96];
+                snprintf(hdr, sizeof hdr, "\n[%s]\n", sec);
+                snprintf(ctx_lbl, sizeof ctx_lbl, "%s.%s", bar_name, sec);
+                if (!bar_buf_append_cstr(&buf, hdr)) {
+                    lua_pop(L, 2);
+                    free(buf.data);
+                    set_error(err, err_cap, "statusbar table exceeds maximum size");
+                    return false;
+                }
+                lua_pushnil(L);
+                while (lua_next(L, sec_idx) != 0) {
+                    if (lua_type(L, -2) != LUA_TSTRING) {
+                        lua_pop(L, 4);
+                        free(buf.data);
+                        snprintf(err, err_cap, "non-string key in %s", ctx_lbl);
+                        return false;
+                    }
+                    const char *fk = lua_tostring(L, -2);
+                    if (!bar_buf_append_toml_kv(L, lua_absindex(L, -1), fk,
+                                                &buf, ctx_lbl, err, err_cap)) {
+                        lua_pop(L, 4);
+                        free(buf.data);
+                        return false;
+                    }
+                    lua_pop(L, 1);
+                }
+            }
+        }
+        lua_pop(L, 1);
+    }
+
+    statusbar_default(&test_sb);
+    if (!statusbar_overlay_toml(&test_sb, buf.data, buf.len,
+                                sub_err, sizeof sub_err)) {
+        free(buf.data);
+        snprintf(err, err_cap, "%s: %s", bar_name,
+                 sub_err[0] ? sub_err : "invalid statusbar configuration");
+        return false;
+    }
+
+    if (top_bar) {
+        free(engine->top_bar_overlay);
+        engine->top_bar_overlay = buf.data;
+        engine->top_bar_overlay_len = buf.len;
+        engine->top_bar_inherit = inherit;
+        engine->has_top_bar_overlay = true;
+    } else {
+        free(engine->statusbar_overlay);
+        engine->statusbar_overlay = buf.data;
+        engine->statusbar_overlay_len = buf.len;
+        engine->statusbar_inherit = inherit;
+        engine->has_statusbar_overlay = true;
+    }
+    return true;
+}
+
 static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
                                  char *err, size_t cap)
 {
+    LuaEngine *engine = engine_from_lua(L);
     static const char *const sections[] = {
         "font", "window", "terminal", "colors", "keys"
     };
@@ -1589,6 +2937,26 @@ static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
             else if (strcmp(name, "keys") == 0)
                 ok = extract_keys(L, abs_idx, s, err, cap);
             if (!ok) {
+                lua_pop(L, 1);
+                return false;
+            }
+        }
+        lua_pop(L, 1);
+    }
+
+    const char *bar_sections[2] = { "statusbar", "top_bar" };
+    for (int b = 0; b < 2; b++) {
+        lua_getfield(L, cfg_idx, bar_sections[b]);
+        if (!lua_isnil(L, -1)) {
+            if (lua_type(L, -1) != LUA_TTABLE) {
+                char msg[64];
+                snprintf(msg, sizeof msg, "[%s] must be a table", bar_sections[b]);
+                set_error(err, cap, msg);
+                lua_pop(L, 1);
+                return false;
+            }
+            if (!extract_bar_overlay(engine, L, lua_absindex(L, -1),
+                                     b == 1, err, cap)) {
                 lua_pop(L, 1);
                 return false;
             }
@@ -1669,8 +3037,20 @@ void lua_engine_destroy(LuaEngine *engine)
 {
     if (!engine)
         return;
+    for (int i = 0; i < LUA_MAX_ASYNC_PROCS; i++) {
+        LuaAsyncProc *job = &engine->async_procs[i];
+        if (job->proc) {
+            (void)SDL_KillProcess(job->proc, true);
+            SDL_DestroyProcess(job->proc);
+            job->proc = nullptr;
+        }
+        free(job->buf);
+        job->buf = nullptr;
+    }
     if (engine->L)
         lua_close(engine->L);
+    free(engine->statusbar_overlay);
+    free(engine->top_bar_overlay);
     free(engine);
 }
 
@@ -2027,4 +3407,164 @@ size_t lua_engine_memory_used(const LuaEngine *engine)
 const char *lua_engine_config_dir(const LuaEngine *engine)
 {
     return engine ? engine->config_dir : "";
+}
+
+void lua_engine_seed_bar_defaults(const LuaEngine *engine, Statusbar *statusbar)
+{
+    if (!engine || !statusbar)
+        return;
+    for (int i = 0; i < engine->custom_count; i++)
+        (void)statusbar_seed_custom(statusbar, &engine->custom_modules[i].defaults);
+}
+
+bool lua_engine_bar_inherits_base(const LuaEngine *engine, bool top_bar)
+{
+    if (!engine)
+        return true;
+    if (top_bar)
+        return !engine->has_top_bar_overlay || engine->top_bar_inherit;
+    return !engine->has_statusbar_overlay || engine->statusbar_inherit;
+}
+
+bool lua_engine_apply_bar_overlay(const LuaEngine *engine, bool top_bar,
+                                  Statusbar *statusbar,
+                                  char *error, size_t error_cap)
+{
+    if (!statusbar)
+        return false;
+    if (!engine)
+        return true;
+    if (top_bar) {
+        if (!engine->has_top_bar_overlay || !engine->top_bar_overlay)
+            return true;
+        return statusbar_overlay_toml(statusbar, engine->top_bar_overlay,
+                                      engine->top_bar_overlay_len,
+                                      error, error_cap);
+    }
+    if (!engine->has_statusbar_overlay || !engine->statusbar_overlay)
+        return true;
+    return statusbar_overlay_toml(statusbar, engine->statusbar_overlay,
+                                  engine->statusbar_overlay_len,
+                                  error, error_cap);
+}
+
+void lua_engine_mark_statusbar_dirty(LuaEngine *engine)
+{
+    if (!engine)
+        return;
+    for (int i = 0; i < engine->custom_count; i++) {
+        if (engine->custom_modules[i].on_change) {
+            engine->custom_modules[i].dirty = true;
+            engine->statusbar_dirty = true;
+        }
+    }
+}
+
+bool lua_engine_statusbar_is_dirty(const LuaEngine *engine)
+{
+    return engine && engine->statusbar_dirty;
+}
+
+int lua_engine_custom_statusbar_values(const LuaEngine *engine,
+                                       const StatusbarCustomValue **out_values)
+{
+    if (!engine || engine->custom_count <= 0) {
+        if (out_values)
+            *out_values = nullptr;
+        return 0;
+    }
+    if (out_values)
+        *out_values = engine->custom_values;
+    return engine->custom_count;
+}
+
+bool lua_engine_tick_statusbar(LuaEngine *engine, App *app,
+                               const Statusbar *bottom, bool bottom_visible,
+                               const Statusbar *top, bool top_visible)
+{
+    bool any_changed = false;
+    uint64_t now_ms;
+
+    if (!engine)
+        return false;
+    now_ms = SDL_GetTicks();
+    if (engine->L && engine->active_async_count > 0)
+        pump_async_procs(engine, now_ms);
+
+    if (engine->statusbar_value_changed) {
+        any_changed = bottom_visible || top_visible;
+        engine->statusbar_value_changed = false;
+    }
+    engine->statusbar_dirty = false;
+
+    if (!engine->L || engine->custom_count <= 0)
+        return any_changed;
+    lua_State *L = engine->L;
+
+    for (int i = 0; i < engine->custom_count; i++) {
+        LuaCustomBarModule *m = &engine->custom_modules[i];
+        const char *mod_name = m->defaults.name;
+        bool used = (bottom_visible && bottom &&
+                     statusbar_uses_custom(bottom, mod_name)) ||
+                    (top_visible && top &&
+                     statusbar_uses_custom(top, mod_name));
+        if (!used || m->update_ref == LUA_NOREF || m->disabled)
+            continue;
+
+        bool due = m->dirty ||
+                   (m->interval_ms > 0 &&
+                    (m->last_run_ms == 0 ||
+                     now_ms - m->last_run_ms >= m->interval_ms));
+        if (!due)
+            continue;
+
+        m->dirty = false;
+        m->last_run_ms = now_ms ? now_ms : 1;
+
+        lua_rawgeti(L, LUA_REGISTRYINDEX, m->update_ref);
+        if (lua_type(L, -1) != LUA_TFUNCTION) {
+            lua_pop(L, 1);
+            continue;
+        }
+
+        LuaWindowProxy *win = push_window_proxy(L, app, engine);
+        LuaPaneProxy *pane = nullptr;
+        Session *active = app ? app_active_session(app) : nullptr;
+        if (active)
+            pane = push_pane_proxy(L, app, active);
+        else
+            lua_pushnil(L);
+
+        begin_budget(engine, LUA_HOOK_BUDGET_NS);
+        int status = lua_pcall(L, 2, 1, 0);
+        end_budget(engine);
+
+        win->alive = false;
+        if (pane)
+            pane->alive = false;
+
+        if (status != LUA_OK) {
+            const char *err = lua_tostring(L, -1);
+            char warn_msg[128];
+            fprintf(stderr, "lua statusbar.%s: %s\n", mod_name,
+                    err ? err : "error");
+            snprintf(warn_msg, sizeof warn_msg,
+                     "Lua statusbar '%s' failed; disabled until reload", mod_name);
+            toast_show(TOAST_WARNING, warn_msg);
+            lua_pop(L, 1);
+            m->disabled = true;
+            continue;
+        }
+
+        StatusbarCustomValue next;
+        if (parse_custom_value(L, -1, mod_name, &next)) {
+            if (memcmp(&engine->custom_values[i], &next, sizeof next) != 0) {
+                engine->custom_values[i] = next;
+                any_changed = true;
+            }
+        }
+        lua_pop(L, 1);
+    }
+
+    return any_changed;
 }

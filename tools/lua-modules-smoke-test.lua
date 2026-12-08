@@ -32,6 +32,75 @@ package.preload["termica"] = function()
         log_error = function(msg) logs[#logs + 1] = "error: " .. msg end,
         toast = function(level, msg) toasts[#toasts + 1] = level .. ": " .. msg end,
         action_callback = function(fn) return { __termica_callback = fn } end,
+        spawn_Queue = {},
+        spawn_async = function(argv, opts, cb)
+            if type(opts) == "function" then
+                cb = opts
+                opts = {}
+            end
+            local q = package.loaded["termica"].spawn_Queue
+            q[#q + 1] = { argv = argv, opts = opts or {}, cb = cb }
+            return true
+        end,
+        load_toml = function(path)
+            local resolved = path
+            local f = io.open(resolved, "r")
+            if not f then
+                resolved = root .. "/examples/" .. path
+                f = io.open(resolved, "r")
+            end
+            assert(f, "load_toml stub could not open " .. tostring(path))
+            local text = f:read("*a")
+            f:close()
+            local out = {}
+            local cur = out
+            for raw in text:gmatch("[^\r\n]+") do
+                local line = raw:gsub("^%s+", ""):gsub("%s+$", "")
+                if line ~= "" and line:sub(1, 1) ~= "#" then
+                    local sec1, sec2 = line:match("^%[([%w_%-]+)%.([%w_%-]+)%]$")
+                    local sec = line:match("^%[([%w_%-]+)%]$")
+                    if sec1 and sec2 then
+                        out[sec1] = out[sec1] or {}
+                        out[sec1][sec2] = out[sec1][sec2] or {}
+                        cur = out[sec1][sec2]
+                    elseif sec then
+                        out[sec] = out[sec] or {}
+                        cur = out[sec]
+                    else
+                        local k, v = line:match("^([%w_%-]+)%s*=%s*\"(.-)\"$")
+                        if k then
+                            cur[k] = v
+                        end
+                    end
+                end
+            end
+            return out
+        end,
+        statusbar = {
+            registered = {},
+            values = {},
+            merge = function(dst, src)
+                dst = type(dst) == "table" and dst or {}
+                if type(src) ~= "table" then return dst end
+                for k, v in pairs(src) do
+                    if type(v) == "table" and type(dst[k]) == "table" then
+                        package.loaded["termica"].statusbar.merge(dst[k], v)
+                    elseif type(v) == "table" then
+                        dst[k] = package.loaded["termica"].statusbar.merge({}, v)
+                    else
+                        dst[k] = v
+                    end
+                end
+                return dst
+            end,
+            register = function(name, opts)
+                package.loaded["termica"].statusbar.registered[name] = opts
+            end,
+            set = function(name, val)
+                package.loaded["termica"].statusbar.values[name] = val
+            end,
+            refresh = function() end,
+        },
         config_dir = root,
         platform = "linux",
         color_presets = {
@@ -480,6 +549,118 @@ do
           end),
           "copilot_usage display = percent shows only percentage")
     os.remove(usage_file)
+end
+
+-- Hybrid TOML + Lua custom statusbar modules (`custom_bars.lua` + `bars/dev_context.toml`).
+do
+    local custom_bars = require("modules.custom_bars")
+    local termica_mod = require("termica")
+    local cb_cfg = {}
+    custom_bars.setup(cb_cfg, { preset = "bars/dev_context.toml" })
+    check(type(cb_cfg.statusbar) == "table" and
+          cb_cfg.statusbar.right_format:find("$custom.venv", 1, true) ~= nil,
+          "custom_bars loaded bars/dev_context.toml into config.statusbar")
+    check(type(termica_mod.statusbar.registered.venv) == "table" and
+          type(termica_mod.statusbar.registered.node) == "table" and
+          type(termica_mod.statusbar.registered.agent) == "table",
+          "custom_bars registered venv, node, and agent statusbar modules")
+
+    local sb_dir = os.tmpname()
+    os.remove(sb_dir)
+    sb_dir = sb_dir .. (package.config:sub(1, 1) == "\\" and "\\termica-cb"
+                                                        or "-termica-cb")
+    check(mkdir(sb_dir) ~= nil, "created custom_bars temp directory")
+    check(mkdir(sb_dir .. "/.venv") ~= nil, "created custom_bars .venv")
+    write_file(sb_dir .. "/.venv/pyvenv.cfg", "version = 3.12.4\n")
+    write_file(sb_dir .. "/.nvmrc", "v22.9.0\n")
+
+    local cb_pane = new_pane()
+    cb_pane.cwd = sb_dir
+    cb_pane.user_vars = { AGENT_NAME = "omp", AGENT_STATE = "needs_input" }
+    cb_pane.get_user_vars = function() return cb_pane.user_vars end
+
+    local venv_val = termica_mod.statusbar.registered.venv.update(window, cb_pane)
+    local node_val = termica_mod.statusbar.registered.node.update(window, cb_pane)
+    local agent_val = termica_mod.statusbar.registered.agent.update(window, cb_pane)
+    check(venv_val == ".venv (3.12)", "custom_bars detected Python venv version")
+    check(node_val == "v22.9.0", "custom_bars detected .nvmrc Node version")
+    check(type(agent_val) == "table" and agent_val.value == "omp:needs_input" and
+          agent_val.severity == "warn",
+          "custom_bars formatted agent warning status from user vars")
+    remove_tree(sb_dir)
+end
+
+-- Hybrid TOML + Lua weather bar module (`weather_bar.lua` + `bars/weather.toml` + `curl` via `spawn_async`).
+do
+    local weather_bar = require("modules.weather_bar")
+    local termica_mod = require("termica")
+    local w_tmp = os.tmpname()
+    os.remove(w_tmp)
+    local cache_file = w_tmp .. "-wttr-cache.txt"
+    local fake_now = 1700000000
+
+    -- Verify icon & severity mapping across conditions and day/night hours.
+    local sun_icon, sun_sev = weather_bar.pick_icon_and_severity("o", "Sunny", "+22°C", 13)
+    local night_icon, _     = weather_bar.pick_icon_and_severity("o", "Clear", "+16°C", 23)
+    local rain_icon, rain_s = weather_bar.pick_icon_and_severity("/", "Light rain", "+14°C", 10)
+    local stm_icon, stm_sev = weather_bar.pick_icon_and_severity("/!", "Thunderstorm", "+25°C", 15)
+    check(sun_icon == "\u{F0599}" and sun_sev == "ok", "weather_bar maps sunny day to nf-md-weather_sunny")
+    check(night_icon == "\u{F0594}", "weather_bar maps clear night to nf-md-weather_night")
+    check(rain_icon == "\u{F0597}" and rain_s == "warn", "weather_bar maps rain to warning severity")
+    check(stm_icon == "\u{F0593}" and stm_sev == "crit", "weather_bar maps thunderstorm to critical severity")
+
+    -- Setup on top_bar with `display_mode = "temp"`, trigger update -> curl spawn_async -> statusbar.set.
+    termica_mod.spawn_Queue = {}
+    local w_cfg = {}
+    weather_bar.setup(w_cfg, {
+        bar = "top_bar",
+        location = "New York",
+        units = "m",
+        display_mode = "temp",
+        cache_path = cache_file,
+        now = function() return fake_now end,
+    })
+    check(type(w_cfg.top_bar) == "table" and
+          w_cfg.top_bar.right_format:find("$custom.weather", 1, true) ~= nil and
+          type(w_cfg.top_bar.custom) == "table" and
+          type(w_cfg.top_bar.custom.weather) == "table",
+          "weather_bar loaded bars/weather.toml and injected $custom.weather into top_bar")
+
+    local reg = termica_mod.statusbar.registered.weather
+    check(type(reg) == "table" and type(reg.update) == "function",
+          "weather_bar registered $custom.weather provider")
+    check(reg.update() == nil and #termica_mod.spawn_Queue == 1,
+          "weather_bar spawns async curl job when uncached")
+    local job = termica_mod.spawn_Queue[1]
+    check(job.argv[1] == "curl" and job.argv[#job.argv]:find("wttr.in/New+York", 1, true) ~= nil,
+          "weather_bar builds URL-encoded wttr.in curl command")
+
+    -- Deliver simulated curl stdout and verify pushed icon + temperature and disk cache.
+    job.cb(0, "o|Sunny|+24°C|+25°C|42%|↑9km/h\n", false)
+    local pushed = termica_mod.statusbar.values.weather
+    check(type(pushed) == "table" and pushed.symbol == "\u{F0599} " and
+          pushed.value == "24°C" and pushed.severity == "ok",
+          "weather_bar pushes Nerd Font icon and temperature on curl completion")
+
+    -- Test standalone icon-only mode (`display_mode = "icon"`) reading warm cache immediately.
+    weather_bar.setup(w_cfg, {
+        bar = "statusbar",
+        display_mode = "icon",
+        cache_path = cache_file,
+        now = function() return fake_now + 10 end,
+    })
+    local icon_init = termica_mod.statusbar.registered.weather.value
+    check(type(icon_init) == "table" and icon_init.symbol == "\u{F0599}" and icon_init.value == "",
+          "weather_bar icon mode loads cached standalone icon immediately")
+
+    -- Detail hotkey shows toast with condition, feels-like, humidity, and wind.
+    toasts = {}
+    local detail_win = new_window()
+    w_cfg.keys["Ctrl+Shift+Y"].__termica_callback(detail_win, new_pane())
+    check(#detail_win.window_toasts == 1 and
+          detail_win.window_toasts[1]:find("Humidity 42%", 1, true) ~= nil,
+          "weather_bar Ctrl+Shift+Y toast displays full wttr.in details")
+    os.remove(cache_file)
 end
 
 print(string.format("PASS: %d module smoke checks", checks))

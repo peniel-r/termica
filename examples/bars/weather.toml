@@ -1,0 +1,9 @@
+# Declarative TOML module fragment for `$custom.weather` (`examples/modules/weather_bar.lua`).
+# Loaded via `termica.load_toml("bars/weather.toml")` and merged into `config.statusbar` or `config.top_bar`.
+
+[custom.weather]
+format         = "[$symbol$value]($style)"
+symbol         = "󰖐 "
+style          = "fg:#89dceb bold"
+style_warning  = "fg:#f9e2af bold"
+style_critical = "fg:#f38ba8 bold"

@@ -1401,6 +1401,8 @@ static void statusbar_fill_state(App *app, const StatusbarView *view,
         if (uv && uv[0])
             state->copilot.value = uv;
     }
+    state->custom_count =
+        lua_engine_custom_statusbar_values(app->lua, &state->custom);
     if (!term)
         return;
 
@@ -1720,6 +1722,9 @@ void chrome_statusbar_tick(App *app)
                                      app->settings.statusbar);
     redraw |= statusbar_copilot_tick(&app->top_bar, &app->top_bar_runtime,
                                      app->settings.top_bar);
+    redraw |= lua_engine_tick_statusbar(app->lua, app,
+                                        &app->statusbar, app->settings.statusbar,
+                                        &app->top_bar, app->settings.top_bar);
     time_t now;
     struct tm local;
     int second;

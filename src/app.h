@@ -133,6 +133,8 @@ typedef struct App {
     Glyphs           statusbar_glyphs;
     Statusbar        top_bar;
     Glyphs           top_bar_glyphs;
+    Statusbar        base_statusbar;
+    Statusbar        base_top_bar;
     StatusbarRuntime statusbar_runtime;
     StatusbarRuntime top_bar_runtime;
     char             statusbar_user[1024];

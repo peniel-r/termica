@@ -200,6 +200,7 @@ function Seed-ConfigDirectory([string] $installDir) {
         }
     }
     $seeded += Copy-MissingTree (Join-Path $installDir 'examples\modules') (Join-Path $configDir 'modules')
+    $seeded += Copy-MissingTree (Join-Path $installDir 'examples\bars') (Join-Path $configDir 'bars')
     $seeded += Copy-MissingTree (Join-Path $installDir 'integrations') (Join-Path $configDir 'integrations')
     if ($seeded -gt 0) {
         Write-Host "  seeded $seeded missing config/integration file(s) into $configDir"

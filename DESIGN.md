@@ -470,7 +470,7 @@ otherwise.
   and C/C++ compilation. This replaces the previous CMake/llvm-mingw decision;
   there is no wrapper or alternate preset toolchain. Pin package URLs and
   content hashes in `build.zig.zon`. Default builds are ReleaseFast and
-  `0.3.0-dev`; `-Drelease=true` produces `0.3.0`. Standard target and prefix
+  `0.3.1-dev`; `-Drelease=true` produces `0.3.1`. Standard target and prefix
   options control cross-compilation and staging. Git revision lookup is optional.
 - **Consequences:** Windows requires no Visual Studio or separate compiler.
   Unix still needs its native system SDK and development libraries. The exact
@@ -851,6 +851,12 @@ otherwise.
   - Keep `WindowProxy`, `PaneProxy`, and `DrawContext` userdata guarded by an
     `alive` flag cleared immediately upon callback return, and keep reload
     requests deferred to the main loop so a callback never destroys its own VM.
+  - Expose `termica.load_toml` / `termica.parse_toml` (backed by `tomlc17` with
+    a `__gc` document guard so Lua memory-cap or watchdog `longjmp`s never leak
+    C parser allocations), non-destructive `config.statusbar` / `config.top_bar`
+    in-memory overlays, and up to 16 throttled `$custom.<name>` providers
+    (`termica.statusbar.register` / `set` / `refresh`) whose cached C outputs
+    render with zero Lua calls on the draw path.
 - **Consequences:** Config files gain full Lua modularity, dynamic key actions,
   and low-overhead 2D chrome/overlay extensibility while zero-hook frames pay
   zero Lua cost. Pre-alpha `termica.toml` compatibility is intentionally

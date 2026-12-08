@@ -30,7 +30,7 @@ right_format  = "$disk $time"
 height        = 0  # 0 = automatic from bar font metrics; explicit logical px capped at 96
 ```
 
-- **Available modules:** `directory`, `git_branch`, `git_status`, `cmd_status`, `cmd_duration`, `time`, `busy`, `user`, `hostname`, `ram`, `cpu`, `disk`, `copilot`, `cava`, and named `$image.<name>` modules (`[image.<name>]`).
+- **Available modules:** `directory`, `git_branch`, `git_status`, `cmd_status`, `cmd_duration`, `time`, `busy`, `user`, `hostname`, `ram`, `cpu`, `disk`, `copilot`, `cava`, named `$image.<name>` modules (`[image.<name>]`), and Lua-backed `$custom.<name>` modules (`[custom.<name>]`).
 - **Styling:** `[text]($style)` groups accept `fg:#RRGGBB bg:#RRGGBB bold italic underline dim`. A space immediately following an empty module is collapsed automatically.
 - **Fonts & height:** Each bar has its own `[font]` (`face`, `size >= 9`) and `height` (`0..96` logical px).
 - **Resource metrics (`$ram`, `$cpu`, `$disk`):** Sampled locally once per second on a worker thread only when present in a visible bar (never reflects remote SSH hosts). Supports `$percentage`, `$used`, `$total`, and `$free` with decimal (`1000`) units. `[ram]` and `[disk]` accept `display = "both" | "percent" | "quantity"`.
@@ -39,6 +39,43 @@ height        = 0  # 0 = automatic from bar font metrics; explicit logical px ca
 - **Inline images (`$image.<name>`):** Supports SVG via PlutoSVG (`currentColor` bound to the active foreground) and raster pixmaps. See [`examples/statusbar-images.toml`](../examples/statusbar-images.toml) and [`examples/termica-banner.svg`](../examples/termica-banner.svg).
 
 See [`docs/configuration.md`](configuration.md#statusbartoml-and-top_bartoml) for every option and default.
+
+## Hybrid Lua TOML loader & custom `$custom.<name>` modules
+
+By default, Termica loads `statusbar.toml` and `top_bar.toml` directly in C with zero Lua execution on frame renders. When you want reusable TOML presets, conditional bar switching, or custom dynamic segments, `termica.lua` acts as a **TOML module loader and custom provider host** without overwriting your `.toml` files on disk:
+
+```lua
+local termica = require("termica")
+local config = termica.config_builder()
+
+-- 1. Load one or more TOML presets/fragments (auto-watched for live reload)
+--    and layer them over statusbar.toml (set `inherit = false` to replace it):
+local dev_bar = termica.load_toml("bars/dev_context.toml")
+config.statusbar = termica.statusbar.merge(dev_bar, {
+  directory = { truncation_length = 2 },
+})
+
+-- 2. Register a custom `$custom.k8s` module styled by `[custom.k8s]` in TOML:
+termica.statusbar.register("k8s", {
+  symbol = "󱃾 ",
+  style = "fg:#7dcfff bold",
+  style_warning = "fg:#e0af68 bold",
+  interval_ms = 5000,   -- >= 250 ms, or 0 for event/push-only
+  on_change = true,     -- also refresh on tab, CWD, command, or SetUserVar changes
+  update = function(_window, pane)
+    local ctx = pane and pane:get_user_var("KUBE_CTX") or ""
+    if ctx == "" then return nil end -- nil / "" / false collapses cleanly
+    return {
+      value = ctx,
+      severity = ctx:find("prod", 1, true) and "warn" or "ok",
+    }
+  end,
+})
+
+return config
+```
+
+Custom providers run only on timer/event ticks (guarded by the 4 ms Lua hook watchdog) and only when `$custom.<name>` is referenced in a visible bar; frame rendering reads cached C strings at native speed. Return a string/number, `nil`/`false` to hide, or a table (`{ value, symbol, style, severity = "ok"|"warn"|"crit", used, remaining, total, percentage, quantity, bytes }`)—which automatically participates in `[custom.<name>] display = "both" | "percent" | "quantity"`. For network/CLI providers (such as `curl` against `wttr.in`), use `termica.spawn_async(argv, opts, cb)` + `termica.statusbar.set(...)` so the UI never blocks; see [`examples/bars/weather.toml`](../examples/bars/weather.toml), [`examples/modules/weather_bar.lua`](../examples/modules/weather_bar.lua), [`examples/bars/dev_context.toml`](../examples/bars/dev_context.toml), and [`examples/modules/custom_bars.lua`](../examples/modules/custom_bars.lua).
 
 ## Shell integration
 

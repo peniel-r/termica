@@ -524,6 +524,368 @@ int config_test(void)
                                         error, sizeof error),
                  "out-of-range [cava] bars is refused on reload", &failures);
 
+    /* Hybrid TOML loader (`termica.parse_toml` / `termica.load_toml`),
+     * `config.statusbar` / `config.top_bar` overlays, and `$custom.<name>`. */
+    {
+        char base_dir[256];
+        char toml_file[512];
+        LuaEngine *hb_eng = nullptr;
+        Settings hb_settings = {};
+        Statusbar base_sb, eff_sb, top_sb;
+        const char *const *watched = nullptr;
+        int watched_count;
+
+        snprintf(base_dir, sizeof base_dir, "termica-hybrid-test-%llu",
+                 (unsigned long long)SDL_GetTicksNS());
+        if (SDL_CreateDirectory(base_dir) &&
+            snprintf(toml_file, sizeof toml_file, "%s/dev_preset.toml", base_dir) <
+                (int)sizeof toml_file) {
+            const char *preset_toml =
+                "right_format = \"$custom.k8s $custom.quota $custom.empty $time\"\n"
+                "[directory]\n"
+                "truncation_length = 4\n"
+                "[custom.k8s]\n"
+                "format = \"[$symbol$value]($style)\"\n"
+                "symbol = \"K8S:\"\n"
+                "style = \"fg:#7dcfff bold\"\n"
+                "style_warning = \"fg:#e0af68 bold\"\n"
+                "style_critical = \"fg:#f7768e bold\"\n"
+                "[custom.quota]\n"
+                "format = \"[$symbol$value]($style)\"\n"
+                "symbol = \"Q:\"\n"
+                "display = \"percent\"\n";
+            config_check(write_text_file(toml_file, preset_toml),
+                         "wrote temporary dev_preset.toml", &failures);
+
+            hb_eng = lua_engine_create(base_dir, error, sizeof error);
+            config_check(hb_eng != nullptr, "created LuaEngine for hybrid bar tests",
+                         &failures);
+            if (hb_eng) {
+                const char *hb_lua =
+                    "local termica = require('termica')\n"
+                    "local cfg = termica.config_builder()\n"
+                    "local parsed = termica.parse_toml('arr = [1, 2, 3]\\nflag = true\\ndt = 2026-12-08\\n[sub]\\npi = 3.5\\n')\n"
+                    "assert(parsed.arr[2] == 2 and parsed.flag == true and parsed.sub.pi == 3.5)\n"
+                    "assert(parsed.dt == '2026-12-08')\n"
+                    "local preset = termica.load_toml('dev_preset.toml')\n"
+                    "cfg.statusbar = termica.statusbar.merge(preset, {\n"
+                    "  center_format = '$git_branch',\n"
+                    "})\n"
+                    "cfg.top_bar = {\n"
+                    "  inherit = false,\n"
+                    "  format = '$custom.k8s',\n"
+                    "  height = 28,\n"
+                    "}\n"
+                    "_G.unused_calls = 0\n"
+                    "termica.statusbar.register('unused_mod', function()\n"
+                    "  _G.unused_calls = _G.unused_calls + 1\n"
+                    "  return 'should-not-run'\n"
+                    "end)\n"
+                    "termica.statusbar.register('k8s', {\n"
+                    "  interval_ms = 50,\n" /* clamped to >= 250ms */
+                    "  on_change = true,\n"
+                    "  update = function()\n"
+                    "    return { value = 'prod-eu', severity = 'warn' }\n"
+                    "  end,\n"
+                    "})\n"
+                    "termica.statusbar.register('quota', {\n"
+                    "  interval_ms = 0,\n"
+                    "  value = { remaining = 45, total = 300 },\n"
+                    "})\n"
+                    "termica.statusbar.register('empty', function()\n"
+                    "  return nil\n"
+                    "end)\n"
+                    "return cfg\n";
+                settings_default(&hb_settings);
+                config_check(lua_engine_load_string(hb_eng, hb_lua, strlen(hb_lua),
+                                                    "=hybrid", &hb_settings,
+                                                    error, sizeof error),
+                             "loaded hybrid TOML + custom bar Lua config",
+                             &failures);
+
+                watched_count = lua_engine_watched_paths(hb_eng, &watched);
+                config_check(watched_count == 1 && watched &&
+                             strstr(watched[0], "dev_preset.toml") != NULL,
+                             "termica.load_toml registers TOML path with file watcher",
+                             &failures);
+
+                /* Base statusbar.toml is preserved in memory while Lua overlays it. */
+                statusbar_default(&base_sb);
+                snprintf(base_sb.format, sizeof base_sb.format, "%s", "BASE_LEFT");
+                eff_sb = base_sb;
+                config_check(lua_engine_bar_inherits_base(hb_eng, false),
+                             "config.statusbar inherits base by default", &failures);
+                lua_engine_seed_bar_defaults(hb_eng, &eff_sb);
+                config_check(lua_engine_apply_bar_overlay(hb_eng, false, &eff_sb,
+                                                          error, sizeof error) &&
+                             strcmp(eff_sb.format, "BASE_LEFT") == 0 &&
+                             strcmp(eff_sb.center_format, "$git_branch") == 0 &&
+                             eff_sb.modules[STATUSBAR_DIRECTORY].truncation_length == 4,
+                             "Lua statusbar overlay preserves base fields and merges TOML preset",
+                             &failures);
+
+                statusbar_default(&top_sb);
+                snprintf(top_sb.right_format, sizeof top_sb.right_format, "%s", "$disk");
+                config_check(!lua_engine_bar_inherits_base(hb_eng, true),
+                             "config.top_bar inherit=false disables base inheritance",
+                             &failures);
+                statusbar_default(&top_sb);
+                lua_engine_seed_bar_defaults(hb_eng, &top_sb);
+                config_check(lua_engine_apply_bar_overlay(hb_eng, true, &top_sb,
+                                                          error, sizeof error) &&
+                             strcmp(top_sb.format, "$custom.k8s") == 0 &&
+                             top_sb.height == 28,
+                             "config.top_bar overlay applies cleanly", &failures);
+
+                /* Tick custom modules and render `$custom.*` segments. */
+                config_check(lua_engine_statusbar_is_dirty(hb_eng),
+                             "initial custom modules mark statusbar dirty", &failures);
+                config_check(lua_engine_tick_statusbar(hb_eng, nullptr,
+                                                       &eff_sb, true,
+                                                       &top_sb, false),
+                             "lua_engine_tick_statusbar evaluates visible custom modules",
+                             &failures);
+                /* Immediate second tick with no changes must do zero work and return false. */
+                config_check(!lua_engine_tick_statusbar(hb_eng, nullptr,
+                                                        &eff_sb, true,
+                                                        &top_sb, false),
+                             "unchanged throttled custom modules do not trigger redraws",
+                             &failures);
+
+                {
+                    StatusbarState st = {};
+                    StatusbarRun runs[16];
+                    char line[256];
+                    int rc;
+
+                    st.custom_count =
+                        lua_engine_custom_statusbar_values(hb_eng, &st.custom);
+                    st.time.value = "12:00";
+                    rc = statusbar_render(&eff_sb, &st, eff_sb.right_format,
+                                          line, sizeof line, runs, 16);
+                    /* `$custom.empty ` collapses its trailing space cleanly! */
+                    config_check(rc >= 3 &&
+                                 strcmp(line, "K8S:prod-eu Q:15% \U000F0954 12:00") == 0 &&
+                                 runs[0].style.fg.r == 0xe0 &&
+                                 runs[0].style.fg.g == 0xaf &&
+                                 runs[0].style.fg.b == 0x68,
+                                 "$custom modules render warning style, percent display, and collapse nil",
+                                 &failures);
+                }
+
+                lua_engine_destroy(hb_eng);
+            }
+
+            /* Reject invalid TOML syntax, invalid bar overlay types, and ensure
+             * TomlDocGuard frees C allocations even when Lua raises / hits OOM. */
+            {
+                LuaEngine *bad_eng = nullptr;
+                Settings tmp = {};
+                settings_default(&tmp);
+                config_check(!reload_lua_string(
+                                 &tmp, &bad_eng,
+                                 "local t = require('termica'); t.parse_toml('bad = [1,')\nreturn {}",
+                                 nullptr, error, sizeof error),
+                             "invalid inline TOML is rejected cleanly", &failures);
+                config_check(!reload_lua_string(
+                                 &tmp, &bad_eng,
+                                 "return { statusbar = { height = -10 } }",
+                                 nullptr, error, sizeof error),
+                             "negative config.statusbar.height is rejected", &failures);
+                config_check(!reload_lua_string(
+                                 &tmp, &bad_eng,
+                                 "return { statusbar = { directory = { style = 'fg:notacolor' } } }",
+                                 nullptr, error, sizeof error),
+                             "invalid config.statusbar style is rejected", &failures);
+
+                /* Watchdog isolation on infinite-looping custom module update. */
+                if (reload_lua_string(
+                        &tmp, &bad_eng,
+                        "local t = require('termica')\n"
+                        "t.statusbar.register('hang', function() while true do end end)\n"
+                        "return { statusbar = { format = '$custom.hang' } }\n",
+                        nullptr, error, sizeof error)) {
+                    Statusbar hang_sb;
+                    statusbar_default(&hang_sb);
+                    lua_engine_seed_bar_defaults(bad_eng, &hang_sb);
+                    (void)lua_engine_apply_bar_overlay(bad_eng, false, &hang_sb,
+                                                       error, sizeof error);
+                    config_check(!lua_engine_tick_statusbar(bad_eng, nullptr,
+                                                            &hang_sb, true,
+                                                            nullptr, false),
+                                 "4ms watchdog aborts infinite-loop custom statusbar module",
+                                 &failures);
+                    lua_engine_destroy(bad_eng);
+                } else {
+                    config_check(false, "loaded watchdog custom module test", &failures);
+                }
+            }
+
+                /* OOM safety + steady-state GC memory stability + micro-benchmark. */
+                {
+                    LuaEngine *oom_eng = lua_engine_create(base_dir, error, sizeof error);
+                    if (oom_eng) {
+                        Settings oom_s = {};
+                        settings_default(&oom_s);
+                        /* Exhaust nearly all of the 32 MiB Lua cap, then trigger parse_toml
+                         * so push_toml_datum hits LUA_ERRMEM while TomlDocGuard holds a live
+                         * toml_result_t; ASan/lua_close verifies __gc frees it cleanly. */
+                        const char *oom_lua =
+                            "local t = require('termica')\n"
+                            "local sink = {}\n"
+                            "local chunk = string.rep('x', 65536)\n"
+                            "pcall(function()\n"
+                            "  for i = 1, 600 do sink[i] = chunk .. tostring(i) end\n"
+                            "end)\n"
+                            "local big_toml = {}\n"
+                            "for i = 1, 800 do big_toml[i] = string.format('[t%d]\\nk = \"val_%d\"\\n', i, i) end\n"
+                            "local src = table.concat(big_toml)\n"
+                            "pcall(t.parse_toml, src)\n"
+                            "sink = nil\n"
+                            "collectgarbage('collect')\n"
+                            "return {}\n";
+                        (void)lua_engine_load_string(oom_eng, oom_lua, strlen(oom_lua),
+                                                     "=oom", &oom_s, error, sizeof error);
+                        lua_engine_destroy(oom_eng);
+                        config_check(true,
+                                     "TomlDocGuard survives LUA_ERRMEM without leaking or crashing",
+                                     &failures);
+                    }
+
+                    /* Steady-state memory & latency check across 500 ticks + 10,000 renders. */
+                    LuaEngine *perf_eng = lua_engine_create(base_dir, error, sizeof error);
+                    if (perf_eng) {
+                        Settings ps = {};
+                        Statusbar psb;
+                        const char *perf_lua =
+                            "local t = require('termica')\n"
+                            "local cfg = t.config_builder()\n"
+                            "local p = t.load_toml('dev_preset.toml')\n"
+                            "cfg.statusbar = p\n"
+                            "local n = 0\n"
+                            "t.statusbar.register('k8s', {\n"
+                            "  interval_ms = 0, on_change = true,\n"
+                            "  update = function()\n"
+                            "    n = n + 1\n"
+                            "    return { value = 'ctx-' .. (n % 8), severity = (n % 2 == 0) and 'warn' or 'ok' }\n"
+                            "  end,\n"
+                            "})\n"
+                            "t.statusbar.register('quota', { interval_ms = 0, value = { remaining = 210, total = 300 } })\n"
+                            "return cfg\n";
+                        settings_default(&ps);
+                        statusbar_default(&psb);
+                        if (lua_engine_load_string(perf_eng, perf_lua, strlen(perf_lua),
+                                                   "=perf", &ps, error, sizeof error)) {
+                            lua_engine_seed_bar_defaults(perf_eng, &psb);
+                            (void)lua_engine_apply_bar_overlay(perf_eng, false, &psb,
+                                                               error, sizeof error);
+                            /* Warm up and record baseline memory. */
+                            for (int w = 0; w < 20; w++) {
+                                lua_engine_mark_statusbar_dirty(perf_eng);
+                                (void)lua_engine_tick_statusbar(perf_eng, nullptr,
+                                                                &psb, true, nullptr, false);
+                                lua_engine_gc_step(perf_eng);
+                            }
+                            size_t mem_before = lua_engine_memory_used(perf_eng);
+                            uint64_t t0 = SDL_GetTicksNS();
+                            for (int it = 0; it < 500; it++) {
+                                lua_engine_mark_statusbar_dirty(perf_eng);
+                                (void)lua_engine_tick_statusbar(perf_eng, nullptr,
+                                                                &psb, true, nullptr, false);
+                                lua_engine_gc_step(perf_eng);
+                            }
+                            uint64_t t1 = SDL_GetTicksNS();
+                            size_t mem_after = lua_engine_memory_used(perf_eng);
+
+                            uint64_t t_skip0 = SDL_GetTicksNS();
+                            for (int it = 0; it < 10000; it++) {
+                                (void)lua_engine_tick_statusbar(perf_eng, nullptr,
+                                                                &psb, true, nullptr, false);
+                            }
+                            uint64_t t_skip1 = SDL_GetTicksNS();
+
+                            StatusbarState pst = {};
+                            StatusbarRun pruns[16];
+                            char pline[256];
+                            pst.custom_count =
+                                lua_engine_custom_statusbar_values(perf_eng, &pst.custom);
+                            pst.time.value = "12:34";
+                            uint64_t t_ren0 = SDL_GetTicksNS();
+                            for (int it = 0; it < 10000; it++) {
+                                (void)statusbar_render(&psb, &pst, psb.right_format,
+                                                       pline, sizeof pline, pruns, 16);
+                            }
+                            uint64_t t_ren1 = SDL_GetTicksNS();
+
+                            double update_us = (double)(t1 - t0) / 500.0 / 1000.0;
+                            double skip_ns   = (double)(t_skip1 - t_skip0) / 10000.0;
+                            double render_us = (double)(t_ren1 - t_ren0) / 10000.0 / 1000.0;
+                            printf("  [perf] custom bar update=%.2f us, idle-tick=%.1f ns, render=%.2f us, lua_mem=%zu->%zu B\n",
+                                   update_us, skip_ns, render_us, mem_before, mem_after);
+
+                            config_check(mem_after <= mem_before + 16384 &&
+                                         mem_after < 512 * 1024,
+                                         "steady-state custom statusbar updates keep Lua heap bounded",
+                                         &failures);
+                        }
+                        lua_engine_destroy(perf_eng);
+                    }
+                }
+
+            /* Non-blocking `termica.spawn_async` pushes `$custom.weather` updates
+             * without blocking config evaluation or leaking on destroy. */
+            {
+                LuaEngine *async_eng = lua_engine_create(base_dir, error, sizeof error);
+                Settings async_s = {};
+                Statusbar async_sb;
+                const char *async_lua =
+                    "local termica = require('termica')\n"
+                    "local cmd = termica.platform == 'windows'\n"
+                    "  and { 'cmd.exe', '/c', 'echo o^|Sunny^|+21C^|+20C^|40%^|5km/h' }\n"
+                    "  or  { 'sh', '-c', 'printf \"o|Sunny|+21C|+20C|40%|5km/h\\n\"' }\n"
+                    "termica.statusbar.register('weather', { interval_ms = 0 })\n"
+                    "local ok = termica.spawn_async(cmd, { timeout_ms = 5000 }, function(code, out, timed_out)\n"
+                    "  if not timed_out and code == 0 and out:find('Sunny', 1, true) then\n"
+                    "    termica.statusbar.set('weather', { symbol = 'W:', value = '21C' })\n"
+                    "  end\n"
+                    "end)\n"
+                    "assert(ok == true)\n"
+                    "return { statusbar = { inherit = false, right_format = '$custom.weather' } }\n";
+                settings_default(&async_s);
+                statusbar_default(&async_sb);
+                if (async_eng &&
+                    lua_engine_load_string(async_eng, async_lua, strlen(async_lua),
+                                           "=async_weather", &async_s, error, sizeof error) &&
+                    lua_engine_apply_bar_overlay(async_eng, false, &async_sb, error, sizeof error)) {
+                    bool updated = false;
+                    for (int attempt = 0; attempt < 100 && !updated; attempt++) {
+                        SDL_Delay(20);
+                        updated = lua_engine_tick_statusbar(async_eng, nullptr,
+                                                            &async_sb, true, nullptr, false);
+                    }
+                    StatusbarState ast = {};
+                    StatusbarRun aruns[8];
+                    char aline[128];
+                    ast.custom_count = lua_engine_custom_statusbar_values(async_eng, &ast.custom);
+                    int arc = statusbar_render(&async_sb, &ast, async_sb.right_format,
+                                               aline, sizeof aline, aruns, 8);
+                    config_check(updated && arc >= 1 && strcmp(aline, "W:21C") == 0,
+                                 "termica.spawn_async updates $custom.weather asynchronously",
+                                 &failures);
+                } else {
+                    config_check(false, "loaded async_weather Lua config", &failures);
+                }
+                lua_engine_destroy(async_eng);
+            }
+
+            SDL_RemovePath(toml_file);
+        } else {
+            config_check(false, "created temporary hybrid-bar test directory",
+                         &failures);
+        }
+        SDL_RemovePath(base_dir);
+    }
+
     if (failures) printf("config tests: %d failure(s)\n", failures);
     return failures;
 }

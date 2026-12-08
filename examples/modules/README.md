@@ -23,7 +23,9 @@ $XDG_CONFIG_HOME/termica/     (Linux/macOS; defaults to ~/.config/termica/)
     ├── theme.lua
     ├── watermark.lua
     ├── agent_hub.lua
-    └── copilot_usage.lua
+    ├── copilot_usage.lua
+    ├── custom_bars.lua
+    └── weather_bar.lua
 ```
 
 Then enable any combination from `termica.lua`:
@@ -100,6 +102,8 @@ return config
 | `watermark.lua` | `ctx:image()` with a cached relative SVG/PNG/BMP/JPEG, configurable placement, aspect ratio, and alpha. |
 | `agent_hub.lua` | Agentic LLM harness HUD, `user-var-changed` background attention toasts, tab status badges, 7-harness launcher (`window:new_tab(opts)`), and send-selection-to-agent (`pane:get_selection`, `window:send_text_to_tab`). |
 | `copilot_usage.lua` | GitHub Enterprise / Copilot remaining quota HUD pill with color-coded progress bar, low-budget warning toasts, and `Ctrl+Shift+U` detail view. |
+| `custom_bars.lua` | Hybrid TOML + Lua bar composition (`termica.load_toml`, `termica.statusbar.merge`, `config.statusbar`) and event-driven `$custom.venv`, `$custom.node`, and `$custom.agent` status bar modules (`examples/bars/dev_context.toml`). |
+| `weather_bar.lua` | Live `$custom.weather` Nerd Font weather icon + temperature in `statusbar` or `top_bar` fetched asynchronously from `wttr.in` via `curl` (`termica.spawn_async` + `examples/bars/weather.toml` + disk cache + `Ctrl+Shift+Y` forecast toast). |
 
 ## Hook ownership
 

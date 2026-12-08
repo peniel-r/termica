@@ -81,5 +81,7 @@ end)
 -- require("modules.theme").apply(config, { preset = "dark" })
 -- require("modules.watermark").setup({ path = "termica-banner.svg" })
 -- require("modules.tab_titles").setup({ show_git = true })
+-- require("modules.custom_bars").setup(config, { preset = "bars/dev_context.toml" })
+-- require("modules.weather_bar").setup(config, { bar = "top_bar", location = "", units = "m" })
 
 return config

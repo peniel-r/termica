@@ -161,6 +161,7 @@ def statusbar_reference(status, header):
     constants = dict(re.findall(r'^#define\s+(STATUSBAR_\w+)\s+(\d+)\b', header, re.M))
     height_max = constants['STATUSBAR_HEIGHT_MAX']
     width_max = constants['STATUSBAR_IMAGE_WIDTH_MAX']
+    max_custom = constants['STATUSBAR_MAX_CUSTOM']
     max_images = constants['STATUSBAR_MAX_IMAGES']
     ids = function(status, 'module_id')
     modules = re.findall(r'key_is\(name,\s*"([^"]+)"\)\s*\)\s*return\s+STATUSBAR_(\w+)', ids)
@@ -291,6 +292,21 @@ def statusbar_reference(status, header):
         (code('width'), code('0'), 'Integer, logical pixels (`0` = preserve aspect ratio; values above ' + width_max + ' are clamped to ' + width_max + ').'),
         (code('scale_mode'), code('"linear"'), '`linear` (smooth filtering, recommended for SVGs/banners) or `nearest` (crisp pixel art / small icons).'),
     ])
+    known_custom = set(re.findall(r'key_is\(key,\s*"([^"]+)"\)', function(status, 'apply_custom_entry')))
+    if known_custom != {'format', 'symbol', 'style', 'style_warning', 'style_critical', 'display'}:
+        raise ValueError('statusbar custom keys changed: ' + str(known_custom))
+    lines.extend([
+        '### `[custom.<name>]`', '',
+        'Up to ' + max_custom + ' named Lua-backed status bar modules can be styled in TOML (`[custom.<name>]`, referenced via `$custom.<name>`) and populated from `termica.lua` with `termica.statusbar.register(name, fn_or_opts)` or `termica.statusbar.set(name, value)`. Modules returning `nil`, `false`, or `""` collapse cleanly with their trailing space. When the Lua provider returns usage fields (`used`/`remaining` + `total`, or `percentage` + `quantity`), templates also substitute `$percentage`, `$used`, `$total`, and `$free` and honor `display`.', '',
+    ])
+    write_table(lines, ('Key', 'Default', 'Meaning'), [
+        (code('format'), code('"[$symbol$value]($style)"'), 'Module template (`$symbol`, `$value`, `$percentage`, `$used`, `$total`, `$free`, `$style`).'),
+        (code('symbol'), code('""'), 'Default symbol in `$symbol` unless overridden dynamically by the Lua return table.'),
+        (code('style'), code('""'), 'Normal style applied by `$style`.'),
+        (code('style_warning'), code('"fg:#e0af68"'), 'Style applied when the Lua return table sets `severity = "warn"`.'),
+        (code('style_critical'), code('"fg:#f7768e bold"'), 'Style applied when the Lua return table sets `severity = "crit"`.'),
+        (code('display'), code('"both"'), 'What `$value` shows when usage metrics are returned: `both` (default), `percent`, or `quantity`.'),
+    ])
     return lines
 
 
@@ -353,9 +369,16 @@ def generate():
                   '- `render-background` / `render-overlay`: `function(ctx)` receives a retained `DrawContext` with read-only metrics (`width`, `height`, `scale`, `grid_left`, `grid_top`, `grid_width`, `grid_height`, `cell_width`, `cell_height`, `time_ms`, `focused`, `active_tab`, `tab_count`, `backdrop`, `opacity`) and 2D drawing methods (`fill_rect`, `stroke_rect`, `rounded_rect`, `line`, `text`, `image`, `request_redraw`). Draw lists are cached in C until state changes or `request_redraw(ms)` expires.',
                   '- `format-tab-title`: `function(tab)` receives `{ tab_index, is_active, title, cwd, command_running }` and returns a string (cached until tab/title/cwd state changes).',
                   '- `config-reloaded` / `window-config-changed`: `function(window)` receives a `WindowProxy`.', '',
+                  '### Hybrid TOML bar loader & custom bar modules (`termica.load_toml`, `termica.statusbar`)', '',
+                  '- `termica.load_toml(path)`: Parses a TOML file via the embedded C `tomlc17` parser (up to 256 KiB; relative paths resolve against `termica.config_dir` first, `~/` expands to home) and registers it with the live-reload file watcher.',
+                  '- `termica.parse_toml(str)`: Parses an in-memory TOML string into a Lua table.',
+                  '- `termica.statusbar.merge(dst, src)`: Deep-merges TOML preset/fragment tables.',
+                  '- `config.statusbar` / `config.top_bar`: Optional tables using the exact `statusbar.toml` schema that layer over the on-disk TOML files without modifying them. Set `inherit = false` inside either table to ignore the disk TOML file and start from built-in defaults.',
+                  '- `termica.statusbar.register(name, fn_or_opts)`: Registers a `$custom.<name>` provider (`interval_ms` >= 250 ms or `0` for event/push-only, `on_change = true` to refresh on tab/cwd/command/user-var changes, `update = function(window, pane) ... end`).',
+                  '- `termica.statusbar.set(name, value)` / `termica.statusbar.refresh([name])`: Pushes an immediate custom module value or schedules an immediate `update` refresh.', '',
                   '## `statusbar.toml` and `top_bar.toml`', '',
                   '`statusbar.toml` configures the fixed bottom bar; `top_bar.toml` independently configures the fixed top bar below the title/tab strip. Enable each under `window` in `termica.lua` with `statusbar` (default `true`) and `top_bar` (default `false`). Both files share the schema and defaults below, with independent fonts, heights, images, and module options. Height `0` uses that bar\'s font metrics; explicit heights are logical pixels capped at 96, scaled for HiDPI. Hidden bars reserve no space.', '',
-                  'The three top-level format strings contain `$module` tokens, `$image.<name>` tokens, and literals. Each module has a template: `$symbol` and `$value` are substituted, and `[text]($style)` applies its style. A space immediately following an empty module is dropped. Style tokens are `fg:#RRGGBB`, `bg:#RRGGBB`, `bold`, `italic`, `underline`, and `dim`.', '',
+                  'The three top-level format strings contain `$module` tokens, `$image.<name>` tokens, `$custom.<name>` tokens, and literals. Each module has a template: `$symbol` and `$value` are substituted, and `[text]($style)` applies its style. A space immediately following an empty module is dropped. Style tokens are `fg:#RRGGBB`, `bg:#RRGGBB`, `bold`, `italic`, `underline`, and `dim`.', '',
                   'Directory, git and command data depend on shell integration: source the matching script in [`shell/`](../shell/) after prompt initialization. The busy animation is fixed; only its resting icon is configurable.', '',
                   'RAM, CPU and disk metrics are local to the machine running termica, never the remote host of an SSH session. Native Windows, Linux and macOS sampling runs on a worker thread once per second, only for modules present in enabled status-bar containers; unavailable metrics hide their modules. RAM and disk default to `used/total (percentage)` and CPU to `percentage`. Bytes use decimal (1000) `B`, `KB`, `MB`, `GB`, `TB`, `PB`, and `EB`; percentages always have one decimal place and a `%` suffix. Resource templates also substitute `$percentage`, `$used`, `$total`, and `$free`, both inside and outside `[text]($style)` groups; capacity fields are empty for CPU.', ''])
     lines += statusbar_reference(status, status_header)

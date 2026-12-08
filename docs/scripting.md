@@ -99,6 +99,20 @@ Callbacks receive short-lived `(window, pane)` proxies that become invalid as so
 
 Colors accept `"#RRGGBB"`, `"#RRGGBBAA"`, or `{ r, g, b [, a] }` (`0..255`).
 
+
+## Hybrid TOML bar loader & custom status bar modules
+
+`termica.lua` can load external `.toml` files via the C `tomlc17` parser, compose `statusbar.toml` / `top_bar.toml` overlays in memory, and back `$custom.<name>` bar tokens with throttled Lua providers:
+
+- `termica.load_toml(path)` — Parses a `.toml` file (relative to `termica.config_dir`, or `~/...`; max 256 KiB) into a Lua table and registers it with the live-reload file watcher.
+- `termica.parse_toml(toml_string)` — Parses an in-memory TOML string into a Lua table.
+- `termica.statusbar.merge(dst, src)` — Deep-merges two bar/module tables, returning `dst`.
+- `config.statusbar` / `config.top_bar` — Optional bar tables matching the `statusbar.toml` schema. By default (`inherit = true`), fields layer over the on-disk `statusbar.toml` / `top_bar.toml` without modifying those files; `inherit = false` starts from built-in defaults instead.
+- `termica.statusbar.register(name, fn_or_opts)` — Registers one of up to 16 `$custom.<name>` modules. `opts` accepts `format`, `symbol`, `style`, `style_warning`, `style_critical`, `display` (`"both" | "percent" | "quantity"`), `interval_ms` (`0` for event/push-only, else clamped to `>= 250` ms; default `5000`), `on_change` (boolean, default `true`), `value` (initial value), and `update = function(window, pane) ... end`.
+- `termica.statusbar.set(name, value)` / `termica.statusbar.refresh([name])` — Pushes a new value directly (e.g. from a key callback or `user-var-changed` hook) or marks one/all custom modules dirty for immediate re-evaluation.
+- `termica.spawn_async(argv [, opts], callback)` — Spawns a background subprocess directly from an `argv` array (no shell interpolation, hidden console on Windows) with non-blocking `stdout` capture (up to 64 KiB) and configurable `opts.timeout_ms` (`500..60000`, default `15000`), invoking `callback(exit_code, stdout, timed_out)` on completion without blocking the UI thread.
+
+See [docs/status-bar.md](status-bar.md#hybrid-lua-toml-loader--custom-customname-modules), [`examples/bars/dev_context.toml`](../examples/bars/dev_context.toml), [`examples/bars/weather.toml`](../examples/bars/weather.toml), [`examples/modules/custom_bars.lua`](../examples/modules/custom_bars.lua), and [`examples/modules/weather_bar.lua`](../examples/modules/weather_bar.lua).
 ## Example modules
 
 [`examples/modules/`](../examples/modules/) contains small optional modules that
@@ -119,6 +133,8 @@ showcase the embedded Lua engine. Copy the folder next to `termica.lua` and
 | `watermark.lua` | `ctx:image()` with a cached relative SVG/PNG/BMP/JPEG and configurable alpha |
 | `agent_hub.lua` | Agentic LLM harness HUD, tab status badges, 7-harness launcher, and send-selection-to-agent (`docs/agent-integrations.md`) |
 | `copilot_usage.lua` | GitHub Enterprise / Copilot remaining quota HUD pill, progress bar, and low-budget toasts (`docs/agent-integrations.md`) |
+| `custom_bars.lua` | `termica.load_toml()`, `termica.statusbar.merge()`, `config.statusbar`, and `$custom.<name>` Lua bar modules |
+| `weather_bar.lua` | Live `$custom.weather` Nerd Font icon + temperature in `statusbar` or `top_bar` via `wttr.in` + `curl` (`termica.spawn_async` + `bars/weather.toml`) |
 
 `termica.on` stores one callback per event. Overlay modules share the hook
 through `overlay.lua`, so they can be combined with custom layers:
