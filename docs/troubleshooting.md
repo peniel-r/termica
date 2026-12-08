@@ -1,84 +1,49 @@
-# Troubleshooting
+# Troubleshooting & Known Limitations
 
-On Windows, termica requires Windows 10 version 1809 or later; Mica and
-Acrylic require Windows 11 22H2 or later. Linux needs an X11 or Wayland
-session, Fontconfig and GIO; macOS uses the app bundle. See the
-[configuration and key reference](configuration.md) for all settings.
+On Windows, Termica requires Windows 10 version 1809 or later; Mica and Acrylic require Windows 11 22H2 or later. Linux needs an X11 or Wayland session, Fontconfig and GIO; macOS uses the app bundle. See the [configuration reference](configuration.md) and [Lua scripting guide](scripting.md) for all settings.
 
 ## Startup and shells
 
-- If the executable cannot find `ghostty-vt.dll`, keep the DLL from the same
-  build next to `termica.exe`.
-- If a shell does not start, read the message in the terminal. Check that the
-  configured executable is installed and on `PATH`, and that `[terminal] cwd`
-  exists. `command` is an array of executable and individual arguments, not a
-  shell command line; it takes precedence over `shell`. An empty command uses
-  the selected shell. For example:
+- If the executable cannot find `ghostty-vt.dll`, keep the DLL from the same build next to `termica.exe`.
+- If a shell does not start, read the message in the terminal. Check that the configured executable is installed and on `PATH`, and that `terminal.cwd` exists. `terminal.command` is an array of executable and individual arguments (not a shell command line) and takes precedence over `terminal.shell`. An empty table (`{}`) uses the selected shell. For example, in `termica.lua`:
 
-  ```toml
-  [terminal]
-  command = ["wsl.exe", "-d", "Ubuntu"]
-  cwd = 'C:\work'
+  ```lua
+  return {
+    terminal = {
+      command = { "wsl.exe", "-d", "Ubuntu" },
+      cwd = [[C:\work]],
+    },
+  }
   ```
 
-- On Linux and macOS, `shell = "auto"` selects `$SHELL` when it names an
-  executable, otherwise `/bin/sh`. Use `command = ["/bin/bash", "-l"]`
-  or another argv array for a specific shell. There is no shell-string
-  interpolation of command arguments.
-
-- To isolate configuration problems, close termica, make a backup of
-  `termica.toml` and `statusbar.toml` under `%APPDATA%\termica` on Windows or
-  `${XDG_CONFIG_HOME:-$HOME/.config}/termica` on Unix, then temporarily rename
-  them and restart. Missing files use defaults. Restore the backups afterwards.
+- On Linux and macOS, `shell = "auto"` selects `$SHELL` when it names an executable, otherwise `/bin/sh`. Use `command = { "/bin/bash", "-l" }` for a specific shell; there is no shell-string interpolation of command arguments.
+- To isolate configuration problems, close Termica, back up `termica.lua`, `ui_overrides.toml`, `statusbar.toml`, and `top_bar.toml` under `%APPDATA%\termica` on Windows or `${XDG_CONFIG_HOME:-$HOME/.config}/termica` on Unix, then temporarily rename them and restart. Missing files use defaults.
 
 ## Configuration and appearance
 
-- Check the appropriate configuration directory and use valid TOML. On
-  Windows, use a literal string such as `'C:\Fonts\font.ttf'` or escape each
-  backslash in a double-quoted string.
-  Wrong types and out-of-range values are not accepted. During
-  live reload, a syntax error or invalid recognized value retains the previous
-  configuration and shows a message; unknown keys are ignored. Initial loading
-  ignores invalid individual values instead.
-- A command-line font or size override takes precedence for that run. If an
-  installed font family or fallback does not appear, check its spelling and
-  that it is installed for the current user or system. The empty font face
-  selects the embedded font.
-- Backdrops fall back to the drawn panel on unsupported Windows versions. If
-  the window unexpectedly appears opaque, try launching from PowerShell with
-  `$env:SDL_RENDER_DRIVER = 'direct3d11'`. Remove the variable afterwards with
-  `Remove-Item Env:SDL_RENDER_DRIVER`.
-- The status bar's directory and command information needs shell integration.
-  Source the matching script in [`shell/`](../shell/) after prompt
-  initialization; see [shell integration](../README.md#shell-integration).
-  Git modules are empty outside a repository. The command duration may be an
-  approximation when the shell omits the command-start marker.
+- Check the configuration directory and verify valid Lua 5.4 syntax in `termica.lua` (and valid TOML in `statusbar.toml` / `top_bar.toml`). On Windows paths, use long Lua strings (`[[C:\Fonts\font.ttf]]`) or escape backslashes (`"C:\\Fonts\\font.ttf"`).
+- Types and bounds are strict (`size = "16"` is rejected, not coerced). On syntax errors, runtime errors, memory/watchdog limits (`100 ms` load, `4 ms` hook), or invalid values, startup falls back to defaults with an error toast, and live reloads retain the previous configuration and VM intact.
+- If a `render-background`, `render-overlay`, or `format-tab-title` callback raises an error or exceeds the 4 ms budget, it is disabled until the next configuration reload and displays a warning toast.
+- If a hotkey-adjusted setting (opacity, backdrop, bar/tab visibility) does not match what `termica.lua` sets, check `ui_overrides.toml` in the config directory. Changing that key in `termica.lua` clears its override automatically on reload; deleting `ui_overrides.toml` clears all UI overrides.
+- A command-line font or size override takes precedence for that run. If an installed font family or fallback does not appear, check its spelling and installation scope; an empty `font.face = ""` selects the embedded Lilex Nerd Font.
+- Backdrops fall back to the drawn panel on unsupported Windows versions. If the window unexpectedly appears opaque, try launching from PowerShell with `$env:SDL_RENDER_DRIVER = 'direct3d11'` (and `Remove-Item Env:SDL_RENDER_DRIVER` afterwards).
+- Status bar directory, git, and command modules need shell integration: source the matching script in [`shell/`](../shell/) after prompt initialization (see [status bar & shell integration](status-bar.md#shell-integration)). Git modules stay empty outside a repository.
 
 ## Input, clipboard, and notifications
 
-- `Ctrl+V` is sent to the program by default; paste with `Ctrl+Shift+V` or
-  configure a binding. Key bindings use physical scancodes and exact modifiers.
-  Search has its own navigation shortcuts, listed in the reference.
-- Applications can capture the mouse; hold Shift while selecting or scrolling
-  to take the pointer back. OSC 52 clipboard access and OSC notifications are
-  denied by default; configure their policies only if you trust the program.
-  Windows notification settings or Focus Assist can also suppress alerts.
-- On Linux, notifications require a session D-Bus notification service and URL
-  opening requires a working desktop opener. On macOS, run the app bundle and
-  grant notification permission when prompted.
+- `Ctrl+V` is sent to the program by default; paste with `Ctrl+Shift+V` or configure a binding in `config.keys`. Key bindings use physical SDL scancodes and exact modifiers. Search has its own overlay shortcuts (`Enter`/`F3`, `Shift+Enter`/`Shift+F3`, `Alt+C`, `Alt+R`, `Escape`).
+- Applications can capture the mouse; hold `Shift` while selecting or scrolling to take the pointer back. OSC 52 clipboard access and OSC notifications are denied by default; enable them only for trusted programs.
+- On Linux, notifications require a session D-Bus notification service and URL opening requires a working desktop opener. On macOS, run the app bundle and grant notification permission when prompted. Windows Focus Assist or notification settings may suppress alerts.
+
+## Known limitations
+
+- Native pane splits and session restoration are not implemented yet.
+- On Windows, Kitty graphics require `conpty.dll` and `OpenConsole.exe` (`Microsoft.Windows.Console.ConPTY`) beside `termica.exe`; builds and release zips include them. Inbox ConPTY consumes APC sequences, and ConPTY answers DA1 itself so programs probing Kitty support with APC + DA1 may not detect it. Sixel is not supported.
+- Windows backdrop materials (`mica`, `mica_alt`, `acrylic`, `glass`, `glass_dark`) fall back to the drawn panel on Linux and macOS; native compositor blur is not implemented there.
+- Linux taskbar progress has no standard freedesktop protocol. The macOS backend has not yet been validated on native macOS hardware.
 
 ## Crash reports and privacy
 
-Diagnostics are enabled by default. On Windows, logs and unhandled-exception
-minidumps are written under `%LOCALAPPDATA%\termica\logs` when possible. To
-opt out before launching from PowerShell, set `$env:TERMICA_DIAGNOSTICS = '0'`;
-remove the variable to restore the default. A missing dump does not mean a
-crash did not happen: the process may not have been able to write one.
+Diagnostics are enabled by default. On Windows, logs and unhandled-exception minidumps are written under `%LOCALAPPDATA%\termica\logs` when possible. To opt out before launching from PowerShell, set `$env:TERMICA_DIAGNOSTICS = '0'`; remove the variable to restore the default.
 
-To report a crash, record the OS version, exact steps and the output of
-`termica --version` from the affected build. Include any relevant log
-entries and indicate whether a dump exists. **Minidumps can contain private
-terminal and process memory, secrets, and paths.** Inspect logs and config for
-sensitive information too; redact before sharing. Do not upload a dump to a
-public issue: arrange a private transfer with a maintainer if needed. Use the
-[bug report template](../.github/ISSUE_TEMPLATE/bug_report.yml).
+To report a crash, record the OS version, exact steps, and the output of `termica --version`. **Minidumps can contain private terminal and process memory, secrets, and paths.** Inspect logs and config before sharing and never upload a dump to a public issue; use the [bug report template](../.github/ISSUE_TEMPLATE/bug_report.yml).

@@ -1,0 +1,112 @@
+# Lua Configuration & Scripting (`termica.lua`)
+
+Termica embeds a **PUC-Rio Lua 5.4** engine for main configuration, multi-module imports, custom key callbacks, tab-title formatting, and retained 2D background/overlay rendering.
+
+- **Windows:** `%APPDATA%\termica\termica.lua`
+- **Linux / macOS:** `$XDG_CONFIG_HOME/termica/termica.lua` or `~/.config/termica/termica.lua`
+
+See [`examples/termica.lua`](../examples/termica.lua) for a complete starting template and [`docs/configuration.md`](configuration.md) for every field and default.
+
+## Nested configuration & modules
+
+`termica.lua` returns a nested configuration table (`font`, `window`, `terminal`, `colors`, `keys`), optionally built from `termica.config_builder()`:
+
+```lua
+local termica = require("termica")
+local config = termica.config_builder()
+
+config.font.size = 13.0
+config.window.backdrop = "glass_dark"
+config.colors.scheme = "dark"
+
+return config
+```
+
+### Importing modules (`require`)
+
+`<config_dir>/?.lua` and `<config_dir>/?/init.lua` are automatically prepended to `package.path`. Every `.lua` file loaded through `require()` is automatically tracked for live reload, and you can watch files outside the config directory explicitly with `termica.add_to_config_reload_watch_list(path)`.
+
+Live reloads are debounced (50 ms) and evaluated transactionally in a fresh Lua VM—syntax errors, runtime errors, type/range violations, or missing font faces keep the previous configuration and VM intact and display an error toast.
+
+## Built-in `termica` module
+
+| Symbol | Description |
+|---|---|
+| `termica.config_builder()` | Returns a fresh nested config table pre-populated with defaults |
+| `termica.config_dir` | Resolved configuration directory path |
+| `termica.platform` | `"windows"`, `"macos"`, or `"linux"` |
+| `termica.version` | Termica build version string |
+| `termica.color_presets` | `{ dark = ..., light = ... }` preset tables |
+| `termica.action` | Canonical action constants (`Copy`, `Paste`, `NewTab`, `DisableDefaultAssignment`, etc.) |
+| `termica.action_callback(fn)` | Wraps a key-action `function(window, pane)` |
+| `termica.on(event, fn)` | Registers an event hook (pass `nil` to unregister) |
+| `termica.add_to_config_reload_watch_list(path)` | Adds an extra file path to the live-reload watcher |
+| `termica.toast(level, message)` | Shows an in-window toast (`"info"`, `"warning"`, `"error"`) |
+| `termica.log_info(msg)` / `log_warn` / `log_error` | Writes to stdout/stderr |
+| `termica.reload_config()` | Schedules a deferred configuration reload |
+
+## Key bindings & callbacks
+
+`config.keys` accepts both chord-map entries and array entries (`{ key = ..., mods = ..., action = ... }`):
+
+```lua
+config.keys = {
+  ["Ctrl+V"] = termica.action.Paste,
+  ["Ctrl+Shift+Q"] = termica.action.DisableDefaultAssignment,
+  ["Ctrl+Shift+U"] = function(window, pane)
+    window:toast("info", "CWD: " .. pane:get_cwd())
+  end,
+  {
+    key = "F5",
+    mods = "CTRL",
+    action = termica.action_callback(function(window, _pane)
+      window:reload_config()
+    end),
+  },
+}
+```
+
+### `WindowProxy` & `PaneProxy`
+
+Callbacks receive short-lived `(window, pane)` proxies that become invalid as soon as the callback returns (calling methods on a stashed proxy later raises a safe Lua error):
+
+- **`window` methods:** `toast(level, msg)`, `set_opacity(0..1)`, `set_backdrop(name)`, `set_font_size(pt)`, `new_tab()`, `close_tab([tab_index])`, `next_tab()`, `prev_tab()`, `toggle_tab_bar()`, `reload_config()`, `request_redraw()`, `get_dimensions()` (`{ pixel_width, pixel_height, columns, rows, display_scale, active_tab, tab_count }`).
+- **`pane` methods:** `send_text(str)`, `get_title()`, `get_cwd()`, `is_command_running()`, `get_dimensions()` (`{ columns, rows }`).
+
+## Events (`termica.on`)
+
+| Event | Signature | Caching / behavior |
+|---|---|---|
+| `render-background` | `function(ctx)` | Drawn after panel/backdrop, before title bar and terminal content |
+| `render-overlay` | `function(ctx)` | Drawn after status bars, before search overlay and toasts |
+| `format-tab-title` | `function(tab)` | Receives `{ tab_index, is_active, title, cwd, command_running }`; return a string (cached until tab/title/cwd state changes) |
+| `config-reloaded` | `function(window)` | Fired after a successful live reload |
+| `window-config-changed` | `function(window)` | Window configuration notification hook |
+
+## 2D `DrawContext` primitives
+
+`render-background` and `render-overlay` record commands into a bounded C display list (`LUA_RENDER_MAX_CMDS = 512`, `LUA_RENDER_TEXT_ARENA = 16 KiB`). Lists are cached in C and only re-evaluated when window size, scale, active/total tabs, focus, opacity, backdrop, or config state changes, or when `ctx:request_redraw(delay_ms)` wakes an animation timer.
+
+**Read-only properties:** `ctx.width`, `ctx.height`, `ctx.scale`, `ctx.grid_left`, `ctx.grid_top`, `ctx.grid_width`, `ctx.grid_height`, `ctx.cell_width`, `ctx.cell_height`, `ctx.time_ms`, `ctx.focused`, `ctx.active_tab`, `ctx.tab_count`, `ctx.backdrop`, `ctx.opacity`.
+
+**Methods:**
+- `ctx:fill_rect(x, y, w, h, color)`
+- `ctx:stroke_rect(x, y, w, h, color [, thickness])`
+- `ctx:rounded_rect(x, y, w, h, radius, fill_color [, border_color])`
+- `ctx:line(x1, y1, x2, y2, color)`
+- `ctx:text(str, x, y, color [, { bold = bool, italic = bool, bar_font = bool }])`
+- `ctx:image(path, x, y, w, h [, alpha])` (cached PNG/JPEG/BMP/SVG texture; relative paths resolve next to `termica.lua`)
+- `ctx:request_redraw(delay_ms)` (clamped to `16..60000` ms)
+
+Colors accept `"#RRGGBB"`, `"#RRGGBBAA"`, or `{ r, g, b [, a] }` (`0..255`).
+
+## Interactive UI overrides (`ui_overrides.toml`)
+
+Because `termica.lua` can contain arbitrary Lua expressions, Termica never rewrites `termica.lua`. Instead, interactive hotkeys (`opacity`, `backdrop`, `statusbar`, `top_bar`, `tab_bar`) persist atomically to a companion `ui_overrides.toml` file in the same config directory. When you edit and reload `termica.lua` and change one of those base values, Termica automatically clears the corresponding override in `ui_overrides.toml` so your Lua edit takes effect.
+
+## Responsiveness & safety guards
+
+Full Lua `io` and `os` standard libraries are available, while UI responsiveness is protected by:
+- **Execution-time watchdogs:** `LUA_MASKCOUNT` checks `SDL_GetTicksNS()` every 10,000 VM instructions, aborting config loads after **100 ms** and per-frame hooks / key callbacks after **4 ms**. Failing or timing-out render/tab hooks are disabled until the next reload and surface a warning toast.
+- **32 MiB memory cap:** A custom `lua_Alloc` enforces a 32 MiB ceiling per VM.
+- **Generational GC:** Uses Lua 5.4 generational GC with small incremental idle steps (`lua_engine_gc_step`) on timer ticks.

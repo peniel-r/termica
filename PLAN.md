@@ -21,9 +21,7 @@ flowchart LR
   [DESIGN.md › ADR-016](DESIGN.md#adr-016-verification-policy).
 - **No warnings.** The build is clean under `-Wall -Wextra -pedantic`, and the
   ASan/UBSan self test passes.
-- **Config compatibility.** A `termica.toml` from an earlier v0.x stage still
-  loads. Keys can be added or deprecated with an alias, but never silently
-  reinterpreted.
+- **Config schema.** Main configuration uses `termica.lua` (Lua 5.4), while `statusbar.toml` and `top_bar.toml` keep their TOML schemas. Keys can be added or deprecated with an alias, without silently reinterpreting existing keys.
 - **Docs move with the code.** Every stage updates the README feature table and
   adds any new decision to DESIGN.md as an ADR.
 
@@ -98,11 +96,11 @@ codebase that can grow.
 | 2.2 | **Tabs** (done) | `Ctrl+Shift+T` opens a tab, `Ctrl+Shift+W` closes one, `Ctrl+Tab` / `Ctrl+Shift+Tab` switches (plus mouse click, middle-click/× close, `+` button). The tab strip is drawn in the title-bar area for custom frames, and as a top strip under `native` when >1 tab is open. Closing the last tab closes the window. |
 | 2.3 | **Scrollback search** (done) | `Ctrl+Shift+F` opens an overlay. Matches are highlighted across scrollback, with next/previous navigation and case/regex toggles. |
 | 2.4 | **Hyperlinks** (done) | OSC 8 links and auto-detected URLs are underlined on hover and open on `Ctrl+click` through `ShellExecuteW`, after scheme allow-listing. |
-| 2.5 | **Hot reload** (done) | `termica.toml` and `statusbar.toml` are watched with `ReadDirectoryChangesW`. Changes apply live: font, colours, keys, status bar. Invalid edits keep the old config and show a toast. |
+| 2.5 | **Hot reload** (done) | `termica.lua` (plus `require`d modules), `statusbar.toml`, and `top_bar.toml` are watched live. Changes apply transactionally: font, colours, keys, Lua hooks, and status bars. Invalid edits keep the old config and show a toast. |
 | 2.6 | **Notifications and progress** (done) | OSC 9 / 777 notifications become Windows toasts, policy-gated like OSC 52. OSC 9;4 progress drives the taskbar progress bar (`ITaskbarList3`). |
 | 2.7 | **OSC 52 read** (done) | Clipboard reads are answered under the same `ask`/`allow`/`deny` policy, with `deny` as the default. |
 | 2.8 | **Configurable scrollback** (done) | `[terminal] scrollback_lines`, with a default and an upper bound. |
-| 2.9 | **Comment-preserving config** (done) | The canonical rewrite on exit is dropped. termica writes only when a value actually changed through the UI, and edits that key in place. |
+| 2.9 | **Non-destructive UI overrides** (done) | Canonical rewrites on exit are dropped. Interactive window changes write only to `ui_overrides.toml` without touching `termica.lua`, and reconcile automatically when `termica.lua` edits an overridden key. |
 
 ### Exit criteria
 

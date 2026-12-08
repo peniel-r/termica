@@ -42,7 +42,7 @@ flowchart TB
         pty["pty.c: ConPTY, reader thread, ring buffer"]
         glyph["glyph.c: fonts and glyph cache"]
         chrome["window.c, panel.c, geometry.c"]
-        cfg["settings.c, statusbar.c (TOML)"]
+        cfg["lua_engine.c, settings.c, statusbar.c"]
         gitc["git.c: background status"]
     end
 
@@ -69,12 +69,12 @@ It never reimplements an escape sequence.
 
 | Module | Responsibility | Depends on |
 |---|---|---|
-| `main.c` | Entry point, CLI parsing, startup/teardown, timers, `fit_grid`, event loop | `app`, `session`, `input`, `render`, `chrome`, `console`, `embed`, `font_lookup` |
-| `app.h` | Shared `App` struct, layout/timer constants and `SDL_EVENT_USER` codes | `session`, `git`, `glyph`, `panel`, `settings`, `statusbar`, `window` |
+| `main.c` | Entry point, CLI parsing, startup/teardown, timers, `fit_grid`, event loop | `app`, `session`, `input`, `render`, `chrome`, `console`, `embed`, `font_lookup`, `lua_engine`, `lua_render`, `ui_settings` |
+| `app.h` | Shared `App` struct, layout/timer constants and `SDL_EVENT_USER` codes | `session`, `git`, `glyph`, `panel`, `settings`, `statusbar`, `ui_settings`, `window` |
 | `session.{h,c}` | Per-tab terminal, PTY, search, selection, IME and bounded output pump | `term`, `pty`, `search`, SDL |
-| `input.{h,c}` | Keyboard, text/IME, mouse, search and hyperlink interaction | `app`, `chrome`, `hyperlink` |
-| `render.{h,c}` | Damage-tracked grid row cache, search highlights and hovered links | `app`, `chrome`, `style` |
-| `chrome.{h,c}` | Frame geometry, tab strip, search overlay and status bar | `app` |
+| `input.{h,c}` | Keyboard, text/IME, mouse, search and hyperlink interaction | `app`, `chrome`, `hyperlink`, `lua_engine`, `lua_render` |
+| `render.{h,c}` | Damage-tracked grid row cache, Lua 2D layers, search highlights and hovered links | `app`, `chrome`, `lua_render`, `style` |
+| `chrome.{h,c}` | Frame geometry, tab strip (with optional Lua formatting), search overlay and status bar | `app`, `lua_engine` |
 | `term.{h,c}` | Terminal state, encoders, selection and OSC callbacks | libghostty-vt |
 | `pty.{h,c}`, `pty_posix.c` | ConPTY or POSIX PTY, child process, asynchronous FIFO I/O, resize and cleanup | Win32 or POSIX, **no SDL** |
 | `glyph.{h,c}` | Fonts, bounded glyph atlases, HarfBuzz-shaped runs, fallback and drawing | SDL3_ttf, `embed`, `font_lookup` |
@@ -83,8 +83,10 @@ It never reimplements an escape sequence.
 | `panel.{h,c}` | Translucent panel fill and border, antialiased corner masks | SDL renderer |
 | `glass.{h,c}` | Liquid Glass surface optics (squircle SDF, convex rim refraction, RGB dispersion, Dual Kawase wallpaper blur, opposing-light specular contours and glass capsules) | SDL renderer, `geometry`, WIC (Win32) |
 | `window.{h,c}` | Window creation, decoration presets, hit test, DWM/composition backdrop, `SetWindowRgn` | SDL, DWM |
-| `settings.{h,c}`, `statusbar.{h,c}` | Validated TOML settings and transactional reload | tomlc17 |
-| `config_watch.{h,c}`, `ui_settings.{h,c}` | Windows, Linux and macOS file watches and comment-preserving UI edits | Win32/POSIX, SDL, tomlc17 |
+| `lua_engine.{h,c}` | Embedded Lua 5.4 VM, `termica` module, nested config extraction, watchdogs, memory cap, proxies | Lua 5.4, `settings`, `keys`, `colors`, `app` |
+| `lua_render.{h,c}` | Retained 2D background/overlay draw lists (`DrawContext`), dirty caching, texture cache | Lua 5.4, `chrome`, `glyph`, SDL renderer |
+| `settings.{h,c}`, `statusbar.{h,c}` | Lua config lifecycle (`termica.lua`), shared validators, and Starship-style TOML bars | `lua_engine`, tomlc17 (bars) |
+| `config_watch.{h,c}`, `ui_settings.{h,c}` | Windows, Linux and macOS file watches (`termica.lua`, `require`d modules, bar TOMLs) and separate `ui_overrides.toml` persistence | Win32/POSIX, SDL, tomlc17 |
 | `search.{h,c}` | Incremental scrollback search and match navigation | libghostty-vt, PCRE2 |
 | `hyperlink.{h,c}` | OSC 8 and detected URLs, scheme validation and desktop opening | libghostty-vt, SDL/Win32 |
 | `clipboard.{h,c}`, `desktop_signal.{h,c}` | Clipboard read policy, notifications and platform progress | SDL, Win32/GIO/Cocoa |
@@ -237,8 +239,9 @@ lookup also read grid snapshots on the main thread; those snapshots are not
 retained across terminal mutations.
 
 1. Panel: either the translucent fill with squircle masks, or a light tint
-   over the DWM backdrop.
-2. Title bar, when enabled for a custom frame.
+   over the DWM backdrop, followed by any cached Lua `render-background` commands.
+2. Title bar, when enabled for a custom frame (and tab labels, optionally formatted
+   and cached via Lua `format-tab-title`).
 3. Images in the **below-background** layer, over the panel fill but under
    every cell background.
 4. Cell backgrounds, then images in the **below-text** layer, then glyphs and
@@ -258,8 +261,9 @@ retained across terminal mutations.
 7. Decorations: the five underline kinds, strikethrough, overline.
 8. Cursor (block, hollow, bar or underline, with a blink phase) and the IME
    preedit.
-9. Status bar: a second `Glyphs` instance with its own font.
-10. Scrollbar thumb.
+9. Status bar and top bar: second `Glyphs` instances with their own fonts,
+   followed by any cached Lua `render-overlay` commands.
+10. Scrollbar thumb, search overlay, and toasts.
 
 ### Font resolution
 
@@ -280,15 +284,9 @@ flowchart TD
 
 ## Configuration lifecycle
 
-Both files load over defaults at startup. On Windows, an overlapped
-`ReadDirectoryChangesW` watch signals changed names; the main loop reloads a
-fresh candidate and applies it only after validation. A failed reload keeps
-the previous configuration and displays a toast. Font, colors, keys,
-scrollback, window settings and status bar changes apply to running sessions.
+`termica.lua` and `ui_overrides.toml`, along with `statusbar.toml` and `top_bar.toml`, load over defaults at startup. File watchers (`ReadDirectoryChangesW` on Windows, `inotify` on Linux, `kqueue` on macOS) monitor the configuration directory and any `.lua` modules imported via `require()` or `termica.add_to_config_reload_watch_list()`. Main configuration changes are debounced (50 ms) and evaluated transactionally inside a fresh `LuaEngine` VM; syntax errors, runtime errors, budget/memory limit failures, or invalid font faces preserve the active VM and settings and show an error toast. Font, colors, keys, scrollback, window settings, Lua hooks, and status bars apply to running sessions.
 
-UI changes write only the affected key. The editor preserves other bytes and
-comments, compares the file before replacing it, and uses an atomic rename.
-Closing the app does not rewrite either file.
+Interactive UI changes (opacity, backdrop, tab/bar visibility) write atomically to a separate `ui_overrides.toml` file without touching `termica.lua`. When `termica.lua` is reloaded and changes a base value, any matching override in `ui_overrides.toml` is reconciled (cleared) automatically. Closing the app never rewrites configuration files.
 
 ## Status bar
 
@@ -449,16 +447,19 @@ otherwise.
   keyboard protocol. Behaviour bugs often belong upstream. API changes are
   absorbed when `GHOSTTY_VERSION` is bumped.
 
-### ADR-002: C99 + SDL3 + SDL3_ttf
+### ADR-002: C23 (originally C99) + SDL3 + SDL3_ttf
 
 - **Context:** The project needs per-pixel transparency, GPU rendering, IME
   and input, on a small dependency footprint.
-- **Decision:** Strict C99 for project code, built with
-  `-Wall -Wextra -pedantic`. SDL3 provides the window, events and renderer
-  (Direct3D 11/12), and SDL3_ttf the glyphs. Dependencies are pinned through
-  FetchContent.
+- **Decision:** Strict C23 for project code (amended from C99 when embedding Lua
+  5.4 so `#embed`, typed enums, `constexpr`, `nullptr`, and `<stdckdint.h>` can
+  be used cleanly), built with `-Wall -Wextra -pedantic`. Third-party C
+  libraries stay isolated on their own standards (`lua` on C99, `tomlc17` on C17).
+  SDL3 provides the window, events and renderer (Direct3D 11/12), and SDL3_ttf
+  the glyphs. Dependencies are pinned through FetchContent.
 - **Consequences:** The result is one static executable that depends only on
-  system DLLs. Effects SDL does not expose, such as DWM materials and window
+  system DLLs, using Clang/GCC toolchains with C23 support (`llvm-mingw` on
+  Windows). Effects SDL does not expose, such as DWM materials and window
   regions, are done with Win32 through the `HWND`.
 
 ### ADR-003: llvm-mingw toolchain, no MSVC
@@ -556,10 +557,11 @@ otherwise.
 - **Consequences:** The defaults are safe and the user can opt in to more.
   The policy dialog runs outside the VT callback (see ADR-007).
 
-### ADR-011: TOML configuration with strict typing and edit-safe saves
+### ADR-011: TOML configuration for bars and UI overrides (`statusbar.toml`, `top_bar.toml`, `ui_overrides.toml`)
 
 - **Context:** The original `key = value` format could not express sections
   or types, and saving on exit overwrote edits made while termica was running.
+  (Main settings later moved from `termica.toml` to `termica.lua`; see ADR-025.)
 - **Decision:**
   - The parser is tomlc17, built as its own C17 target. Files are read with
     `SDL_LoadFile` rather than narrow `fopen`, so non-ASCII profile paths work.
@@ -813,3 +815,36 @@ otherwise.
   may meet SmartScreen prompts when the zip is downloaded; `install.ps1`
   clears the download mark on the files it installs. Bumping the ConPTY
   means changing its version and checksum together in `CMakeLists.txt`.
+
+### ADR-025: Embedded Lua 5.4 configuration (`termica.lua`) and retained 2D render hooks
+
+- **Context:** Users wanted WezTerm-style programmable configuration: splitting
+  settings across `require()`d modules, defining dynamic keybinding callbacks,
+  formatting tab titles, and adding custom 2D render logic without breaking
+  input/frame responsiveness (~10–100 ms target, <16 ms frame budget) or
+  forcing `statusbar.toml` and `top_bar.toml` to change.
+- **Decision:**
+  - Embed PUC-Rio Lua 5.4.7 statically (compiled on C99) and replace
+    `termica.toml` with `termica.lua` using a nested schema
+    (`config.font`, `config.window`, `config.terminal`, `config.colors`,
+    `config.keys`) via `termica.config_builder()`. Keep `statusbar.toml` and
+    `top_bar.toml` unchanged on `tomlc17`.
+  - Allow full `io`/`os` standard libraries and `require()` module imports,
+    automatically tracking loaded `.lua` paths for live reload.
+  - Protect responsiveness with a custom 32 MiB `lua_Alloc` cap, generational
+    GC with idle incremental steps, and `LUA_MASKCOUNT` instruction watchdogs
+    (100 ms for config loads, 4 ms for hooks and key callbacks).
+  - Run `render-background` and `render-overlay` through a retained 2D
+    `DrawContext` (`fill_rect`, `stroke_rect`, `rounded_rect`, `line`, `text`,
+    `image`, `request_redraw`) cached in C until relevant window/tab/focus/config
+    state changes or an animation deadline expires—avoiding per-cell Lua calls.
+  - Persist interactive hotkey adjustments (`opacity`, `backdrop`, `statusbar`,
+    `top_bar`, `tab_bar`) to a separate `ui_overrides.toml` file with automatic
+    reconciliation when `termica.lua` modifies those base keys.
+  - Keep `WindowProxy`, `PaneProxy`, and `DrawContext` userdata guarded by an
+    `alive` flag cleared immediately upon callback return, and keep reload
+    requests deferred to the main loop so a callback never destroys its own VM.
+- **Consequences:** Config files gain full Lua modularity, dynamic key actions,
+  and low-overhead 2D chrome/overlay extensibility while zero-hook frames pay
+  zero Lua cost. Pre-alpha `termica.toml` compatibility is intentionally
+  dropped; `statusbar.toml` and `top_bar.toml` continue working unmodified.
