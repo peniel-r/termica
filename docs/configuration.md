@@ -65,6 +65,16 @@ Theme `.toml` files support optional metadata (`name`, `author`, `variant = "dar
 
 Runtime Lua APIs: `termica.themes.list()`, `termica.themes.load(name)`, `termica.themes.dirs()`, `window:set_theme(name)`, `window:get_theme()`, `window:cycle_theme([delta])`, and key action `cycle_theme` (`termica.action.CycleTheme`). Runtime theme switches persist to `ui_overrides.toml` and reconcile automatically when `termica.lua` changes the configured theme.
 
+Install additional themes from [Gogh](https://github.com/Gogh-Co/Gogh) via the built-in CLI (interactive or non-interactive):
+
+```powershell
+termica themes gogh                           # interactive picker with color swatches, /filter, p <N> preview
+termica themes gogh --list --filter solar     # list matching Gogh themes
+termica themes gogh "Ayu Mirage" "Monokai Pro" # non-interactive install (skips existing unless --force)
+termica themes gogh --all                     # install the full Gogh catalog
+termica themes list                           # list locally installed themes
+```
+
 | Key | Default | Meaning / accepted value |
 | --- | --- | --- |
 | `scheme` | `dark preset` | Theme name (from `themes/*.toml`) or built-in preset (`dark`, `default`, `light`); applied before individual overrides. |

@@ -6,6 +6,7 @@
 #include "settings.h"
 #include "statusbar.h"
 #include "theme.h"
+#include "theme_gogh.h"
 #include "ui_settings.h"
 
 #include <SDL3/SDL.h>
@@ -1129,6 +1130,78 @@ int config_test(void)
                          "ui_overrides_reconcile clears theme override when termica.lua changes it",
                          &failures);
             SDL_RemovePath(ov_path);
+        }
+
+        /* Gogh catalog parser, slugify, TOML export round-trip, and install */
+        {
+            char slug[THEME_NAME_MAX];
+            config_check(gogh_slugify("Tokyo Night Storm", slug, sizeof slug) &&
+                         strcmp(slug, "tokyo-night-storm") == 0,
+                         "gogh_slugify normalizes display names", &failures);
+            config_check(gogh_slugify("0x96f", slug, sizeof slug) &&
+                         strcmp(slug, "0x96f") == 0,
+                         "gogh_slugify preserves alphanumeric ids", &failures);
+
+            const char *sample_json =
+                "[{\"name\":\"Test Gogh Dark\",\"author_name\":\"Jane \\\"Dev\\\"\",\"variant\":\"dark\","
+                "\"color_01\":\"#111111\",\"color_02\":\"#aa1111\",\"color_03\":\"#11aa11\","
+                "\"color_04\":\"#aaaa11\",\"color_05\":\"#1111aa\",\"color_06\":\"#aa11aa\","
+                "\"color_07\":\"#11aaaa\",\"color_08\":\"#cccccc\",\"color_09\":\"#555555\","
+                "\"color_10\":\"#ff2222\",\"color_11\":\"#22ff22\",\"color_12\":\"#ffff22\","
+                "\"color_13\":\"#2222ff\",\"color_14\":\"#ff22ff\",\"color_15\":\"#22ffff\","
+                "\"color_16\":\"#ffffff\",\"background\":\"#101214\",\"foreground\":\"#e0e2e4\","
+                "\"cursor\":\"#ff8800\",\"extra\":{\"nested\":[1,2,3]}}]\n";
+            GoghTheme *gthemes = nullptr;
+            int gcount = 0;
+            config_check(gogh_parse_catalog(sample_json, strlen(sample_json),
+                                            &gthemes, &gcount, error, sizeof error) &&
+                         gcount == 1 &&
+                         strcmp(gthemes[0].slug, "test-gogh-dark") == 0 &&
+                         gthemes[0].background.r == 0x10 &&
+                         gthemes[0].foreground.r == 0xe0 &&
+                         gthemes[0].cursor.r == 0xff &&
+                         gthemes[0].palette[1].r == 0xaa &&
+                         gthemes[0].palette[15].r == 0xff,
+                         "gogh_parse_catalog parses Gogh themes.json entries", &failures);
+
+            if (gthemes && gcount == 1) {
+                char gtoml[2048];
+                ColorScheme rt = {};
+                ThemeMeta rt_meta = {};
+                config_check(gogh_format_toml(&gthemes[0], gtoml, sizeof gtoml) &&
+                             theme_parse_toml(gtoml, strlen(gtoml), gthemes[0].slug,
+                                              &rt, &rt_meta, error, sizeof error) &&
+                             rt.background.r == 0x10 && rt.foreground.r == 0xe0 &&
+                             rt.cursor.r == 0xff && rt.has_accent &&
+                             rt.accent.b == 0xaa && rt.palette[9].r == 0xff,
+                             "gogh_format_toml round-trips cleanly through theme_parse_toml",
+                             &failures);
+
+                char gdir[256], gpath[512];
+                bool skipped = false;
+                snprintf(gdir, sizeof gdir, "termica-gogh-test-%llu",
+                         (unsigned long long)SDL_GetTicks());
+                config_check(gogh_install_theme(&gthemes[0], gdir, false,
+                                                gpath, sizeof gpath, &skipped,
+                                                error, sizeof error) &&
+                             !skipped,
+                             "gogh_install_theme writes new theme file", &failures);
+                config_check(gogh_install_theme(&gthemes[0], gdir, false,
+                                                gpath, sizeof gpath, &skipped,
+                                                error, sizeof error) &&
+                             skipped,
+                             "gogh_install_theme skips existing file when overwrite is false",
+                             &failures);
+                config_check(gogh_install_theme(&gthemes[0], gdir, true,
+                                                gpath, sizeof gpath, &skipped,
+                                                error, sizeof error) &&
+                             !skipped,
+                             "gogh_install_theme overwrites when overwrite is true",
+                             &failures);
+                SDL_RemovePath(gpath);
+                SDL_RemovePath(gdir);
+            }
+            free(gthemes);
         }
     }
 

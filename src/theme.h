@@ -19,7 +19,7 @@
 constexpr int    THEME_MAX_DIRS  = 4;
 constexpr size_t THEME_MAX_BYTES = 65536;
 constexpr int    THEME_NAME_MAX  = COLOR_SCHEME_NAME_MAX;
-constexpr int    THEME_MAX_LIST  = 128;
+constexpr int    THEME_MAX_LIST  = 512;
 
 typedef struct ThemeMeta {
     char id[THEME_NAME_MAX];       /* canonical lookup id (filename stem or preset) */

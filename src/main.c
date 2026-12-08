@@ -42,6 +42,7 @@
 #include "image.h"
 #include "lua_engine.h"
 #include "theme.h"
+#include "theme_gogh.h"
 #include "lua_render.h"
 #include "render.h"
 #include "ui_settings.h"
@@ -1263,6 +1264,9 @@ int main(int argc, char **argv)
 
     if (argc > 1 && strcmp(argv[1], "ctl") == 0)
         return ipc_cli_main(argc, argv);
+
+    if (argc > 1 && strcmp(argv[1], "themes") == 0)
+        return theme_cli_main(argc, argv);
 
     diagnostics_option = getenv("TERMICA_DIAGNOSTICS");
     if (!diagnostics_init(!diagnostics_option || strcmp(diagnostics_option, "0") != 0))
