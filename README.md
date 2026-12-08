@@ -211,11 +211,16 @@ zoom also have the shortcuts below.
 | `Ctrl+Shift+Home` / `End` | Scroll to the top / back to the live view |
 | `Ctrl+Shift+=` / `Ctrl+Shift+-` | Panel opacity up / down |
 | `Ctrl+Shift+B` | Cycle the backdrop: panel → Mica → Mica Alt → Acrylic → Glass → Glass Dark |
+| `Ctrl+Shift+H` | Toggle the tab bar (saved to `[window].tab_bar`) |
 | `Ctrl+Shift+Q` | Quit |
 
 Bindings are configurable in `[keys]` inside `termica.toml` (for example,
 `"Ctrl+V" = "paste"` to restore `Ctrl+V` paste, or `"Ctrl+Shift+Q" = "none"`
 to disable a binding).
+
+Keyboard tab changes show the tab number and title/directory label in a toast,
+even with the tab bar hidden. Bind `"Ctrl+Alt+T" = "toggle_tab_bar"` to choose
+another toggle shortcut; unbind the default with `"Ctrl+Shift+H" = "none"`.
 
 | Mouse | Action |
 |---|---|

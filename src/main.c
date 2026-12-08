@@ -302,6 +302,16 @@ void app_next_tab(App *app, int delta)
     app_switch_tab(app, next);
 }
 
+void app_toggle_tab_bar(App *app)
+{
+    app->settings.tab_bar = !app->settings.tab_bar;
+    app->tab_hover = -1;
+    app->tab_new_hover = false;
+    fit_grid(app);
+    render_invalidate(app);
+    app->needs_redraw = true;
+}
+
 /* The reader thread only announces that bytes are waiting. SDL_PushEvent is
  * thread-safe; a full queue means the main thread is already awake, so
  * retry briefly and let it drain. */

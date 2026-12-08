@@ -190,5 +190,6 @@ bool app_new_tab(App *app);
 void app_close_tab(App *app, int index);
 void app_switch_tab(App *app, int index);
 void app_next_tab(App *app, int delta);
+void app_toggle_tab_bar(App *app);
 
 #endif /* TERMICA_APP_H */

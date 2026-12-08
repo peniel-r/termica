@@ -26,6 +26,8 @@ void ui_settings_save(App *app, const char *key)
         SDL_strlcpy(value, app->settings.statusbar ? "true" : "false", sizeof value);
     } else if (strcmp(key, "top_bar") == 0) {
         SDL_strlcpy(value, app->settings.top_bar ? "true" : "false", sizeof value);
+    } else if (strcmp(key, "tab_bar") == 0) {
+        SDL_strlcpy(value, app->settings.tab_bar ? "true" : "false", sizeof value);
     } else {
         return;
     }

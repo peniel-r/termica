@@ -347,6 +347,19 @@ static void search_key(App *app, Session *s, const SDL_KeyboardEvent *event,
     app->needs_redraw = true;
 }
 
+static void toast_active_tab(App *app)
+{
+    char label[128];
+    char message[160];
+    Session *s = app_active_session(app);
+    if (!s)
+        return;
+    chrome_tab_label(s, app->active_session, label, sizeof label);
+    snprintf(message, sizeof message, "Tab %d: %s", app->active_session + 1, label);
+    toast_show(TOAST_INFO, message);
+    app->needs_redraw = true;
+}
+
 void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
 {
     Session *s = app_active_session(app);
@@ -368,7 +381,8 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
     }
     if (s->search.open && action != KEY_ACTION_QUIT &&
         action != KEY_ACTION_NEW_TAB && action != KEY_ACTION_CLOSE_TAB &&
-        action != KEY_ACTION_NEXT_TAB && action != KEY_ACTION_PREV_TAB) {
+        action != KEY_ACTION_NEXT_TAB && action != KEY_ACTION_PREV_TAB &&
+        action != KEY_ACTION_TOGGLE_TAB_BAR) {
         search_key(app, s, event, action);
         return;
     }
@@ -378,18 +392,29 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
             app->running = false;
         return;
     case KEY_ACTION_NEW_TAB:
-        if (!event->repeat)
-            app_new_tab(app);
+        if (!event->repeat && app_new_tab(app))
+            toast_active_tab(app);
         return;
     case KEY_ACTION_CLOSE_TAB:
-        if (!event->repeat)
+        if (!event->repeat) {
             app_close_tab(app, app->active_session);
+            toast_active_tab(app);
+        }
         return;
     case KEY_ACTION_NEXT_TAB:
-        app_next_tab(app, 1);
+    case KEY_ACTION_PREV_TAB: {
+        int previous = app->active_session;
+        app_next_tab(app, action == KEY_ACTION_NEXT_TAB ? 1 : -1);
+        if (app->active_session != previous)
+            toast_active_tab(app);
         return;
-    case KEY_ACTION_PREV_TAB:
-        app_next_tab(app, -1);
+    }
+    case KEY_ACTION_TOGGLE_TAB_BAR:
+        if (!event->repeat) {
+            app_toggle_tab_bar(app);
+            toast_show(TOAST_INFO, app->settings.tab_bar ? "Tab bar enabled" : "Tab bar hidden");
+            ui_settings_save(app, "tab_bar");
+        }
         return;
     case KEY_ACTION_COPY:
         if (!event->repeat && session_copy_selection(s)) {
