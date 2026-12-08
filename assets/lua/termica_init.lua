@@ -28,6 +28,8 @@ function termica.config_builder()
       bell = "visual",
       cursor_shape = "auto",
       scrollback_lines = 10000,
+      ipc = false,
+      ipc_path = "",
       command = {},
       cwd = "",
       env = {},

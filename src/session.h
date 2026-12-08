@@ -44,6 +44,7 @@ typedef struct SelectionDrag {
 } SelectionDrag;
 
 typedef struct Session {
+    uint64_t      tab_id;           /* monotonic per-window tab identifier  */
     Term          term;
     Pty          *pty;              /* the shell behind the grid            */
 
@@ -65,6 +66,15 @@ typedef struct Session {
     bool          shell_exited;
 } Session;
 
+typedef struct SessionSpawnOptions {
+    const char *const *command;
+    int                command_argc;
+    const char        *cwd;
+    const SettingsEnv *env;
+    int                env_count;
+    const char        *ipc_path;
+} SessionSpawnOptions;
+
 /* Initialise the terminal and wire its writer and clipboard callbacks. */
 bool session_init(Session *s, uint16_t columns, uint16_t rows,
                   TermClipboardWriteFn clipboard_fn, void *clipboard_userdata);
@@ -78,6 +88,11 @@ void session_free(Session *s);
 void session_spawn_shell(Session *s, const Settings *settings, uint16_t columns,
                          uint16_t rows, PtyNotifyFn on_output,
                          void *output_userdata);
+void session_spawn_shell_ex(Session *s, const Settings *settings,
+                            const SessionSpawnOptions *opts, uint16_t columns,
+                            uint16_t rows, PtyNotifyFn on_output,
+                            void *output_userdata);
+
 
 /* Send raw bytes to the child shell (no-op if the pty is not running). */
 void session_send(Session *s, const void *data, size_t length);

@@ -65,6 +65,17 @@ typedef struct TermNotification {
     char body[TERM_NOTIFICATION_BODY];
 } TermNotification;
 
+#define TERM_USER_VARS_MAX        32
+#define TERM_USER_VAR_KEY_MAX     64
+#define TERM_USER_VAR_VAL_MAX     512
+#define TERM_USER_VAR_EVENT_QUEUE 16
+#define TERM_OSC_SCAN_BUF_MAX     1024
+
+typedef struct TermUserVar {
+    char key[TERM_USER_VAR_KEY_MAX];
+    char value[TERM_USER_VAR_VAL_MAX];
+} TermUserVar;
+
 struct Term {
     GhosttyTerminal               handle;        /* the screen state      */
     GhosttyRenderState            render_state;  /* the frame we draw     */
@@ -132,6 +143,18 @@ struct Term {
 
     /* Set by the BEL (0x07) callback; cleared by the main loop. */
     bool     bell_rang;
+
+    /* OSC 1337 SetUserVar=<key>=<base64> store (allocated lazily on first
+     * use) and pending change queue for main-loop Lua/UI notifications. */
+    TermUserVar *user_vars;
+    unsigned     user_var_count;
+    TermUserVar *user_var_events;
+    unsigned     user_var_event_head;
+    unsigned     user_var_event_count;
+    uint8_t      osc_scan_state;
+    uint16_t     osc_scan_len;
+    bool         osc_scan_overflow;
+    char        *osc_scan_buf;
 };
 
 /* Apply a colour scheme (foreground, background, cursor and 16-colour
@@ -155,6 +178,21 @@ bool term_set_scrollback_lines(Term *term, size_t lines);
 
 /* Retrieve one queued OSC 9/777 notification, if present. */
 bool term_take_notification(Term *term, TermNotification *out);
+
+/* Set or clear a per-session user variable (empty/NULL value removes key).
+ * Queues a change event for the main loop. Returns false on invalid key or
+ * when the table is full. */
+bool term_set_user_var(Term *term, const char *key, const char *value);
+
+/* Look up a user variable by name, or NULL if unset. */
+const char *term_get_user_var(const Term *term, const char *key);
+
+/* Enumerate currently set user variables. */
+unsigned term_user_var_count(const Term *term);
+const TermUserVar *term_user_var_at(const Term *term, unsigned index);
+
+/* Retrieve one queued user-variable change event, if present. */
+bool term_take_user_var_event(Term *term, TermUserVar *out);
 
 /* Create the terminal and everything around it. False on failure. */
 bool term_init(Term *term, uint16_t columns, uint16_t rows);
@@ -302,5 +340,14 @@ bool term_selection_has(Term *term);
 /* The selected text as UTF-8, trailing spaces of each line trimmed. The
  * caller frees the result. NULL when nothing is selected or it is empty. */
 char *term_selection_text(Term *term, size_t *out_length);
+/* Plain UTF-8 text of the currently visible viewport, trailing spaces
+ * trimmed. Caller frees the result. NULL if empty or unavailable. */
+char *term_visible_text(Term *term, size_t *out_length);
+
+/* Plain UTF-8 text of the terminal buffer (scrollback + active screen).
+ * When max_lines > 0, returns at most the last max_lines lines. Caller
+ * frees the result. NULL if empty or unavailable. */
+char *term_screen_text(Term *term, int max_lines, size_t *out_length);
+
 
 #endif /* TERMICA_TERM_H */

@@ -646,6 +646,9 @@ void term_free(Term *term)
     ghostty_render_state_free(term->render_state);
     ghostty_terminal_free(term->handle);
     free(term->notifications);
+    free(term->user_vars);
+    free(term->user_var_events);
+    free(term->osc_scan_buf);
     memset(term, 0, sizeof *term);
 }
 
@@ -690,10 +693,316 @@ void term_set_colors(Term *term, const ColorScheme *scheme)
     }
 }
 
+static bool user_var_key_valid(const char *key, size_t len)
+{
+    size_t i;
+
+    if (!key || len == 0 || len >= TERM_USER_VAR_KEY_MAX)
+        return false;
+    for (i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)key[i];
+        bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+        if (!ok)
+            return false;
+    }
+    return true;
+}
+
+static int base64_val(unsigned char c)
+{
+    if (c >= 'A' && c <= 'Z') return (int)(c - 'A');
+    if (c >= 'a' && c <= 'z') return (int)(c - 'a') + 26;
+    if (c >= '0' && c <= '9') return (int)(c - '0') + 52;
+    if (c == '+' || c == '-') return 62;
+    if (c == '/' || c == '_') return 63;
+    return -1;
+}
+
+static bool base64_decode_into(const char *src, size_t src_len,
+                               char *dst, size_t dst_cap, size_t *out_len)
+{
+    size_t i = 0;
+    size_t o = 0;
+    uint32_t acc = 0;
+    int bits = 0;
+
+    if (!dst || dst_cap == 0)
+        return false;
+    for (i = 0; i < src_len; i++) {
+        unsigned char c = (unsigned char)src[i];
+        int v;
+
+        if (c == '=' || c == '\r' || c == '\n' || c == ' ' || c == '\t')
+            continue;
+        v = base64_val(c);
+        if (v < 0)
+            return false;
+        acc = (acc << 6) | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8) {
+            unsigned char byte;
+            bits -= 8;
+            byte = (unsigned char)((acc >> bits) & 0xFFu);
+            if (byte == '\0')
+                continue;
+            if (o + 1 >= dst_cap)
+                break;
+            dst[o++] = (char)byte;
+        }
+    }
+    dst[o] = '\0';
+    if (out_len)
+        *out_len = o;
+    return true;
+}
+
+static void queue_user_var_event(Term *term, const char *key, const char *value)
+{
+    unsigned slot;
+    TermUserVar *ev;
+
+    if (!term->user_var_events) {
+        term->user_var_events =
+            (TermUserVar *)calloc(TERM_USER_VAR_EVENT_QUEUE,
+                                  sizeof *term->user_var_events);
+        if (!term->user_var_events)
+            return;
+    }
+    if (term->user_var_event_count >= TERM_USER_VAR_EVENT_QUEUE) {
+        term->user_var_event_head =
+            (term->user_var_event_head + 1u) % TERM_USER_VAR_EVENT_QUEUE;
+        term->user_var_event_count--;
+    }
+    slot = (term->user_var_event_head + term->user_var_event_count) %
+           TERM_USER_VAR_EVENT_QUEUE;
+    ev = &term->user_var_events[slot];
+    SDL_strlcpy(ev->key, key, sizeof ev->key);
+    SDL_strlcpy(ev->value, value ? value : "", sizeof ev->value);
+    term->user_var_event_count++;
+}
+
+bool term_set_user_var(Term *term, const char *key, const char *value)
+{
+    size_t key_len;
+    unsigned i;
+    bool clearing;
+
+    if (!term || !key)
+        return false;
+    key_len = strlen(key);
+    if (!user_var_key_valid(key, key_len))
+        return false;
+    clearing = (!value || value[0] == '\0');
+
+    if (!term->user_vars) {
+        if (clearing)
+            return true;
+        term->user_vars =
+            (TermUserVar *)calloc(TERM_USER_VARS_MAX, sizeof *term->user_vars);
+        if (!term->user_vars)
+            return false;
+    }
+
+    for (i = 0; i < term->user_var_count; i++) {
+        if (strcmp(term->user_vars[i].key, key) == 0) {
+            if (clearing) {
+                for (; i + 1u < term->user_var_count; i++)
+                    term->user_vars[i] = term->user_vars[i + 1u];
+                term->user_var_count--;
+                queue_user_var_event(term, key, "");
+                return true;
+            }
+            if (strcmp(term->user_vars[i].value, value) == 0)
+                return true;
+            SDL_strlcpy(term->user_vars[i].value, value,
+                        sizeof term->user_vars[i].value);
+            queue_user_var_event(term, key, term->user_vars[i].value);
+            return true;
+        }
+    }
+
+    if (clearing)
+        return true;
+    if (term->user_var_count >= TERM_USER_VARS_MAX)
+        return false;
+
+    SDL_strlcpy(term->user_vars[term->user_var_count].key, key,
+                sizeof term->user_vars[term->user_var_count].key);
+    SDL_strlcpy(term->user_vars[term->user_var_count].value, value,
+                sizeof term->user_vars[term->user_var_count].value);
+    queue_user_var_event(term, key,
+                         term->user_vars[term->user_var_count].value);
+    term->user_var_count++;
+    return true;
+}
+
+const char *term_get_user_var(const Term *term, const char *key)
+{
+    unsigned i;
+
+    if (!term || !key || !term->user_vars)
+        return NULL;
+    for (i = 0; i < term->user_var_count; i++) {
+        if (strcmp(term->user_vars[i].key, key) == 0)
+            return term->user_vars[i].value;
+    }
+    return NULL;
+}
+
+unsigned term_user_var_count(const Term *term)
+{
+    return (term && term->user_vars) ? term->user_var_count : 0u;
+}
+
+const TermUserVar *term_user_var_at(const Term *term, unsigned index)
+{
+    if (!term || !term->user_vars || index >= term->user_var_count)
+        return NULL;
+    return &term->user_vars[index];
+}
+
+bool term_take_user_var_event(Term *term, TermUserVar *out)
+{
+    if (!term || !out || !term->user_var_events ||
+        term->user_var_event_count == 0u)
+        return false;
+    *out = term->user_var_events[term->user_var_event_head];
+    term->user_var_event_head =
+        (term->user_var_event_head + 1u) % TERM_USER_VAR_EVENT_QUEUE;
+    term->user_var_event_count--;
+    return true;
+}
+
+/* Handle a completed OSC payload if it is iTerm2's 1337;SetUserVar=<k>=<b64>. */
+static void handle_osc_payload(Term *term, const char *payload, size_t len)
+{
+    static const char prefix[] = "1337;SetUserVar=";
+    const size_t prefix_len = sizeof prefix - 1u;
+    const char *rest;
+    size_t rest_len;
+    const char *eq;
+    size_t key_len;
+    char key[TERM_USER_VAR_KEY_MAX];
+    char val[TERM_USER_VAR_VAL_MAX];
+
+    if (len <= prefix_len || memcmp(payload, prefix, prefix_len) != 0)
+        return;
+    rest = payload + prefix_len;
+    rest_len = len - prefix_len;
+    eq = (const char *)memchr(rest, '=', rest_len);
+    if (!eq)
+        return;
+    key_len = (size_t)(eq - rest);
+    if (!user_var_key_valid(rest, key_len))
+        return;
+    memcpy(key, rest, key_len);
+    key[key_len] = '\0';
+
+    if (!base64_decode_into(eq + 1, rest_len - key_len - 1u,
+                            val, sizeof val, NULL))
+        return;
+    term_set_user_var(term, key, val);
+}
+
+/* Passive streaming OSC 1337 observer. Never mutates the stream passed to
+ * libghostty-vt; only captures bounded OSC payloads for SetUserVar. */
+static void scan_osc_user_vars(Term *term, const uint8_t *bytes, size_t length)
+{
+    enum {
+        OSC_IDLE = 0,
+        OSC_ESC  = 1,
+        OSC_BODY = 2,
+        OSC_BODY_ESC = 3
+    };
+    size_t i;
+
+    for (i = 0; i < length; i++) {
+        uint8_t b = bytes[i];
+        switch (term->osc_scan_state) {
+        case OSC_IDLE:
+            if (b == 0x1Bu) {
+                term->osc_scan_state = OSC_ESC;
+            } else if (b == 0x9Du) {
+                term->osc_scan_state = OSC_BODY;
+                term->osc_scan_len = 0;
+                term->osc_scan_overflow = false;
+            }
+            break;
+        case OSC_ESC:
+            if (b == ']') {
+                term->osc_scan_state = OSC_BODY;
+                term->osc_scan_len = 0;
+                term->osc_scan_overflow = false;
+            } else if (b != 0x1Bu) {
+                term->osc_scan_state = OSC_IDLE;
+            }
+            break;
+        case OSC_BODY:
+            if (b == 0x07u || b == 0x9Cu) {
+                if (!term->osc_scan_overflow && term->osc_scan_buf &&
+                    term->osc_scan_len > 0) {
+                    handle_osc_payload(term, term->osc_scan_buf,
+                                       term->osc_scan_len);
+                }
+                term->osc_scan_state = OSC_IDLE;
+                term->osc_scan_len = 0;
+            } else if (b == 0x1Bu) {
+                term->osc_scan_state = OSC_BODY_ESC;
+            } else if (b == 0x18u || b == 0x1Au) {
+                /* CAN / SUB cancel an escape sequence. */
+                term->osc_scan_state = OSC_IDLE;
+                term->osc_scan_len = 0;
+            } else if (!term->osc_scan_overflow) {
+                if (!term->osc_scan_buf) {
+                    /* Only allocate once the payload starts with '1' (1337). */
+                    if (term->osc_scan_len == 0 && b != '1') {
+                        term->osc_scan_overflow = true;
+                        break;
+                    }
+                    term->osc_scan_buf = (char *)malloc(TERM_OSC_SCAN_BUF_MAX);
+                    if (!term->osc_scan_buf) {
+                        term->osc_scan_overflow = true;
+                        break;
+                    }
+                }
+                if (term->osc_scan_len < TERM_OSC_SCAN_BUF_MAX) {
+                    term->osc_scan_buf[term->osc_scan_len++] = (char)b;
+                } else {
+                    term->osc_scan_overflow = true;
+                }
+            }
+            break;
+        case OSC_BODY_ESC:
+            if (b == '\\') {
+                if (!term->osc_scan_overflow && term->osc_scan_buf &&
+                    term->osc_scan_len > 0) {
+                    handle_osc_payload(term, term->osc_scan_buf,
+                                       term->osc_scan_len);
+                }
+                term->osc_scan_state = OSC_IDLE;
+                term->osc_scan_len = 0;
+            } else if (b == ']') {
+                term->osc_scan_state = OSC_BODY;
+                term->osc_scan_len = 0;
+                term->osc_scan_overflow = false;
+            } else {
+                term->osc_scan_state = OSC_IDLE;
+                term->osc_scan_len = 0;
+            }
+            break;
+        default:
+            term->osc_scan_state = OSC_IDLE;
+            break;
+        }
+    }
+}
+
 void term_write(Term *term, const void *data, size_t length)
 {
     if (!term->handle || length == 0)
         return;
+    scan_osc_user_vars(term, (const uint8_t *)data, length);
     ghostty_terminal_vt_write(term->handle, (const uint8_t *)data, length);
 }
 
@@ -1311,5 +1620,101 @@ char *term_selection_text(Term *term, size_t *out_length)
         free(text);
         return NULL;
     }
+    return text;
+}
+
+static char *format_terminal_text(Term *term, const GhosttySelection *selection,
+                                  size_t *out_length)
+{
+    GhosttyFormatter formatter = NULL;
+    GhosttyFormatterFormat emit = GHOSTTY_FORMATTER_FORMAT_PLAIN;
+    bool trim = true;
+    uint8_t *buffer = NULL;
+    size_t length = 0;
+    char *text;
+
+    if (out_length)
+        *out_length = 0;
+    if (!term || !term->handle)
+        return NULL;
+    if (ghostty_formatter_terminal_new(NULL, &formatter, term->handle)
+            != GHOSTTY_SUCCESS)
+        return NULL;
+    if (ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EMIT, &emit)
+            != GHOSTTY_SUCCESS ||
+        ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_TRIM, &trim)
+            != GHOSTTY_SUCCESS ||
+        (selection &&
+         ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION,
+                               selection) != GHOSTTY_SUCCESS) ||
+        ghostty_formatter_format_alloc(formatter, NULL, &buffer, &length)
+            != GHOSTTY_SUCCESS) {
+        ghostty_formatter_free(formatter);
+        return NULL;
+    }
+    ghostty_formatter_free(formatter);
+
+    text = (char *)malloc(length + 1u);
+    if (!text) {
+        ghostty_free(NULL, buffer, length);
+        return NULL;
+    }
+    if (length > 0)
+        memcpy(text, buffer, length);
+    text[length] = '\0';
+    ghostty_free(NULL, buffer, length);
+
+    if (out_length)
+        *out_length = length;
+    return text;
+}
+
+char *term_visible_text(Term *term, size_t *out_length)
+{
+    GhosttySelection selection = { 0 };
+
+    if (out_length)
+        *out_length = 0;
+    if (!term || !term->handle || term->columns == 0 || term->rows == 0)
+        return NULL;
+    if (!viewport_ref(term, 0, 0, &selection.start) ||
+        !viewport_ref(term, (int)term->columns - 1, (int)term->rows - 1,
+                      &selection.end))
+        return NULL;
+    selection.rectangle = false;
+    return format_terminal_text(term, &selection, out_length);
+}
+
+char *term_screen_text(Term *term, int max_lines, size_t *out_length)
+{
+    size_t length = 0;
+    char *text = format_terminal_text(term, NULL, &length);
+
+    if (!text)
+        return NULL;
+    if (max_lines > 0 && length > 0) {
+        int lines = 0;
+        size_t pos = length;
+        /* Ignore a single trailing newline when counting lines. */
+        if (pos > 0 && text[pos - 1] == '\n')
+            pos--;
+        while (pos > 0) {
+            pos--;
+            if (text[pos] == '\n') {
+                lines++;
+                if (lines >= max_lines) {
+                    pos++;
+                    break;
+                }
+            }
+        }
+        if (pos > 0) {
+            size_t tail_len = length - pos;
+            memmove(text, text + pos, tail_len + 1u);
+            length = tail_len;
+        }
+    }
+    if (out_length)
+        *out_length = length;
     return text;
 }

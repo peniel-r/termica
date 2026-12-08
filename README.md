@@ -91,6 +91,7 @@ See [docs/configuration.md](docs/configuration.md#default-key-bindings) for all 
 | [docs/scripting.md](docs/scripting.md) | `termica.lua` API, `require()` modules, callbacks, 2D `DrawContext`, watchdogs |
 | [docs/configuration.md](docs/configuration.md) | Generated reference for `termica.lua`, `statusbar.toml`, `top_bar.toml`, and keys |
 | [docs/status-bar.md](docs/status-bar.md) | Top & bottom status bars, modules, images, and shell integration snippets |
+| [docs/agent-integrations.md](docs/agent-integrations.md) | Agentic LLM harness integrations (OpenCode, OMP, Pi, Claude, Codex, Antigravity-CLI, Copilot), `termica ctl`, and built-in MCP server |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Troubleshooting, known limitations, crash logs, and privacy |
 | [DESIGN.md](DESIGN.md) | Architecture, threading invariants, rendering pipeline, and ADRs |
 | [PLAN.md](PLAN.md) | Roadmap from v0.0 to v1.0 |

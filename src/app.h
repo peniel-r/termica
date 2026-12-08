@@ -26,6 +26,7 @@
 
 typedef struct LuaEngine LuaEngine;
 typedef struct LuaRenderState LuaRenderState;
+typedef struct IpcServer IpcServer;
 
 /* Over a DWM backdrop the panel is only a light tint: the material is the
  * background, the tint just keeps the text readable. Liquid Glass uses a
@@ -63,7 +64,8 @@ enum {
     APP_EVENT_SEARCH     = 5,
     APP_EVENT_IMAGE      = 6,
     APP_EVENT_CAVA       = 7,
-    APP_EVENT_LUA_ANIM   = 8
+    APP_EVENT_LUA_ANIM   = 8,
+    APP_EVENT_IPC        = 9
 };
 
 /* Each visible bar owns its sampling, audio and renderer resources. */
@@ -99,6 +101,7 @@ typedef struct App {
     int              active_session;
     int              tab_hover;       /* tab index under pointer, or -1    */
     bool             tab_new_hover;   /* '+' button under pointer          */
+    uint64_t         next_tab_id;
 
     float            display_scale;
     char             font_path[512];  /* resolved grid font, or "" built-in */
@@ -120,6 +123,7 @@ typedef struct App {
     UiOverrides      ui_overrides;
     LuaEngine       *lua;
     LuaRenderState  *lua_render;
+    IpcServer       *ipc;
     Statusbar        statusbar;
     Glyphs           statusbar_glyphs;
     Statusbar        top_bar;
@@ -200,6 +204,9 @@ void app_set_font_size(App *app, float point_size);
 
 /* Tab management (PLAN 2.2). Closing the last tab sets app->running = false. */
 bool app_new_tab(App *app);
+bool app_new_tab_ex(App *app, const SessionSpawnOptions *opts, bool activate,
+                    uint64_t *out_tab_id);
+int app_find_tab_by_id(const App *app, uint64_t tab_id);
 void app_close_tab(App *app, int index);
 void app_switch_tab(App *app, int index);
 void app_next_tab(App *app, int delta);

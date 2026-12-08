@@ -70,19 +70,18 @@ config.keys = {
 
 Callbacks receive short-lived `(window, pane)` proxies that become invalid as soon as the callback returns (calling methods on a stashed proxy later raises a safe Lua error):
 
-- **`window` methods:** `toast(level, msg)`, `set_opacity(0..1)`, `set_backdrop(name)`, `set_font_size(pt)`, `new_tab()`, `close_tab([tab_index])`, `next_tab()`, `prev_tab()`, `toggle_tab_bar()`, `reload_config()`, `request_redraw()`, `get_dimensions()` (`{ pixel_width, pixel_height, columns, rows, display_scale, active_tab, tab_count }`).
-- **`pane` methods:** `send_text(str)`, `get_title()`, `get_cwd()`, `is_command_running()`, `get_dimensions()` (`{ columns, rows }`).
-
+- **`window` methods:** `toast(level, msg)`, `set_opacity(0..1)`, `set_backdrop(name)`, `set_font_size(pt)`, `new_tab([opts])` (accepts optional `{ command, cwd, env, user_vars, activate }`; returns `tab_id` or `false`), `close_tab([tab_index])`, `activate_tab(tab_index)` / `switch_tab(tab_index)`, `focus_tab_by_id(tab_id)`, `get_tabs()`, `send_text_to_tab(tab_id, text)`, `next_tab()`, `prev_tab()`, `toggle_tab_bar()`, `reload_config()`, `request_redraw()`, `get_dimensions()` (`{ pixel_width, pixel_height, columns, rows, display_scale, active_tab, tab_count }`).
+- **`pane` methods:** `send_text(str)`, `get_title()`, `get_cwd()`, `is_command_running()`, `get_dimensions()` (`{ columns, rows }`), `get_tab_id()`, `get_user_vars()`, `get_user_var(name)`, `set_user_var(name, value)`, `get_selection()`, `get_visible_text()`, `get_screen_text([max_lines])`.
 ## Events (`termica.on`)
 
 | Event | Signature | Caching / behavior |
 |---|---|---|
 | `render-background` | `function(ctx)` | Drawn after panel/backdrop, before title bar and terminal content |
 | `render-overlay` | `function(ctx)` | Drawn after status bars, before search overlay and toasts |
-| `format-tab-title` | `function(tab)` | Receives `{ tab_index, is_active, title, cwd, command_running }`; return a string (cached until tab/title/cwd state changes) |
+| `format-tab-title` | `function(tab)` | Receives `{ tab_index, tab_id, is_active, title, cwd, command_running, user_vars }`; return a string (cached until tab/title/cwd/user-var state changes) |
+| `user-var-changed` | `function(window, pane, name, value)` | Fired when OSC 1337 `SetUserVar` or `termica ctl set-var` updates or clears a tab user variable |
 | `config-reloaded` | `function(window)` | Fired after a successful live reload |
 | `window-config-changed` | `function(window)` | Window configuration notification hook |
-
 ## 2D `DrawContext` primitives
 
 `render-background` and `render-overlay` record commands into a bounded C display list (`LUA_RENDER_MAX_CMDS = 512`, `LUA_RENDER_TEXT_ARENA = 16 KiB`). Lists are cached in C and only re-evaluated when window size, scale, active/total tabs, focus, opacity, backdrop, or config state changes, or when `ctx:request_redraw(delay_ms)` wakes an animation timer.
@@ -118,6 +117,7 @@ showcase the embedded Lua engine. Copy the folder next to `termica.lua` and
 | `tab_titles.lua` | `format-tab-title` caching, path shortening, and reading `.git/HEAD` with `io.open` |
 | `theme.lua` | Config-time composition of `termica.color_presets` plus font/opacity overrides |
 | `watermark.lua` | `ctx:image()` with a cached relative SVG/PNG/BMP/JPEG and configurable alpha |
+| `agent_hub.lua` | Agentic LLM harness HUD, tab status badges, 7-harness launcher, and send-selection-to-agent (`docs/agent-integrations.md`) |
 
 `termica.on` stores one callback per event. Overlay modules share the hook
 through `overlay.lua`, so they can be combined with custom layers:

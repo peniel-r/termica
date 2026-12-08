@@ -59,6 +59,15 @@ void session_spawn_shell(Session *s, const Settings *settings, uint16_t columns,
                          uint16_t rows, PtyNotifyFn on_output,
                          void *output_userdata)
 {
+    session_spawn_shell_ex(s, settings, NULL, columns, rows, on_output,
+                           output_userdata);
+}
+
+void session_spawn_shell_ex(Session *s, const Settings *settings,
+                            const SessionSpawnOptions *opts, uint16_t columns,
+                            uint16_t rows, PtyNotifyFn on_output,
+                            void *output_userdata)
+{
 #ifdef _WIN32
     wchar_t *command = NULL;
 #else
@@ -66,13 +75,22 @@ void session_spawn_shell(Session *s, const Settings *settings, uint16_t columns,
     char *default_shell = NULL;
     int argc = 0;
 #endif
-    PtyEnvEntry env_entries[SETTINGS_MAX_ENV];
+    PtyEnvEntry env_entries[SETTINGS_MAX_ENV + 4];
+    char tab_id_buf[32];
     const char *cwd_opt = NULL;
     char error[256];
     int i;
+    bool has_opt_cmd = (opts && opts->command && opts->command_argc > 0);
 
 #ifdef _WIN32
-    if (settings && settings->command_argc > 0) {
+    if (has_opt_cmd) {
+        int n = opts->command_argc < SETTINGS_MAX_ARGS ? opts->command_argc
+                                                       : SETTINGS_MAX_ARGS;
+        command = pty_build_command_line(opts->command, n);
+        if (!command) {
+            session_show_message(s, "\x1b[31minvalid command for new tab\x1b[0m\r\n");
+        }
+    } else if (settings && settings->command_argc > 0) {
         const char *argv[SETTINGS_MAX_ARGS];
 
         for (i = 0; i < settings->command_argc; i++)
@@ -101,7 +119,12 @@ void session_spawn_shell(Session *s, const Settings *settings, uint16_t columns,
         }
     }
 #else
-    if (settings && settings->command_argc > 0 &&
+    if (has_opt_cmd) {
+        argc = opts->command_argc < SETTINGS_MAX_ARGS ? opts->command_argc
+                                                      : SETTINGS_MAX_ARGS;
+        for (i = 0; i < argc; i++)
+            arguments[i] = opts->command[i];
+    } else if (settings && settings->command_argc > 0 &&
         settings->command_argc <= SETTINGS_MAX_ARGS) {
         argc = settings->command_argc;
         for (i = 0; i < argc; i++)
@@ -131,7 +154,9 @@ void session_spawn_shell(Session *s, const Settings *settings, uint16_t columns,
     }
 #endif
 
-    if (settings && settings->cwd[0])
+    if (opts && opts->cwd && opts->cwd[0])
+        cwd_opt = opts->cwd;
+    else if (settings && settings->cwd[0])
         cwd_opt = settings->cwd;
 
 #ifdef _WIN32
@@ -139,11 +164,43 @@ void session_spawn_shell(Session *s, const Settings *settings, uint16_t columns,
 #else
     if (argc > 0) {
 #endif
-        int env_count = settings ? settings->env_count : 0;
-
-        for (i = 0; i < env_count; i++) {
-            env_entries[i].key = settings->env[i].key;
-            env_entries[i].value = settings->env[i].value;
+        int env_count = 0;
+        if (settings) {
+            for (i = 0; i < settings->env_count && env_count < SETTINGS_MAX_ENV; i++) {
+                env_entries[env_count].key = settings->env[i].key;
+                env_entries[env_count].value = settings->env[i].value;
+                env_count++;
+            }
+        }
+        if (opts && opts->env) {
+            for (i = 0; i < opts->env_count && env_count < SETTINGS_MAX_ENV; i++) {
+                int j;
+                bool replaced = false;
+                for (j = 0; j < env_count; j++) {
+                    if (strcmp(env_entries[j].key, opts->env[i].key) == 0) {
+                        env_entries[j].value = opts->env[i].value;
+                        replaced = true;
+                        break;
+                    }
+                }
+                if (!replaced) {
+                    env_entries[env_count].key = opts->env[i].key;
+                    env_entries[env_count].value = opts->env[i].value;
+                    env_count++;
+                }
+            }
+        }
+        if (s->tab_id > 0) {
+            SDL_snprintf(tab_id_buf, sizeof tab_id_buf, "%llu",
+                         (unsigned long long)s->tab_id);
+            env_entries[env_count].key = "TERMICA_TAB_ID";
+            env_entries[env_count].value = tab_id_buf;
+            env_count++;
+        }
+        if (opts && opts->ipc_path && opts->ipc_path[0]) {
+            env_entries[env_count].key = "TERMICA_IPC_SOCKET";
+            env_entries[env_count].value = opts->ipc_path;
+            env_count++;
         }
 #ifdef _WIN32
         s->pty = pty_spawn_ex(command, cwd_opt,

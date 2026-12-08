@@ -32,6 +32,7 @@
 #include "desktop_signal.h"
 #include "diagnostics.h"
 #include "config_watch.h"
+#include "ipc.h"
 #include "toast.h"
 #include "console.h"
 #include "embed.h"
@@ -209,12 +210,27 @@ static void refresh_git_for_active(App *app)
     }
 }
 
-bool app_new_tab(App *app)
+int app_find_tab_by_id(const App *app, uint64_t tab_id)
+{
+    if (!app || tab_id == 0)
+        return -1;
+    for (int i = 0; i < app->session_count; i++) {
+        if (app->sessions[i] && app->sessions[i]->tab_id == tab_id)
+            return i;
+    }
+    return -1;
+}
+
+bool app_new_tab_ex(App *app, const SessionSpawnOptions *opts, bool activate,
+                    uint64_t *out_tab_id)
 {
     Session *s;
+    SessionSpawnOptions effective = { 0 };
     uint16_t cols = (uint16_t)(app->columns > 0 ? app->columns : 80);
     uint16_t rows = (uint16_t)(app->rows > 0 ? app->rows : 24);
 
+    if (out_tab_id)
+        *out_tab_id = 0;
     if (app->session_count >= APP_MAX_TABS) {
         toast_show(TOAST_WARNING, "Maximum number of tabs reached");
         return false;
@@ -226,6 +242,7 @@ bool app_new_tab(App *app)
         free(s);
         return false;
     }
+    s->tab_id = ++app->next_tab_id;
     term_set_clipboard_read(&s->term, clipboard_handle_read, app);
     term_set_scrollback_lines(&s->term, (size_t)app->settings.scrollback_lines);
     s->term.progress_changed = true;
@@ -237,19 +254,55 @@ bool app_new_tab(App *app)
 
     input_autoscroll_start(app, 0);
     app->sessions[app->session_count] = s;
-    app->active_session = app->session_count;
+    if (activate || app->session_count == 0)
+        app->active_session = app->session_count;
     app->session_count++;
     render_invalidate(app);
 
     /* Refit first if the tab strip just appeared, so the new shell spawns at
      * the exact post-strip grid dimensions. */
     fit_grid(app);
-    session_spawn_shell(s, &app->settings, (uint16_t)app->columns,
-                        (uint16_t)app->rows, on_pty_output, app);
+    if (opts)
+        effective = *opts;
+    if (!effective.ipc_path && app->ipc)
+        effective.ipc_path = ipc_path(app->ipc);
+    session_spawn_shell_ex(s, &app->settings, &effective,
+                           (uint16_t)app->columns, (uint16_t)app->rows,
+                           on_pty_output, app);
     invalidate_lua_tab_titles(app);
     refresh_git_for_active(app);
     app->needs_redraw = true;
+    if (out_tab_id)
+        *out_tab_id = s->tab_id;
     return true;
+}
+
+bool app_new_tab(App *app)
+{
+    return app_new_tab_ex(app, NULL, true, NULL);
+}
+
+static void sync_ipc(App *app)
+{
+    if (!app->settings.ipc) {
+        if (app->ipc) {
+            ipc_stop(app->ipc);
+            app->ipc = NULL;
+        }
+        return;
+    }
+    if (app->ipc) {
+        const char *desired = app->settings.ipc_path;
+        if (!desired[0] || strcmp(ipc_path(app->ipc), desired) == 0)
+            return;
+        ipc_stop(app->ipc);
+        app->ipc = NULL;
+    }
+    char err[128] = "";
+    app->ipc = ipc_start(app->settings.ipc_path[0] ? app->settings.ipc_path : NULL,
+                         err, sizeof err);
+    if (!app->ipc)
+        toast_show(TOAST_WARNING, err[0] ? err : "Could not start local IPC server");
 }
 
 void app_close_tab(App *app, int index)
@@ -644,6 +697,7 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                     for (i = 0; i < app->session_count; i++)
                         term_set_scrollback_lines(&app->sessions[i]->term,
                                                   (size_t)next.scrollback_lines);
+                    sync_ipc(app);
                 }
                 if (diff & SETTINGS_DIFF_WINDOW) {
                     WindowDecoration decoration = (WindowDecoration)next.decoration;
@@ -756,6 +810,8 @@ static void dispatch_event(App *app, const SDL_Event *event)
             if (app->lua_render)
                 lua_render_invalidate(app->lua_render);
             app->needs_redraw = true;
+        } else if (event->user.code == APP_EVENT_IPC) {
+            ipc_pump(app->ipc, app);
         }
         break;
     case SDL_EVENT_KEY_DOWN:
@@ -904,6 +960,17 @@ static bool sync_session_and_git(App *app)
                     toast_show(TOAST_WARNING, "The desktop could not display the notification");
             }
         }
+        {
+            TermUserVar uv;
+            while (term_take_user_var_event(&s->term, &uv)) {
+                s->lua_tab_title_valid = false;
+                if (app->lua_render)
+                    lua_render_invalidate(app->lua_render);
+                app->needs_redraw = true;
+                lua_engine_emit_user_var_changed(app->lua, app, s,
+                                                 uv.key, uv.value);
+            }
+        }
 
         if (s->term.title_changed) {
             s->term.title_changed = false;
@@ -1018,6 +1085,9 @@ int main(int argc, char **argv)
     if (argc > 1 && strcmp(argv[1], "--selftest") == 0)
         return term_selftest() == 0 ? 0 : 1;
 
+    if (argc > 1 && strcmp(argv[1], "ctl") == 0)
+        return ipc_cli_main(argc, argv);
+
     diagnostics_option = getenv("TERMICA_DIAGNOSTICS");
     if (!diagnostics_init(!diagnostics_option || strcmp(diagnostics_option, "0") != 0))
         fprintf(stderr, "Could not initialize crash diagnostics\n");
@@ -1040,7 +1110,9 @@ int main(int argc, char **argv)
     for (index = 1; index < argc; index++) {
         float size;
 
-        if (is_point_size(argv[index], &size)) {
+        if (strcmp(argv[index], "--ipc") == 0) {
+            app.settings.ipc = true;
+        } else if (is_point_size(argv[index], &size)) {
             point_size = size;
             size_override = true;
         } else if (!requested_font) {
@@ -1153,6 +1225,7 @@ int main(int argc, char **argv)
         statusbar_busy_frames(app.busy_frames, STATUSBAR_MAX_FRAMES);
     sync_cava(&app);
     app.resource_startup_directory = SDL_GetCurrentDirectory();
+    sync_ipc(&app);
 
     /* Open the initial tab (measures the grid, spawns the shell, requests
      * initial git status). */
@@ -1194,6 +1267,7 @@ int main(int argc, char **argv)
         }
 
         (void)sync_session_and_git(&app);
+        ipc_pump(app.ipc, &app);
         {
             unsigned changes = config_watch_take(watch);
             if (lua_engine_take_reload_request(app.lua))
@@ -1303,6 +1377,8 @@ int main(int argc, char **argv)
 cleanup:
     /* UI edits are saved when made; closing never rewrites configuration. */
     config_watch_stop(watch);
+    ipc_stop(app.ipc);
+    app.ipc = NULL;
     if (app.statusbar_timer)
         SDL_RemoveTimer(app.statusbar_timer);
     if (app.blink_timer)

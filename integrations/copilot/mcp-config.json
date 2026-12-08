@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "termica": {
+      "type": "local",
+      "command": "termica",
+      "args": ["ctl", "mcp"],
+      "tools": ["*"]
+    }
+  }
+}

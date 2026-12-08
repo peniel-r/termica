@@ -43,7 +43,7 @@ pub fn build(b: *std.Build) !void {
         "src/main.c", "src/session.c", "src/input.c", "src/render.c", "src/image.c",
         "src/chrome.c", "src/colors.c", "src/keys.c", "src/term.c", "src/pty.c",
         "src/embed.c", "src/console.c", "src/settings.c", "src/lua_engine.c", "src/lua_render.c",
-        "src/statusbar.c", "src/resources.c", "src/resources_test.c", "src/font_lookup.c",
+        "src/ipc.c", "src/statusbar.c", "src/resources.c", "src/resources_test.c", "src/font_lookup.c",
         "src/selftest.c", "src/clipboard.c", "src/config_watch.c", "src/config_test.c",
         "src/desktop_signal.c", "src/desktop_signal_test.c", "src/diagnostics.c", "src/diagnostics_test.c",
         "src/hyperlink.c", "src/hyperlink_test.c", "src/search.c", "src/search_test.c",

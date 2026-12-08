@@ -35,6 +35,7 @@ void settings_default(Settings *settings)
         .bell             = SETTINGS_BELL_VISUAL,
         .cursor_shape     = SETTINGS_CURSOR_AUTO,
         .scrollback_lines = SETTINGS_SCROLLBACK_DEFAULT,
+        .ipc              = false,
     };
     colors_preset(&settings->colors, "dark");
     keys_default(&settings->keys);
@@ -243,7 +244,9 @@ unsigned settings_diff(const Settings *old, const Settings *next)
         old->cursor_shape != next->cursor_shape ||
         old->command_argc != next->command_argc ||
         strcmp(old->cwd, next->cwd) != 0 ||
-        old->env_count != next->env_count)
+        old->env_count != next->env_count ||
+        old->ipc != next->ipc ||
+        strcmp(old->ipc_path, next->ipc_path) != 0)
         diff |= SETTINGS_DIFF_TERMINAL;
     for (int i = 0; i < old->command_argc && i < next->command_argc; i++) {
         if (strcmp(old->command[i], next->command[i]))

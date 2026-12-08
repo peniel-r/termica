@@ -24,6 +24,7 @@
 #include "input.h"
 #include "keys.h"
 #include "lua_engine.h"
+#include "ipc.h"
 #include "settings.h"
 #include "statusbar.h"
 #include "style.h"
@@ -2877,6 +2878,53 @@ static void test_tab_pointer_geometry(void)
     free(app);
 }
 
+static void test_user_vars_and_readback(void)
+{
+    Term term;
+    TermUserVar ev;
+    const char *v;
+    char *text;
+    size_t len = 0;
+
+    if (!term_init(&term, 40, 6)) {
+        check(false, "term_init for user vars and readback");
+        return;
+    }
+
+    /* Split an OSC 1337 SetUserVar sequence across two writes (ST terminated). */
+    term_write(&term, "\x1b]1337;SetUserVar=AGENT_", 24);
+    term_write(&term, "NAME=Y2xhdWRl\x1b\\", 15);
+    v = term_get_user_var(&term, "AGENT_NAME");
+    check(v && strcmp(v, "claude") == 0,
+          "OSC 1337 SetUserVar decodes base64 across split writes");
+    check(term_take_user_var_event(&term, &ev) &&
+          strcmp(ev.key, "AGENT_NAME") == 0 && strcmp(ev.value, "claude") == 0,
+          "OSC 1337 SetUserVar queues user-var-changed event");
+
+    /* BEL-terminated update and empty-value clear. */
+    term_write(&term, "\x1b]1337;SetUserVar=AGENT_STATE=dGhpbmtpbmc=\x07", 43);
+    v = term_get_user_var(&term, "AGENT_STATE");
+    check(v && strcmp(v, "thinking") == 0,
+          "OSC 1337 SetUserVar handles BEL terminator");
+    term_write(&term, "\x1b]1337;SetUserVar=AGENT_STATE=\x07", 31);
+    check(term_get_user_var(&term, "AGENT_STATE") == NULL,
+          "OSC 1337 SetUserVar with empty value clears key");
+
+    /* Screen readback. */
+    term_write(&term, "line-one\r\nline-two\r\nline-three", 30);
+    text = term_visible_text(&term, &len);
+    check(text && len > 0 && strstr(text, "line-one") && strstr(text, "line-three"),
+          "term_visible_text returns viewport plain text");
+    free(text);
+
+    text = term_screen_text(&term, 2, &len);
+    check(text && len > 0 && !strstr(text, "line-one") && strstr(text, "line-three"),
+          "term_screen_text respects max_lines tail slicing");
+    free(text);
+
+    term_free(&term);
+}
+
 int term_selftest(void)
 {
     printf("termica self test (libghostty-vt)\n\n");
@@ -2916,6 +2964,7 @@ int term_selftest(void)
     test_terminal_effects();
     test_kitty_graphics();
     test_image_draw();
+    test_user_vars_and_readback();
     failure_count += config_test();
     failure_count += desktop_signal_selftest();
     failure_count += hyperlink_selftest();
@@ -2924,6 +2973,7 @@ int term_selftest(void)
     failure_count += glyph_atlas_selftest();
     failure_count += resources_selftest();
     failure_count += glass_selftest();
+    failure_count += ipc_selftest();
 #ifdef _WIN32
     test_pty();
     test_pty_writer_queue();

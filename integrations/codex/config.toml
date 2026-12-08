@@ -1,0 +1,9 @@
+# Merge into ~/.codex/config.toml
+# Replace <TERMICA_REPO> with your local checkout path.
+# On Linux/macOS, use ["sh", "<TERMICA_REPO>/integrations/codex/notify-hook.sh"]
+
+notify = ["pwsh", "-NoProfile", "-File", "<TERMICA_REPO>/integrations/codex/notify-hook.ps1"]
+
+[mcp_servers.termica]
+command = "termica"
+args = ["ctl", "mcp"]

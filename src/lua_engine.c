@@ -221,6 +221,10 @@ static bool parse_hook_name(const char *name, enum LuaHookKind *out)
         *out = LUA_HOOK_WINDOW_CONFIG_CHANGED;
         return true;
     }
+    if (strcmp(name, "user-var-changed") == 0) {
+        *out = LUA_HOOK_USER_VAR_CHANGED;
+        return true;
+    }
     return false;
 }
 
@@ -508,11 +512,181 @@ static int l_win_set_font_size(lua_State *L)
     return 0;
 }
 
+static void push_user_vars_table(lua_State *L, const Term *term)
+{
+    unsigned count = term_user_var_count(term);
+    lua_createtable(L, 0, (int)count);
+    for (unsigned i = 0; i < count; i++) {
+        const TermUserVar *uv = term_user_var_at(term, i);
+        if (uv) {
+            lua_pushstring(L, uv->value);
+            lua_setfield(L, -2, uv->key);
+        }
+    }
+}
+
 static int l_win_new_tab(lua_State *L)
 {
     LuaWindowProxy *p = check_window_proxy(L, 1);
     App *app = require_live_app(L, p);
-    lua_pushboolean(L, app_new_tab(app));
+    SessionSpawnOptions opts = {};
+    const char *argv_ptrs[SETTINGS_MAX_ARGS];
+    SettingsEnv env_buf[SETTINGS_MAX_ENV];
+    bool activate = true;
+    bool has_user_vars = false;
+    uint64_t tab_id = 0;
+
+    if (lua_istable(L, 2)) {
+        lua_getfield(L, 2, "activate");
+        if (!lua_isnil(L, -1))
+            activate = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+
+        lua_getfield(L, 2, "cwd");
+        if (lua_type(L, -1) == LUA_TSTRING)
+            opts.cwd = lua_tostring(L, -1);
+        lua_pop(L, 1);
+
+        lua_getfield(L, 2, "command");
+        if (lua_istable(L, -1)) {
+            lua_Integer len = (lua_Integer)lua_rawlen(L, -1);
+            int n = 0;
+            for (lua_Integer i = 1; i <= len && n < SETTINGS_MAX_ARGS; i++) {
+                lua_rawgeti(L, -1, i);
+                if (lua_type(L, -1) == LUA_TSTRING)
+                    argv_ptrs[n++] = lua_tostring(L, -1);
+                lua_pop(L, 1);
+            }
+            if (n > 0) {
+                opts.command = argv_ptrs;
+                opts.command_argc = n;
+            }
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 2, "env");
+        if (lua_istable(L, -1)) {
+            int n = 0;
+            lua_pushnil(L);
+            while (lua_next(L, -2) != 0) {
+                if (n < SETTINGS_MAX_ENV &&
+                    lua_type(L, -2) == LUA_TSTRING &&
+                    lua_type(L, -1) == LUA_TSTRING) {
+                    SDL_strlcpy(env_buf[n].key, lua_tostring(L, -2),
+                                sizeof env_buf[n].key);
+                    SDL_strlcpy(env_buf[n].value, lua_tostring(L, -1),
+                                sizeof env_buf[n].value);
+                    n++;
+                }
+                lua_pop(L, 1);
+            }
+            if (n > 0) {
+                opts.env = env_buf;
+                opts.env_count = n;
+            }
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 2, "user_vars");
+        has_user_vars = lua_istable(L, -1);
+        lua_pop(L, 1);
+    }
+
+    if (!app_new_tab_ex(app, lua_istable(L, 2) ? &opts : nullptr,
+                        activate, &tab_id)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    if (has_user_vars) {
+        int idx = app_find_tab_by_id(app, tab_id);
+        if (idx >= 0 && app->sessions[idx]) {
+            lua_getfield(L, 2, "user_vars");
+            lua_pushnil(L);
+            while (lua_next(L, -2) != 0) {
+                if (lua_type(L, -2) == LUA_TSTRING &&
+                    lua_type(L, -1) == LUA_TSTRING) {
+                    term_set_user_var(&app->sessions[idx]->term,
+                                      lua_tostring(L, -2),
+                                      lua_tostring(L, -1));
+                }
+                lua_pop(L, 1);
+            }
+            lua_pop(L, 1);
+        }
+    }
+    lua_pushinteger(L, (lua_Integer)tab_id);
+    return 1;
+}
+
+static int l_win_activate_tab(lua_State *L)
+{
+    LuaWindowProxy *p = check_window_proxy(L, 1);
+    App *app = require_live_app(L, p);
+    int index = (int)luaL_checkinteger(L, 2) - 1;
+    app_switch_tab(app, index);
+    return 0;
+}
+
+static int l_win_focus_tab_by_id(lua_State *L)
+{
+    LuaWindowProxy *p = check_window_proxy(L, 1);
+    App *app = require_live_app(L, p);
+    lua_Integer id = luaL_checkinteger(L, 2);
+    int idx = (id > 0) ? app_find_tab_by_id(app, (uint64_t)id) : -1;
+    if (idx < 0) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    app_switch_tab(app, idx);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+static int l_win_get_tabs(lua_State *L)
+{
+    LuaWindowProxy *p = check_window_proxy(L, 1);
+    App *app = require_live_app(L, p);
+    lua_createtable(L, app->session_count, 0);
+    for (int i = 0; i < app->session_count; i++) {
+        const Session *s = app->sessions[i];
+        const char *pwd = term_pwd(&s->term);
+        lua_createtable(L, 0, 7);
+        lua_pushinteger(L, i + 1);
+        lua_setfield(L, -2, "tab_index");
+        lua_pushinteger(L, (lua_Integer)s->tab_id);
+        lua_setfield(L, -2, "tab_id");
+        lua_pushboolean(L, i == app->active_session);
+        lua_setfield(L, -2, "is_active");
+        lua_pushstring(L, s->term.title);
+        lua_setfield(L, -2, "title");
+        lua_pushstring(L, pwd ? pwd : "");
+        lua_setfield(L, -2, "cwd");
+        lua_pushboolean(L, s->term.command_running);
+        lua_setfield(L, -2, "command_running");
+        push_user_vars_table(L, &s->term);
+        lua_setfield(L, -2, "user_vars");
+        lua_rawseti(L, -2, i + 1);
+    }
+    return 1;
+}
+
+static int l_win_send_text_to_tab(lua_State *L)
+{
+    LuaWindowProxy *p = check_window_proxy(L, 1);
+    App *app = require_live_app(L, p);
+    lua_Integer id = luaL_checkinteger(L, 2);
+    size_t len = 0;
+    const char *text = luaL_checklstring(L, 3, &len);
+    int idx = (id > 0) ? app_find_tab_by_id(app, (uint64_t)id) : -1;
+    if (idx < 0 || !app->sessions[idx]) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    if (len > 0) {
+        session_jump_to_bottom(app->sessions[idx]);
+        session_send(app->sessions[idx], text, len);
+    }
+    lua_pushboolean(L, 1);
     return 1;
 }
 
@@ -641,6 +815,93 @@ static int l_pane_get_dimensions(lua_State *L)
     return 1;
 }
 
+static int l_pane_get_tab_id(lua_State *L)
+{
+    LuaPaneProxy *p = check_pane_proxy(L, 1);
+    lua_pushinteger(L, (lua_Integer)p->session->tab_id);
+    return 1;
+}
+
+static int l_pane_get_user_vars(lua_State *L)
+{
+    LuaPaneProxy *p = check_pane_proxy(L, 1);
+    push_user_vars_table(L, &p->session->term);
+    return 1;
+}
+
+static int l_pane_get_user_var(lua_State *L)
+{
+    LuaPaneProxy *p = check_pane_proxy(L, 1);
+    const char *key = luaL_checkstring(L, 2);
+    const char *val = term_get_user_var(&p->session->term, key);
+    if (val)
+        lua_pushstring(L, val);
+    else
+        lua_pushnil(L);
+    return 1;
+}
+
+static int l_pane_set_user_var(lua_State *L)
+{
+    LuaPaneProxy *p = check_pane_proxy(L, 1);
+    const char *key = luaL_checkstring(L, 2);
+    const char *val = lua_isnoneornil(L, 3) ? "" : luaL_checkstring(L, 3);
+    bool ok = term_set_user_var(&p->session->term, key, val);
+    if (ok && p->app) {
+        p->session->lua_tab_title_valid = false;
+        if (p->app->lua_render)
+            lua_render_invalidate(p->app->lua_render);
+        p->app->needs_redraw = true;
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+static int l_pane_get_selection(lua_State *L)
+{
+    LuaPaneProxy *p = check_pane_proxy(L, 1);
+    size_t len = 0;
+    char *text = term_selection_text(&p->session->term, &len);
+    if (text) {
+        lua_pushlstring(L, text, len);
+        free(text);
+    } else {
+        lua_pushliteral(L, "");
+    }
+    return 1;
+}
+
+static int l_pane_get_visible_text(lua_State *L)
+{
+    LuaPaneProxy *p = check_pane_proxy(L, 1);
+    size_t len = 0;
+    char *text = term_visible_text(&p->session->term, &len);
+    if (text) {
+        lua_pushlstring(L, text, len);
+        free(text);
+    } else {
+        lua_pushliteral(L, "");
+    }
+    return 1;
+}
+
+static int l_pane_get_screen_text(lua_State *L)
+{
+    LuaPaneProxy *p = check_pane_proxy(L, 1);
+    int max_lines = 0;
+    if (!lua_isnoneornil(L, 2))
+        max_lines = (int)luaL_checkinteger(L, 2);
+    size_t len = 0;
+    char *text = term_screen_text(&p->session->term, max_lines, &len);
+    if (text) {
+        lua_pushlstring(L, text, len);
+        free(text);
+    } else {
+        lua_pushliteral(L, "");
+    }
+    return 1;
+}
+
 static void register_proxy_metatables(lua_State *L)
 {
     static const luaL_Reg win_methods[] = {
@@ -648,14 +909,19 @@ static void register_proxy_metatables(lua_State *L)
         { "set_opacity",    l_win_set_opacity },
         { "set_backdrop",   l_win_set_backdrop },
         { "set_font_size",  l_win_set_font_size },
-        { "new_tab",        l_win_new_tab },
-        { "close_tab",      l_win_close_tab },
-        { "next_tab",       l_win_next_tab },
-        { "prev_tab",       l_win_prev_tab },
-        { "toggle_tab_bar", l_win_toggle_tab_bar },
-        { "reload_config",  l_win_reload_config },
-        { "request_redraw", l_win_request_redraw },
-        { "get_dimensions", l_win_get_dimensions },
+        { "new_tab",          l_win_new_tab },
+        { "close_tab",        l_win_close_tab },
+        { "activate_tab",     l_win_activate_tab },
+        { "switch_tab",       l_win_activate_tab },
+        { "focus_tab_by_id",  l_win_focus_tab_by_id },
+        { "get_tabs",         l_win_get_tabs },
+        { "send_text_to_tab", l_win_send_text_to_tab },
+        { "next_tab",         l_win_next_tab },
+        { "prev_tab",         l_win_prev_tab },
+        { "toggle_tab_bar",   l_win_toggle_tab_bar },
+        { "reload_config",    l_win_reload_config },
+        { "request_redraw",   l_win_request_redraw },
+        { "get_dimensions",   l_win_get_dimensions },
         { nullptr, nullptr }
     };
     static const luaL_Reg pane_methods[] = {
@@ -664,9 +930,15 @@ static void register_proxy_metatables(lua_State *L)
         { "get_cwd",            l_pane_get_cwd },
         { "is_command_running", l_pane_is_command_running },
         { "get_dimensions",     l_pane_get_dimensions },
+        { "get_tab_id",         l_pane_get_tab_id },
+        { "get_user_vars",      l_pane_get_user_vars },
+        { "get_user_var",       l_pane_get_user_var },
+        { "set_user_var",       l_pane_set_user_var },
+        { "get_selection",      l_pane_get_selection },
+        { "get_visible_text",   l_pane_get_visible_text },
+        { "get_screen_text",    l_pane_get_screen_text },
         { nullptr, nullptr }
     };
-
     if (luaL_newmetatable(L, LUA_WINDOW_MT)) {
         luaL_newlib(L, win_methods);
         lua_setfield(L, -2, "__index");
@@ -987,6 +1259,23 @@ static bool extract_terminal(lua_State *L, int table_idx, Settings *s,
                     return false;
                 }
                 s->scrollback_lines = (int)v;
+            } else if (strcmp(key, "ipc") == 0) {
+                if (lua_type(L, -1) != LUA_TBOOLEAN) {
+                    set_error(err, cap, "invalid terminal.ipc");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->ipc = lua_toboolean(L, -1) != 0;
+            } else if (strcmp(key, "ipc_path") == 0) {
+                const char *str = nullptr;
+                size_t len = 0;
+                if (!read_strict_string(L, -1, &str, &len) ||
+                    len >= sizeof s->ipc_path) {
+                    set_error(err, cap, "invalid terminal.ipc_path");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                memcpy(s->ipc_path, str, len + 1);
             } else if (strcmp(key, "cwd") == 0) {
                 const char *str = nullptr;
                 size_t len = 0;
@@ -1559,9 +1848,11 @@ bool lua_engine_format_tab_title(LuaEngine *engine, const Session *session,
     }
 
     const char *pwd = term_pwd(&session->term);
-    lua_createtable(L, 0, 5);
+    lua_createtable(L, 0, 7);
     lua_pushinteger(L, index + 1);
     lua_setfield(L, -2, "tab_index");
+    lua_pushinteger(L, (lua_Integer)session->tab_id);
+    lua_setfield(L, -2, "tab_id");
     lua_pushboolean(L, active);
     lua_setfield(L, -2, "is_active");
     lua_pushstring(L, session->term.title);
@@ -1570,7 +1861,8 @@ bool lua_engine_format_tab_title(LuaEngine *engine, const Session *session,
     lua_setfield(L, -2, "cwd");
     lua_pushboolean(L, session->term.command_running);
     lua_setfield(L, -2, "command_running");
-
+    push_user_vars_table(L, &session->term);
+    lua_setfield(L, -2, "user_vars");
     begin_budget(engine, LUA_HOOK_BUDGET_NS);
     int status = lua_pcall(L, 1, 1, 0);
     end_budget(engine);
@@ -1659,6 +1951,42 @@ void lua_engine_emit_simple_event(LuaEngine *engine, App *app,
         fprintf(stderr, "lua event error: %s\n", err ? err : "error");
         toast_show(TOAST_WARNING, "Lua event handler failed");
         lua_pop(L, 1);
+    }
+}
+
+void lua_engine_emit_user_var_changed(LuaEngine *engine, App *app,
+                                      Session *session, const char *name,
+                                      const char *value)
+{
+    if (!lua_engine_has_hook(engine, LUA_HOOK_USER_VAR_CHANGED) ||
+        !session || !name)
+        return;
+
+    lua_State *L = engine->L;
+    lua_rawgeti(L, LUA_REGISTRYINDEX,
+                engine->hook_refs[LUA_HOOK_USER_VAR_CHANGED]);
+    if (lua_type(L, -1) != LUA_TFUNCTION) {
+        lua_pop(L, 1);
+        return;
+    }
+
+    LuaWindowProxy *win = push_window_proxy(L, app, engine);
+    LuaPaneProxy *pane = push_pane_proxy(L, app, session);
+    lua_pushstring(L, name);
+    lua_pushstring(L, value ? value : "");
+
+    begin_budget(engine, LUA_HOOK_BUDGET_NS);
+    int status = lua_pcall(L, 4, 0, 0);
+    end_budget(engine);
+
+    win->alive = false;
+    pane->alive = false;
+    if (status != LUA_OK) {
+        const char *err = lua_tostring(L, -1);
+        fprintf(stderr, "lua user-var-changed: %s\n", err ? err : "error");
+        toast_show(TOAST_WARNING, "Lua user-var-changed failed; disabled until reload");
+        lua_pop(L, 1);
+        lua_engine_disable_hook(engine, LUA_HOOK_USER_VAR_CHANGED);
     }
 }
 

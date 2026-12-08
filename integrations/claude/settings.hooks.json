@@ -1,0 +1,65 @@
+{
+  "_comment": "Merge into ~/.claude/settings.json (replace <TERMICA_REPO> with your local path; on Unix use sh <TERMICA_REPO>/integrations/lib/termica-agent.sh)",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 state claude thinking"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 state claude tool"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 state claude thinking"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 state claude approval \"needs attention\""
+          },
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 notify \"Claude Code\" \"Needs your attention\" warning"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 state claude done"
+          },
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 notify \"Claude Code\" \"Turn finished\" info"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -31,6 +31,7 @@ package.preload["termica"] = function()
         log_warn = function(msg) logs[#logs + 1] = "warn: " .. msg end,
         log_error = function(msg) logs[#logs + 1] = "error: " .. msg end,
         toast = function(level, msg) toasts[#toasts + 1] = level .. ": " .. msg end,
+        action_callback = function(fn) return { __termica_callback = fn } end,
         config_dir = root,
         platform = "linux",
         color_presets = {
@@ -352,5 +353,63 @@ check(ok, "broken overlay layer did not abort the hook: " .. tostring(err))
 check(#after_error.commands > 0, "healthy overlay layers still rendered")
 check(logs[#logs]:find("overlay layer failed", 1, true) ~= nil,
       "broken overlay layer was logged")
+
+-- Agent Hub: user-var-changed, tab badges, 7-harness launcher, send context.
+do
+    local hub_cfg = { keys = {} }
+    local agent_hub = require("modules.agent_hub")
+    agent_hub.setup(hub_cfg, { show_hud = true, format_tabs = true })
+
+    local launched_opts = nil
+    local focused_id = nil
+    local sent_to_tab = nil
+    local hub_win = {
+        toasts = {},
+        redraws = 0,
+        tabs = {
+            { tab_index = 1, tab_id = 1, is_active = true, title = "shell", cwd = "/work/app", user_vars = {} },
+            { tab_index = 2, tab_id = 2, is_active = false, title = "claude", cwd = "/work/app", user_vars = { AGENT_NAME = "claude", AGENT_STATE = "approval", AGENT_TASK = "edit main.c" } },
+        },
+    }
+    function hub_win:toast(level, msg) table.insert(self.toasts, level .. ":" .. msg) end
+    function hub_win:request_redraw() self.redraws = self.redraws + 1 end
+    function hub_win:get_dimensions() return { tab_count = #self.tabs, active_tab = 1 } end
+    function hub_win:get_tabs() return self.tabs end
+    function hub_win:new_tab(opts) launched_opts = opts return 3 end
+    function hub_win:focus_tab_by_id(id) focused_id = id return true end
+    function hub_win:send_text_to_tab(id, text) sent_to_tab = { id = id, text = text } return true end
+
+    local bg_pane = {}
+    function bg_pane:get_tab_id() return 2 end
+    function bg_pane:get_user_vars() return hub_win.tabs[2].user_vars end
+    function bg_pane:get_cwd() return "/work/app" end
+
+    hooks["user-var-changed"](hub_win, bg_pane, "AGENT_STATE", "approval")
+    check(#hub_win.toasts > 0 and hub_win.toasts[#hub_win.toasts]:find("claude", 1, true) ~= nil,
+          "agent_hub toasted on background approval attention")
+
+    local badge = hooks["format-tab-title"](hub_win.tabs[2])
+    check(badge:find("claude", 1, true) ~= nil and badge:find("edit main.c", 1, true) ~= nil,
+          "agent_hub formatted tab title with agent name and task")
+
+    hub_cfg.keys["Ctrl+Shift+A"].__termica_callback(hub_win, bg_pane)
+    hub_cfg.keys["Ctrl+Shift+4"].__termica_callback(hub_win, bg_pane)
+    check(launched_opts ~= nil and launched_opts.command[1] == "claude",
+          "agent_hub launcher spawned claude tab with options")
+
+    local src_pane = {}
+    function src_pane:get_tab_id() return 1 end
+    function src_pane:get_selection() return "error: undefined reference" end
+    function src_pane:get_visible_text() return "" end
+    hub_cfg.keys["Ctrl+Shift+E"].__termica_callback(hub_win, src_pane)
+    check(focused_id == 2 and sent_to_tab ~= nil and sent_to_tab.text == "error: undefined reference",
+          "agent_hub sent selection to agent tab")
+    local hud_ctx = new_ctx(true)
+    hooks["render-overlay"](hud_ctx)
+    check(has_command(hud_ctx, "text", function(args)
+              return tostring(args[1]):find("claude:approval", 1, true) ~= nil
+          end),
+          "agent_hub overlay HUD rendered active agent badge")
+end
 
 print(string.format("PASS: %d module smoke checks", checks))

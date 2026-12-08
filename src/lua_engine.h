@@ -22,6 +22,7 @@ enum LuaHookKind : uint8_t {
     LUA_HOOK_FORMAT_TAB_TITLE,
     LUA_HOOK_CONFIG_RELOADED,
     LUA_HOOK_WINDOW_CONFIG_CHANGED,
+    LUA_HOOK_USER_VAR_CHANGED,
     LUA_HOOK_COUNT
 };
 
@@ -92,6 +93,11 @@ bool lua_engine_format_tab_title(LuaEngine *engine, const Session *session,
  * live window proxy under the hook execution budget. */
 void lua_engine_emit_simple_event(LuaEngine *engine, App *app,
                                   enum LuaHookKind kind);
+/* Invoke the `user-var-changed` hook with (window, pane, name, value). */
+void lua_engine_emit_user_var_changed(LuaEngine *engine, App *app,
+                                      Session *session, const char *name,
+                                      const char *value);
+
 
 /* Run a small incremental GC step during idle ticks. */
 void lua_engine_gc_step(LuaEngine *engine);

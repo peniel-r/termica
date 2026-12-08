@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "hooks": {
+    "userPromptSubmitted": [
+      {
+        "type": "command",
+        "bash": "sh <TERMICA_REPO>/integrations/lib/termica-agent.sh state copilot thinking",
+        "powershell": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 state copilot thinking"
+      }
+    ],
+    "preToolUse": [
+      {
+        "type": "command",
+        "bash": "sh <TERMICA_REPO>/integrations/lib/termica-agent.sh state copilot tool",
+        "powershell": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 state copilot tool"
+      }
+    ],
+    "postToolUse": [
+      {
+        "type": "command",
+        "bash": "sh <TERMICA_REPO>/integrations/lib/termica-agent.sh state copilot thinking",
+        "powershell": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 state copilot thinking"
+      }
+    ],
+    "errorOccurred": [
+      {
+        "type": "command",
+        "bash": "sh <TERMICA_REPO>/integrations/lib/termica-agent.sh state copilot error && sh <TERMICA_REPO>/integrations/lib/termica-agent.sh notify 'GitHub Copilot' 'Error occurred' error",
+        "powershell": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 state copilot error; pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 notify 'GitHub Copilot' 'Error occurred' error"
+      }
+    ],
+    "sessionEnd": [
+      {
+        "type": "command",
+        "bash": "sh <TERMICA_REPO>/integrations/lib/termica-agent.sh state copilot done && sh <TERMICA_REPO>/integrations/lib/termica-agent.sh notify 'GitHub Copilot' 'Session finished' info",
+        "powershell": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 state copilot done; pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 notify 'GitHub Copilot' 'Session finished' info"
+      }
+    ]
+  }
+}
