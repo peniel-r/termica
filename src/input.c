@@ -6,6 +6,8 @@
 
 #include "chrome.h"
 #include "hyperlink.h"
+#include "lua_engine.h"
+#include "lua_render.h"
 #include "toast.h"
 #include "ui_settings.h"
 
@@ -363,8 +365,12 @@ static void toast_active_tab(App *app)
 void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
 {
     Session *s = app_active_session(app);
-    KeyAction action = keys_lookup(&app->settings.keys, event->scancode,
-                                   event->mod);
+    KeyBinding binding = {};
+    KeyAction action = KEY_ACTION_NONE;
+
+    if (keys_lookup_binding(&app->settings.keys, event->scancode,
+                            event->mod, &binding))
+        action = binding.action;
 
     app->swallow_text = false;
     if (!s)
@@ -522,6 +528,17 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
     case KEY_ACTION_FONT_SIZE_RESET:
         if (!event->repeat)
             app_set_font_size(app, app->base_point_size);
+        return;
+    case KEY_ACTION_LUA_CALLBACK:
+        if (!event->repeat && app->lua) {
+            char err[256] = "";
+            if (!lua_engine_call_key_action(app->lua, app, binding.lua_ref,
+                                            err, sizeof err)) {
+                fprintf(stderr, "lua key callback: %s\n", err);
+                toast_show(TOAST_ERROR, err[0] ? err : "Lua key callback failed");
+            }
+            app->needs_redraw = true;
+        }
         return;
     case KEY_ACTION_NONE:
     default:
@@ -1147,6 +1164,13 @@ void input_handle_focus(App *app, bool gained)
     size_t bytes;
 
     app->swallow_text = false;
+    if (app->lua_render) {
+        lua_render_invalidate(app->lua_render);
+        if (app->lua &&
+            (lua_engine_has_hook(app->lua, LUA_HOOK_RENDER_BACKGROUND) ||
+             lua_engine_has_hook(app->lua, LUA_HOOK_RENDER_OVERLAY)))
+            app->needs_redraw = true;
+    }
     if (!s || !term_focus_reporting(&s->term))
         return;
     bytes = term_encode_focus(&s->term, gained, encoded, sizeof encoded);

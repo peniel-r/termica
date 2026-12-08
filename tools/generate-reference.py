@@ -53,27 +53,33 @@ def write_table(lines, columns, rows):
     lines.append('')
 
 
-def settings_reference(settings, header):
-    known = function(settings, 'settings_known_key')
-    arrays = dict(re.findall(r'static const char \*const (\w+)\[\] = \{([^}]*)\}', known))
-    if set(arrays) != {'font', 'window', 'terminal', 'colors'}:
-        raise ValueError('settings tables changed; update descriptions')
-    tables = {name: quoted(value) for name, value in arrays.items()}
-    dispatched = set(re.findall(r'key_is\(name,\s*"([^"]+)"\)', function(settings, 'apply_table')))
+def settings_reference(settings, lua_engine, header):
+    tables = {
+        'font': ['face', 'size', 'ligatures', 'fallback'],
+        'window': ['opacity', 'backdrop', 'decoration', 'title_bar', 'tab_bar', 'statusbar', 'top_bar'],
+        'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines'],
+        'colors': ['scheme', 'palette', 'foreground', 'background', 'cursor', 'selection_foreground', 'selection_fg', 'selection_background', 'selection_bg'],
+    }
+    extract_tbl = function(lua_engine, 'extract_config_table')
+    dispatched = set(re.findall(r'"(font|window|terminal|colors|keys)"', extract_tbl))
     if dispatched != set(tables) | {'keys'}:
         raise ValueError('settings table dispatch changed; update reference')
-    palette = require(r'PALETTE_KEY_NAMES\[16\]\s*=\s*\{([^}]*)\}', settings,
+    for sec, expected in tables.items():
+        body = function(lua_engine, 'extract_' + sec)
+        found = set(re.findall(r'strcmp\(key,\s*"([^"]+)"\)\s*==\s*0', body))
+        if sec == 'colors':
+            found.add('scheme')
+        if not set(expected).issubset(found):
+            raise ValueError('missing keys in extract_' + sec + ': ' + str(set(expected) - found))
+    palette = require(r'palette_names\[16\]\s*=\s*\{([^}]*)\}', lua_engine,
                       'palette keys', re.S).group(1)
     tables['colors'] += quoted(palette)
     init = function(settings, 'settings_default')
-    fmt = function(settings, 'settings_format')
-    constants = dict(re.findall(r'^#define\s+(SETTINGS_\w+)\s+(\d+)\s*$', header, re.M))
+    constants = {k: v.replace("'", '') for k, v in re.findall(r'^constexpr\s+int\s+(SETTINGS_\w+)\s*=\s*([\d\']+)\s*;', header, re.M)}
     preset = require(r'colors_preset\(&settings->colors,\s*"([^"]+)"\)', init, 'default preset').group(1)
 
-    # Descriptions describe semantics; names and defaults are read from C.
     notes = {
         'font.face': ('font', 'Empty uses the built-in font; otherwise an installed family or font file.'),
-        'font.path': ('font', 'Legacy alias for `face`.'),
         'font.size': ('point_size', 'Number, greater than 0 and at most 200 points.'),
         'font.ligatures': ('ligatures', "Boolean; shape adjacent ASCII cells so the font's programming ligatures render."),
         'font.fallback': (None, 'Array of up to SETTINGS_MAX_FALLBACKS nonempty font families or paths; then OS and Symbols Nerd Font fallback.'),
@@ -90,7 +96,7 @@ def settings_reference(settings, header):
         'terminal.notifications': ('notifications', '`ask`, `allow`, or `deny` for OSC 9/777 notifications.'),
         'terminal.bell': ('bell', '`visual`, `taskbar`, or `none`.'),
         'terminal.cursor_shape': ('cursor_shape', '`auto` follows the program\'s DECSCUSR shape; otherwise `block`, `bar` (also `beam`), `underline` (also `underscore`), or `block_hollow` (also `hollow`, `outline`).'),
-        'terminal.command': (None, 'Array of up to SETTINGS_MAX_ARGS argument strings; nonempty argv[0]. Overrides `shell`; no shell string splitting.'),
+        'terminal.command': (None, 'Array of up to SETTINGS_MAX_ARGS argument strings; nonempty element `[1]`. Overrides `shell`; no shell string splitting.'),
         'terminal.cwd': (None, 'Working directory string; empty inherits the parent directory.'),
         'terminal.env': (None, 'Table of up to SETTINGS_MAX_ENV string variables overlaid on the child environment.'),
         'terminal.scrollback_lines': ('scrollback_lines', 'Integer from 0 to SETTINGS_SCROLLBACK_MAX; retained in page-sized increments.'),
@@ -110,32 +116,33 @@ def settings_reference(settings, header):
     if set(notes) != actual:
         raise ValueError('settings descriptions differ from runtime keys: ' + str(set(notes) ^ actual))
 
+    enum_defaults = {
+        'shell': '"auto"',
+        'osc52': '"deny"',
+        'notifications': '"deny"',
+        'bell': '"visual"',
+        'cursor_shape': '"auto"',
+        'backdrop': '"mica"',
+        'decoration': '"native"',
+    }
+
     def default(field):
         if field is None:
             return 'unset'
         if field == 'preset':
             return code(preset + ' preset')
-        if field == 'font' and not re.search(r'settings->font\b', init):
-            require(r'memset\(settings,\s*0,\s*sizeof\s*\*settings\)', init, 'zeroed settings')
+        if field == 'font':
             return code('""')
-        assignment = require(r'settings->' + field + r'\s*=\s*([^;]+);', init, 'default ' + field).group(1).strip()
+        assignment = require(r'\.' + field + r'\s*=\s*([^,\n]+)', init, 'default ' + field).group(1).strip()
         if assignment in constants:
             assignment = constants[assignment]
-        if field in ('shell', 'osc52', 'notifications', 'bell', 'cursor_shape', 'backdrop', 'decoration'):
-            switch = require(r'switch\s*\(settings->' + field + r'\)\s*\{(.*?)\n\s*\}', fmt,
-                             'format switch ' + field, re.S).group(1)
-            cases = dict(re.findall(r'case\s+([\w]+)\s*:\s*' + field + r'\s*=\s*"([^"]+)"', switch))
-            if assignment in cases:
-                assignment = cases[assignment]
-            else:
-                assignment = require(r'const char \*' + field + r'\s*=\s*"([^"]+)"', fmt,
-                                     'format default ' + field).group(1)
-            return code('"' + assignment + '"')
+        if field in enum_defaults:
+            return code(enum_defaults[field])
         return code(assignment.rstrip('f'))
 
     lines = []
     for table, names in tables.items():
-        lines.extend(['### `[' + table + ']`', ''])
+        lines.extend(['### `config.' + table + '`', ''])
         rows = []
         for name in names:
             field, desc = notes[table + '.' + name]
@@ -304,34 +311,38 @@ def key_reference(keys):
 
 
 def generate():
-    settings, header, status, status_header, keys = (
-        source(name) for name in ('settings.c', 'settings.h', 'statusbar.c', 'statusbar.h', 'keys.c')
+    settings, header, lua_engine, status, status_header, keys, keys_header = (
+        source(name) for name in ('settings.c', 'settings.h', 'lua_engine.c', 'statusbar.c', 'statusbar.h', 'keys.c', 'keys.h')
     )
-    inputs = ('settings.c', 'settings.h', 'statusbar.c', 'statusbar.h',
-              'keys.c', 'keys.h', 'colors.c', 'input.c')
+    inputs = ('settings.c', 'settings.h', 'lua_engine.c', 'lua_engine.h',
+              'lua_render.c', 'lua_render.h', 'ui_settings.c',
+              'statusbar.c', 'statusbar.h', 'keys.c', 'keys.h', 'colors.c', 'input.c')
     digest = hashlib.sha256()
     for name in inputs:
         digest.update((name + '\0' + source(name) + '\0').encode('utf-8'))
-    max_settings = require(r'#define\s+SETTINGS_MAX_BYTES\s+(\d+)', settings, 'settings size limit').group(1)
     max_status = require(r'#define\s+STATUSBAR_MAX_BYTES\s+(\d+)', status, 'statusbar size limit').group(1)
-    max_keys = require(r'#define\s+SETTINGS_MAX_KEY_OVERRIDES\s+(\d+)', header, 'key override limit').group(1)
+    max_keys = require(r'#define\s+KEY_BINDINGS_MAX\s+(\d+)', keys_header, 'key binding limit').group(1)
     lines = [
         '# Configuration and key binding reference', '',
         '<!-- Generated by tools/generate-reference.py; do not edit this file. -->', '',
         '<!-- Source SHA-256: ' + digest.hexdigest() + ' -->', '',
-        'Key names and defaults are generated from the settings, status bar and key-binding implementation. When those sources change, review the explanatory notes in `tools/generate-reference.py`, then regenerate with `python tools/generate-reference.py`; use `--check` to detect stale output.', '',
-        'On Windows, files live in `%APPDATA%\\termica\\`: `termica.toml`, `statusbar.toml`, and `top_bar.toml`. On Linux and macOS they use `$XDG_CONFIG_HOME/termica/` or `~/.config/termica/`. All three reload live. Invalid live edits retain the previous configuration; unknown keys are ignored. Initial loading tolerates individual invalid values. Maximum file sizes: termica.toml ' + max_settings + ' bytes; each bar file ' + max_status + ' bytes.', '',
-        'TOML types are strict; numeric fields accept integers or floats where noted. Setting names are case-insensitive and ignore `-` and `_`; values are not generally folded. Use literal strings for Windows paths, e.g. `\'C:\\work\'`, or escape backslashes.', '',
-        '## `termica.toml`', '',
+        'Key names and defaults are generated from the Lua settings, status bar and key-binding implementation. When those sources change, review the explanatory notes in `tools/generate-reference.py`, then regenerate with `python tools/generate-reference.py`; use `--check` to detect stale output.', '',
+        'On Windows, files live in `%APPDATA%\\termica\\`: `termica.lua`, `statusbar.toml`, and `top_bar.toml`. On Linux and macOS they use `$XDG_CONFIG_HOME/termica/` or `~/.config/termica/`. All three (plus any `.lua` modules imported via `require()` or `termica.add_to_config_reload_watch_list`) reload live. Invalid live edits retain the previous configuration; unknown keys are ignored. Interactive window hotkeys (opacity, backdrop, bar/tab visibility) persist separately in `ui_overrides.toml` and are reconciled automatically when `termica.lua` changes those keys. Maximum bar file size: ' + max_status + ' bytes.', '',
+        '## `termica.lua`', '',
+        '`termica.lua` embeds a Lua 5.4 runtime with full `io`/`os` standard libraries, a 32 MiB memory cap, and execution-time watchdogs (100 ms on load, 4 ms per hook invocation). Return a nested config table—optionally starting from `local termica = require("termica"); local config = termica.config_builder()`. See [`examples/termica.lua`](../examples/termica.lua).', '',
     ]
-    lines += settings_reference(settings, header)
-    lines.extend(['### `[keys]`', '',
-                  'Each quoted chord maps to an action. Overrides add to or replace the defaults; `none` removes a binding. A maximum of ' + max_keys + ' overrides is accepted on live reload. For example:', '',
-                  '```toml', '[keys]', '"Ctrl+V" = "paste"', '"Ctrl+Shift+Q" = "none"', '```', '',
-                  'Chords consist of modifiers followed by one key, joined with `+`. Modifiers are `Ctrl` (`Control`), `Shift`, `Alt`, and `Super` (`Gui`, `Win`, `Meta`). Names ignore case, spaces, hyphens, and underscores. Bindings use physical SDL scancodes, not characters: `plus` and `equals` name the same physical key. `Ctrl+V` is unbound by default and reaches the shell. See the generated lists below.', '',
-                  'Keyboard tab changes show a two-second toast with the 1-based tab number and its title/directory label, including when tabs are hidden. `toggle_tab_bar` (default `Ctrl+Shift+H`) toggles `[window].tab_bar`, immediately refits the terminal, and saves the setting. It also works while search is open. For example, use `"Ctrl+Alt+T" = "toggle_tab_bar"` in `[keys]`; set `"Ctrl+Shift+H" = "none"` to remove the default.', '',
+    lines += settings_reference(settings, lua_engine, header)
+    lines.extend(['### `config.keys`', '',
+                  'Accepts both chord-map entries (`["Ctrl+V"] = "paste"` or `= function(window, pane) ... end`) and array entries (`{ key = "V", mods = "CTRL|SHIFT", action = termica.action.Paste }`), up to ' + max_keys + ' total bindings. `none` (`termica.action.DisableDefaultAssignment`) removes a default binding. For example:', '',
+                  '```lua', 'config.keys = {', '  ["Ctrl+V"] = termica.action.Paste,', '  ["Ctrl+Shift+Q"] = termica.action.DisableDefaultAssignment,', '  { key = "U", mods = "CTRL|SHIFT", action = termica.action_callback(function(win, pane) win:toast("info", pane:get_cwd()) end) },', '}', '```', '',
+                  'Chords consist of modifiers followed by one key, joined with `+` (or `|` in array `mods`). Modifiers are `Ctrl` (`Control`), `Shift`, `Alt`, and `Super` (`Gui`, `Win`, `Meta`). Names ignore case, spaces, hyphens, and underscores. Bindings use physical SDL scancodes, not characters: `plus` and `equals` name the same physical key. `Ctrl+V` is unbound by default and reaches the shell. See the generated lists below.', '',
+                  'Keyboard tab changes show a two-second toast with the 1-based tab number and its title/directory label, including when tabs are hidden. `toggle_tab_bar` (default `Ctrl+Shift+H`) toggles `window.tab_bar`, immediately refits the terminal, and saves the override to `ui_overrides.toml`.', '',
+                  '### Lua events and 2D rendering (`termica.on`)', '',
+                  '- `render-background` / `render-overlay`: `function(ctx)` receives a retained `DrawContext` with read-only metrics (`width`, `height`, `scale`, `grid_left`, `grid_top`, `grid_width`, `grid_height`, `cell_width`, `cell_height`, `time_ms`, `focused`, `active_tab`, `tab_count`, `backdrop`, `opacity`) and 2D drawing methods (`fill_rect`, `stroke_rect`, `rounded_rect`, `line`, `text`, `image`, `request_redraw`). Draw lists are cached in C until state changes or `request_redraw(ms)` expires.',
+                  '- `format-tab-title`: `function(tab)` receives `{ tab_index, is_active, title, cwd, command_running }` and returns a string (cached until tab/title/cwd state changes).',
+                  '- `config-reloaded` / `window-config-changed`: `function(window)` receives a `WindowProxy`.', '',
                   '## `statusbar.toml` and `top_bar.toml`', '',
-                  '`statusbar.toml` configures the fixed bottom bar; `top_bar.toml` independently configures the fixed top bar below the title/tab strip. Enable each under `[window]` in `termica.toml` with `statusbar` (default true) and `top_bar` (default false). The old position setting is no longer used. Both files share the schema and defaults below, with independent fonts, heights, images, and module options. Height `0` uses that bar\'s font metrics; explicit heights are logical pixels capped at 96, scaled for HiDPI. Hidden bars reserve no space.', '',
+                  '`statusbar.toml` configures the fixed bottom bar; `top_bar.toml` independently configures the fixed top bar below the title/tab strip. Enable each under `window` in `termica.lua` with `statusbar` (default `true`) and `top_bar` (default `false`). Both files share the schema and defaults below, with independent fonts, heights, images, and module options. Height `0` uses that bar\'s font metrics; explicit heights are logical pixels capped at 96, scaled for HiDPI. Hidden bars reserve no space.', '',
                   'The three top-level format strings contain `$module` tokens, `$image.<name>` tokens, and literals. Each module has a template: `$symbol` and `$value` are substituted, and `[text]($style)` applies its style. A space immediately following an empty module is dropped. Style tokens are `fg:#RRGGBB`, `bg:#RRGGBB`, `bold`, `italic`, `underline`, and `dim`.', '',
                   'Directory, git and command data depend on shell integration: source the matching script in [`shell/`](../shell/) after prompt initialization. The busy animation is fixed; only its resting icon is configurable.', '',
                   'RAM, CPU and disk metrics are local to the machine running termica, never the remote host of an SSH session. Native Windows, Linux and macOS sampling runs on a worker thread once per second, only for modules present in enabled status-bar containers; unavailable metrics hide their modules. RAM and disk default to `used/total (percentage)` and CPU to `percentage`. Bytes use decimal (1000) `B`, `KB`, `MB`, `GB`, `TB`, `PB`, and `EB`; percentages always have one decimal place and a `%` suffix. Resource templates also substitute `$percentage`, `$used`, `$total`, and `$free`, both inside and outside `[text]($style)` groups; capacity fields are empty for CPU.', ''])

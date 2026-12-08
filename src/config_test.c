@@ -1,10 +1,17 @@
-/* Self-test coverage for transactional reload and targeted configuration edits. */
+/* Self-test coverage for Lua configuration, transactional reload, UI overrides,
+ * 2D render draw-list recording, and statusbar/top_bar TOML configuration. */
 #include "cava.h"
-#include "config_watch.h"
+#include "lua_engine.h"
+#include "lua_render.h"
 #include "settings.h"
 #include "statusbar.h"
+#include "ui_settings.h"
 
+#include <SDL3/SDL.h>
+#include <lua.h>
+#include <lauxlib.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void config_check(bool condition, const char *description, int *failures)
@@ -15,15 +22,68 @@ static void config_check(bool condition, const char *description, int *failures)
     }
 }
 
+static bool reload_lua_string(Settings *settings, LuaEngine **engine_io,
+                              const char *code, unsigned *diff,
+                              char *error, size_t error_cap)
+{
+    LuaEngine *cand = lua_engine_create("", error, error_cap);
+    Settings next = {};
+
+    if (diff) *diff = 0;
+    if (!cand)
+        return false;
+    settings_default(&next);
+    if (!lua_engine_load_string(cand, code, strlen(code), "=test", &next,
+                                error, error_cap)) {
+        lua_engine_destroy(cand);
+        return false;
+    }
+    if (diff)
+        *diff = settings_diff(settings, &next);
+    lua_engine_destroy(*engine_io);
+    *engine_io = cand;
+    *settings = next;
+    return true;
+}
+
+static bool write_text_file(const char *path, const char *text)
+{
+    SDL_IOStream *s = SDL_IOFromFile(path, "wb");
+    size_t len = strlen(text);
+    bool ok;
+
+    if (!s)
+        return false;
+    ok = SDL_WriteIO(s, text, len) == len;
+    if (!SDL_CloseIO(s))
+        ok = false;
+    return ok;
+}
+
+typedef struct TestCtxPack {
+    LuaDrawList *list;
+    void       **guard;
+} TestCtxPack;
+
+static void test_push_draw_ctx(lua_State *L, void *ud)
+{
+    TestCtxPack *p = (TestCtxPack *)ud;
+    lua_render_push_context(L, p->list, 800, 600, 1.0f, 12, 12,
+                            776, 576, 8, 16, 1234, true, 1, 2,
+                            "mica", 0.9f, p->guard);
+}
+
 int config_test(void)
 {
-    Settings settings;
-    Settings ligatures;
+    Settings settings = {};
+    Settings ligatures = {};
+    LuaEngine *engine = nullptr;
+    LuaEngine *lig_engine = nullptr;
     Statusbar statusbar;
     unsigned diff;
     bool changed;
     int failures = 0;
-    char error[256], out[4096], quoted[128];
+    char error[256];
     const char *text;
 
     settings_default(&settings);
@@ -34,117 +94,328 @@ int config_test(void)
                  settings.scrollback_lines == SETTINGS_SCROLLBACK_DEFAULT &&
                  settings.ligatures,
                  "secure policies, ligatures and scrollback default", &failures);
+
+    /* config_builder() defaults */
+    text = "local termica = require('termica')\n"
+           "local cfg = termica.config_builder()\n"
+           "return cfg\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
+                 settings.point_size == 11.0f && settings.ligatures &&
+                 settings.statusbar && !settings.top_bar,
+                 "termica.config_builder() matches defaults", &failures);
+
+    /* Font ligatures */
     settings_default(&ligatures);
-    text = "[font]\nligatures = false\n";
-    config_check(settings_reload_text(&ligatures, text, strlen(text), &diff,
-                                      error, sizeof error) &&
+    text = "return { font = { ligatures = false } }\n";
+    config_check(reload_lua_string(&ligatures, &lig_engine, text, &diff,
+                                   error, sizeof error) &&
                  diff == SETTINGS_DIFF_LIGATURES && !ligatures.ligatures,
-                 "font ligatures can be disabled", &failures);
-    text = "[font]\nligatures = \"yes\"\n";
-    config_check(!settings_reload_text(&ligatures, text, strlen(text), &diff,
-                                       error, sizeof error) &&
+                 "font ligatures can be disabled in Lua", &failures);
+    text = "return { font = { ligatures = 'yes' } }\n";
+    config_check(!reload_lua_string(&ligatures, &lig_engine, text, &diff,
+                                    error, sizeof error) &&
                  !ligatures.ligatures,
-                 "ligatures require a boolean", &failures);
-    text = "[font]\nsize = 15\n[colors]\nscheme = \"light\"\n"
-           "[terminal]\nscrollback_lines = 42\n";
-    config_check(settings_reload_text(&settings, text, strlen(text), &diff,
-                                      error, sizeof error) &&
-                 diff == (SETTINGS_DIFF_FONT | SETTINGS_DIFF_COLORS |
-                          SETTINGS_DIFF_TERMINAL) &&
+                 "ligatures require a boolean in Lua", &failures);
+    lua_engine_destroy(lig_engine);
+    lig_engine = nullptr;
+
+    /* Nested settings & diff calculation */
+    text = "return {\n"
+           "  font = { size = 15 },\n"
+           "  colors = { scheme = 'light' },\n"
+           "  terminal = { scrollback_lines = 42 },\n"
+           "}\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
+                 (diff & (SETTINGS_DIFF_FONT | SETTINGS_DIFF_COLORS |
+                          SETTINGS_DIFF_TERMINAL)) ==
+                     (SETTINGS_DIFF_FONT | SETTINGS_DIFF_COLORS |
+                      SETTINGS_DIFF_TERMINAL) &&
                  settings.point_size == 15.0f && settings.scrollback_lines == 42,
-                 "reload reports effective font, color and terminal changes", &failures);
-    config_check(settings_reload_text(&settings, text, strlen(text), &diff,
-                                      error, sizeof error) && diff == 0,
-                 "unchanged reload has empty diff", &failures);
-    text = "[font]\nsize = 18\n[terminal]\nscrollback_lines = -1\n";
-    config_check(!settings_reload_text(&settings, text, strlen(text), &diff,
-                                       error, sizeof error) &&
+                 "Lua reload reports font, color and terminal changes", &failures);
+
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) && diff == 0,
+                 "unchanged Lua reload has empty diff", &failures);
+
+    /* Transactional rejection on invalid values, syntax, runtime error, non-table */
+    text = "return { font = { size = 18 }, terminal = { scrollback_lines = -1 } }\n";
+    config_check(!reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error) &&
                  settings.point_size == 15.0f && settings.scrollback_lines == 42 &&
                  error[0] != '\0',
-                 "invalid value rejects whole settings reload", &failures);
-    text = "[font]\nsize = 12\n[terminal]\nosc52 = \"bad\"\n";
-    config_check(!settings_reload_text(&settings, text, strlen(text), &diff,
-                                       error, sizeof error) && settings.point_size == 15.0f,
-                 "invalid policy leaves old settings", &failures);
-    text = "[font\nsize = 12\n";
-    config_check(!settings_reload_text(&settings, text, strlen(text), &diff,
-                                       error, sizeof error) && settings.point_size == 15.0f,
-                 "malformed reload leaves old settings", &failures);
-    text = "# empty and unknown settings are valid\n[future]\nfoo = 1\n";
-    config_check(settings_reload_text(&settings, text, strlen(text), &diff,
-                                      error, sizeof error) &&
+                 "invalid scrollback rejects whole Lua reload", &failures);
+
+    text = "return { font = { size = 12 }, terminal = { osc52 = 'bad' } }\n";
+    config_check(!reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error) &&
+                 settings.point_size == 15.0f,
+                 "invalid policy leaves old Lua settings intact", &failures);
+
+    text = "return { font = { size = 12 ";
+    config_check(!reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error) &&
+                 settings.point_size == 15.0f,
+                 "Lua syntax error leaves old settings intact", &failures);
+
+    text = "error('boom')\n";
+    config_check(!reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error) &&
+                 settings.point_size == 15.0f,
+                 "Lua runtime error leaves old settings intact", &failures);
+
+    text = "return 42\n";
+    config_check(!reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error) &&
+                 settings.point_size == 15.0f,
+                 "non-table Lua return is refused", &failures);
+
+    text = "return { future = { foo = 1 } }\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
                  settings.point_size == 11.0f &&
                  settings.scrollback_lines == SETTINGS_SCROLLBACK_DEFAULT,
-                 "valid unknown-only reload restores defaults", &failures);
-    text = "[terminal]\nscrollback_lines = 1000001\n";
-    config_check(!settings_reload_text(&settings, text, strlen(text), &diff,
-                                       error, sizeof error),
-                 "scrollback upper bound enforced", &failures);
-    text = "[terminal]\ncursor_shape = \"underscore\"\n";
-    config_check(settings_reload_text(&settings, text, strlen(text), &diff,
-                                      error, sizeof error) &&
+                 "unknown-only Lua config restores defaults", &failures);
+
+    text = "return { terminal = { scrollback_lines = 1000001 } }\n";
+    config_check(!reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error),
+                 "scrollback upper bound enforced in Lua", &failures);
+
+    text = "return { terminal = { cursor_shape = 'underscore' } }\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
                  (diff & SETTINGS_DIFF_TERMINAL) != 0 &&
                  settings.cursor_shape == SETTINGS_CURSOR_UNDERLINE,
-                 "underscore cursor shape reloads", &failures);
-    settings_format(&settings, out, sizeof out);
-    config_check(strstr(out, "cursor_shape = \"underline\"") != NULL,
-                 "cursor shape formats canonically", &failures);
-    text = "[terminal]\ncursor_shape = \"triangle\"\n";
-    config_check(!settings_reload_text(&settings, text, strlen(text), &diff,
-                                       error, sizeof error) &&
-                 settings.cursor_shape == SETTINGS_CURSOR_UNDERLINE,
-                 "unknown cursor shape is refused transactionally", &failures);
-    settings.scrollback_lines = SETTINGS_SCROLLBACK_MAX;
-    settings_format(&settings, out, sizeof out);
-    config_check(strstr(out, "scrollback_lines = 1000000") != NULL,
-                 "scrollback formats", &failures);
-    settings.ligatures = false;
-    settings_format(&settings, out, sizeof out);
-    config_check(strstr(out, "ligatures = false") != NULL,
-                 "disabled ligatures format", &failures);
-    text = "[window]\nbackdrop = \"glass\"\n";
-    config_check(settings_reload_text(&settings, text, strlen(text), &diff,
-                                      error, sizeof error) &&
-                 (diff & SETTINGS_DIFF_WINDOW) != 0 && settings.backdrop == 4,
-                 "glass backdrop live reload reports window diff", &failures);
-    settings_format(&settings, out, sizeof out);
-    config_check(strstr(out, "backdrop = \"glass\"") != NULL,
-                 "glass backdrop formats canonically", &failures);
-    text = "[window]\nbackdrop = \"glass_dark\"\n";
-    config_check(settings_reload_text(&settings, text, strlen(text), &diff,
-                                      error, sizeof error) &&
-                 (diff & SETTINGS_DIFF_WINDOW) != 0 && settings.backdrop == 5,
-                 "glass_dark backdrop live reload reports window diff", &failures);
-    settings_format(&settings, out, sizeof out);
-    config_check(strstr(out, "backdrop = \"glass_dark\"") != NULL,
-                 "glass_dark backdrop formats canonically", &failures);
-    text = "[window]\nstatusbar = false\ntop_bar = true\n";
-    config_check(settings_reload_text(&settings, text, strlen(text), &diff,
-                                      error, sizeof error) &&
-                 (diff & SETTINGS_DIFF_WINDOW) != 0 &&
-                 !settings.statusbar && settings.top_bar,
-                 "independent fixed bar visibility reloads cleanly", &failures);
-    settings_format(&settings, out, sizeof out);
-    config_check(strstr(out, "statusbar = false") != NULL &&
-                 strstr(out, "top_bar = true") != NULL,
-                 "both bar visibility settings format canonically", &failures);
-    text = "[window]\ntop_bar = 'yes'\n";
-    config_check(!settings_reload_text(&settings, text, strlen(text), &diff,
-                                       error, sizeof error) && settings.top_bar,
-                 "nonboolean top bar visibility is refused transactionally", &failures);
-    text = "[window]\ntab_bar = false\n";
-    config_check(settings_reload_text(&settings, text, strlen(text), &diff,
-                                      error, sizeof error) && !settings.tab_bar &&
-                 (diff & SETTINGS_DIFF_WINDOW),
-                 "tab visibility reload triggers a window layout update", &failures);
-    settings_format(&settings, out, sizeof out);
-    config_check(strstr(out, "tab_bar = false") != NULL,
-                 "tab visibility exports as a boolean", &failures);
-    text = "[window]\ntab_bar = 'no'\n";
-    config_check(!settings_reload_text(&settings, text, strlen(text), &diff,
-                                       error, sizeof error) && !settings.tab_bar,
-                 "invalid tab visibility preserves live configuration", &failures);
+                 "underscore cursor shape reloads in Lua", &failures);
 
+    text = "return { terminal = { cursor_shape = 'triangle' } }\n";
+    config_check(!reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error) &&
+                 settings.cursor_shape == SETTINGS_CURSOR_UNDERLINE,
+                 "unknown cursor shape refused transactionally", &failures);
+
+    text = "return { window = { backdrop = 'glass' } }\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
+                 (diff & SETTINGS_DIFF_WINDOW) != 0 && settings.backdrop == 4,
+                 "glass backdrop reloads in Lua", &failures);
+
+    text = "return { window = { backdrop = 'glass_dark' } }\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
+                 (diff & SETTINGS_DIFF_WINDOW) != 0 && settings.backdrop == 5,
+                 "glass_dark backdrop reloads in Lua", &failures);
+
+    text = "return { window = { statusbar = false, top_bar = true, tab_bar = false } }\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
+                 (diff & SETTINGS_DIFF_WINDOW) != 0 &&
+                 !settings.statusbar && settings.top_bar && !settings.tab_bar,
+                 "bar and tab visibility reload cleanly in Lua", &failures);
+
+    text = "return { window = { top_bar = 'yes' } }\n";
+    config_check(!reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error) && settings.top_bar,
+                 "nonboolean top_bar refused in Lua", &failures);
+
+    /* Watchdog timeout test (< 250 ms) */
+    {
+        uint64_t t0 = SDL_GetTicks();
+        text = "while true do end\n";
+        bool ok = reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error);
+        uint64_t elapsed = SDL_GetTicks() - t0;
+        config_check(!ok && elapsed < 250,
+                     "infinite Lua loop aborted by watchdog within 250ms",
+                     &failures);
+    }
+
+    /* Memory cap test */
+    {
+        text = "local t = {}\n"
+               "while true do t[#t + 1] = string.rep('x', 1024 * 1024) end\n";
+        bool ok = reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error);
+        config_check(!ok, "runaway Lua memory allocation hits 32 MiB cap",
+                     &failures);
+    }
+
+    /* require() module import and watched path recording */
+    {
+        char tmp_dir[256];
+        char mod_path[300];
+        char cfg_path[300];
+        const char *const *watched = nullptr;
+        int wcount = 0;
+
+        snprintf(tmp_dir, sizeof tmp_dir, "termica-lua-test-%llu",
+                 (unsigned long long)SDL_GetTicksNS());
+        SDL_CreateDirectory(tmp_dir);
+        snprintf(mod_path, sizeof mod_path, "%s/helper_mod.lua", tmp_dir);
+        snprintf(cfg_path, sizeof cfg_path, "%s/termica.lua", tmp_dir);
+
+        if (write_text_file(mod_path, "return { size = 16.5 }\n") &&
+            write_text_file(cfg_path,
+                            "local h = require('helper_mod')\n"
+                            "return { font = { size = h.size } }\n")) {
+            LuaEngine *mod_eng = lua_engine_create(tmp_dir, error, sizeof error);
+            Settings mod_s = {};
+            settings_default(&mod_s);
+            config_check(mod_eng != nullptr &&
+                         lua_engine_load_file(mod_eng, cfg_path, &mod_s,
+                                              error, sizeof error) &&
+                         mod_s.point_size == 16.5f,
+                         "require() loads module relative to config_dir",
+                         &failures);
+            wcount = lua_engine_watched_paths(mod_eng, &watched);
+            bool saw_helper = false;
+            for (int i = 0; i < wcount; i++) {
+                if (strstr(watched[i], "helper_mod.lua") != nullptr)
+                    saw_helper = true;
+            }
+            config_check(saw_helper,
+                         "require() records module path in watched list",
+                         &failures);
+            lua_engine_destroy(mod_eng);
+        } else {
+            config_check(false, "created temporary Lua module test files",
+                         &failures);
+        }
+        SDL_RemovePath(cfg_path);
+        SDL_RemovePath(mod_path);
+        SDL_RemovePath(tmp_dir);
+    }
+
+    /* Key callbacks & proxy invalidation after return */
+    {
+        text = "local termica = require('termica')\n"
+               "_G.saved_win = nil\n"
+               "return {\n"
+               "  keys = {\n"
+               "    ['Ctrl+Alt+K'] = function(win, pane)\n"
+               "      _G.saved_win = win\n"
+               "      _G.callback_ran = true\n"
+               "    end,\n"
+               "    { key = 'J', mods = 'CTRL|SHIFT', action = termica.action.Copy },\n"
+               "    ['Ctrl+Alt+L'] = termica.action_callback(function(win, pane)\n"
+               "      _G.saved_win:request_redraw()\n"
+               "    end),\n"
+               "  }\n"
+               "}\n";
+        config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                       error, sizeof error),
+                     "map + array keys with Lua callbacks load", &failures);
+        KeyBinding kb = {};
+        config_check(keys_lookup_binding(&settings.keys, SDL_SCANCODE_J,
+                                         SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT, &kb) &&
+                     kb.action == KEY_ACTION_COPY,
+                     "array-form key entry binds Copy", &failures);
+        config_check(keys_lookup_binding(&settings.keys, SDL_SCANCODE_K,
+                                         SDL_KMOD_LCTRL | SDL_KMOD_LALT, &kb) &&
+                     kb.action == KEY_ACTION_LUA_CALLBACK &&
+                     lua_engine_call_key_action(engine, nullptr, kb.lua_ref,
+                                                error, sizeof error),
+                     "Lua key callback runs", &failures);
+        config_check(keys_lookup_binding(&settings.keys, SDL_SCANCODE_L,
+                                         SDL_KMOD_LCTRL | SDL_KMOD_LALT, &kb) &&
+                     kb.action == KEY_ACTION_LUA_CALLBACK &&
+                     !lua_engine_call_key_action(engine, nullptr, kb.lua_ref,
+                                                 error, sizeof error),
+                     "stashed window proxy is invalidated after callback return",
+                     &failures);
+    }
+
+    /* DrawContext recording + command cap */
+    {
+        LuaEngine *draw_eng = lua_engine_create("", error, sizeof error);
+        LuaDrawList list = {};
+        void *guard = nullptr;
+        const char *draw_script =
+            "local termica = require('termica')\n"
+            "termica.on('render-overlay', function(ctx)\n"
+            "  ctx:fill_rect(0, 0, ctx.width, 4, '#88c0d0ff')\n"
+            "  ctx:stroke_rect(2, 2, 20, 10, { 255, 0, 128, 200 }, 2)\n"
+            "  ctx:rounded_rect(4, 4, 30, 12, 4, '#112233', '#ffffff')\n"
+            "  ctx:line(0, 0, 10, 10, '#abcdef')\n"
+            "  ctx:text('hi', 8, 8, '#ffffff', { bold = true, bar_font = true })\n"
+            "  ctx:image('logo.png', 1, 2, 16, 16, 0.5)\n"
+            "  ctx:request_redraw(33)\n"
+            "end)\n"
+            "return {}\n";
+        Settings draw_s = {};
+        settings_default(&draw_s);
+        config_check(draw_eng &&
+                     lua_engine_load_string(draw_eng, draw_script,
+                                            strlen(draw_script), "=draw",
+                                            &draw_s, error, sizeof error) &&
+                     lua_engine_has_hook(draw_eng, LUA_HOOK_RENDER_OVERLAY),
+                     "render-overlay Lua hook registers", &failures);
+
+        TestCtxPack pack = { &list, &guard };
+        bool hook_ok = lua_engine_call_hook(draw_eng, LUA_HOOK_RENDER_OVERLAY,
+                                            test_push_draw_ctx, &pack,
+                                            error, sizeof error);
+        lua_render_release_context(guard);
+        config_check(hook_ok && list.count == 6 && list.redraw_delay_ms == 33 &&
+                     list.cmds[0].op == LUA_DRAW_FILL_RECT &&
+                     list.cmds[2].op == LUA_DRAW_ROUNDED_RECT &&
+                     list.cmds[2].has_border &&
+                     list.cmds[4].op == LUA_DRAW_TEXT &&
+                     list.cmds[4].bold && list.cmds[4].bar_font &&
+                     strcmp(list.arena + list.cmds[4].text_offset, "hi") == 0 &&
+                     list.cmds[5].op == LUA_DRAW_IMAGE,
+                     "DrawContext records 2D primitives and redraw delay",
+                     &failures);
+        lua_engine_destroy(draw_eng);
+    }
+
+    /* ui_overrides.toml save, load, apply, and reconciliation */
+    {
+        char ov_path[128];
+        snprintf(ov_path, sizeof ov_path, "termica-ov-test-%llu.toml",
+                 (unsigned long long)SDL_GetTicksNS());
+        UiOverrides ov = {
+            .has_opacity   = true,
+            .opacity       = 0.65f,
+            .has_backdrop  = true,
+            .backdrop      = 4,
+            .has_tab_bar   = true,
+            .tab_bar       = false,
+        };
+        UiOverrides loaded = {};
+        Settings base1 = {}, base2 = {}, eff = {};
+
+        config_check(ui_overrides_save_path(ov_path, &ov) &&
+                     ui_overrides_load_path(ov_path, &loaded) &&
+                     loaded.has_opacity && loaded.opacity > 0.64f &&
+                     loaded.opacity < 0.66f &&
+                     loaded.has_backdrop && loaded.backdrop == 4 &&
+                     loaded.has_tab_bar && !loaded.tab_bar,
+                     "ui_overrides.toml saves and reloads atomically",
+                     &failures);
+
+        settings_default(&base1);
+        eff = base1;
+        ui_overrides_apply(&loaded, &eff);
+        config_check(eff.panel_opacity > 0.64f && eff.backdrop == 4 &&
+                     !eff.tab_bar,
+                     "ui_overrides_apply overlays onto base settings",
+                     &failures);
+
+        base2 = base1;
+        base2.panel_opacity = 0.80f; /* user changed opacity in termica.lua */
+        config_check(ui_overrides_reconcile(&loaded, &base1, &base2) &&
+                     !loaded.has_opacity && loaded.has_backdrop,
+                     "ui_overrides_reconcile clears override when termica.lua changes key",
+                     &failures);
+        SDL_RemovePath(ov_path);
+    }
+
+    lua_engine_destroy(engine);
+
+    /* Unchanged statusbar.toml & cava coverage */
     statusbar_default(&statusbar);
     text = "[font]\nsize = 16\n[directory]\ntruncation_length = 2\n";
     config_check(statusbar_reload_text(&statusbar, text, strlen(text), &changed,
@@ -253,70 +524,6 @@ int config_test(void)
                                         error, sizeof error),
                  "out-of-range [cava] bars is refused on reload", &failures);
 
-    text = "# header\r\n[window]\r\n  opacity = 0.8   # keep this\r\n"
-           "backdrop = \"mica\" # and this\r\n[font]\r\nsize = 11\r\n";
-    config_check(config_update_text(text, strlen(text), "window", "backdrop", "\"glass\"",
-                                    out, sizeof out) &&
-                 strstr(out, "backdrop = \"glass\" # and this") != NULL,
-                 "string value updated in place", &failures);
-    config_check(config_update_text("[window]\nbackdrop = 'mica'\n", 27,
-                                    "window", "backdrop", "\"glass_dark\"",
-                                    out, sizeof out) &&
-                 strcmp(out, "[window]\nbackdrop = \"glass_dark\"\n") == 0,
-                 "single-quoted string value updated in place", &failures);
-    config_check(config_update_text("[font]\nface = \"\"\n", 17,
-                                    "font", "face", "\"Lilex\"",
-                                    out, sizeof out) &&
-                 strcmp(out, "[font]\nface = \"Lilex\"\n") == 0,
-                 "empty string value updated in place", &failures);
-    config_check(config_update_text(text, strlen(text), "window", "opacity", "0.5",
-                                    out, sizeof out) &&
-                 strcmp(out, "# header\r\n[window]\r\n  opacity = 0.5   # keep this\r\n"
-                             "backdrop = \"mica\" # and this\r\n[font]\r\nsize = 11\r\n") == 0,
-                 "targeted edit preserves comments, whitespace and CRLF", &failures);
-    config_check(config_update_text(text, strlen(text), "window", "title_bar", "false",
-                                    out, sizeof out) &&
-                 strstr(out, "title_bar = false\r\n[font]") != NULL &&
-                 strstr(out, "# keep this") != NULL,
-                 "missing key inserted in existing section", &failures);
-    text = "# leave intact\n[font]\nsize = 11\n";
-    config_check(config_update_text(text, strlen(text), "window", "backdrop", "\"mica\"",
-                                    out, sizeof out) &&
-                 strstr(out, "# leave intact\n[font]\nsize = 11\n[window]\nbackdrop = \"mica\"\n") != NULL,
-                 "missing section appended without canonical rewrite", &failures);
-    text = "window = { opacity = 0.8 }\n";
-    config_check(config_update_text(text, strlen(text), "window", "opacity", "0.5",
-                                    out, sizeof out) &&
-                 strcmp(out, "window = { opacity = 0.5 }\n") == 0,
-                 "inline table value changed in place", &failures);
-    config_check(config_update_text(text, strlen(text), "window", "title_bar", "false",
-                                    out, sizeof out) &&
-                 strstr(out, "title_bar = false") != NULL,
-                 "missing key inserted in inline table", &failures);
-    text = "window.opacity = 0.8 # comment\n[font]\nsize = 11\n";
-    config_check(config_update_text(text, strlen(text), "window", "opacity", "0.5",
-                                    out, sizeof out) &&
-                 strstr(out, "window.opacity = 0.5 # comment") != NULL,
-                 "dotted key changed in place", &failures);
-    config_check(config_update_text(text, strlen(text), "window", "title_bar", "false",
-                                    out, sizeof out) &&
-                 strstr(out, "\"window\".title_bar = false\n[font]") != NULL,
-                 "missing dotted key inserted before tables", &failures);
-    text = "[\"win\\u0064ow\"] # quoted header\nother = 1\n[font]\nsize = 11\n";
-    config_check(config_update_text(text, strlen(text), "window", "opacity", "0.5",
-                                    out, sizeof out) &&
-                 strstr(out, "opacity = 0.5\n[font]") != NULL &&
-                 strstr(out, "# quoted header") != NULL,
-                 "escaped table header receives new key", &failures);
-    text = "[window]\nopacity = 0.8 # keep\n[font]\nfallback = [\n  \"# inside\",\n]\n";
-    config_check(config_update_text(text, strlen(text), "window", "opacity", "0.5",
-                                    out, sizeof out) &&
-                 strstr(out, "opacity = 0.5 # keep") != NULL &&
-                 strstr(out, "\"# inside\"") != NULL,
-                 "multiline value and comment remain intact", &failures);
-    config_check(config_quote_string("a\"b\\c\n", quoted, sizeof quoted) &&
-                 strcmp(quoted, "\"a\\\"b\\\\c\\u000A\"") == 0,
-                 "TOML string quoting", &failures);
     if (failures) printf("config tests: %d failure(s)\n", failures);
     return failures;
 }

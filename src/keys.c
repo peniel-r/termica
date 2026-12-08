@@ -293,8 +293,47 @@ bool keys_parse_chord(const char *text, SDL_Scancode *scancode, uint8_t *mods)
     return true;
 }
 
-bool keys_set(KeyMap *map, SDL_Scancode scancode, uint8_t mods,
-              KeyAction action)
+bool keys_parse_mods_and_key(const char *mods_str, const char *key_str,
+                             SDL_Scancode *scancode, uint8_t *mods)
+{
+    uint8_t parsed_mods = 0;
+    SDL_Scancode parsed_key = SDL_SCANCODE_UNKNOWN;
+    char key_folded[32];
+
+    if (!key_str || !key_str[0] || !scancode || !mods)
+        return false;
+    fold_token(key_str, strlen(key_str), key_folded, sizeof key_folded);
+    if (!key_folded[0] || !parse_scancode(key_folded, &parsed_key))
+        return false;
+
+    if (mods_str && mods_str[0]) {
+        const char *p = mods_str;
+        while (*p) {
+            const char *start;
+            const char *end;
+            char folded[32];
+
+            while (*p == ' ' || *p == '\t' || *p == '|' || *p == '+')
+                p++;
+            if (!*p)
+                break;
+            start = p;
+            while (*p && *p != '|' && *p != '+')
+                p++;
+            end = p;
+            fold_token(start, (size_t)(end - start), folded, sizeof folded);
+            if (!folded[0] || !parse_modifier(folded, &parsed_mods))
+                return false;
+        }
+    }
+
+    *scancode = parsed_key;
+    *mods = parsed_mods;
+    return true;
+}
+
+static bool keys_set_entry(KeyMap *map, SDL_Scancode scancode, uint8_t mods,
+                           KeyAction action, int lua_ref)
 {
     int index;
 
@@ -305,6 +344,7 @@ bool keys_set(KeyMap *map, SDL_Scancode scancode, uint8_t mods,
         if (map->entries[index].scancode == scancode &&
             map->entries[index].mods == mods) {
             map->entries[index].action = action;
+            map->entries[index].lua_ref = lua_ref;
             return true;
         }
     }
@@ -313,8 +353,24 @@ bool keys_set(KeyMap *map, SDL_Scancode scancode, uint8_t mods,
     map->entries[map->count].scancode = scancode;
     map->entries[map->count].mods = mods;
     map->entries[map->count].action = action;
+    map->entries[map->count].lua_ref = lua_ref;
     map->count++;
     return true;
+}
+
+bool keys_set(KeyMap *map, SDL_Scancode scancode, uint8_t mods,
+              KeyAction action)
+{
+    return keys_set_entry(map, scancode, mods, action, KEY_LUA_REF_NONE);
+}
+
+bool keys_set_lua(KeyMap *map, SDL_Scancode scancode, uint8_t mods,
+                  int lua_ref)
+{
+    if (lua_ref == KEY_LUA_REF_NONE)
+        return false;
+    return keys_set_entry(map, scancode, mods, KEY_ACTION_LUA_CALLBACK,
+                          lua_ref);
 }
 
 static uint8_t mods_from_sdl(SDL_Keymod sdl_mods)
@@ -332,20 +388,35 @@ static uint8_t mods_from_sdl(SDL_Keymod sdl_mods)
     return mods;
 }
 
-KeyAction keys_lookup(const KeyMap *map, SDL_Scancode scancode,
-                      SDL_Keymod sdl_mods)
+bool keys_lookup_binding(const KeyMap *map, SDL_Scancode scancode,
+                         SDL_Keymod sdl_mods, KeyBinding *out)
 {
     uint8_t mods = mods_from_sdl(sdl_mods);
     int index;
 
     if (!map)
-        return KEY_ACTION_NONE;
+        return false;
     for (index = 0; index < map->count; index++) {
         if (map->entries[index].scancode == scancode &&
-            map->entries[index].mods == mods)
-            return map->entries[index].action;
+            map->entries[index].mods == mods) {
+            if (map->entries[index].action == KEY_ACTION_NONE)
+                return false;
+            if (out)
+                *out = map->entries[index];
+            return true;
+        }
     }
-    return KEY_ACTION_NONE;
+    return false;
+}
+
+KeyAction keys_lookup(const KeyMap *map, SDL_Scancode scancode,
+                      SDL_Keymod sdl_mods)
+{
+    KeyBinding binding = {};
+
+    if (!keys_lookup_binding(map, scancode, sdl_mods, &binding))
+        return KEY_ACTION_NONE;
+    return binding.action;
 }
 
 void keys_default(KeyMap *map)

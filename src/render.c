@@ -7,6 +7,7 @@
 #include "chrome.h"
 #include "hyperlink.h"
 #include "image.h"
+#include "lua_render.h"
 #include "style.h"
 #include "toast.h"
 
@@ -935,6 +936,7 @@ void render_frame(App *app)
     }
 
     SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
+    lua_render_prepare(app, pixel_width, pixel_height);
 
     /* Animations advance before the render state is captured, so the frame
      * we draw is the one the clock asked for. The tick invalidates image
@@ -1027,6 +1029,7 @@ void render_frame(App *app)
                    chrome_corner_radius(app), chrome_panel_fill_color(app),
                    CHROME_PANEL_BORDER);
     }
+    lua_render_draw_background(app);
     chrome_draw_title_bar(app, pixel_width, pixel_height);
 
     /* 3. Images below the cell backgrounds, above the panel fill. */
@@ -1090,6 +1093,7 @@ void render_frame(App *app)
                        chrome_corner_radius(app), chrome_panel_fill_color(app),
                        CHROME_PANEL_BORDER);
         }
+        lua_render_draw_background(app);
         chrome_draw_title_bar(app, pixel_width, pixel_height);
         draw_image_layer(app, session, GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND);
         grid_painted = grid_direct(&frame, session, DRAW_BACKGROUND,
@@ -1135,6 +1139,7 @@ void render_frame(App *app)
         panel_draw(&app->panel, renderer, pixel_width, pixel_height,
                    chrome_corner_radius(app), flash, no_border);
     }
+    lua_render_draw_overlay(app);
     chrome_draw_search(app);
     toast_render(app);
 

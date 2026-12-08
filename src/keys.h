@@ -24,8 +24,9 @@
 #define KEY_MOD_SUPER  0x08u
 
 #define KEY_BINDINGS_MAX 64
+#define KEY_LUA_REF_NONE (-1)
 
-typedef enum KeyAction {
+typedef enum KeyAction : uint8_t {
     KEY_ACTION_NONE = 0,
     KEY_ACTION_COPY,
     KEY_ACTION_PASTE,
@@ -47,13 +48,15 @@ typedef enum KeyAction {
     KEY_ACTION_PREV_TAB,
     KEY_ACTION_TOGGLE_TAB_BAR,
     KEY_ACTION_SEARCH,
-    KEY_ACTION_QUIT
+    KEY_ACTION_QUIT,
+    KEY_ACTION_LUA_CALLBACK
 } KeyAction;
 
 typedef struct KeyBinding {
     SDL_Scancode scancode;
     uint8_t      mods;
     KeyAction    action;
+    int          lua_ref;
 } KeyBinding;
 
 typedef struct KeyMap {
@@ -68,6 +71,11 @@ void keys_default(KeyMap *map);
  * and canonical modifier bitmask. Returns false on unknown tokens. */
 bool keys_parse_chord(const char *text, SDL_Scancode *scancode, uint8_t *mods);
 
+/* Parse separate modifier string (e.g. "CTRL|SHIFT" or "Ctrl+Shift" or "")
+ * and key name (e.g. "V", "PageUp") into scancode and canonical mods. */
+bool keys_parse_mods_and_key(const char *mods_str, const char *key_str,
+                             SDL_Scancode *scancode, uint8_t *mods);
+
 /* Parse an action name such as "paste", "font_size_up" or "none" (case and
  * separator folded). Returns false on an unknown name. */
 bool keys_parse_action(const char *text, KeyAction *action);
@@ -79,6 +87,15 @@ const char *keys_action_name(KeyAction action);
  * unbinds that chord. Returns false if the table is full. */
 bool keys_set(KeyMap *map, SDL_Scancode scancode, uint8_t mods,
               KeyAction action);
+
+/* Install or replace a binding with a Lua registry callback ref. */
+bool keys_set_lua(KeyMap *map, SDL_Scancode scancode, uint8_t mods,
+                  int lua_ref);
+
+/* Look up the full binding for (scancode, sdl_mods). Returns false if
+ * unbound or bound to KEY_ACTION_NONE. */
+bool keys_lookup_binding(const KeyMap *map, SDL_Scancode scancode,
+                         SDL_Keymod sdl_mods, KeyBinding *out);
 
 /* Look up the action bound to (scancode, sdl_mods), or KEY_ACTION_NONE. */
 KeyAction keys_lookup(const KeyMap *map, SDL_Scancode scancode,

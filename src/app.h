@@ -21,7 +21,11 @@
 #include "settings.h"
 #include "statusbar.h"
 #include "resources.h"
+#include "ui_settings.h"
 #include "window.h"
+
+typedef struct LuaEngine LuaEngine;
+typedef struct LuaRenderState LuaRenderState;
 
 /* Over a DWM backdrop the panel is only a light tint: the material is the
  * background, the tint just keeps the text readable. Liquid Glass uses a
@@ -58,7 +62,8 @@ enum {
     APP_EVENT_STATUSBAR  = 4,
     APP_EVENT_SEARCH     = 5,
     APP_EVENT_IMAGE      = 6,
-    APP_EVENT_CAVA       = 7
+    APP_EVENT_CAVA       = 7,
+    APP_EVENT_LUA_ANIM   = 8
 };
 
 /* Each visible bar owns its sampling, audio and renderer resources. */
@@ -111,6 +116,10 @@ typedef struct App {
     int              rows;
 
     Settings         settings;
+    Settings         lua_base_settings;
+    UiOverrides      ui_overrides;
+    LuaEngine       *lua;
+    LuaRenderState  *lua_render;
     Statusbar        statusbar;
     Glyphs           statusbar_glyphs;
     Statusbar        top_bar;
@@ -154,6 +163,10 @@ typedef struct App {
     SDL_TimerID      statusbar_timer;
     SDL_TimerID      image_timer;     /* one-shot for an animation frame   */
     uint64_t         image_next_ms;   /* 0 when no animation is playing    */
+    SDL_TimerID      lua_anim_timer;  /* one-shot for Lua render animation */
+    uint64_t         lua_next_redraw_ms;
+    uint64_t         config_debounce_until_ms;
+    unsigned         pending_config_changes;
 
     bool             running;
     bool             needs_redraw;

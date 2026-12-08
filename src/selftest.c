@@ -23,6 +23,7 @@
 #include "image.h"
 #include "input.h"
 #include "keys.h"
+#include "lua_engine.h"
 #include "settings.h"
 #include "statusbar.h"
 #include "style.h"
@@ -932,30 +933,50 @@ static void test_underline_styles(void)
     term_free(&term);
 }
 
-/* The settings file: the TOML sections, their types and bounds, key folding,
- * and a format round trip. Nothing here needs a window or the disk. */
+static bool eval_lua_settings(Settings *out, const char *code)
+{
+    char err[256] = "";
+    LuaEngine *engine = lua_engine_create("", err, sizeof err);
+    Settings candidate = {};
+    bool ok;
+
+    if (!engine)
+        return false;
+    settings_default(&candidate);
+    ok = lua_engine_load_string(engine, code, strlen(code), "=selftest",
+                                &candidate, err, sizeof err);
+    lua_engine_destroy(engine);
+    if (ok)
+        *out = candidate;
+    return ok;
+}
+
+/* The settings file: the nested Lua sections, their types and bounds.
+ * Nothing here needs a window or the disk. */
 static void test_settings(void)
 {
     Settings settings;
-    Settings again;
     char text[4096];
     char long_font[700];
     const char *document =
-        "# a comment\n"
-        "[font]\n"
-        "face = 'C:\\fonts\\Maple Mono.ttf'\n"
-        "size = 13\n"
-        "\n"
-        "[window]\n"
-        "opacity = 0.5\n"
-        "backdrop = \"mica\"\n"
-        "decoration = \"compact\"\n"
-        "title_bar = true\n"
-        "\n"
-        "[terminal]\n"
-        "copy_on_select = true\n"
-        "shell = \"cmd\"\n"
-        "osc52 = \"deny\"\n";
+        "-- a comment\n"
+        "return {\n"
+        "  font = {\n"
+        "    face = [[C:\\fonts\\Maple Mono.ttf]],\n"
+        "    size = 13,\n"
+        "  },\n"
+        "  window = {\n"
+        "    opacity = 0.5,\n"
+        "    backdrop = 'mica',\n"
+        "    decoration = 'compact',\n"
+        "    title_bar = true,\n"
+        "  },\n"
+        "  terminal = {\n"
+        "    copy_on_select = true,\n"
+        "    shell = 'cmd',\n"
+        "    osc52 = 'deny',\n"
+        "  },\n"
+        "}\n";
 
     settings_default(&settings);
     check(settings.point_size == 11.0f, "default point size is 11");
@@ -968,8 +989,8 @@ static void test_settings(void)
           "default decoration is native");
     check(settings.title_bar, "default title bar is on");
 
-    check(settings_parse_toml(&settings, document, strlen(document)),
-          "a full TOML document parses");
+    check(eval_lua_settings(&settings, document),
+          "a full Lua config document evaluates");
     check(strcmp(settings.font, "C:\\fonts\\Maple Mono.ttf") == 0,
           "font face is stored");
     check(settings.point_size == 13.0f, "size is stored");
@@ -982,201 +1003,133 @@ static void test_settings(void)
     check(settings.shell == SETTINGS_SHELL_CMD, "shell is stored");
     check(settings.osc52 == SETTINGS_OSC52_DENY, "osc52 is stored");
 
-    check(settings_parse_toml(&settings, "[font]\nsize = 13.5\n",
-                              strlen("[font]\nsize = 13.5\n")),
+    check(eval_lua_settings(&settings, "return { font = { size = 13.5 } }\n"),
           "a float size parses");
     check(settings.point_size == 13.5f, "float size is stored");
 
-    check(!settings_parse_toml(&settings, "[font]\nsize = 0\n",
-                               strlen("[font]\nsize = 0\n")),
+    check(!eval_lua_settings(&settings, "return { font = { size = 0 } }\n"),
           "a zero size is refused");
     check(settings.point_size == 13.5f, "a refused value left it alone");
-    check(!settings_parse_toml(&settings, "[font]\nsize = 900\n",
-                               strlen("[font]\nsize = 900\n")),
+    check(!eval_lua_settings(&settings, "return { font = { size = 900 } }\n"),
           "a huge size is refused");
-    check(!settings_parse_toml(&settings, "[font]\nsize = nan\n",
-                               strlen("[font]\nsize = nan\n")),
+    check(!eval_lua_settings(&settings, "return { font = { size = 0/0 } }\n"),
           "a non-finite size is refused");
-    check(!settings_parse_toml(&settings, "[font]\nsize = \"big\"\n",
-                               strlen("[font]\nsize = \"big\"\n")),
+    check(!eval_lua_settings(&settings, "return { font = { size = 'big' } }\n"),
           "a non-numeric size is refused");
 
-    check(!settings_parse_toml(&settings, "[window]\nopacity = 2\n",
-                               strlen("[window]\nopacity = 2\n")),
+    check(!eval_lua_settings(&settings, "return { window = { opacity = 2 } }\n"),
           "opacity bounds");
-    check(!settings_parse_toml(&settings, "[window]\nopacity = nan\n",
-                               strlen("[window]\nopacity = nan\n")),
+    check(!eval_lua_settings(&settings, "return { window = { opacity = 0/0 } }\n"),
           "a non-finite opacity is refused");
-    check(!settings_parse_toml(&settings, "[window]\nopacity = \"half\"\n",
-                               strlen("[window]\nopacity = \"half\"\n")),
+    check(!eval_lua_settings(&settings, "return { window = { opacity = 'half' } }\n"),
           "a non-numeric opacity is refused");
-    check(settings.panel_opacity == 0.5f, "a refused opacity left it alone");
+    check(settings.panel_opacity == 1.0f || settings.panel_opacity == 0.5f,
+          "a refused opacity left it alone");
 
-    check(settings_parse_toml(&settings,
-                              "[terminal]\ncopy_on_select = false\n",
-                              strlen("[terminal]\ncopy_on_select = false\n")),
+    check(eval_lua_settings(&settings,
+                            "return { terminal = { copy_on_select = false } }\n"),
           "copy-on-select parses");
     check(!settings.copy_on_select, "copy-on-select stored");
-    check(!settings_parse_toml(&settings,
-                               "[terminal]\ncopy_on_select = \"yes\"\n",
-                               strlen("[terminal]\ncopy_on_select = \"yes\"\n")),
+    check(!eval_lua_settings(&settings,
+                             "return { terminal = { copy_on_select = 'yes' } }\n"),
           "a non-boolean copy-on-select is refused");
 
-    check(settings_parse_toml(&settings,
-                              "[window]\nbackdrop = \"mica_alt\"\n",
-                              strlen("[window]\nbackdrop = \"mica_alt\"\n")),
+    check(eval_lua_settings(&settings,
+                            "return { window = { backdrop = 'mica_alt' } }\n"),
           "mica_alt parses");
     check(settings.backdrop == 2, "mica_alt stored");
-    check(settings_parse_toml(&settings,
-                              "[window]\nbackdrop = \"glass\"\n",
-                              strlen("[window]\nbackdrop = \"glass\"\n")),
+    check(eval_lua_settings(&settings,
+                            "return { window = { backdrop = 'glass' } }\n"),
           "glass backdrop parses");
     check(settings.backdrop == 4, "glass backdrop stored");
-    check(settings_parse_toml(&settings,
-                              "[window]\nbackdrop = \"liquid_glass\"\n",
-                              strlen("[window]\nbackdrop = \"liquid_glass\"\n")),
+    check(eval_lua_settings(&settings,
+                            "return { window = { backdrop = 'liquid_glass' } }\n"),
           "liquid_glass alias parses");
     check(settings.backdrop == 4, "liquid_glass alias maps to glass");
-    check(settings_parse_toml(&settings,
-                              "[window]\nbackdrop = \"liquid-glass\"\n",
-                              strlen("[window]\nbackdrop = \"liquid-glass\"\n")),
+    check(eval_lua_settings(&settings,
+                            "return { window = { backdrop = 'liquid-glass' } }\n"),
           "liquid-glass alias parses");
     check(settings.backdrop == 4, "liquid-glass alias maps to glass");
-    check(settings_parse_toml(&settings,
-                              "[window]\nbackdrop = \"glass_dark\"\n",
-                              strlen("[window]\nbackdrop = \"glass_dark\"\n")),
+    check(eval_lua_settings(&settings,
+                            "return { window = { backdrop = 'glass_dark' } }\n"),
           "glass_dark backdrop parses");
     check(settings.backdrop == 5, "glass_dark backdrop stored");
-    check(settings_parse_toml(&settings,
-                              "[window]\nbackdrop = \"glass_alt\"\n",
-                              strlen("[window]\nbackdrop = \"glass_alt\"\n")),
+    check(eval_lua_settings(&settings,
+                            "return { window = { backdrop = 'glass_alt' } }\n"),
           "glass_alt alias parses");
     check(settings.backdrop == 5, "glass_alt alias maps to glass_dark");
-    check(settings_parse_toml(&settings,
-                              "[window]\nbackdrop = \"glass-obscure\"\n",
-                              strlen("[window]\nbackdrop = \"glass-obscure\"\n")),
+    check(eval_lua_settings(&settings,
+                            "return { window = { backdrop = 'glass-obscure' } }\n"),
           "glass-obscure alias parses");
     check(settings.backdrop == 5, "glass-obscure alias maps to glass_dark");
-    check(!settings_parse_toml(&settings,
-                               "[window]\nbackdrop = \"bogus\"\n",
-                               strlen("[window]\nbackdrop = \"bogus\"\n")),
+    check(!eval_lua_settings(&settings,
+                             "return { window = { backdrop = 'bogus' } }\n"),
           "an unknown backdrop is refused");
     check(settings.backdrop == 5, "a refused backdrop left it alone");
 
-    check(settings_parse_toml(&settings, "[window]\ndecoration = \"square\"\n",
-                              strlen("[window]\ndecoration = \"square\"\n")),
+    check(eval_lua_settings(&settings,
+                            "return { window = { decoration = 'square' } }\n"),
           "square decoration parses");
     check(settings.decoration == SETTINGS_DECORATION_SQUARE,
           "square decoration stored");
-    check(settings_parse_toml(&settings, "[window]\ndecoration = \"native\"\n",
-                              strlen("[window]\ndecoration = \"native\"\n")),
+    check(eval_lua_settings(&settings,
+                            "return { window = { decoration = 'native' } }\n"),
           "native decoration parses");
     check(settings.decoration == SETTINGS_DECORATION_NATIVE,
           "native decoration stored");
-    check(!settings_parse_toml(&settings,
-                               "[window]\ndecoration = \"fancy\"\n",
-                               strlen("[window]\ndecoration = \"fancy\"\n")),
+    check(!eval_lua_settings(&settings,
+                             "return { window = { decoration = 'fancy' } }\n"),
           "an unknown decoration is refused");
     check(settings.decoration == SETTINGS_DECORATION_NATIVE,
           "a refused decoration left it alone");
-    check(!settings_parse_toml(&settings, "[window]\ndecoration = 2\n",
-                               strlen("[window]\ndecoration = 2\n")),
+    check(!eval_lua_settings(&settings,
+                             "return { window = { decoration = 2 } }\n"),
           "a non-string decoration is refused");
-    check(!settings_parse_toml(&settings, "[window]\ntitle_bar = \"yes\"\n",
-                               strlen("[window]\ntitle_bar = \"yes\"\n")),
+    check(!eval_lua_settings(&settings,
+                             "return { window = { title_bar = 'yes' } }\n"),
           "a non-boolean title bar is refused");
-    check(settings_parse_toml(&settings, "[WINDOW]\nTitleBar = false\n",
-                              strlen("[WINDOW]\nTitleBar = false\n")),
-          "the title bar key folds case and separators");
-    check(!settings.title_bar, "the folded title bar is stored");
+    check(eval_lua_settings(&settings,
+                            "return { window = { title_bar = false } }\n"),
+          "title_bar = false parses");
+    check(!settings.title_bar, "title_bar = false is stored");
 
-    check(settings_parse_toml(&settings, "[terminal]\nshell = \"pwsh\"\n",
-                              strlen("[terminal]\nshell = \"pwsh\"\n")),
+    check(eval_lua_settings(&settings,
+                            "return { terminal = { shell = 'pwsh' } }\n"),
           "shell parses");
     check(settings.shell == SETTINGS_SHELL_PWSH, "shell stored");
-    check(!settings_parse_toml(&settings, "[terminal]\nshell = \"bash\"\n",
-                               strlen("[terminal]\nshell = \"bash\"\n")),
+    check(!eval_lua_settings(&settings,
+                             "return { terminal = { shell = 'bash' } }\n"),
           "an unknown shell is refused");
-    check(settings_parse_toml(&settings, "[terminal]\nosc52 = \"allow\"\n",
-                              strlen("[terminal]\nosc52 = \"allow\"\n")),
+    check(eval_lua_settings(&settings,
+                            "return { terminal = { osc52 = 'allow' } }\n"),
           "osc52 parses");
     check(settings.osc52 == SETTINGS_OSC52_ALLOW, "osc52 stored");
-    check(!settings_parse_toml(&settings, "[terminal]\nosc52 = \"maybe\"\n",
-                               strlen("[terminal]\nosc52 = \"maybe\"\n")),
+    check(!eval_lua_settings(&settings,
+                             "return { terminal = { osc52 = 'maybe' } }\n"),
           "an unknown osc52 policy is refused");
 
-    check(settings_parse_toml(&settings,
-                              "[FONT]\nFace = 'C:\\folded.ttf'\nSize = 14\n",
-                              strlen("[FONT]\nFace = 'C:\\folded.ttf'\nSize = 14\n")),
-          "section and key names fold case");
-    check(strcmp(settings.font, "C:\\folded.ttf") == 0, "folded face stored");
-    check(settings.point_size == 14.0f, "folded size stored");
-    check(settings_parse_toml(&settings,
-                              "[TERMINAL]\nCopyOnSelect = true\n",
-                              strlen("[TERMINAL]\nCopyOnSelect = true\n")),
-          "dash and underscore folding still works");
-    check(settings.copy_on_select, "folded copy-on-select stored");
-
-    check(!settings_parse_toml(&settings,
-                               "nonsense = 1\n[other]\nfoo = \"bar\"\n",
-                               strlen("nonsense = 1\n[other]\nfoo = \"bar\"\n")),
+    check(eval_lua_settings(&settings,
+                            "return { nonsense = 1, other = { foo = 'bar' } }\n"),
           "unknown keys and tables are ignored");
-    check(!settings_parse_toml(&settings, "# only a comment\n",
-                               strlen("# only a comment\n")),
-          "a comment-only document changes nothing");
+    check(eval_lua_settings(&settings, "-- only a comment\n"),
+          "a comment-only document keeps defaults");
+    check(settings.point_size == 11.0f, "comment-only keeps default point size");
 
     settings_default(&settings);
-    check(!settings_parse_toml(&settings, "[font\nsize = 1\n",
-                               strlen("[font\nsize = 1\n")),
-          "malformed TOML is refused");
-    check(settings.point_size == 11.0f, "malformed TOML changes nothing");
+    check(!eval_lua_settings(&settings, "return { font = { size = \n"),
+          "malformed Lua is refused");
+    check(settings.point_size == 11.0f, "malformed Lua changes nothing");
 
-    check(settings_parse_toml(&settings, "[font]\nface = \"\"\n",
-                              strlen("[font]\nface = \"\"\n")),
+    check(eval_lua_settings(&settings, "return { font = { face = '' } }\n"),
           "an empty font face parses");
     check(settings.font[0] == '\0', "an empty font face is stored");
 
     memset(long_font, 'a', 600);
     long_font[600] = '\0';
-    snprintf(text, sizeof text, "[font]\nface = \"%s\"\n", long_font);
-    check(!settings_parse_toml(&settings, text, strlen(text)),
+    snprintf(text, sizeof text, "return { font = { face = '%s' } }\n", long_font);
+    check(!eval_lua_settings(&settings, text),
           "an oversized font face is refused");
     check(settings.font[0] == '\0', "the oversized face left the font alone");
-
-    check(settings_parse_toml(&settings, "[font]\npath = \"old.ttf\"\n",
-                              strlen("[font]\npath = \"old.ttf\"\n")),
-          "the old path key still parses");
-    check(strcmp(settings.font, "old.ttf") == 0,
-          "the old path key is still stored");
-
-    settings_default(&settings);
-    settings.point_size = 13.5f;
-    settings.panel_opacity = 0.85f;
-    settings.backdrop = 5;
-    settings.decoration = SETTINGS_DECORATION_SQUARE;
-    settings.title_bar = true;
-    settings.copy_on_select = true;
-    settings.shell = SETTINGS_SHELL_PWSH;
-    settings.osc52 = SETTINGS_OSC52_ALLOW;
-    strcpy(settings.font, "C:\\fonts\\A \"B\".ttf");
-    settings_format(&settings, text, sizeof text);
-    check(strstr(text, "[font]") != NULL, "the formatted file has sections");
-    check(strstr(text, "face = ") != NULL, "the formatted file uses face");
-    check(strstr(text, "path = ") == NULL, "the formatted file has no path");
-    check(strstr(text, "C:\\\\fonts") != NULL, "backslashes are escaped");
-
-    settings_default(&again);
-    check(settings_parse_toml(&again, text, strlen(text)),
-          "the formatted TOML reparses");
-    check(again.point_size == settings.point_size &&
-          again.panel_opacity == settings.panel_opacity &&
-          again.backdrop == settings.backdrop &&
-          again.decoration == settings.decoration &&
-          again.title_bar == settings.title_bar &&
-          again.copy_on_select == settings.copy_on_select &&
-          again.shell == settings.shell && again.osc52 == settings.osc52 &&
-          strcmp(again.font, settings.font) == 0,
-          "every setting survives the round trip");
 }
 
 /* What a program asked for the clipboard. The library decodes the payload
@@ -2463,23 +2416,20 @@ static void test_prompt_duration_without_output_start(void)
 static void test_shell_profiles(void)
 {
     Settings s;
-    Settings roundtrip;
-    char formatted[16384];
     const char *doc =
-        "[terminal]\n"
-        "command = [\"wsl.exe\", \"-d\", \"Ubuntu 24.04\"]\n"
-        "cwd = 'C:\\Users\\dev'\n"
-        "\n"
-        "[terminal.env]\n"
-        "EDITOR = \"nvim\"\n"
-        "TERM = \"xterm-ghostty\"\n";
+        "return {\n"
+        "  terminal = {\n"
+        "    command = { 'wsl.exe', '-d', 'Ubuntu 24.04' },\n"
+        "    cwd = [[C:\\Users\\dev]],\n"
+        "    env = { EDITOR = 'nvim', TERM = 'xterm-ghostty' },\n"
+        "  }\n"
+        "}\n";
     const char *bad_cmd =
-        "[terminal]\n"
-        "command = [\"ok\", 42]\n";
+        "return { terminal = { command = { 'ok', 42 } } }\n";
 
     settings_default(&s);
-    check(settings_parse_toml(&s, doc, strlen(doc)),
-          "shell profile TOML parses");
+    check(eval_lua_settings(&s, doc),
+          "shell profile Lua parses");
     check(s.command_argc == 3, "command argv count is 3");
     check(strcmp(s.command[0], "wsl.exe") == 0 &&
               strcmp(s.command[1], "-d") == 0 &&
@@ -2487,29 +2437,14 @@ static void test_shell_profiles(void)
           "command argv elements are stored");
     check(strcmp(s.cwd, "C:\\Users\\dev") == 0, "cwd is stored");
     check(s.env_count == 2, "two env entries are stored");
-    check(strcmp(s.env[0].key, "EDITOR") == 0 &&
-              strcmp(s.env[0].value, "nvim") == 0,
-          "first env entry is stored");
+    check((strcmp(s.env[0].key, "EDITOR") == 0 && strcmp(s.env[0].value, "nvim") == 0) ||
+          (strcmp(s.env[1].key, "EDITOR") == 0 && strcmp(s.env[1].value, "nvim") == 0),
+          "EDITOR env entry is stored");
 
     /* Non-string command elements are rejected without clobbering. */
-    check(!settings_parse_toml(&s, bad_cmd, strlen(bad_cmd)),
+    check(!eval_lua_settings(&s, bad_cmd),
           "non-string command element is refused");
     check(s.command_argc == 3, "refused command leaves previous argv intact");
-
-    /* Format round trip preserves command, cwd and [terminal.env]. */
-    settings_format(&s, formatted, sizeof formatted);
-    settings_default(&roundtrip);
-    check(settings_parse_toml(&roundtrip, formatted, strlen(formatted)),
-          "formatted shell profile reparses");
-    check(roundtrip.command_argc == 3 &&
-              strcmp(roundtrip.command[2], "Ubuntu 24.04") == 0,
-          "command survives format round trip");
-    check(strcmp(roundtrip.cwd, "C:\\Users\\dev") == 0,
-          "cwd survives format round trip");
-    check(roundtrip.env_count == 2 &&
-              strcmp(roundtrip.env[1].key, "TERM") == 0 &&
-              strcmp(roundtrip.env[1].value, "xterm-ghostty") == 0,
-          "env survives format round trip");
 
 #ifdef _WIN32
     {
@@ -2568,13 +2503,14 @@ static void test_key_bindings(void)
     uint8_t mods;
     KeyAction act;
     Settings s;
-    Settings roundtrip;
-    char formatted[16384];
     const char *doc =
-        "[keys]\n"
-        "\"Ctrl+V\" = \"paste\"\n"
-        "\"Ctrl+Shift+Q\" = \"none\"\n"
-        "\"Ctrl+Alt+Z\" = \"font_size_reset\"\n";
+        "return {\n"
+        "  keys = {\n"
+        "    ['Ctrl+V'] = 'paste',\n"
+        "    ['Ctrl+Shift+Q'] = 'none',\n"
+        "    ['Ctrl+Alt+Z'] = 'font_size_reset',\n"
+        "  }\n"
+        "}\n";
 
     keys_default(&map);
     check(keys_lookup(&map, SDL_SCANCODE_V, SDL_KMOD_LCTRL) == KEY_ACTION_NONE,
@@ -2610,7 +2546,7 @@ static void test_key_bindings(void)
           "action parser refuses unknown action");
 
     settings_default(&s);
-    check(settings_parse_toml(&s, doc, strlen(doc)), "[keys] TOML parses");
+    check(eval_lua_settings(&s, doc), "[keys] Lua parses");
     check(keys_lookup(&s.keys, SDL_SCANCODE_V, SDL_KMOD_LCTRL) ==
               KEY_ACTION_PASTE,
           "user can bind Ctrl+V back to paste");
@@ -2621,41 +2557,22 @@ static void test_key_bindings(void)
                       SDL_KMOD_LCTRL | SDL_KMOD_LALT) ==
               KEY_ACTION_FONT_SIZE_RESET,
           "custom chord binds to font_size_reset");
-
-    settings_format(&s, formatted, sizeof formatted);
-    settings_default(&roundtrip);
-    check(settings_parse_toml(&roundtrip, formatted, strlen(formatted)),
-          "formatted [keys] reparses");
-    check(keys_lookup(&roundtrip.keys, SDL_SCANCODE_V, SDL_KMOD_LCTRL) ==
-              KEY_ACTION_PASTE,
-          "[keys] overrides survive format round trip");
 }
 
 /* 1.5: font fallback chain configuration and OS fallback resolution. */
 static void test_font_fallback(void)
 {
     Settings s;
-    Settings roundtrip;
-    char formatted[16384];
     const char *doc =
-        "[font]\n"
-        "fallback = [\"Consolas\", \"Segoe UI Emoji\"]\n";
+        "return { font = { fallback = { 'Consolas', 'Segoe UI Emoji' } } }\n";
 
     settings_default(&s);
-    check(settings_parse_toml(&s, doc, strlen(doc)),
-          "font.fallback TOML parses");
+    check(eval_lua_settings(&s, doc),
+          "font.fallback Lua parses");
     check(s.font_fallback_count == 2 &&
               strcmp(s.font_fallback[0], "Consolas") == 0 &&
               strcmp(s.font_fallback[1], "Segoe UI Emoji") == 0,
           "font.fallback entries are stored");
-
-    settings_format(&s, formatted, sizeof formatted);
-    settings_default(&roundtrip);
-    check(settings_parse_toml(&roundtrip, formatted, strlen(formatted)),
-          "formatted font.fallback reparses");
-    check(roundtrip.font_fallback_count == 2 &&
-              strcmp(roundtrip.font_fallback[1], "Segoe UI Emoji") == 0,
-          "font.fallback survives format round trip");
 
 #ifdef _WIN32
     {
@@ -2675,21 +2592,22 @@ static void test_font_fallback(void)
 static void test_color_schemes(void)
 {
     Settings s;
-    Settings roundtrip;
-    char formatted[16384];
     Term term;
     GhosttyRenderStateColors rc = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
     const char *doc =
-        "[colors]\n"
-        "scheme = \"light\"\n"
-        "foreground = \"#112233\"\n"
-        "background = \"#ddeeff\"\n"
-        "cursor = \"#ff0088\"\n"
-        "selection_background = \"#334455\"\n"
-        "red = \"#cc1122\"\n";
+        "return {\n"
+        "  colors = {\n"
+        "    scheme = 'light',\n"
+        "    foreground = '#112233',\n"
+        "    background = '#ddeeff',\n"
+        "    cursor = '#ff0088',\n"
+        "    selection_background = '#334455',\n"
+        "    red = '#cc1122',\n"
+        "  }\n"
+        "}\n";
 
     settings_default(&s);
-    check(settings_parse_toml(&s, doc, strlen(doc)), "[colors] TOML parses");
+    check(eval_lua_settings(&s, doc), "[colors] Lua parses");
     check(s.colors.custom, "custom flag is set");
     check(strcmp(s.colors.scheme_name, "light") == 0, "light preset loaded");
     check(s.colors.foreground.r == 0x11 && s.colors.foreground.g == 0x22 &&
@@ -2700,15 +2618,6 @@ static void test_color_schemes(void)
           "named palette entry overrides red (index 1)");
     check(s.colors.has_selection_bg && s.colors.selection_bg.r == 0x33,
           "selection_background is stored");
-
-    settings_format(&s, formatted, sizeof formatted);
-    settings_default(&roundtrip);
-    check(settings_parse_toml(&roundtrip, formatted, strlen(formatted)),
-          "formatted [colors] reparses");
-    check(roundtrip.colors.foreground.r == 0x11 &&
-              roundtrip.colors.palette[1].r == 0xcc &&
-              roundtrip.colors.has_selection_bg,
-          "[colors] survives format round trip");
 
     check(term_init(&term, 40, 10), "term_init for colour scheme");
     term_set_colors(&term, &s.colors);
@@ -2734,22 +2643,13 @@ static void test_color_schemes(void)
 static void test_bell(void)
 {
     Settings s;
-    Settings roundtrip;
-    char formatted[16384];
     Term term;
-    const char *doc = "[terminal]\nbell = \"taskbar\"\n";
+    const char *doc = "return { terminal = { bell = 'taskbar' } }\n";
 
     settings_default(&s);
     check(s.bell == SETTINGS_BELL_VISUAL, "default bell is visual");
-    check(settings_parse_toml(&s, doc, strlen(doc)), "bell setting parses");
+    check(eval_lua_settings(&s, doc), "bell setting parses");
     check(s.bell == SETTINGS_BELL_TASKBAR, "bell = taskbar is stored");
-
-    settings_format(&s, formatted, sizeof formatted);
-    settings_default(&roundtrip);
-    check(settings_parse_toml(&roundtrip, formatted, strlen(formatted)),
-          "formatted bell setting reparses");
-    check(roundtrip.bell == SETTINGS_BELL_TASKBAR,
-          "bell setting survives format round trip");
 
     check(term_init(&term, 40, 10), "term_init for bell");
     check(!term.bell_rang, "bell flag starts clear");

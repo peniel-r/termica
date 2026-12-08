@@ -38,7 +38,10 @@
 #include "font_lookup.h"
 #include "input.h"
 #include "image.h"
+#include "lua_engine.h"
+#include "lua_render.h"
 #include "render.h"
+#include "ui_settings.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -184,6 +187,16 @@ static void handle_display_scale_changed(App *app)
 
 static void on_pty_output(void *userdata);
 
+static void invalidate_lua_tab_titles(App *app)
+{
+    if (!app)
+        return;
+    for (int i = 0; i < app->session_count; i++) {
+        if (app->sessions[i])
+            app->sessions[i]->lua_tab_title_valid = false;
+    }
+}
+
 static void refresh_git_for_active(App *app)
 {
     const Session *s = app_active_session_const(app);
@@ -233,6 +246,7 @@ bool app_new_tab(App *app)
     fit_grid(app);
     session_spawn_shell(s, &app->settings, (uint16_t)app->columns,
                         (uint16_t)app->rows, on_pty_output, app);
+    invalidate_lua_tab_titles(app);
     refresh_git_for_active(app);
     app->needs_redraw = true;
     return true;
@@ -266,6 +280,7 @@ void app_close_tab(App *app, int index)
         app->active_session--;
     app->sessions[app->active_session]->term.progress_changed = true;
 
+    invalidate_lua_tab_titles(app);
     fit_grid(app);
     refresh_git_for_active(app);
     app->needs_redraw = true;
@@ -286,6 +301,7 @@ void app_switch_tab(App *app, int index)
     render_invalidate(app);
     app->sessions[index]->term.progress_changed = true;
     app->command_was_running = app->sessions[index]->term.command_running;
+    invalidate_lua_tab_titles(app);
     refresh_git_for_active(app);
     app->needs_redraw = true;
 }
@@ -429,6 +445,21 @@ static Uint32 SDLCALL on_image_timer(void *userdata, SDL_TimerID timer_id,
     return 0;
 }
 
+static Uint32 SDLCALL on_lua_anim_timer(void *userdata, SDL_TimerID timer_id,
+                                        Uint32 interval)
+{
+    SDL_Event event;
+
+    (void)userdata;
+    (void)timer_id;
+    (void)interval;
+    SDL_zero(event);
+    event.type = SDL_EVENT_USER;
+    event.user.code = APP_EVENT_LUA_ANIM;
+    SDL_PushEvent(&event);
+    return 0;
+}
+
 /* ------------------------------------------------------------------------- */
 /* Startup helpers                                                            */
 /* ------------------------------------------------------------------------- */
@@ -514,30 +545,47 @@ static void open_statusbar_font(App *app, const char *grid_font_path)
     open_bar_font(app, &app->top_bar, &app->top_bar_glyphs, grid_font_path);
 }
 
+static void sync_watch_extra_paths(ConfigWatch *watch, const LuaEngine *lua)
+{
+    const char *const *paths = nullptr;
+    int count = lua_engine_watched_paths(lua, &paths);
+    config_watch_set_extra_paths(watch, paths, count);
+}
+
 /* Apply a validated file snapshot on the UI thread. Font resources are
  * prepared before replacing the old ones, so a failed load keeps the live
  * configuration and grid intact. */
-static void reload_files(App *app, unsigned changes, const char *font_override,
-                         bool size_override)
+static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
+                         const char *font_override, bool size_override)
 {
     char error[256] = "Configuration reload failed";
     unsigned reload_bar_fonts = 0;
     bool refit = false;
 
     if (changes & CONFIG_WATCH_SETTINGS) {
-        Settings next = app->settings;
-        Settings old = app->settings;
-        unsigned diff = 0;
-        if (!settings_reload(&next, &diff, error, sizeof error)) {
+        Settings next_base = {};
+        LuaEngine *next_lua = nullptr;
+
+        if (!settings_evaluate_lua(&next_base, &next_lua, error, sizeof error)) {
             toast_show(TOAST_ERROR, error);
-        } else if (diff) {
+        } else {
+            UiOverrides next_ov = app->ui_overrides;
+            bool ov_changed = ui_overrides_reconcile(&next_ov,
+                                                     &app->lua_base_settings,
+                                                     &next_base);
+            Settings next = next_base;
+            Settings old = app->settings;
+            unsigned diff;
             char old_path[sizeof app->font_path];
-            float next_size = size_override ? app->base_point_size : next.point_size;
+            float next_size;
             Glyphs next_glyphs;
             bool font_ok = true;
 
+            ui_overrides_apply(&next_ov, &next);
+            diff = settings_diff(&old, &next);
+            next_size = size_override ? app->base_point_size : next.point_size;
             SDL_strlcpy(old_path, app->font_path, sizeof old_path);
-            app->settings = next;
+
             if (diff & SETTINGS_DIFF_FONT) {
                 if (!font_override) {
 #ifdef _WIN32
@@ -554,12 +602,25 @@ static void reload_files(App *app, unsigned changes, const char *font_override,
                                          app->display_scale);
             }
             if (!font_ok) {
-                app->settings = old;
+                lua_engine_destroy(next_lua);
                 SDL_strlcpy(app->font_path, old_path, sizeof app->font_path);
                 toast_show(TOAST_ERROR, "Configuration reload: unable to open font");
             } else {
                 int i;
                 bool warned = false;
+
+                app->settings = next;
+                app->lua_base_settings = next_base;
+                app->ui_overrides = next_ov;
+                if (ov_changed)
+                    (void)ui_overrides_save(&app->ui_overrides);
+                lua_engine_destroy(app->lua);
+                app->lua = next_lua;
+                sync_watch_extra_paths(watch, app->lua);
+                if (app->lua_render)
+                    lua_render_invalidate(app->lua_render);
+                invalidate_lua_tab_titles(app);
+
                 if (diff & SETTINGS_DIFF_FONT) {
                     glyphs_close(&app->glyphs);
                     app->glyphs = next_glyphs;
@@ -570,8 +631,6 @@ static void reload_files(App *app, unsigned changes, const char *font_override,
                     refit = true;
                 }
                 if (diff & SETTINGS_DIFF_LIGATURES) {
-                    /* Runs are built while rows are painted, so the next
-                     * full repaint picks the new setting up. */
                     render_invalidate(app);
                     app->needs_redraw = true;
                 }
@@ -607,6 +666,8 @@ static void reload_files(App *app, unsigned changes, const char *font_override,
                 }
                 if (!warned)
                     toast_show(TOAST_INFO, "Configuration reloaded");
+                lua_engine_emit_simple_event(app->lua, app,
+                                             LUA_HOOK_CONFIG_RELOADED);
                 app->needs_redraw = true;
             }
         }
@@ -682,6 +743,7 @@ static void dispatch_event(App *app, const SDL_Event *event)
             input_autoscroll_tick(app);
         } else if (event->user.code == APP_EVENT_STATUSBAR) {
             chrome_statusbar_tick(app);
+            lua_engine_gc_step(app->lua);
         } else if (event->user.code == APP_EVENT_SEARCH) {
             Session *s = app_active_session(app);
             if (s && search_pending(&s->search))
@@ -689,6 +751,10 @@ static void dispatch_event(App *app, const SDL_Event *event)
         } else if (event->user.code == APP_EVENT_IMAGE) {
             app->needs_redraw = true;
         } else if (event->user.code == APP_EVENT_CAVA) {
+            app->needs_redraw = true;
+        } else if (event->user.code == APP_EVENT_LUA_ANIM) {
+            if (app->lua_render)
+                lua_render_invalidate(app->lua_render);
             app->needs_redraw = true;
         }
         break;
@@ -752,11 +818,13 @@ static void dispatch_event(App *app, const SDL_Event *event)
         chrome_statusbar_images_invalidate(app);
         render_invalidate(app);
         glass_invalidate(&app->glass);
+        lua_render_invalidate(app->lua_render);
         app->needs_redraw = true;
         break;
     case SDL_EVENT_RENDER_DEVICE_RESET:
         chrome_statusbar_images_invalidate(app);
         render_free(app);
+        lua_render_invalidate_textures(app->lua_render);
         glyphs_reset(&app->glyphs);
         glyphs_reset(&app->statusbar_glyphs);
         glyphs_reset(&app->top_bar_glyphs);
@@ -814,10 +882,18 @@ static bool sync_session_and_git(App *app)
         Session *s = app->sessions[i];
         bool exited_now = false;
         bool more = false;
+        bool prev_running = s->term.command_running;
 
         if (session_pump(s, &exited_now, &more) && i == app->active_session)
             app->needs_redraw = true;
         more_output = more_output || more;
+        if (s->term.title_changed || s->term.pwd_changed ||
+            prev_running != s->term.command_running) {
+            s->lua_tab_title_valid = false;
+            if (chrome_tab_strip_visible(app) &&
+                lua_engine_has_hook(app->lua, LUA_HOOK_FORMAT_TAB_TITLE))
+                app->needs_redraw = true;
+        }
         {
             TermNotification notification;
             while (term_take_notification(&s->term, &notification)) {
@@ -946,11 +1022,16 @@ int main(int argc, char **argv)
     if (!diagnostics_init(!diagnostics_option || strcmp(diagnostics_option, "0") != 0))
         fprintf(stderr, "Could not initialize crash diagnostics\n");
 
+    char startup_lua_err[256] = "";
     memset(&app, 0, sizeof app);
     app.running = true;
     app.cursor_lit = true;
     app.last_time_second = -1;
-    settings_load(&app.settings);
+    (void)settings_load_lua(&app.lua_base_settings, &app.lua,
+                            startup_lua_err, sizeof startup_lua_err);
+    ui_overrides_load(&app.ui_overrides);
+    app.settings = app.lua_base_settings;
+    ui_overrides_apply(&app.ui_overrides, &app.settings);
     statusbar_load(&app.statusbar);
     top_bar_load(&app.top_bar);
 
@@ -1083,6 +1164,10 @@ int main(int argc, char **argv)
     watch = config_watch_start();
     if (!watch)
         toast_show(TOAST_WARNING, "Configuration watcher could not start");
+    else
+        sync_watch_extra_paths(watch, app.lua);
+    if (startup_lua_err[0])
+        toast_show(TOAST_ERROR, startup_lua_err);
 
     app.blink_timer = SDL_AddTimer(500, on_blink_timer, &app);
     app.statusbar_timer = SDL_AddTimer(STATUSBAR_TIMER_MS, on_statusbar_timer,
@@ -1111,8 +1196,24 @@ int main(int argc, char **argv)
         (void)sync_session_and_git(&app);
         {
             unsigned changes = config_watch_take(watch);
-            if (changes)
-                reload_files(&app, changes, requested_font, size_override);
+            if (lua_engine_take_reload_request(app.lua))
+                changes |= CONFIG_WATCH_SETTINGS;
+            if (changes & (CONFIG_WATCH_STATUSBAR | CONFIG_WATCH_TOP_BAR)) {
+                reload_files(&app, watch,
+                             changes & (CONFIG_WATCH_STATUSBAR | CONFIG_WATCH_TOP_BAR),
+                             requested_font, size_override);
+            }
+            if (changes & CONFIG_WATCH_SETTINGS) {
+                app.pending_config_changes |= CONFIG_WATCH_SETTINGS;
+                app.config_debounce_until_ms = SDL_GetTicks() + 50;
+            }
+            if (app.pending_config_changes &&
+                SDL_GetTicks() >= app.config_debounce_until_ms) {
+                unsigned pending = app.pending_config_changes;
+                app.pending_config_changes = 0;
+                app.config_debounce_until_ms = 0;
+                reload_files(&app, watch, pending, requested_font, size_override);
+            }
         }
         if (toast_tick())
             app.needs_redraw = true;
@@ -1122,6 +1223,13 @@ int main(int argc, char **argv)
          * pace presents to the display refresh cadence so DWM's sequential
          * swapchain does not build up a multi-frame backlog. */
         wait_ms = -1;
+        if (app.pending_config_changes) {
+            uint64_t now = SDL_GetTicks();
+            wait_ms = app.config_debounce_until_ms > now
+                ? (int)(app.config_debounce_until_ms - now) : 1;
+            if (wait_ms < 1)
+                wait_ms = 1;
+        }
         if (app.running && app.needs_redraw) {
             uint64_t now = SDL_GetTicks();
             Session *active = app_active_session(&app);
@@ -1147,9 +1255,11 @@ int main(int argc, char **argv)
             }
 
             if (defer_ms > 0) {
-                wait_ms = (int)defer_ms;
-                if (wait_ms < 1)
-                    wait_ms = 1;
+                int frame_wait = (int)defer_ms;
+                if (frame_wait < 1)
+                    frame_wait = 1;
+                if (wait_ms < 0 || frame_wait < wait_ms)
+                    wait_ms = frame_wait;
             } else {
                 render_frame(&app);
                 app.last_render_ms = SDL_GetTicks();
@@ -1170,6 +1280,19 @@ int main(int argc, char **argv)
                         delay = IMAGE_MIN_FRAME_MS;
                     app.image_timer = SDL_AddTimer(delay, on_image_timer, &app);
                 }
+                if (app.lua_anim_timer) {
+                    SDL_RemoveTimer(app.lua_anim_timer);
+                    app.lua_anim_timer = 0;
+                }
+                if (app.lua_next_redraw_ms) {
+                    uint64_t next_now = SDL_GetTicks();
+                    Uint32 delay = app.lua_next_redraw_ms > next_now
+                        ? (Uint32)(app.lua_next_redraw_ms - next_now) : 1;
+
+                    if (delay < 16)
+                        delay = 16;
+                    app.lua_anim_timer = SDL_AddTimer(delay, on_lua_anim_timer, &app);
+                }
             }
         } else {
             redraw_since_ms = 0;
@@ -1188,8 +1311,12 @@ cleanup:
         SDL_RemoveTimer(app.autoscroll_timer);
     if (app.image_timer)
         SDL_RemoveTimer(app.image_timer);
+    if (app.lua_anim_timer)
+        SDL_RemoveTimer(app.lua_anim_timer);
     if (app.cursor)
         SDL_DestroyCursor(app.cursor);
+    lua_render_free(app.lua_render);
+    lua_engine_destroy(app.lua);
     git_close(app.git);
     cava_close(app.statusbar_runtime.cava);
     cava_close(app.top_bar_runtime.cava);

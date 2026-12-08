@@ -38,6 +38,7 @@ int config_watch_posix_selftest(void)
 {
     char base[] = "/tmp/termica-watch-XXXXXX";
     char directory[256], old_directory[256], settings[256], status[256], temporary[256];
+    char mod_dir[256], mod_file[256];
     char old_settings[256], old_status[256];
     const char *original = SDL_getenv("XDG_CONFIG_HOME");
     char *saved = NULL;
@@ -51,10 +52,12 @@ int config_watch_posix_selftest(void)
     if (!mkdtemp(base)) { free(saved); return 1; }
     snprintf(directory, sizeof directory, "%s/termica", base);
     snprintf(old_directory, sizeof old_directory, "%s/old", base);
-    snprintf(settings, sizeof settings, "%s/termica/termica.toml", base);
+    snprintf(settings, sizeof settings, "%s/termica/termica.lua", base);
+    snprintf(mod_dir, sizeof mod_dir, "%s/termica/modules", base);
+    snprintf(mod_file, sizeof mod_file, "%s/termica/modules/theme.lua", base);
     snprintf(status, sizeof status, "%s/termica/statusbar.toml", base);
     snprintf(temporary, sizeof temporary, "%s/termica/replacement", base);
-    snprintf(old_settings, sizeof old_settings, "%s/old/termica.toml", base);
+    snprintf(old_settings, sizeof old_settings, "%s/old/termica.lua", base);
     snprintf(old_status, sizeof old_status, "%s/old/statusbar.toml", base);
     if (!SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XDG_CONFIG_HOME", base, true) ||
         !(watch = config_watch_start())) {
@@ -79,6 +82,17 @@ int config_watch_posix_selftest(void)
         printf("FAIL  POSIX watcher observes atomic replacement\n");
         ++failures;
     }
+    if (mkdir(mod_dir, 0700) == 0) {
+        const char *extra[1] = { mod_file };
+        config_watch_set_extra_paths(watch, extra, 1);
+        if (!write_config(mod_file, "return {}") ||
+            !expect_changes(watch, CONFIG_WATCH_SETTINGS)) {
+            printf("FAIL  POSIX watcher observes imported Lua module writes\n");
+            ++failures;
+        }
+        (void)unlink(mod_file);
+        (void)rmdir(mod_dir);
+    }
     if (unlink(status) != 0 || !expect_changes(watch, CONFIG_WATCH_STATUSBAR)) {
         printf("FAIL  POSIX watcher observes deletion\n");
         ++failures;
@@ -98,6 +112,8 @@ done:
     } else {
         (void)SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "XDG_CONFIG_HOME");
     }
+    (void)unlink(mod_file);
+    (void)rmdir(mod_dir);
     (void)unlink(settings);
     (void)unlink(status);
     (void)unlink(temporary);

@@ -59,6 +59,9 @@ typedef struct Session {
     char          composing[SESSION_COMPOSING_MAX];
     int           composing_length;
 
+    char          lua_tab_title[128];
+    bool          lua_tab_title_valid;
+
     bool          shell_exited;
 } Session;
 

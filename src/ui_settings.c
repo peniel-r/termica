@@ -1,36 +1,283 @@
-#include "ui_settings.h"
-#include "config_watch.h"
-#include "toast.h"
+/*
+ * termica - persistent UI overrides stored separately in ui_overrides.toml.
+ *
+ * Strict C23.
+ */
 
+#include "ui_settings.h"
+
+#include "app.h"
+#include "settings.h"
+#include "toast.h"
+#include "tomlc17.h"
+
+#include <SDL3/SDL.h>
+#include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
+#define UI_OVERRIDES_FILE_NAME "ui_overrides.toml"
+constexpr size_t UI_OVERRIDES_MAX_BYTES = 16384;
+
+static bool overrides_empty(const UiOverrides *ov)
+{
+    return !ov->has_opacity && !ov->has_backdrop && !ov->has_statusbar &&
+           !ov->has_top_bar && !ov->has_tab_bar;
+}
+
+static bool toml_number(toml_datum_t value, double *out)
+{
+    if (value.type == TOML_FP64) {
+        *out = value.u.fp64;
+        return true;
+    }
+    if (value.type == TOML_INT64) {
+        *out = (double)value.u.int64;
+        return true;
+    }
+    return false;
+}
+
+bool ui_overrides_load_path(const char *path, UiOverrides *out)
+{
+    SDL_PathInfo info;
+    char *text;
+    size_t length = 0;
+    toml_result_t doc;
+    toml_datum_t window;
+
+    if (!out)
+        return false;
+    *out = (UiOverrides){};
+    if (!path || !SDL_GetPathInfo(path, &info) ||
+        info.type != SDL_PATHTYPE_FILE)
+        return false;
+
+    text = (char *)SDL_LoadFile(path, &length);
+    if (!text)
+        return false;
+    if (length > UI_OVERRIDES_MAX_BYTES || length > (size_t)INT_MAX) {
+        SDL_free(text);
+        return false;
+    }
+
+    doc = toml_parse(text, (int)length);
+    SDL_free(text);
+    if (!doc.ok || doc.toptab.type != TOML_TABLE) {
+        toml_free(doc);
+        return false;
+    }
+
+    window = toml_get(doc.toptab, "window");
+    if (window.type == TOML_TABLE) {
+        for (int i = 0; i < window.u.tab.size; i++) {
+            const char *key = window.u.tab.key[i];
+            toml_datum_t val = window.u.tab.value[i];
+
+            if (strcmp(key, "opacity") == 0) {
+                double num;
+                if (toml_number(val, &num) && isfinite(num) &&
+                    num >= 0.0 && num <= 1.0) {
+                    out->has_opacity = true;
+                    out->opacity = (float)num;
+                }
+            } else if (strcmp(key, "backdrop") == 0 &&
+                       val.type == TOML_STRING) {
+                int backdrop = 0;
+                if (settings_parse_backdrop(val.u.s, &backdrop)) {
+                    out->has_backdrop = true;
+                    out->backdrop = backdrop;
+                }
+            } else if (strcmp(key, "statusbar") == 0 &&
+                       val.type == TOML_BOOLEAN) {
+                out->has_statusbar = true;
+                out->statusbar = val.u.boolean;
+            } else if (strcmp(key, "top_bar") == 0 &&
+                       val.type == TOML_BOOLEAN) {
+                out->has_top_bar = true;
+                out->top_bar = val.u.boolean;
+            } else if (strcmp(key, "tab_bar") == 0 &&
+                       val.type == TOML_BOOLEAN) {
+                out->has_tab_bar = true;
+                out->tab_bar = val.u.boolean;
+            }
+        }
+    }
+    toml_free(doc);
+    return true;
+}
+
+void ui_overrides_load(UiOverrides *out)
+{
+    char path[512];
+
+    if (!out)
+        return;
+    *out = (UiOverrides){};
+    if (!config_path(UI_OVERRIDES_FILE_NAME, path, sizeof path))
+        return;
+    (void)ui_overrides_load_path(path, out);
+}
+
+bool ui_overrides_save_path(const char *path, const UiOverrides *ov)
+{
+    char buf[1024];
+    char temporary[640];
+    static unsigned serial = 0;
+    size_t used = 0;
+    SDL_IOStream *stream = nullptr;
+
+    if (!path || !ov)
+        return false;
+
+    if (overrides_empty(ov)) {
+        SDL_PathInfo info;
+        if (SDL_GetPathInfo(path, &info))
+            return SDL_RemovePath(path);
+        return true;
+    }
+
+    used += (size_t)snprintf(buf + used, sizeof buf - used,
+                             "# Machine-managed UI overrides (do not edit; edit termica.lua instead)\n"
+                             "[window]\n");
+    if (ov->has_opacity && used < sizeof buf) {
+        int hundredths = (int)(ov->opacity * 100.0f + 0.5f);
+        if (hundredths < 0)
+            hundredths = 0;
+        if (hundredths > 100)
+            hundredths = 100;
+        used += (size_t)snprintf(buf + used, sizeof buf - used,
+                                 "opacity = %d.%02d\n",
+                                 hundredths / 100, hundredths % 100);
+    }
+    if (ov->has_backdrop && used < sizeof buf) {
+        used += (size_t)snprintf(buf + used, sizeof buf - used,
+                                 "backdrop = \"%s\"\n",
+                                 settings_backdrop_name(ov->backdrop));
+    }
+    if (ov->has_statusbar && used < sizeof buf) {
+        used += (size_t)snprintf(buf + used, sizeof buf - used,
+                                 "statusbar = %s\n",
+                                 ov->statusbar ? "true" : "false");
+    }
+    if (ov->has_top_bar && used < sizeof buf) {
+        used += (size_t)snprintf(buf + used, sizeof buf - used,
+                                 "top_bar = %s\n",
+                                 ov->top_bar ? "true" : "false");
+    }
+    if (ov->has_tab_bar && used < sizeof buf) {
+        used += (size_t)snprintf(buf + used, sizeof buf - used,
+                                 "tab_bar = %s\n",
+                                 ov->tab_bar ? "true" : "false");
+    }
+    if (used >= sizeof buf)
+        return false;
+
+    config_create_directory(path);
+    if (snprintf(temporary, sizeof temporary, "%s.termica-%llu-%u.tmp", path,
+                 (unsigned long long)SDL_GetTicks(), ++serial) >=
+        (int)sizeof temporary)
+        return false;
+
+    stream = SDL_IOFromFile(temporary, "wb");
+    if (!stream)
+        return false;
+    if (SDL_WriteIO(stream, buf, used) != used) {
+        SDL_CloseIO(stream);
+        SDL_RemovePath(temporary);
+        return false;
+    }
+    if (!SDL_CloseIO(stream)) {
+        SDL_RemovePath(temporary);
+        return false;
+    }
+    if (!SDL_RenamePath(temporary, path)) {
+        SDL_RemovePath(temporary);
+        return false;
+    }
+    return true;
+}
+
+bool ui_overrides_save(const UiOverrides *ov)
+{
+    char path[512];
+
+    if (!ov || !config_path(UI_OVERRIDES_FILE_NAME, path, sizeof path))
+        return false;
+    return ui_overrides_save_path(path, ov);
+}
+
+void ui_overrides_apply(const UiOverrides *ov, Settings *settings)
+{
+    if (!ov || !settings)
+        return;
+    if (ov->has_opacity)
+        settings->panel_opacity = ov->opacity;
+    if (ov->has_backdrop)
+        settings->backdrop = ov->backdrop;
+    if (ov->has_statusbar)
+        settings->statusbar = ov->statusbar;
+    if (ov->has_top_bar)
+        settings->top_bar = ov->top_bar;
+    if (ov->has_tab_bar)
+        settings->tab_bar = ov->tab_bar;
+}
+
+bool ui_overrides_reconcile(UiOverrides *ov, const Settings *prev_base,
+                            const Settings *next_base)
+{
+    bool cleared = false;
+
+    if (!ov || !prev_base || !next_base)
+        return false;
+    if (ov->has_opacity &&
+        fabsf(prev_base->panel_opacity - next_base->panel_opacity) > 0.0001f) {
+        ov->has_opacity = false;
+        cleared = true;
+    }
+    if (ov->has_backdrop && prev_base->backdrop != next_base->backdrop) {
+        ov->has_backdrop = false;
+        cleared = true;
+    }
+    if (ov->has_statusbar && prev_base->statusbar != next_base->statusbar) {
+        ov->has_statusbar = false;
+        cleared = true;
+    }
+    if (ov->has_top_bar && prev_base->top_bar != next_base->top_bar) {
+        ov->has_top_bar = false;
+        cleared = true;
+    }
+    if (ov->has_tab_bar && prev_base->tab_bar != next_base->tab_bar) {
+        ov->has_tab_bar = false;
+        cleared = true;
+    }
+    return cleared;
+}
+
 void ui_settings_save(App *app, const char *key)
 {
-    static const char *const backdrops[] = {
-        "\"panel\"", "\"mica\"", "\"mica_alt\"", "\"acrylic\"",
-        "\"glass\"", "\"glass_dark\""
-    };
-    char path[512];
-    char value[32];
-
-    if (!app || !key || !settings_path(path, sizeof path))
+    if (!app || !key)
         return;
     if (strcmp(key, "opacity") == 0) {
-        int hundredths = (int)(app->settings.panel_opacity * 100.0f + 0.5f);
-        snprintf(value, sizeof value, "%d.%02d", hundredths / 100, hundredths % 100);
-    } else if (strcmp(key, "backdrop") == 0 && app->settings.backdrop >= 0 &&
-               app->settings.backdrop < (int)SDL_arraysize(backdrops)) {
-        SDL_strlcpy(value, backdrops[app->settings.backdrop], sizeof value);
+        app->ui_overrides.has_opacity = true;
+        app->ui_overrides.opacity = app->settings.panel_opacity;
+    } else if (strcmp(key, "backdrop") == 0) {
+        app->ui_overrides.has_backdrop = true;
+        app->ui_overrides.backdrop = app->settings.backdrop;
     } else if (strcmp(key, "statusbar") == 0) {
-        SDL_strlcpy(value, app->settings.statusbar ? "true" : "false", sizeof value);
+        app->ui_overrides.has_statusbar = true;
+        app->ui_overrides.statusbar = app->settings.statusbar;
     } else if (strcmp(key, "top_bar") == 0) {
-        SDL_strlcpy(value, app->settings.top_bar ? "true" : "false", sizeof value);
+        app->ui_overrides.has_top_bar = true;
+        app->ui_overrides.top_bar = app->settings.top_bar;
     } else if (strcmp(key, "tab_bar") == 0) {
-        SDL_strlcpy(value, app->settings.tab_bar ? "true" : "false", sizeof value);
+        app->ui_overrides.has_tab_bar = true;
+        app->ui_overrides.tab_bar = app->settings.tab_bar;
     } else {
         return;
     }
-    if (!config_update_key(path, "window", key, value))
-        toast_show(TOAST_ERROR, "Could not save window setting; configuration was not changed");
+    if (!ui_overrides_save(&app->ui_overrides))
+        toast_show(TOAST_ERROR,
+                   "Could not save window override; change applies to this session only");
 }

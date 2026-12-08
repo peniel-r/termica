@@ -1,9 +1,47 @@
+/*
+ * termica - persistent UI overrides stored separately from termica.lua.
+ *
+ * Interactive hotkeys (opacity, backdrop, tab bar, etc.) persist to
+ * ui_overrides.toml so user-authored Lua code in termica.lua is never
+ * overwritten. When termica.lua explicitly changes one of those keys on
+ * reload, reconciliation clears the stale UI override.
+ *
+ * Strict C23.
+ */
 #ifndef TERMICA_UI_SETTINGS_H
 #define TERMICA_UI_SETTINGS_H
 
-#include "app.h"
+#include <stdbool.h>
 
-/* Save a UI-edited window key without rewriting the rest of the file. */
+typedef struct App App;
+typedef struct Settings Settings;
+
+typedef struct UiOverrides {
+    bool  has_opacity;
+    float opacity;
+    bool  has_backdrop;
+    int   backdrop;
+    bool  has_statusbar;
+    bool  statusbar;
+    bool  has_top_bar;
+    bool  top_bar;
+    bool  has_tab_bar;
+    bool  tab_bar;
+} UiOverrides;
+
+void ui_overrides_load(UiOverrides *out);
+bool ui_overrides_load_path(const char *path, UiOverrides *out);
+bool ui_overrides_save(const UiOverrides *ov);
+bool ui_overrides_save_path(const char *path, const UiOverrides *ov);
+
+void ui_overrides_apply(const UiOverrides *ov, Settings *settings);
+
+/* Clear any override whose underlying termica.lua base setting changed.
+ * Returns true if any override flag was cleared. */
+bool ui_overrides_reconcile(UiOverrides *ov, const Settings *prev_base,
+                            const Settings *next_base);
+
+/* Update App's UiOverrides from App.settings for `key` and persist atomically. */
 void ui_settings_save(App *app, const char *key);
 
-#endif
+#endif /* TERMICA_UI_SETTINGS_H */

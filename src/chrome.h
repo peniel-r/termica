@@ -78,4 +78,12 @@ void chrome_statusbar_images_invalidate(App *app);
 void chrome_draw_statusbar(App *app, int pixel_width, int pixel_height,
                            SDL_Color default_fg);
 
+/* Shared pixmap (WIC/BMP) and SVG image loader for bars and Lua render hooks. */
+SDL_Texture *chrome_load_image_texture(SDL_Renderer *renderer,
+                                       const char *raw_path,
+                                       const char *base_config_file,
+                                       int target_w, int target_h,
+                                       SDL_Color default_fg,
+                                       int *out_w, int *out_h);
+
 #endif /* TERMICA_CHROME_H */

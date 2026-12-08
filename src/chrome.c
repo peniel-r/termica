@@ -3,6 +3,7 @@
  * See chrome.h.
  */
 #include "chrome.h"
+#include "lua_engine.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -532,7 +533,21 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
                                  (float)tab_w - 2.0f, 2.0f, accent);
         }
 
-        chrome_tab_label(app->sessions[i], i, label, sizeof label);
+        if (app->lua && lua_engine_has_hook(app->lua, LUA_HOOK_FORMAT_TAB_TITLE)) {
+            Session *s_item = app->sessions[i];
+            if (!s_item->lua_tab_title_valid) {
+                if (!lua_engine_format_tab_title(app->lua, s_item, i, active,
+                                                 s_item->lua_tab_title,
+                                                 sizeof s_item->lua_tab_title)) {
+                    chrome_tab_label(s_item, i, s_item->lua_tab_title,
+                                     sizeof s_item->lua_tab_title);
+                }
+                s_item->lua_tab_title_valid = true;
+            }
+            SDL_strlcpy(label, s_item->lua_tab_title, sizeof label);
+        } else {
+            chrome_tab_label(app->sessions[i], i, label, sizeof label);
+        }
         if (text_y < 0)
             text_y = 0;
         clip.x = tx + pad_x;
@@ -1185,6 +1200,28 @@ static SDL_Texture *load_svg_texture(SDL_Renderer *renderer, const char *path,
     (void)default_fg; (void)out_w; (void)out_h;
     return NULL;
 #endif
+}
+
+SDL_Texture *chrome_load_image_texture(SDL_Renderer *renderer,
+                                       const char *raw_path,
+                                       const char *base_config_file,
+                                       int target_w, int target_h,
+                                       SDL_Color default_fg,
+                                       int *out_w, int *out_h)
+{
+    char resolved[1024];
+
+    if (out_w) *out_w = 0;
+    if (out_h) *out_h = 0;
+    if (!renderer || !raw_path || !raw_path[0])
+        return NULL;
+    if (!resolve_image_path(raw_path, base_config_file ? base_config_file : "",
+                            resolved, sizeof resolved))
+        return NULL;
+    if (has_svg_extension(resolved))
+        return load_svg_texture(renderer, resolved, target_w, target_h,
+                                default_fg, out_w, out_h);
+    return load_pixmap_texture(renderer, resolved, out_w, out_h);
 }
 
 static SbImageSlot *statusbar_get_image(App *app, const StatusbarView *view,

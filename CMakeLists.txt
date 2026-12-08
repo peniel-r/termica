@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.21)
+cmake_minimum_required(VERSION 3.25)
 project(termica VERSION 0.3.0 LANGUAGES C)
 
 # Windows resources and Unix binary sections carry the same bundled fonts.
@@ -11,10 +11,7 @@ elseif(UNIX)
     endif()
 endif()
 
-# Your own code is strict C99.
-set(CMAKE_C_STANDARD 99)
-set(CMAKE_C_STANDARD_REQUIRED ON)
-set(CMAKE_C_EXTENSIONS OFF)
+# Third-party libraries keep their own C standards; termica itself uses C23.
 
 include(FetchContent)
 if(POLICY CMP0135)
@@ -79,6 +76,60 @@ set_target_properties(tomlc17 PROPERTIES
     C_STANDARD_REQUIRED ON)
 if(NOT WIN32)
     target_link_libraries(tomlc17 PUBLIC m)
+endif()
+
+# ---- Lua 5.4: embedded configuration and scripting engine ----------------------
+# Offline? Point this at a local checkout:
+#   -DFETCHCONTENT_SOURCE_DIR_LUA=C:/src/lua
+FetchContent_Declare(lua
+    GIT_REPOSITORY https://github.com/lua/lua.git
+    GIT_TAG        v5.4.7
+    GIT_SHALLOW    TRUE)
+FetchContent_MakeAvailable(lua)
+
+add_library(lua STATIC
+    ${lua_SOURCE_DIR}/lapi.c
+    ${lua_SOURCE_DIR}/lcode.c
+    ${lua_SOURCE_DIR}/lctype.c
+    ${lua_SOURCE_DIR}/ldebug.c
+    ${lua_SOURCE_DIR}/ldo.c
+    ${lua_SOURCE_DIR}/ldump.c
+    ${lua_SOURCE_DIR}/lfunc.c
+    ${lua_SOURCE_DIR}/lgc.c
+    ${lua_SOURCE_DIR}/llex.c
+    ${lua_SOURCE_DIR}/lmem.c
+    ${lua_SOURCE_DIR}/lobject.c
+    ${lua_SOURCE_DIR}/lopcodes.c
+    ${lua_SOURCE_DIR}/lparser.c
+    ${lua_SOURCE_DIR}/lstate.c
+    ${lua_SOURCE_DIR}/lstring.c
+    ${lua_SOURCE_DIR}/ltable.c
+    ${lua_SOURCE_DIR}/ltm.c
+    ${lua_SOURCE_DIR}/lundump.c
+    ${lua_SOURCE_DIR}/lvm.c
+    ${lua_SOURCE_DIR}/lzio.c
+    ${lua_SOURCE_DIR}/lauxlib.c
+    ${lua_SOURCE_DIR}/lbaselib.c
+    ${lua_SOURCE_DIR}/lcorolib.c
+    ${lua_SOURCE_DIR}/ldblib.c
+    ${lua_SOURCE_DIR}/liolib.c
+    ${lua_SOURCE_DIR}/lmathlib.c
+    ${lua_SOURCE_DIR}/loadlib.c
+    ${lua_SOURCE_DIR}/loslib.c
+    ${lua_SOURCE_DIR}/lstrlib.c
+    ${lua_SOURCE_DIR}/ltablib.c
+    ${lua_SOURCE_DIR}/lutf8lib.c
+    ${lua_SOURCE_DIR}/linit.c)
+target_include_directories(lua PUBLIC ${lua_SOURCE_DIR})
+set_target_properties(lua PROPERTIES
+    C_STANDARD 99
+    C_STANDARD_REQUIRED ON)
+if(UNIX AND NOT APPLE)
+    target_compile_definitions(lua PRIVATE LUA_USE_LINUX)
+    target_link_libraries(lua PUBLIC m dl)
+elseif(APPLE)
+    target_compile_definitions(lua PRIVATE LUA_USE_MACOSX)
+    target_link_libraries(lua PUBLIC m)
 endif()
 
 # ---- PCRE2: Unicode-aware regular expressions for scrollback search ----------
@@ -204,6 +255,8 @@ add_executable(termica
     src/embed.c
     src/console.c
     src/settings.c
+    src/lua_engine.c
+    src/lua_render.c
     src/statusbar.c
     src/resources.c
     src/resources_test.c
@@ -244,6 +297,8 @@ add_executable(termica
     src/embed.h
     src/console.h
     src/settings.h
+    src/lua_engine.h
+    src/lua_render.h
     src/statusbar.h
     src/resources.h
     src/font_lookup.h
@@ -336,7 +391,14 @@ else()
     target_link_libraries(termica PRIVATE ${TERMICA_GHOSTTY_TARGET})
 endif()
 target_link_libraries(termica PRIVATE tomlc17)
+target_link_libraries(termica PRIVATE lua)
+set_source_files_properties(src/lua_engine.c PROPERTIES
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/lua/termica_init.lua")
 target_link_libraries(termica PRIVATE pcre2-8-static)
+set_target_properties(termica PROPERTIES
+    C_STANDARD 23
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF)
 # Release packages clear the suffix (CMakePresets.json "release").
 set(TERMICA_VERSION_SUFFIX "-dev" CACHE STRING "Appended to the version --version reports")
 target_compile_definitions(termica PRIVATE
@@ -397,6 +459,8 @@ if(WIN32)
         DESTINATION licenses RENAME PCRE2.txt COMPONENT termica)
     install(FILES "${tomlc17_SOURCE_DIR}/LICENSE"
         DESTINATION licenses RENAME tomlc17.txt COMPONENT termica)
+    install(FILES assets/licenses/Lua.txt
+        DESTINATION licenses RENAME Lua.txt COMPONENT termica)
     install(FILES assets/fonts/LICENSE.txt
         DESTINATION licenses RENAME fonts.txt COMPONENT termica)
 endif()
@@ -419,6 +483,8 @@ if(TERMICA_SANITIZE)
         -fsanitize=address,undefined -fno-omit-frame-pointer -g)
     target_compile_options(tomlc17 PRIVATE
         -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+    target_compile_options(lua PRIVATE
+        -fsanitize=address,undefined -fno-omit-frame-pointer -g)
     target_link_options(termica PRIVATE -fsanitize=address,undefined)
 endif()
 
@@ -429,6 +495,10 @@ endif()
 if(WIN32)
     add_executable(termica_window_test EXCLUDE_FROM_ALL
         src/window_test.c src/window.c src/geometry.c src/panel.c)
+    set_target_properties(termica_window_test PROPERTIES
+        C_STANDARD 23
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF)
     target_link_libraries(termica_window_test PRIVATE SDL3::SDL3 dwmapi comctl32)
     if(MSVC)
         target_compile_options(termica_window_test PRIVATE /W4)
