@@ -5,6 +5,7 @@
 #include "chrome.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -100,7 +101,7 @@ int chrome_title_bar_height(const App *app)
 
 bool chrome_tab_strip_visible(const App *app)
 {
-    return app && app->session_count > 1;
+    return app && app->settings.tab_bar && app->session_count > 1;
 }
 
 static int chrome_header_height(const App *app)
@@ -114,9 +115,7 @@ static int chrome_header_height(const App *app)
         return chrome_title_bar_height(app);
     if (chrome_tab_strip_visible(app))
         return (int)(WINDOW_TAB_STRIP_HEIGHT * app->display_scale + 0.5f);
-    if (app->decoration == WINDOW_DECORATION_COMPACT)
-        return (int)(WINDOW_COMPACT_DRAG_STRIP * app->display_scale);
-    return (int)((WINDOW_DRAG_STRIP + 4.0f) * app->display_scale);
+    return 0;
 }
 
 /* Both bands use their own font metrics and the same logical height rules. */
@@ -319,6 +318,8 @@ typedef struct TabLayout {
     int start_x;
     int strip_height;
     int tab_width;
+    int close_width;
+    int new_width;
     int new_x;
     int right_edge;
 } TabLayout;
@@ -330,46 +331,69 @@ static bool compute_tab_layout(const App *app, TabLayout *out)
     int right_reserved = 0;
     int available;
     int tab_w;
+    float scale = app->display_scale;
+    int min_width = (int)(TAB_MIN_WIDTH * scale + 0.5f);
+    int max_width = (int)(TAB_MAX_WIDTH * scale + 0.5f);
 
     memset(out, 0, sizeof *out);
     if (!chrome_tab_strip_visible(app))
         return false;
 
-    SDL_GetWindowSize(app->window, &win_w, &win_h);
+    SDL_GetWindowSizeInPixels(app->window, &win_w, &win_h);
     (void)win_h;
     if (chrome_custom_frame(app) && app->title_bar) {
-        out->strip_height = WINDOW_TITLE_BAR_HEIGHT;
+        out->strip_height = chrome_title_bar_height(app);
         right_reserved = WINDOW_TITLE_BAR_BUTTONS *
-                         WINDOW_TITLE_BAR_BUTTON_WIDTH + 16;
-        out->start_x = 8;
+                         (int)(WINDOW_TITLE_BAR_BUTTON_WIDTH * scale + 0.5f) +
+                         (int)(16.0f * scale + 0.5f);
+        out->start_x = (int)(8.0f * scale + 0.5f);
     } else {
-        out->strip_height = WINDOW_TAB_STRIP_HEIGHT;
-        right_reserved = 8;
-        out->start_x = chrome_custom_frame(app) ? 8 : 4;
+        out->strip_height = (int)(WINDOW_TAB_STRIP_HEIGHT * scale + 0.5f);
+        right_reserved = (int)(8.0f * scale + 0.5f);
+        out->start_x = (int)((chrome_custom_frame(app) ? 8.0f : 4.0f) * scale + 0.5f);
     }
 
-    available = win_w - out->start_x - right_reserved - TAB_NEW_WIDTH;
-    if (available < TAB_MIN_WIDTH)
-        available = TAB_MIN_WIDTH;
+    out->close_width = (int)(TAB_CLOSE_WIDTH * scale + 0.5f);
+    out->new_width = (int)(TAB_NEW_WIDTH * scale + 0.5f);
+    available = win_w - out->start_x - right_reserved - out->new_width;
+    if (available < min_width)
+        available = min_width;
     tab_w = available / app->session_count;
-    if (tab_w > TAB_MAX_WIDTH)
-        tab_w = TAB_MAX_WIDTH;
-    if (tab_w < TAB_MIN_WIDTH)
-        tab_w = TAB_MIN_WIDTH;
+    if (tab_w > max_width)
+        tab_w = max_width;
+    if (tab_w < min_width)
+        tab_w = min_width;
 
     out->tab_width = tab_w;
     out->new_x = out->start_x + app->session_count * tab_w;
-    out->right_edge = out->new_x + TAB_NEW_WIDTH;
+    out->right_edge = out->new_x + out->new_width;
     return true;
+}
+
+/* Mouse events and SDL hit tests use window coordinates; drawing and the
+ * shared tab layout use physical pixels. Display scale is not pixel density. */
+static void pointer_pixels(const App *app, float *x, float *y)
+{
+    int width, height, pixel_width, pixel_height;
+    SDL_GetWindowSize(app->window, &width, &height);
+    SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
+    if (width > 0 && height > 0) {
+        *x *= (float)pixel_width / width;
+        *y *= (float)pixel_height / height;
+    }
 }
 
 void chrome_sync_tab_hit_region(const App *app)
 {
     TabLayout layout;
 
-    if (chrome_custom_frame(app) && compute_tab_layout(app, &layout))
-        window_set_tabs_width(layout.right_edge);
-    else
+    if (chrome_custom_frame(app) && compute_tab_layout(app, &layout)) {
+        int width, height, pixel_width, pixel_height;
+        SDL_GetWindowSize(app->window, &width, &height);
+        SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
+        window_set_tabs_width(pixel_width > 0
+            ? (int)ceilf((float)layout.right_edge * width / pixel_width) : 0);
+    } else
         window_set_tabs_width(0);
 }
 
@@ -410,18 +434,19 @@ bool chrome_tab_hit(const App *app, float x, float y, int *out_tab,
                     bool *out_close, bool *out_new)
 {
     TabLayout layout;
-    int ix = (int)x;
-    int iy = (int)y;
+    int ix;
 
     if (out_tab) *out_tab = -1;
     if (out_close) *out_close = false;
     if (out_new) *out_new = false;
     if (!compute_tab_layout(app, &layout))
         return false;
-    if (iy < 0 || iy >= layout.strip_height)
+    pointer_pixels(app, &x, &y);
+    if (y < 0.0f || y >= (float)layout.strip_height || x < 0.0f)
         return false;
+    ix = (int)x;
 
-    if (ix >= layout.new_x && ix < layout.new_x + TAB_NEW_WIDTH) {
+    if (ix >= layout.new_x && ix < layout.new_x + layout.new_width) {
         if (out_new)
             *out_new = true;
         return true;
@@ -433,7 +458,7 @@ bool chrome_tab_hit(const App *app, float x, float y, int *out_tab,
         if (index >= 0 && index < app->session_count) {
             if (out_tab)
                 *out_tab = index;
-            if (out_close && local_x >= layout.tab_width - TAB_CLOSE_WIDTH)
+            if (out_close && local_x >= layout.tab_width - layout.close_width)
                 *out_close = true;
             return true;
         }
@@ -458,11 +483,11 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
 {
     SDL_Renderer *renderer = app->renderer;
     float s = app->display_scale;
-    int strip_h = (int)(layout->strip_height * s + 0.5f);
-    int tab_w = (int)(layout->tab_width * s + 0.5f);
-    int start_x = (int)(layout->start_x * s + 0.5f);
-    int new_w = (int)(TAB_NEW_WIDTH * s + 0.5f);
-    int close_w = (int)(TAB_CLOSE_WIDTH * s + 0.5f);
+    int strip_h = layout->strip_height;
+    int tab_w = layout->tab_width;
+    int start_x = layout->start_x;
+    int new_w = layout->new_width;
+    int close_w = layout->close_width;
     int pad_x = (int)(8.0f * s + 0.5f);
     bool glass_mode = window_backdrop_is_glass(app->backdrop);
     bool light_bg = ((int)app->settings.colors.background.r +
@@ -549,7 +574,7 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
 
     /* '+' button to open a new tab. */
     {
-        int nx = start_x + app->session_count * tab_w;
+        int nx = layout->new_x;
         float cx = (float)nx + (float)new_w * 0.5f;
         float cy = (float)strip_h * 0.5f;
         float r = 4.0f * s;
@@ -584,25 +609,25 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
 /* Custom title bar                                                           */
 /* ------------------------------------------------------------------------- */
 
-/* Title bar buttons live in window coordinates, which is what SDL puts in
- * mouse events; the drawing uses pixels. */
+/* Title buttons share the same pixel geometry as their drawing. */
 bool chrome_title_button_at(const App *app, float x, float y, int *index)
 {
     int width;
     int height;
     float left;
+    int button_width = (int)(WINDOW_TITLE_BAR_BUTTON_WIDTH * app->display_scale + 0.5f);
 
     if (!app->title_bar || !chrome_custom_frame(app))
         return false;
-    SDL_GetWindowSize(app->window, &width, &height);
+    pointer_pixels(app, &x, &y);
+    SDL_GetWindowSizeInPixels(app->window, &width, &height);
     (void)height;
-    if (y < 0.0f || y >= (float)WINDOW_TITLE_BAR_HEIGHT)
+    if (y < 0.0f || y >= (float)chrome_title_bar_height(app))
         return false;
-    left = (float)(width - WINDOW_TITLE_BAR_BUTTONS *
-                               WINDOW_TITLE_BAR_BUTTON_WIDTH);
+    left = (float)(width - WINDOW_TITLE_BAR_BUTTONS * button_width);
     if (x < left || x >= (float)width)
         return false;
-    *index = (int)((x - left) / (float)WINDOW_TITLE_BAR_BUTTON_WIDTH);
+    *index = (int)((x - left) / (float)button_width);
     return *index >= 0 && *index < WINDOW_TITLE_BAR_BUTTONS;
 }
 
@@ -710,8 +735,7 @@ void chrome_draw_title_bar(App *app, int pixel_width, int pixel_height)
         /* No custom title bar (e.g. native frame or title_bar = false): draw
          * a standalone top tab strip only when more than one tab is open. */
         if (has_tabs) {
-            int strip_h = (int)(tab_layout.strip_height * app->display_scale +
-                                0.5f);
+            int strip_h = tab_layout.strip_height;
             chrome_fill_rect(renderer, 0.0f, 0.0f, (float)pixel_width,
                              (float)strip_h, tint);
             chrome_fill_rect(renderer, 0.0f, (float)strip_h - 1.0f,

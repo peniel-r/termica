@@ -50,7 +50,7 @@ bool chrome_scrollbar_hit(const ScrollBar *bar, float x, float y,
 bool chrome_scrollbar_press(App *app, const ScrollBar *bar, float y);
 void chrome_draw_scrollbar(App *app);
 
-/* Custom title bar and tab strip hit testing, actions and rendering. */
+/* Custom title/tab hit tests take SDL window coordinates; rendering uses pixels. */
 bool chrome_tab_strip_visible(const App *app);
 void chrome_sync_tab_hit_region(const App *app);
 void chrome_tab_label(const Session *s, int index, char *out, size_t capacity);

@@ -118,6 +118,18 @@ int config_test(void)
     config_check(!settings_reload_text(&settings, text, strlen(text), &diff,
                                        error, sizeof error) && settings.top_bar,
                  "nonboolean top bar visibility is refused transactionally", &failures);
+    text = "[window]\ntab_bar = false\n";
+    config_check(settings_reload_text(&settings, text, strlen(text), &diff,
+                                      error, sizeof error) && !settings.tab_bar &&
+                 (diff & SETTINGS_DIFF_WINDOW),
+                 "tab visibility reload triggers a window layout update", &failures);
+    settings_format(&settings, out, sizeof out);
+    config_check(strstr(out, "tab_bar = false") != NULL,
+                 "tab visibility exports as a boolean", &failures);
+    text = "[window]\ntab_bar = 'no'\n";
+    config_check(!settings_reload_text(&settings, text, strlen(text), &diff,
+                                       error, sizeof error) && !settings.tab_bar,
+                 "invalid tab visibility preserves live configuration", &failures);
 
     statusbar_default(&statusbar);
     text = "[font]\nsize = 16\n[directory]\ntruncation_length = 2\n";

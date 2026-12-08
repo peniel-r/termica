@@ -249,6 +249,7 @@ opacity = 1.0          # 0..1
 backdrop = "mica"      # panel | mica | mica_alt | acrylic | glass | glass_dark
 decoration = "native"  # rounded | square | compact | native
 title_bar = true       # drawn title bar (ignored with "native")
+tab_bar = true         # show tab strip only with multiple tabs
 statusbar = true       # fixed bottom bar
 top_bar = false        # fixed top bar
 

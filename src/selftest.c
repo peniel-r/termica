@@ -2188,6 +2188,27 @@ static void test_dual_bars(void)
             }
         }
     }
+    app->title_bar = false;
+    app->settings.top_bar = false;
+    for (i = 0; i < 3; i++) {
+        static const WindowDecoration custom[] = { WINDOW_DECORATION_ROUNDED,
+            WINDOW_DECORATION_SQUARE, WINDOW_DECORATION_COMPACT };
+        app->decoration = custom[i];
+        app->session_count = 1;
+        app->settings.tab_bar = true;
+        check(chrome_top(app) == 0 && !chrome_tab_strip_visible(app),
+              "titleless single tab reserves no hidden header space");
+        app->session_count = 2;
+        check(chrome_tab_strip_visible(app) && chrome_top(app) > 0,
+              "enabled multiple tabs reserve visible tab strip space");
+        app->settings.tab_bar = false;
+        check(!chrome_tab_strip_visible(app) && chrome_top(app) == 0,
+              "disabled tabs reserve no header space even with multiple sessions");
+        app->settings.top_bar = true;
+        check(chrome_top(app) == chrome_top_bar_height(app),
+              "top modules start at the client edge when title and tabs are hidden");
+        app->settings.top_bar = false;
+    }
     state.user.value = "alice";
     state.hostname.value = "host";
     statusbar_render(&app->top_bar, &state, app->top_bar.format, out, sizeof out, runs, 16);
@@ -2881,6 +2902,81 @@ static void test_tabs(void)
     session_free(&s2);
 }
 
+static void test_tab_pointer_geometry(void)
+{
+    static const float scales[] = { 1.0f, 1.25f, 1.3f, 1.5f, 2.0f, 2.5f };
+    static const WindowDecoration frames[] = { WINDOW_DECORATION_NATIVE,
+        WINDOW_DECORATION_ROUNDED, WINDOW_DECORATION_COMPACT };
+    App *app = calloc(1, sizeof *app);
+    int width, height, pixel_width, pixel_height, frame, scale, title, tab;
+    bool close, is_new;
+    if (!app) { check(false, "allocate tab pointer test state"); return; }
+    settings_default(&app->settings);
+    app->window = SDL_CreateWindow("Tab geometry test", 1600, 300,
+                                  SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if (!app->window) { check(false, "create tab pointer test window"); free(app); return; }
+    SDL_GetWindowSize(app->window, &width, &height);
+    SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
+    app->session_count = 2;
+    for (frame = 0; frame < 3; frame++) for (title = 0; title < 2; title++) {
+        app->decoration = frames[frame];
+        app->title_bar = title != 0;
+        for (scale = 0; scale < (int)(sizeof scales / sizeof scales[0]); scale++) {
+            float s = scales[scale];
+            int start = (int)((frames[frame] == WINDOW_DECORATION_NATIVE ? 4 : 8) * s + 0.5f);
+            int tab_width = (int)(180 * s + 0.5f);
+            int close_width = (int)(20 * s + 0.5f);
+            int strip = (int)((title && frames[frame] != WINDOW_DECORATION_NATIVE ?
+                              WINDOW_TITLE_BAR_HEIGHT : WINDOW_TAB_STRIP_HEIGHT) * s + 0.5f);
+            float x = (float)(start + 2 * tab_width - close_width / 2) * width / pixel_width;
+            float y = strip * 0.5f * height / pixel_height;
+            app->display_scale = s;
+            check(chrome_tab_hit(app, x, y, &tab, &close, &is_new) && tab == 1 && close && !is_new,
+                  "drawn second-tab close center hits close at each DPI and frame");
+            app->tab_hover = -1;
+            chrome_update_tab_hover(app, x, y);
+            check(app->tab_hover == 1, "hover agrees with the visible scaled close icon");
+            x = (start + 2 * tab_width + 14 * s) * width / pixel_width;
+            check(chrome_tab_hit(app, x, y, &tab, &close, &is_new) && is_new && !close,
+                  "drawn scaled new-tab center hits the new-tab button");
+            check(!chrome_tab_hit(app, x, (float)strip * height / pixel_height, &tab, &close, &is_new),
+                  "pointer immediately below the tab strip is not a tab click");
+            if (title && frames[frame] != WINDOW_DECORATION_NATIVE) {
+                int button_width = (int)(WINDOW_TITLE_BAR_BUTTON_WIDTH * s + 0.5f);
+                x = (pixel_width - button_width * 0.5f) * width / pixel_width;
+                check(chrome_title_button_at(app, x, y, &tab) && tab == 2,
+                      "scaled title close center agrees with title-button hit testing");
+            }
+        }
+    }
+    SDL_SetWindowSize(app->window, 506, 300);
+    SDL_GetWindowSize(app->window, &width, &height);
+    SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
+    app->display_scale = 1.25f;
+    app->decoration = WINDOW_DECORATION_ROUNDED;
+    app->title_bar = false;
+    {
+        int tab_width = (pixel_width - 10 - 10 - 35) / 2;
+        float x, y;
+        if (tab_width > 225) tab_width = 225;
+        if (tab_width < 100) tab_width = 100;
+        x = (float)(10 + 2 * tab_width - 12) * width / pixel_width;
+        y = 20.0f * height / pixel_height;
+        check(chrome_tab_hit(app, x, y, &tab, &close, &is_new) && tab == 1 && close,
+              "fractional DPI narrow tabs keep drawn close icons inside their hitboxes");
+        x = (10 + 2 * tab_width + 17.5f) * width / pixel_width;
+        check(chrome_tab_hit(app, x, y, &tab, &close, &is_new) && is_new,
+              "fractional DPI new-tab button starts at the exact drawn tab boundary");
+    }
+    app->settings.tab_bar = false;
+    check(!chrome_tab_hit(app, 20, 10, &tab, &close, &is_new), "hidden tab strip cannot receive clicks");
+    app->settings.tab_bar = true;
+    app->session_count = 1;
+    check(!chrome_tab_hit(app, 20, 10, &tab, &close, &is_new), "single tab has no hidden tab targets");
+    SDL_DestroyWindow(app->window);
+    free(app);
+}
+
 int term_selftest(void)
 {
     printf("termica self test (libghostty-vt)\n\n");
@@ -2904,6 +3000,7 @@ int term_selftest(void)
     test_color_schemes();
     test_bell();
     test_tabs();
+    test_tab_pointer_geometry();
     test_statusbar_settings();
     test_statusbar_render();
     test_statusbar_identity();

@@ -89,6 +89,7 @@ typedef struct Settings {
     int backdrop;          /* WindowBackdrop value, default mica     */
     int decoration;        /* SettingsDecoration, default native     */
     bool title_bar;        /* draw a custom title bar, default true  */
+    bool tab_bar;          /* show tab strip with multiple tabs, default true */
     bool statusbar;        /* show the status bar, default true      */
     bool top_bar;          /* show the top bar, default false        */
     bool copy_on_select;   /* default false                          */

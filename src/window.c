@@ -42,12 +42,14 @@ static SDL_HitTestResult SDLCALL hit_test(SDL_Window *window,
     bool right;
     bool top;
     bool bottom;
+    float scale;
 
     (void)data;
     if (!hit_custom_frame)
         return SDL_HITTEST_NORMAL;
 
     SDL_GetWindowSize(window, &width, &height);
+    scale = SDL_GetWindowDisplayScale(window) / SDL_GetWindowPixelDensity(window);
     left = point->x < RESIZE_BORDER;
     right = point->x >= width - RESIZE_BORDER;
     top = point->y < RESIZE_BORDER;
@@ -61,10 +63,11 @@ static SDL_HitTestResult SDLCALL hit_test(SDL_Window *window,
     if (right)           return SDL_HITTEST_RESIZE_RIGHT;
     if (top)             return SDL_HITTEST_RESIZE_TOP;
     if (bottom)          return SDL_HITTEST_RESIZE_BOTTOM;
-    if (point->y < hit_drag_strip) {
+    if (point->y < (int)(hit_drag_strip * scale + 0.5f)) {
         /* The title bar buttons and tab strip are ordinary clicks, not a
          * window drag. */
-        if (hit_buttons_width > 0 && point->x >= width - hit_buttons_width)
+        if (hit_buttons_width > 0 && point->x >= width -
+            WINDOW_TITLE_BAR_BUTTONS * (int)(WINDOW_TITLE_BAR_BUTTON_WIDTH * scale + 0.5f))
             return SDL_HITTEST_NORMAL;
         if (hit_tabs_width > 0 && point->x < hit_tabs_width)
             return SDL_HITTEST_NORMAL;
@@ -526,10 +529,7 @@ SDL_Window *window_create(const char *title, int width, int height,
         hit_buttons_width = 0;
     } else {
         flags |= SDL_WINDOW_BORDERLESS;
-        hit_drag_strip = title_bar ? WINDOW_TITLE_BAR_HEIGHT
-                                   : (decoration == WINDOW_DECORATION_COMPACT
-                                          ? WINDOW_COMPACT_DRAG_STRIP
-                                          : WINDOW_DRAG_STRIP);
+        hit_drag_strip = title_bar ? WINDOW_TITLE_BAR_HEIGHT : 0;
         hit_buttons_width = title_bar
                                 ? WINDOW_TITLE_BAR_BUTTONS *
                                       WINDOW_TITLE_BAR_BUTTON_WIDTH
@@ -581,9 +581,7 @@ bool window_set_decoration(SDL_Window *window, WindowDecoration decoration,
     }
     hit_custom_frame = !native;
     title_bar = title_bar && !native;
-    hit_drag_strip = native ? 0 : (title_bar ? WINDOW_TITLE_BAR_HEIGHT :
-                     (decoration == WINDOW_DECORATION_COMPACT ?
-                      WINDOW_COMPACT_DRAG_STRIP : WINDOW_DRAG_STRIP));
+    hit_drag_strip = title_bar ? WINDOW_TITLE_BAR_HEIGHT : 0;
     hit_buttons_width = title_bar ? WINDOW_TITLE_BAR_BUTTONS *
                                    WINDOW_TITLE_BAR_BUTTON_WIDTH : 0;
     apply_dark_frame(window, decoration);

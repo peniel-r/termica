@@ -81,6 +81,7 @@ def settings_reference(settings, header):
         'window.backdrop': ('backdrop', '`panel`, `mica`, `mica_alt` (also `mica-alt`), `acrylic`, `glass` (also `liquid_glass`, `liquid-glass`), or `glass_dark` (smoked/obscure variant; also `glass-dark`, `glass_alt`, `glass-alt`, `glass_obscure`).'),
         'window.decoration': ('decoration', '`rounded`, `square`, `compact`, or `native`.'),
         'window.title_bar': ('title_bar', 'Boolean; ignored for the native frame.'),
+        'window.tab_bar': ('tab_bar', 'Boolean; show the tab strip when more than one tab is open.'),
         'window.statusbar': ('statusbar', 'Boolean; show or hide the fixed bottom status bar.'),
         'window.top_bar': ('top_bar', 'Boolean; show or hide the fixed top bar.'),
         'terminal.copy_on_select': ('copy_on_select', 'Boolean; copy selected text automatically.'),
