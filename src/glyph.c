@@ -1115,6 +1115,188 @@ static bool draw_block_element(Glyphs *glyphs, Uint32 codepoint, float x,
     return false;
 }
 
+/* Procedural rendering for single-line Box Drawing characters
+ * (U+2500 - U+257F). The font rasterizes each form into its own hinted
+ * bitmap whose height and bearings differ slightly from the cell, so a
+ * border that repeats a vertical or joins it to a tee shows seams and a
+ * shifting stem. Drawing the strokes on the cell grid keeps every stem in
+ * the same column, every arm meeting at a cell edge, and adjacent rows
+ * connected. Double-line and mixed-weight forms keep their font glyphs. */
+#define BOX_UP    1u
+#define BOX_DOWN  2u
+#define BOX_LEFT  4u
+#define BOX_RIGHT 8u
+
+typedef struct BoxShape {
+    Uint32 codepoint;
+    Uint8  sides;
+    Uint8  weight; /* 1 = light, 2 = heavy */
+    Uint8  dashes; /* 0 = solid, otherwise dashes per cell */
+} BoxShape;
+
+static const BoxShape box_shapes[] = {
+    { 0x2500, BOX_LEFT | BOX_RIGHT, 1, 0 },
+    { 0x2501, BOX_LEFT | BOX_RIGHT, 2, 0 },
+    { 0x2502, BOX_UP | BOX_DOWN, 1, 0 },
+    { 0x2503, BOX_UP | BOX_DOWN, 2, 0 },
+    { 0x2504, BOX_LEFT | BOX_RIGHT, 1, 3 },
+    { 0x2505, BOX_LEFT | BOX_RIGHT, 2, 3 },
+    { 0x2506, BOX_UP | BOX_DOWN, 1, 3 },
+    { 0x2507, BOX_UP | BOX_DOWN, 2, 3 },
+    { 0x2508, BOX_LEFT | BOX_RIGHT, 1, 4 },
+    { 0x2509, BOX_LEFT | BOX_RIGHT, 2, 4 },
+    { 0x250A, BOX_UP | BOX_DOWN, 1, 4 },
+    { 0x250B, BOX_UP | BOX_DOWN, 2, 4 },
+    { 0x250C, BOX_DOWN | BOX_RIGHT, 1, 0 },
+    { 0x250F, BOX_DOWN | BOX_RIGHT, 2, 0 },
+    { 0x2510, BOX_DOWN | BOX_LEFT, 1, 0 },
+    { 0x2513, BOX_DOWN | BOX_LEFT, 2, 0 },
+    { 0x2514, BOX_UP | BOX_RIGHT, 1, 0 },
+    { 0x2517, BOX_UP | BOX_RIGHT, 2, 0 },
+    { 0x2518, BOX_UP | BOX_LEFT, 1, 0 },
+    { 0x251B, BOX_UP | BOX_LEFT, 2, 0 },
+    { 0x251C, BOX_UP | BOX_DOWN | BOX_RIGHT, 1, 0 },
+    { 0x2523, BOX_UP | BOX_DOWN | BOX_RIGHT, 2, 0 },
+    { 0x2524, BOX_UP | BOX_DOWN | BOX_LEFT, 1, 0 },
+    { 0x252B, BOX_UP | BOX_DOWN | BOX_LEFT, 2, 0 },
+    { 0x252C, BOX_DOWN | BOX_LEFT | BOX_RIGHT, 1, 0 },
+    { 0x2533, BOX_DOWN | BOX_LEFT | BOX_RIGHT, 2, 0 },
+    { 0x2534, BOX_UP | BOX_LEFT | BOX_RIGHT, 1, 0 },
+    { 0x253B, BOX_UP | BOX_LEFT | BOX_RIGHT, 2, 0 },
+    { 0x253C, BOX_UP | BOX_DOWN | BOX_LEFT | BOX_RIGHT, 1, 0 },
+    { 0x254B, BOX_UP | BOX_DOWN | BOX_LEFT | BOX_RIGHT, 2, 0 },
+    { 0x256D, BOX_DOWN | BOX_RIGHT, 1, 0 },
+    { 0x256E, BOX_DOWN | BOX_LEFT, 1, 0 },
+    { 0x256F, BOX_UP | BOX_LEFT, 1, 0 },
+    { 0x2570, BOX_UP | BOX_RIGHT, 1, 0 },
+};
+
+static bool draw_box_drawing(Glyphs *glyphs, Uint32 codepoint, float x,
+                             float y, SDL_Color color, float scale)
+{
+    int cell_w, cell_h, cx, cy, thickness;
+    unsigned sides = 0, dashes = 0;
+    unsigned weight = 0;
+    bool up, down, left, right, rounded;
+    size_t i;
+
+    for (i = 0; i < SDL_arraysize(box_shapes); i++) {
+        if (box_shapes[i].codepoint == codepoint) {
+            sides = box_shapes[i].sides;
+            weight = box_shapes[i].weight;
+            dashes = box_shapes[i].dashes;
+            break;
+        }
+    }
+    if (!sides)
+        return false;
+
+    cell_w = glyphs->cell_width > 0 ? glyphs->cell_width : 10;
+    cell_h = glyphs->cell_height > 0 ? glyphs->cell_height : 16;
+    if (scale != 1.0f) {
+        x -= ((float)cell_w * scale - (float)cell_w) / 2.0f;
+        y -= ((float)cell_h * scale - (float)cell_h) / 2.0f;
+    }
+    thickness = (int)weight;
+    cx = (cell_w - thickness) / 2;
+    cy = (cell_h - thickness) / 2;
+    up = (sides & BOX_UP) != 0;
+    down = (sides & BOX_DOWN) != 0;
+    left = (sides & BOX_LEFT) != 0;
+    right = (sides & BOX_RIGHT) != 0;
+    rounded = codepoint >= 0x256D && codepoint <= 0x2570;
+
+    if (rounded) {
+        int radius = 2;
+        int sx = right ? 1 : -1;
+        int sy = down ? 1 : -1;
+        int hx, vy, step;
+
+        if (cx + radius >= cell_w || cy + radius >= cell_h)
+            radius = 1;
+        hx = cx + sx * radius;
+        vy = cy + sy * radius;
+        if (right)
+            fill_block_rect(glyphs->renderer, x + (float)hx * scale,
+                            y + (float)cy * scale,
+                            (float)(cell_w - hx) * scale,
+                            (float)thickness * scale, color);
+        else
+            fill_block_rect(glyphs->renderer, x,
+                            y + (float)cy * scale,
+                            (float)(hx + thickness) * scale,
+                            (float)thickness * scale, color);
+        if (down)
+            fill_block_rect(glyphs->renderer, x + (float)cx * scale,
+                            y + (float)vy * scale,
+                            (float)thickness * scale,
+                            (float)(cell_h - vy) * scale, color);
+        else
+            fill_block_rect(glyphs->renderer, x + (float)cx * scale,
+                            y, (float)thickness * scale,
+                            (float)(vy + thickness) * scale, color);
+        for (step = 0; step <= radius; step++) {
+            int px = cx + sx * (radius - step);
+            int py = cy + sy * step;
+
+            fill_block_rect(glyphs->renderer, x + (float)px * scale,
+                            y + (float)py * scale, scale, scale, color);
+        }
+        return true;
+    }
+
+    if (dashes) {
+        int span = (left || right) ? cell_w : cell_h;
+        int period = span / (int)dashes;
+        int on = period > 1 ? period - 1 : 1;
+        int dash;
+
+        if (period < 1)
+            period = 1;
+        for (dash = 0; dash < (int)dashes; dash++) {
+            int start = dash * period;
+            int length = on;
+
+            if (start >= span)
+                break;
+            if (start + length > span)
+                length = span - start;
+            if (left || right)
+                fill_block_rect(glyphs->renderer,
+                                x + (float)start * scale,
+                                y + (float)cy * scale,
+                                (float)length * scale,
+                                (float)thickness * scale, color);
+            else
+                fill_block_rect(glyphs->renderer,
+                                x + (float)cx * scale,
+                                y + (float)start * scale,
+                                (float)thickness * scale,
+                                (float)length * scale, color);
+        }
+        return true;
+    }
+
+    if (left || right) {
+        int x0 = left ? 0 : cx;
+        int x1 = right ? cell_w : cx + thickness;
+
+        fill_block_rect(glyphs->renderer, x + (float)x0 * scale,
+                        y + (float)cy * scale,
+                        (float)(x1 - x0) * scale,
+                        (float)thickness * scale, color);
+    }
+    if (up || down) {
+        int y0 = up ? 0 : cy;
+        int y1 = down ? cell_h : cy + thickness;
+
+        fill_block_rect(glyphs->renderer, x + (float)cx * scale,
+                        y + (float)y0 * scale, (float)thickness * scale,
+                        (float)(y1 - y0) * scale, color);
+    }
+    return true;
+}
+
 void glyphs_draw_text_scaled(Glyphs *glyphs, const char *text, size_t length,
                              float x, float y, bool bold, bool italic,
                              SDL_Color color, float scale)
@@ -1140,7 +1322,10 @@ void glyphs_draw_text_scaled(Glyphs *glyphs, const char *text, size_t length,
     if (first_codepoint == 0)
         return;
     single = remaining == 0;
-    if (single && draw_block_element(glyphs, first_codepoint, x, y, color, scale))
+    if (single && (draw_block_element(glyphs, first_codepoint, x, y, color,
+                                      scale) ||
+                   draw_box_drawing(glyphs, first_codepoint, x, y, color,
+                                    scale)))
         return;
     slot = style_slot(glyphs, bold, italic);
     glyph = single ? glyph_lookup(glyphs, slot, first_codepoint) :

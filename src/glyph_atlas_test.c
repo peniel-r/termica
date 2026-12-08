@@ -569,6 +569,135 @@ int glyph_atlas_selftest(void)
                 }
                 check(continuous, "stacked full blocks have no horizontal gap across rows");
             }
+
+            /* Box-drawing borders (U+2500..U+2570) procedural rendering.
+             * A vertical rule that mixes plain verticals with junctions must
+             * keep one cell-relative stem column and stay continuous across
+             * rows; individually hinted glyph bitmaps leave seams at row
+             * boundaries because their height differs from the cell. */
+            {
+                static const Uint32 border_cps[] = {
+                    0x2502, 0x2524, 0x2502, 0x251C, 0x253C
+                };
+                const int rows = (int)SDL_arraysize(border_cps);
+                const int base_x = 8;
+                const int base_y = 2;
+                const int cell_w = glyphs.cell_width;
+                const int cell_h = glyphs.cell_height;
+                SDL_Color ink = {255, 255, 255, 255};
+                SDL_Surface *strip;
+                bool same_column = true;
+                bool continuous = true;
+                int stem = -1;
+                int r;
+
+                clear_frame(renderer);
+                for (r = 0; r < rows; r++) {
+                    char utf8[8];
+                    char *end = SDL_UCS4ToUTF8(border_cps[r], utf8);
+
+                    glyphs_draw_text(&glyphs, utf8, (size_t)(end - utf8),
+                                     (float)base_x,
+                                     (float)(base_y + r * cell_h), false, false,
+                                     ink);
+                }
+                SDL_RenderPresent(renderer);
+                strip = SDL_DuplicateSurface(frame);
+                if (strip) {
+                    int pitch = strip->pitch;
+                    const Uint8 *pixels = (const Uint8 *)strip->pixels;
+                    int x, y;
+
+                    for (r = 0; r < rows; r++) {
+                        int row = base_y + r * cell_h;
+                        int row_stem = -1;
+
+                        /* Locate this row's stem above the horizontal arm,
+                         * where only the vertical stroke has ink. */
+                        for (x = 0; x < cell_w; x++) {
+                            const Uint8 *p = pixels +
+                                (size_t)(row + cell_h / 4) * pitch +
+                                (size_t)(base_x + x) * 4;
+                            if (p[0] > 200 && p[1] > 200 && p[2] > 200) {
+                                row_stem = base_x + x;
+                                break;
+                            }
+                        }
+                        if (row_stem < 0) {
+                            same_column = continuous = false;
+                            break;
+                        }
+                        if (stem < 0)
+                            stem = row_stem;
+                        else if (row_stem != stem)
+                            same_column = false;
+                        for (y = 0; y < cell_h; y++) {
+                            const Uint8 *p = pixels +
+                                (size_t)(row + y) * pitch +
+                                (size_t)row_stem * 4;
+                            if (!(p[0] > 200 && p[1] > 200 &&
+                                  p[2] > 200)) {
+                                continuous = false;
+                                break;
+                            }
+                        }
+                        if (!continuous)
+                            break;
+                    }
+                    SDL_DestroySurface(strip);
+                } else {
+                    same_column = continuous = false;
+                }
+                check(same_column,
+                      "box-drawing vertical rule keeps one stem column");
+                check(continuous,
+                      "box-drawing vertical rule has no row gaps");
+            }
+
+            /* A horizontal rule drawn one cell at a time must cover every
+             * pixel between cell edges, with no seam at cell boundaries. */
+            {
+                const int base_x = 8;
+                const int base_y = 4;
+                const int cell_w = glyphs.cell_width;
+                const int cell_h = glyphs.cell_height;
+                const int cells = 6;
+                SDL_Color ink = {255, 255, 255, 255};
+                SDL_Surface *rule;
+                bool seamless = true;
+                int x;
+
+                clear_frame(renderer);
+                for (x = 0; x < cells; x++) {
+                    char utf8[8];
+                    char *end = SDL_UCS4ToUTF8(0x2500, utf8);
+
+                    glyphs_draw_text(&glyphs, utf8, (size_t)(end - utf8),
+                                     (float)(base_x + x * cell_w),
+                                     (float)base_y, false, false, ink);
+                }
+                SDL_RenderPresent(renderer);
+                rule = SDL_DuplicateSurface(frame);
+                if (rule) {
+                    int pitch = rule->pitch;
+                    const Uint8 *pixels = (const Uint8 *)rule->pixels;
+                    int row = base_y + (cell_h - 1) / 2;
+
+                    for (x = 0; x < cells * cell_w; x++) {
+                        const Uint8 *p = pixels + (size_t)row * pitch +
+                                         (size_t)(base_x + x) * 4;
+                        if (!(p[0] > 200 && p[1] > 200 && p[2] > 200)) {
+                            seamless = false;
+                            break;
+                        }
+                    }
+                    SDL_DestroySurface(rule);
+                } else {
+                    seamless = false;
+                }
+                check(seamless,
+                      "box-drawing horizontal rule is seamless across cells");
+            }
             glyphs_close(&sb_glyphs);
         }
     }
