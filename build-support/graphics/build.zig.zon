@@ -1,0 +1,192 @@
+.{
+    .name = .graphics,
+    .fingerprint = 0xc0c9bc58151279ef, // Changing this has security and trust implications.
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .sdl = .{
+            .url = "https://codeload.github.com/libsdl-org/SDL/tar.gz/f00dc919ca35b9756316e86c4777392de442f9b2",
+            .hash = "N-V-__8AAAMH-QKXb9Ww2J0Gw8Cj2IR7xeUhBXp2kryRRL5n",
+            .upstream_version = "3.4.20",
+        },
+        .sdl_ttf = .{
+            .url = "https://codeload.github.com/libsdl-org/SDL_ttf/tar.gz/a1ce3670aec736ecbf0936c43f2f0cc53aa61e5b",
+            .hash = "N-V-__8AAF2JgAA_Y5Qzm3b226N8y7ivM-qFVpCo9NkbfO8Y",
+            .upstream_version = "3.2.2",
+        },
+        .freetype = .{
+            .url = "https://codeload.github.com/allyourcodebase/freetype/tar.gz/4317b65493b7acf63b8c4e5e8818597aa50c39d0",
+            .hash = "freetype-2.14.3-C3-WdcEaAAD-lcpr49B1QSWrwRLJbTI47BrkJJe5202A",
+        },
+        .harfbuzz = .{
+            .url = "https://codeload.github.com/allyourcodebase/harfbuzz/tar.gz/f0ef449604b91b6c8114c9e45eb89c268c8b3513",
+            .hash = "harfbuzz-14.4.0-Ip1VAiYQAACn-VyaB8b0cfn4QvbblcAz270gTKMGrL1l",
+        },
+        .plutosvg = .{
+            .url = "https://codeload.github.com/sammycage/plutosvg/tar.gz/31f7d2675416cd777c8e86220b035364873b2a8b",
+            .hash = "N-V-__8AACy8BAAEj4eVFVtfAHDSZl6uK7kz4gj_4q7LCooO",
+            .upstream_version = "0.0.7",
+        },
+        .plutovg = .{
+            .url = "https://codeload.github.com/sammycage/plutovg/tar.gz/bbd91f0d06a71491691b36330f29dffa4af87ccf",
+            .hash = "N-V-__8AAOAzEACa-VAmXKSx6R1lSesNZgzzj5gsWw2fncQH",
+            .upstream_version = "1.3.3",
+        },
+        // Native platform recipe support: cached Linux headers and Wayland code.
+        .sdl_recipe = .{
+            .url = "https://codeload.github.com/allyourcodebase/SDL/tar.gz/20fa050759715e9bb4b7c017638533183ac4bdfb",
+            .hash = "sdl-1.0.13+3.4.18-i4QD0ecRqgC2w2zi7izuce6eaiJQ-5f83rTofH6_6CHK",
+            .lazy = true,
+        },
+        // Linux dependencies
+        .dbus = .{
+            .upstream_version = "1.16.2",
+            .url = "https://gitlab.freedesktop.org/dbus/dbus/-/archive/dbus-1.16.2/dbus-dbus-1.16.2.tar.gz",
+            .hash = "N-V-__8AALxqaQCXLK7KmtlbRHzj5quTSajWtJZ86Qy7aBxj",
+            .lazy = true,
+        },
+        .x11 = .{
+            .url = "https://gitlab.freedesktop.org/xorg/lib/libx11/-/archive/libX11-1.8.13/libx11-libX11-1.8.13.tar.gz",
+            .hash = "N-V-__8AANL5xACqderCBKpnIFKe282dZAikvyc--kNSKWgd",
+            .lazy = true,
+        },
+        .wayland = .{
+            .upstream_version = "1.26.0",
+            .url = "git+https://gitlab.freedesktop.org/wayland/wayland?ref=1.26.0#87cc8a8728a923fc57938faa81ba0e74f34ecdc7",
+            .hash = "N-V-__8AAA46JQABKU7sa-6xGUAN44uFsYSUS_w79UVuu7qo",
+            .lazy = true,
+        },
+        .xkbcommon = .{
+            .upstream_version = "1.13.2",
+            .url = "https://github.com/xkbcommon/libxkbcommon/archive/refs/tags/xkbcommon-1.13.2.tar.gz",
+            .hash = "N-V-__8AAGh7bAAD9LH6Hh6HB6br9SDZmRBbRu-_1NNpQ4GL",
+            .lazy = true,
+        },
+        .xorgproto = .{
+            .url = "https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/archive/xorgproto-2025.1/xorgproto-xorgproto-2025.1.tar.gz",
+            .hash = "N-V-__8AAG86ZgA2-SHGTO4n81-Sj8LNvSASCKZ91wOWZ7Sg",
+            .lazy = true,
+        },
+        .xext = .{
+            .url = "https://gitlab.freedesktop.org/xorg/lib/libxext/-/archive/libXext-1.3.7/libxext-libXext-1.3.7.tar.gz",
+            .hash = "N-V-__8AAHTdBwAEWsgYzKEVP-WmGT0wYKIJjBtqH1No6y73",
+            .lazy = true,
+        },
+        .xcb = .{
+            .url = "https://gitlab.freedesktop.org/xorg/lib/libxcb/-/archive/libxcb-1.17.0/libxcb-libxcb-1.17.0.tar.gz",
+            .hash = "N-V-__8AAPZxCQD7JyQLx0_D9J9dnkSoP7iziBVxreTgUqlj",
+            .lazy = true,
+        },
+        .ibus = .{
+            .url = "https://github.com/ibus/ibus/releases/download/1.5.34/ibus-1.5.34.tar.gz",
+            .hash = "N-V-__8AANTkvAHAAXsApyhePM0ufoLcIQxEGXVB6Q7n7grW",
+            .lazy = true,
+        },
+        .usb = .{
+            .url = "https://github.com/libusb/libusb/archive/refs/tags/v1.0.30.zip",
+            .hash = "N-V-__8AAP6YHABRm4muBuwd_qlKgvsenaOLg962zfsjQr8B",
+            .lazy = true,
+        },
+        .xcursor = .{
+            .upstream_version = "1.2.3",
+            .url = "https://gitlab.freedesktop.org/xorg/lib/libxcursor/-/archive/libXcursor-1.2.3/libxcursor-libXcursor-1.2.3.tar.gz",
+            .hash = "N-V-__8AAKtlAgAAqwksheZkCSajEEPpi2XivNet-_3hZyz2",
+            .lazy = true,
+        },
+        .xi = .{
+            .url = "https://gitlab.freedesktop.org/xorg/lib/libxi/-/archive/libXi-1.8.3/libxi-libXi-1.8.3.tar.gz",
+            .hash = "N-V-__8AAPR0DQAuD3_ZopKbezyogf0SLNe6GiYF3RlaaNrh",
+            .lazy = true,
+        },
+        .xfixes = .{
+            .url = "https://gitlab.freedesktop.org/xorg/lib/libxfixes/-/archive/libXfixes-6.0.2/libxfixes-libXfixes-6.0.2.tar.gz",
+            .hash = "N-V-__8AAFIgAQCJSug37AGy4zypGtiDtUR9wtQa8U74Nm0a",
+            .lazy = true,
+        },
+        .xrandr = .{
+            .url = "https://gitlab.freedesktop.org/xorg/lib/libxrandr/-/archive/libXrandr-1.5.5/libxrandr-libXrandr-1.5.5.tar.gz",
+            .hash = "N-V-__8AAGlRAgBdkf1F-Y410qIz6cV4C62ZAUk_SGeUVriw",
+            .lazy = true,
+        },
+        .xrender = .{
+            .url = "https://gitlab.freedesktop.org/xorg/lib/libxrender/-/archive/libXrender-0.9.12/libxrender-libXrender-0.9.12.tar.gz",
+            .hash = "N-V-__8AANorBADbt-RlITZJofNvQWTiaQlv7r7lWYtxAqGx",
+            .lazy = true,
+        },
+        .decor = .{
+            .url = "https://gitlab.freedesktop.org/libdecor/libdecor/-/archive/0.2.5/libdecor-0.2.5.tar.gz",
+            .hash = "N-V-__8AADG6BADZ6vLbOD3OrWhDYa5jrubmgY-ljspuv-4R",
+            .lazy = true,
+            .upstream_version = "0.2.5",
+        },
+        .pipewire = .{
+            .url = "https://gitlab.freedesktop.org/pipewire/pipewire/-/archive/1.6.8/pipewire-1.6.8.tar.gz",
+            .hash = "N-V-__8AAEBm3gCliUlb1HgAJA-3XvTWKC2YfRa5hJMiaEld",
+            .lazy = true,
+            .upstream_version = "1.6.8",
+            .api_version = "0.3", // From `meson.build`, does not directly track `version`!
+        },
+        .jack = .{
+            .url = "https://github.com/jackaudio/jack2/archive/refs/tags/jack2-control-api-relicense-nedko.tar.gz",
+            .hash = "N-V-__8AANOERwAn9QBxYJf43h9P3jq2HYTPvXlZRCHPEmrj",
+            .lazy = true,
+        },
+        .pulseaudio = .{
+            // This dependency must be kept in sync with `pulseaudio_windows`.
+            //
+            // We fetch from a mirror because the upstream tarball hash occasionally changes. The
+            // mirror is identical to upstream at the time it was pulled.
+            //
+            // Upstream: https://gitlab.freedesktop.org/pulseaudio/pulseaudio/
+            .url = "https://github.com/Games-by-Mason/pulseaudio/archive/refs/tags/v16.2.tar.gz",
+            .hash = "N-V-__8AADiK2wBbQBbppKI9s1sR8vTGLV1mhn44OEYxyPD4",
+            .upstream_version = "16.2.0",
+            .api_version = "12", // From `meson.build`, does not directly track version!
+            .protocol_version = "35", // From `meson.build`, does not directly track version!
+            .lazy = true,
+        },
+        .pulseaudio_windows = .{
+            // This is a duplicate of `pulseaudio`, but with a different hash due to a Zig bug that
+            // results in a different hash on Windows than Linux.
+            .url = "https://github.com/Games-by-Mason/pulseaudio/archive/refs/tags/v16.2.tar.gz",
+            .hash = "N-V-__8AAH-J2wA1QFgeIKK0hLveAjq3mNnOJb96xak4HFqx",
+            .lazy = true,
+        },
+        .xscrnsaver = .{
+            // This dependency must be kept in sync with `xscrnsaver_windows` for similar reasons explained in the `pulseaudio` dependency.
+            .url = "https://gitlab.freedesktop.org/xorg/lib/libxscrnsaver/-/archive/libXScrnSaver-1.2.5/libxscrnsaver-libXScrnSaver-1.2.5.tar.gz",
+            .hash = "N-V-__8AAMXRAADYeHz48Y1IuZUzOOqRvOO7f0wrdeNkWcBF",
+            .lazy = true,
+        },
+        .alsa = .{
+            .url = "https://github.com/alsa-project/alsa-lib/archive/refs/tags/v1.2.16.1.tar.gz",
+            .hash = "N-V-__8AACQ2RADoahGXBHOr7fJYspVVN8sMHwQn2C-kzECe",
+            .lazy = true,
+        },
+        .sndio = .{
+            .url = "https://sndio.org/sndio-1.10.0.tar.gz",
+            .hash = "N-V-__8AAKA0CgB5SuKmufbOKBnZsjDFZuUTNO70MHQEf1p8",
+            .lazy = true,
+        },
+        .fribidi = .{
+            .upstream_version = "1.0.16",
+            .interface_version = 4,
+            .unicode_version = "16.0.0",
+            .url = "https://github.com/fribidi/fribidi/archive/refs/tags/v1.0.16.tar.gz",
+            .hash = "N-V-__8AABbxDAFJr4_dchs33gEqLRpBMP2oUBTuIueW9u_h",
+            .lazy = true,
+        },
+        .thai = .{
+            .url = "https://github.com/tlwg/libthai/archive/refs/tags/v0.1.30.tar.gz",
+            .hash = "N-V-__8AAAqMIgArahV5mT0LGKWmDhZC9QtlMIZlaT9yp_lP",
+            .lazy = true,
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "deps",
+        "LICENSE-SDL-build",
+    },
+}

@@ -1,5 +1,5 @@
 /*
- * termica - application icon. Configured by CMake so the path points at this
+ * termica - application icon. Configured by Zig so the path points at this
  * checkout. Resource ID 1 is the icon Windows shows in Explorer, the taskbar
  * and Alt-Tab, and the one SDL picks up for the window class.
  */

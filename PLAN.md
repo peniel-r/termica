@@ -117,7 +117,7 @@ codebase that can grow.
 
 | # | Item | Acceptance criteria |
 |---|---|---|
-| 3.1 | **CI and tagged releases** | A GitHub Actions workflow builds with llvm-mingw and runs `--selftest` and the ASan self test on every push and PR. A `v*` tag also packages the release zip and publishes it on the GitHub release. See [3.1 plan](#31-plan-ci-and-tagged-releases). |
+| 3.1 | **CI and tagged releases** | A GitHub Actions workflow builds with Zig 0.17.1 and runs `zig build test`, Windows window tests, and the sanitizer self test on every push and PR. A `v*` tag also packages the release zip and publishes it on the GitHub release. See [3.1 plan](#31-plan-ci-and-tagged-releases). |
 | 3.2 | **Performance pass** (done) | A glyph atlas replaces one texture per glyph. Only damaged rows are redrawn. Benchmarks: `cat` of a 100 MB file, `yes` throughput, and frame time while scrolling, compared against Windows Terminal and WezTerm and recorded in `docs/perf.md`. |
 | 3.3 | **Packaging** | Versioned release zips with a per-user, no-elevation `install.ps1` (done: `scripts/package.ps1`). A Scoop manifest and a winget manifest. An app icon and version resource. An Explorer "Open termica here" entry, opt-in. |
 | 3.5 | **Crash diagnostics** (done) | A log file in `%LOCALAPPDATA%\termica\logs`, a minidump on unhandled exceptions, and a `--version` output to paste into bug reports. |
@@ -132,14 +132,14 @@ update it and uninstall it, with no manual steps.
 
 ### 3.1 plan: CI and tagged releases
 
-One workflow, `.github/workflows/ci.yml`, on `windows-latest`. It reuses
-`build.ps1` and `scripts/package.ps1`, so CI builds exactly what a developer
-packages locally.
+Planned workflow: `.github/workflows/ci.yml`, on `windows-latest` (not yet
+implemented). It reuses `build.ps1` and `scripts/package.ps1`, so CI builds
+exactly what a developer packages locally.
 
 ```mermaid
 flowchart LR
-    trigger["push / PR / tag v*"] --> build["build: release preset + --selftest"]
-    trigger --> asan["asan: TERMICA_SANITIZE=ON + --selftest"]
+    trigger["push / PR / tag v*"] --> build["build: Zig release + test + window-test"]
+    trigger --> asan["asan: -Dsanitize=true + test"]
     build --> pkg{"tag v*?"}
     asan --> pkg
     pkg -- yes --> release["package.ps1 → zip + .sha256 → GitHub release"]
@@ -156,43 +156,40 @@ flowchart LR
 
 **Toolchain setup (all jobs)**
 
-- Download a pinned llvm-mingw UCRT x86_64 release zip from
-  `mstorsjo/llvm-mingw`, verify its SHA-256 in the workflow, and prepend its
-  `bin` to `PATH`. The version matches the one used locally, so warnings and
-  codegen do not drift.
-- CMake, Git and pwsh come with the runner image; Ninja is installed at a
-  pinned version and verified the same way.
-- Cache `build/<preset>/_deps`, the libghostty-vt zip and the ConPTY nupkg,
-  keyed on the hash of `CMakeLists.txt`. A cold configure spends most of its
-  time cloning SDL_ttf and its submodules; downloads are still checksum-
-  verified by CMake on a cache miss.
+- Download the official Zig **0.17.1** Windows x86_64 archive, verify its
+  SHA-256 in the workflow, and prepend its directory to `PATH`. Check
+  `zig version` before building; do not use an unpinned runner compiler.
+- Git and pwsh come with the runner image; no CMake, Ninja or separate
+  C/C++ compiler setup is needed.
+- Cache Zig's global package cache (locate with `zig env`), keyed on Zig
+  version and the hash of `build.zig.zon`. Cache local `.zig-cache` separately,
+  keyed on target, optimization, build definitions and source revision.
+  `zig build --fetch` populates dependencies without compilation; package
+  content hashes remain verified on cache misses.
 
 **Job `build`**
 
-1. `pwsh -File ./build.ps1 -Preset release`.
+1. `zig build -Drelease=true` (or `pwsh -File ./build.ps1` for a development build).
 2. Fail on any compiler warning from termica's own sources (the build is
    `-Wall -Wextra -pedantic`; third-party warnings are not gating).
-3. `build\release\termica.exe --selftest`, waited for with
-   `Start-Process -Wait` because termica is a GUI-subsystem executable; the
-   exit code gates the job and the log is uploaded on failure. The selftest
-   must report `the bundled ConPTY forwards the APC image payload`, which
-   proves the pinned ConPTY loaded on the runner.
-4. `pwsh -File ./scripts/package.ps1 -Preset release` (it re-runs the
-   selftest from the staged folder) and upload the zip and `.sha256` as a
-   workflow artifact with short retention, so every PR has a downloadable
-   build.
+3. `zig build test -Drelease=true` and `zig build window-test -Drelease=true`.
+   Exit codes gate the job and logs are uploaded on failure. The full selftest
+   must report `the bundled ConPTY forwards the APC image payload`, proving
+   the pinned ConPTY loaded on the runner.
+4. `pwsh -File ./scripts/package.ps1` (it re-runs the full selftest from the
+   flattened staged folder) and upload the zip and `.sha256` as a workflow
+   artifact with short retention, so every PR has a downloadable build.
 
 **Job `asan`**
 
-- Configure `build/asan` with `-DTERMICA_SANITIZE=ON` and
-  `CMAKE_BUILD_TYPE=RelWithDebInfo` as in the README, build, run
-  `--selftest`. Gates PRs; not packaged.
+- `zig build test -Dsanitize=true -Doptimize=Debug` as documented in
+  `docs/building.md`. Gates PRs; not packaged.
 
 **Job `publish` (tags only, needs `build` and `asan`)**
 
-1. Check the tag against the version: `v0.3.0` must equal the `VERSION`
-   file the release preset produced (`project(termica VERSION ...)`). A
-   mismatch fails before anything is published.
+1. Check the tag against the version: `v0.3.0` must equal the staged `VERSION`
+   file produced by `zig build -Drelease=true` (`0.3.0`). A mismatch fails
+   before anything is published.
 2. Download the `build` artifact instead of rebuilding, so the published zip
    is the one that passed the selftest.
 3. Verify the zip against its `.sha256`.
@@ -211,10 +208,10 @@ flowchart LR
   `termica-0.3.0-windows-x64.zip` and its `.sha256`. On a clean Windows 10
   VM and a clean Windows 11 VM, that zip installs with `install.ps1`, runs,
   shows a Kitty graphics image in a tab, and uninstalls with no leftovers.
-- A tag that does not match the CMake version publishes nothing.
+- A tag that does not match the `build.zig.zon` version publishes nothing.
 - A warm-cache run finishes in under 15 minutes.
 
-**Out of scope here:** arm64 builds (the CMake and ConPTY paths already
+**Out of scope here:** arm64 CI (the Zig and ConPTY paths already
 support `aarch64`, but need an arm64 runner), Linux and macOS CI, and the
 Scoop and winget manifests, which can point at the published zip and its
 hash once 3.1 lands.

@@ -1,0 +1,54 @@
+.{
+    .name = .termica,
+    .fingerprint = 0xa44fb0db2ce1891e, // Changing this has security and trust implications.
+    .version = "0.3.0",
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .graphics = .{ .path = "build-support/graphics" },
+        // Use FreeType's official SourceForge mirror; the native recipe's
+        // Savannah endpoint is not compatible with Zig's TLS client.
+        .freetype_source = .{
+            .url = "https://downloads.sourceforge.net/project/freetype/freetype2/2.14.3/freetype-2.14.3.tar.xz",
+            .hash = "N-V-__8AAJo-LAHFNfa0p0oMQqmwlBEAZMOeo03azXgrKLTT",
+        },
+        .winrt_headers = .{
+            .url = "https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-headers-14.0.0.r777.g38da246f8-2-any.pkg.tar.zst",
+            .hash = "N-V-__8AAETBtwXMavbk-2-4NiwJP2r31Wx9S5aM_Z-d47Bl",
+            .lazy = true,
+        },
+        .lua = .{
+            .url = "https://codeload.github.com/lua/lua/tar.gz/refs/tags/v5.4.7",
+            .hash = "N-V-__8AAA2SGQDIowqfBdNuGGJ03b-aevlPIR3TaFV3knJ9",
+        },
+        .tomlc17 = .{
+            .url = "https://codeload.github.com/cktan/tomlc17/tar.gz/refs/tags/R261116",
+            .hash = "N-V-__8AAG31BAA28xgQ0ke7bbXLW8gT6IFo17Lijc-uhEup",
+        },
+        .ghostty_windows_x64 = .{
+            .url = "https://release.files.ghostty.org/libghostty-vt/1.0.1/ghostty-vt-1.0.1-x86_64-windows-gnu.zip",
+            .hash = "N-V-__8AAK68eAE-gsUMi4yDs07pLqgpVWHIccTjAuNBOSyx",
+            .lazy = true,
+        },
+        .ghostty_windows_arm64 = .{
+            .url = "https://release.files.ghostty.org/libghostty-vt/1.0.1/ghostty-vt-1.0.1-aarch64-windows-gnu.zip",
+            .hash = "N-V-__8AAGCSSwHX2NOKlSCL5TxrSR_d4BBd6T7rfIiNP6fI",
+            .lazy = true,
+        },
+        .ghostty = .{
+            .url = "https://release.files.ghostty.org/libghostty-vt/1.0.1/libghostty-vt-1.0.1.tar.gz",
+            .hash = "ghostty-1.4.1-dev-5UdBC7mPUgFIzAVXNJOixiryPYogwYwnmN0zZWud4iSr",
+            .lazy = true,
+        },
+    },
+    .archives = .{
+        .pcre2 = .{
+            .url = "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.46/pcre2-10.46.tar.gz",
+            .sha256 = "8d28d7f2c3b970c3a4bf3776bcbb5adfc923183ce74bc8df1ebaad8c1985bd07",
+        },
+        .conpty = .{
+            .url = "https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/1.25.261109001/microsoft.windows.console.conpty.1.25.261109001.nupkg",
+            .sha256 = "3d77f535df848e44225c2a8912ac844fecb23f3057732b639f3034b587496f09",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "build-support", "src", "assets", "scripts", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md" },
+}

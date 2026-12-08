@@ -440,12 +440,12 @@ otherwise.
 - **Context:** Writing a correct VT parser, screen model, reflow and key
   encoder is years of work.
 - **Decision:** Use libghostty-vt for parsing, screens, scrollback, reflow,
-  selection semantics, and key, mouse, focus and paste encoding. CMake
-  downloads the **prebuilt Windows release zip**, pinned to a version with
-  a checksum, so no Zig toolchain is needed.
+  selection semantics, and key, mouse, focus and paste encoding. The native
+  Zig build pins libghostty-vt 1.0.1 and verified dependency hashes, using the
+  Windows release binaries and building the Unix library from pinned source.
 - **Consequences:** termica inherits Ghostty's fidelity, including the kitty
   keyboard protocol. Behaviour bugs often belong upstream. API changes are
-  absorbed when `GHOSTTY_VERSION` is bumped.
+  absorbed when the pinned library version is bumped.
 
 ### ADR-002: C23 (originally C99) + SDL3 + SDL3_ttf
 
@@ -456,20 +456,27 @@ otherwise.
   be used cleanly), built with `-Wall -Wextra -pedantic`. Third-party C
   libraries stay isolated on their own standards (`lua` on C99, `tomlc17` on C17).
   SDL3 provides the window, events and renderer (Direct3D 11/12), and SDL3_ttf
-  the glyphs. Dependencies are pinned through FetchContent.
-- **Consequences:** The result is one static executable that depends only on
-  system DLLs, using Clang/GCC toolchains with C23 support (`llvm-mingw` on
-  Windows). Effects SDL does not expose, such as DWM materials and window
-  regions, are done with Win32 through the `HWND`.
+  the glyphs. Dependencies and content hashes are pinned in `build.zig.zon`.
+- **Consequences:** SDL and supporting C libraries are linked statically;
+  Windows also ships libghostty-vt and ConPTY runtime binaries. Zig supplies
+  the C23 compiler. Effects SDL does not expose, such as DWM materials and
+  window regions, are done with Win32 through the `HWND`.
 
-### ADR-003: llvm-mingw toolchain, no MSVC
+### ADR-003: Native Zig build system and pinned compiler
 
-- **Decision:** Build with clang + lld + MinGW-w64 (llvm-mingw), installed
-  from Scoop and driven by CMake presets and Ninja. A `gcc` preset is kept as
-  an alternative.
-- **Consequences:** No Visual Studio install is needed. SDL3 still needs a C++
-  compiler, so the presets set one. LeakSanitizer is unavailable for
-  `windows-gnu`, which leaves ASan and UBSan only.
+- **Context:** One reproducible dependency graph must preserve Windows,
+  Linux and macOS features, cross-target builds, resources and release staging.
+- **Decision:** Use official Zig **0.17.1** for the native `build.zig` graph
+  and C/C++ compilation. This replaces the previous CMake/llvm-mingw decision;
+  there is no wrapper or alternate preset toolchain. Pin package URLs and
+  content hashes in `build.zig.zon`. Default builds are ReleaseFast and
+  `0.3.0-dev`; `-Drelease=true` produces `0.3.0`. Standard target and prefix
+  options control cross-compilation and staging. Git revision lookup is optional.
+- **Consequences:** Windows requires no Visual Studio or separate compiler.
+  Unix still needs its native system SDK and development libraries. The exact
+  Zig pin also satisfies libghostty-vt's source build requirement. Dependency
+  downloads use Zig's global package cache; compilation uses `.zig-cache`.
+  ASan/UBSan are opt-in with `-Dsanitize=true`; Windows has no LeakSanitizer.
 
 ### ADR-004: ConPTY transport with a reader thread and a bounded ring buffer
 
@@ -790,21 +797,21 @@ otherwise.
   notifications via D-Bus or UserNotifications.
 - **Consequences:** POSIX PTYs forward Kitty APC sequences that ConPTY drops.
   Linux has no standard taskbar progress protocol; macOS notifications need
-  an identified app bundle and OS permission. Unix builds use an installed
-  libghostty-vt or build the pinned source with Zig 0.17.
+  an identified app bundle and OS permission. Unix builds compile pinned
+  libghostty-vt source with Zig 0.17.1.
 
 ### ADR-024: Unsigned per-user zip distribution
 
 - **Context:** termica needs to reach users without a build toolchain, and
   images on Windows need the ConPTY from NuGet beside the executable.
-- **Decision:** CMake downloads `Microsoft.Windows.Console.ConPTY` at a pinned
-  version and SHA-256 (`TERMICA_BUNDLE_CONPTY`, on by default) and copies
-  `conpty.dll` and `OpenConsole.exe` next to `termica.exe`. The `termica`
-  install component defines the release layout: the executable, the three
-  DLL/EXE dependencies, `install.ps1`, `VERSION`, the README, LICENSE,
-  third-party notices and upstream licence texts. `scripts/package.ps1`
-  builds the `release` preset (no `-dev` suffix), stages that component,
-  runs the self test from the staged folder so the bundled ConPTY is proven
+- **Decision:** The native Zig graph downloads `Microsoft.Windows.Console.ConPTY`
+  at a pinned version and content hash (`-Dbundle-conpty=true`, the default),
+  placing `conpty.dll` and `OpenConsole.exe` next to `termica.exe`. Installation
+  stages binaries and `VERSION`/`ARCH` in `bin`, with `install.ps1`, README,
+  LICENSE, third-party notices and upstream license texts at the prefix root.
+  `scripts/package.ps1` builds with `-Drelease=true --prefix <stage>` (no `-dev`
+  suffix), flattens `bin` into the release folder, and runs the full self test
+  from that folder so the bundled ConPTY is proven
   to load, and writes a zip plus its SHA-256. `install.ps1` installs per
   user under `%LOCALAPPDATA%\Programs\termica` with HKCU-only changes (user
   PATH, Start menu shortcut, Settings > Apps entry) and no elevation. termica
@@ -814,7 +821,7 @@ otherwise.
   `%APPDATA%\termica` survive install and uninstall. Unsigned executables
   may meet SmartScreen prompts when the zip is downloaded; `install.ps1`
   clears the download mark on the files it installs. Bumping the ConPTY
-  means changing its version and checksum together in `CMakeLists.txt`.
+  means changing its version and dependency hash together in `build.zig.zon`.
 
 ### ADR-025: Embedded Lua 5.4 configuration (`termica.lua`) and retained 2D render hooks
 

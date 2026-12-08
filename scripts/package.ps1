@@ -3,8 +3,8 @@
     Build termica and package it as a release zip.
 
 .DESCRIPTION
-    Builds the "release" preset (no "-dev" version suffix) through build.ps1,
-    stages the release layout with `cmake --install --component termica`,
+    Builds with Zig 0.17.1 and -Drelease=true into an install prefix,
+    flattens its bin directory into the release layout,
     checks that the staged copy runs and passes its self test from the
     package directory (which exercises the bundled ConPTY), and writes
 
@@ -15,8 +15,8 @@
     conpty.dll, OpenConsole.exe, install.ps1, VERSION, the README, LICENSE,
     third-party notices and a licenses\ folder.
 
-.PARAMETER Preset
-    CMake preset to build. Defaults to "release".
+.PARAMETER Target
+    Optional Zig Windows target: x86_64-windows-gnu or aarch64-windows-gnu.
 
 .PARAMETER OutputDir
     Where the zip goes. Defaults to dist\ in the checkout.
@@ -24,14 +24,22 @@
 .PARAMETER SkipSelfTest
     Package without running the staged self test.
 
+.PARAMETER ZigPath
+    Compiler executable. Defaults to the local build/tools toolchain, then PATH.
+
 .EXAMPLE
     pwsh -File ./scripts/package.ps1
 #>
 [CmdletBinding()]
 param(
-    [string] $Preset = 'release',
+    [string] $Target,
     [string] $OutputDir,
-    [switch] $SkipSelfTest
+    [switch] $SkipSelfTest,
+    [ValidateSet('Debug', 'ReleaseSafe', 'ReleaseFast', 'ReleaseSmall')]
+    [string] $Optimize = 'ReleaseFast',
+    [bool] $Sanitize = $false,
+    [ValidateNotNullOrEmpty()]
+    [string] $ZigPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,35 +51,46 @@ $OutputDir = [IO.Path]::GetFullPath($OutputDir)
 
 function Write-Step($message) { Write-Host "==> $message" -ForegroundColor Cyan }
 
-& (Join-Path $project 'build.ps1') -Preset $Preset
-
-$buildDir = Join-Path $project "build\$Preset"
-$cache = Get-Content -LiteralPath (Join-Path $buildDir 'CMakeCache.txt')
-function Get-CacheValue([string] $name) {
-    $line = $cache | Where-Object { $_ -match "^$name(:[A-Z]+)?=" } | Select-Object -First 1
-    if (-not $line) { throw "$name is not in $buildDir\CMakeCache.txt" }
-    return ($line -split '=', 2)[1]
+Set-Location $project
+. (Join-Path $project 'build-support/zig.ps1')
+$zig = Resolve-TermicaZig -Project $project -ZigPath $ZigPath
+if ($Target -and $Target -notmatch '^(x86_64|aarch64)-windows(-gnu)?$') {
+    throw 'Release zips require a Windows x86_64 or aarch64 target (for example, -Target aarch64-windows-gnu).'
 }
+New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
+$stage = Join-Path $OutputDir ('.termica-stage-' + [guid]::NewGuid().ToString('N'))
+$buildArgs = @('build', '-Drelease=true', "-Doptimize=$Optimize",
+    "-Dsanitize=$($Sanitize.ToString().ToLowerInvariant())", '--prefix', $stage)
+if ($Target) { $buildArgs += "-Dtarget=$Target" }
+Write-Step 'Build and stage release'
+& $zig @buildArgs
+if ($LASTEXITCODE -ne 0) { throw "zig build release failed ($LASTEXITCODE). Staging directory: $stage" }
 
-$version = (Get-Content -LiteralPath (Join-Path $buildDir 'VERSION') -TotalCount 1).Trim()
-switch (Get-CacheValue 'GHOSTTY_ARCH') {
-    'x86_64'  { $arch = 'x64' }
-    'aarch64' { $arch = 'arm64' }
-    default   { throw "Unknown architecture $_" }
+$bin = Join-Path $stage 'bin'
+$version = (Get-Content -LiteralPath (Join-Path $bin 'VERSION') -TotalCount 1).Trim()
+if ($version -ne '0.3.0') { throw "Expected release VERSION 0.3.0; staged '$version'." }
+$stagedArch = (Get-Content -LiteralPath (Join-Path $bin 'ARCH') -TotalCount 1).Trim()
+switch ($stagedArch) {
+    { $_ -in 'x86_64', 'x64' } { $arch = 'x64' }
+    { $_ -in 'aarch64', 'arm64' } { $arch = 'arm64' }
+    default { throw "Unsupported Windows release architecture '$stagedArch'." }
 }
+if (-not (Test-Path -LiteralPath (Join-Path $bin 'termica.exe'))) {
+    throw 'Release packaging requires a Windows build containing bin/termica.exe.'
+}
+Get-ChildItem -LiteralPath $bin -Force | Move-Item -Destination $stage
+Remove-Item -LiteralPath $bin -Force
 $name = "termica-$version-windows-$arch"
-$stage = Join-Path $OutputDir $name
+$releaseStage = Join-Path $OutputDir $name
 $zip = Join-Path $OutputDir "$name.zip"
-
-Write-Step "Stage $name"
-foreach ($path in $stage, $zip, "$zip.sha256") {
+foreach ($path in $releaseStage, $zip, "$zip.sha256") {
     if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
 }
-& cmake --install $buildDir --component termica --prefix $stage
-if ($LASTEXITCODE -ne 0) { throw "cmake --install failed ($LASTEXITCODE)" }
+Move-Item -LiteralPath $stage -Destination $releaseStage
+$stage = $releaseStage
 
 $required = 'termica.exe', 'ghostty-vt.dll', 'conpty.dll', 'OpenConsole.exe',
-            'install.ps1', 'VERSION', 'LICENSE', 'THIRD_PARTY_NOTICES.md'
+            'install.ps1', 'VERSION', 'ARCH', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'licenses'
 foreach ($file in $required) {
     if (-not (Test-Path -LiteralPath (Join-Path $stage $file))) {
         throw "The staged package lacks $file"

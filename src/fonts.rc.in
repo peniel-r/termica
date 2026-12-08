@@ -1,9 +1,9 @@
 /*
  * termica - fonts embedded in the executable.
  *
- * CMake configures this file into the build directory and compiles it with
- * the Windows resource compiler. The RCDATA resource IDs must stay in step
- * with EmbeddedFontFace in embed.h.
+ * Zig configures this file into its build cache and compiles it with the
+ * bundled Windows resource compiler. The RCDATA resource IDs must stay in
+ * step with EmbeddedFontFace in embed.h.
  *
  * Resources 1-4 are Lilex Nerd Font (regular, bold, italic, bold-italic) v2.700,
  * by misha myrt, SIL OFL 1.1, patched with Nerd Fonts 3.5.1.

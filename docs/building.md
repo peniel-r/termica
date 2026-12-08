@@ -2,53 +2,49 @@
 
 ## Requirements
 
-- **Windows:** Windows 10 1809 or later (Mica and Acrylic require Windows 11 22H2+). Build with CMake ≥ 3.25, Ninja, Git, and `llvm-mingw` (Clang 19+ / C23).
-- **Linux:** An X11 or Wayland desktop, a C23-capable C compiler (Clang 19+ or GCC 15+) and C++ compiler (for SDL3), CMake ≥ 3.25, Ninja, Git, Fontconfig, GIO, `libpng`, and X11/Wayland development headers.
-- **macOS:** Xcode command-line tools (Clang with C23 support), CMake ≥ 3.25, Ninja, Git, and `libpng`.
-- **Unix `libghostty-vt`:** Install the pinned `libghostty-vt` release (`1.0.1`), or put Zig 0.17 on `PATH` so CMake builds it from source.
+- **All platforms:** Official **Zig 0.17.1**, exactly, and `curl` on `PATH`. Zig supplies the C/C++ compiler and native build system; no separate compiler, CMake, or Ninja is required. Git is optional: without it the build uses a fallback revision.
+- **Windows:** Windows 10 1809 or later (Mica and Acrylic require Windows 11 22H2+); PowerShell 7 for the helper scripts. Windows x86_64 and aarch64 targets are supported. WinRT headers are a pinned build dependency; no separate Windows SDK installation is required. `curl` (included in current Windows) downloads the bundled ConPTY.
+- **Linux:** An X11 or Wayland desktop, Fontconfig and GIO development packages, and the desktop runtime libraries needed by SDL. SDL's platform headers, Wayland protocols, PNG and zlib are pinned build dependencies.
+- **macOS:** Xcode command-line tools and the macOS SDK. PNG and zlib are pinned build dependencies.
+
+Download the official 0.17.1 archive from <https://ziglang.org/download/> and extract it. Native PowerShell builds select an explicit `-ZigPath`, otherwise the matching `build/tools/zig-<arch>-windows-0.17.1/zig.exe` if present, then `zig` on `PATH`. Every selected compiler must report `0.17.1`. The wrappers refresh persisted Windows PATH entries, but never download or replace a compiler. For direct `zig build` commands, put that compiler on `PATH` first.
 
 ## Building on Windows
 
 ```powershell
-# 1. Toolchain (Scoop)
-scoop install cmake ninja git mingw-mstorsjo-llvm-ucrt
-
-# 2. Configure & build (first configure downloads SDL3, SDL3_ttf, Lua 5.4,
-#    tomlc17, PCRE2, ConPTY, and prebuilt libghostty-vt)
+# run.ps1 builds first; use -NoBuild to launch an existing installation
 pwsh -File ./build.ps1
-
-# 3. Run
 pwsh -File ./run.ps1
 ```
 
-Or invoke CMake directly:
+Or use the native build directly:
 
 ```powershell
-cmake --preset llvm-mingw
-cmake --build --preset llvm-mingw
-.\build\llvm-mingw\termica.exe
+zig build
+.\zig-out\bin\termica.exe
+zig build run -- --version
+zig build -Doptimize=Debug
+zig build -Dtarget=aarch64-windows-gnu
 ```
 
-> [!NOTE]
-> Plain `scoop install llvm` is **not** enough because it lacks a MinGW sysroot.
-> `mingw-mstorsjo-llvm-ucrt` provides clang, lld, MinGW-w64 UCRT headers, and
-> the `x86_64-w64-mingw32-*` drivers expected by the CMake presets.
+The default is **ReleaseFast**, version **0.3.0-dev**. `-Drelease=true` produces **0.3.0**. Optimization choices are `Debug`, `ReleaseSafe`, `ReleaseFast`, and `ReleaseSmall`. The wrapper equivalents are `-Optimize Debug`, `-Target aarch64-windows-gnu`, and `-Sanitize $true`.
 
-The build places `ghostty-vt.dll`, `conpty.dll`, and `OpenConsole.exe` beside `termica.exe` (the last two forward Kitty graphics APC sequences; pass `-DTERMICA_BUNDLE_CONPTY=OFF` to use the inbox ConPTY instead).
+`build.ps1 -BuildDir <directory>` (also `-Prefix`) selects a development install prefix; pass the same `-BuildDir` to `run.ps1`. Native `run.ps1` builds first and accepts `-Optimize`, `-Sanitize`, and `-ZigPath`; `-NoBuild` skips compilation. `build.ps1 -Release` delegates to release packaging with the same compiler selection; its temporary package layout is independent of `-BuildDir`.
 
-### Build presets
+Windows installs `ghostty-vt.dll`, `conpty.dll`, and `OpenConsole.exe` beside `zig-out/bin/termica.exe`. The latter two forward Kitty graphics APC sequences; `zig build -Dbundle-conpty=false` selects the inbox ConPTY instead. Release packaging requires the bundled ConPTY.
 
-| Preset | Toolchain |
-|---|---|
-| `llvm-mingw` | `llvm-mingw` clang + lld, Release (default) |
-| `llvm-mingw-debug` | `llvm-mingw` clang + lld, Debug |
-| `release` | `llvm-mingw` without the `-dev` version suffix, for release zips |
-| `gcc` | Any MinGW `gcc` (C23-capable) on `PATH` |
+### Dependency packages and cache recovery
 
-```powershell
-pwsh -File ./build.ps1 -Preset llvm-mingw-debug
-pwsh -File ./run.ps1   -Preset llvm-mingw-debug
+Dependency URLs and content hashes are pinned in `build.zig.zon` and `build-support/graphics/build.zig.zon`; platform libraries and resources are assembled by the native build. The first build fetches SDL3 3.4.20, SDL3_ttf 3.2.2, Lua 5.4.7, tomlc17, bitmap PNG and PlutoSVG support, and libghostty-vt 1.0.1. Cached `curl` steps download the PCRE2 10.46 source archive and, on Windows, ConPTY 1.25.261109001; a Zig host tool verifies their pinned SHA-256 before extraction. Do not replace a hash to bypass a download or integrity failure: version/URL and hash updates belong together.
+
+```sh
+zig build --fetch
+zig build --help
+zig env
 ```
+
+`--fetch` fetches the package dependency tree and exits without compiling; it does not execute the PCRE2 or ConPTY archive steps. Zig stores unpacked packages in `zig-pkg` and compressed packages in its global cache (`global_cache_dir` from `zig env`), separate from `.zig-cache` and installed `zig-out`. If a cached package is incomplete, remove only the affected package entry and fetch again with network access. For an isolated cache use `zig build --fetch --global-cache-dir <directory>` and pass the same option to subsequent builds. `--cache-dir <directory>` redirects the local compilation cache. To build offline, complete a build first so that the archive steps are cached too. Removing `.zig-cache` clears compilation state and the archive downloads, not package-manager downloads.
+
 
 ## Installing or packaging a release (Windows)
 
@@ -76,35 +72,35 @@ Configuration files in `%APPDATA%\termica` are preserved across upgrades and uni
 pwsh -File ./build.ps1 -Release
 ```
 
-Builds the `release` preset, runs `--selftest` from the staged layout, and writes `dist\termica-<version>-windows-<arch>.zip` along with its `.sha256` checksum.
+Runs `zig build -Drelease=true --prefix <stage>`, checks staged `bin/VERSION` and `bin/ARCH`, flattens the executable and runtime dependencies beside the installed licenses and installer, runs the full `--selftest` from that layout, and writes `dist\termica-<version>-windows-<arch>.zip` with its `.sha256`. The self test must prove the bundled ConPTY loaded. `scripts/package.ps1` accepts `-OutputDir`, optional `-Target x86_64-windows-gnu` or `-Target aarch64-windows-gnu`, and explicit `-SkipSelfTest` for hosts unable to execute the target. Cross-compilation does not silently skip validation.
 
 ## Linux, macOS, and WSLg
 
-Build with a C23-capable native compiler and Zig 0.17 on `PATH` (or pass `-DCMAKE_PREFIX_PATH=/path/to/ghostty-vt`):
+Install the native system development packages listed above and use Zig 0.17.1:
 
 ```sh
-cmake -S . -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build/native
-./build/native/termica --selftest                              # Linux
-./build/native/termica                                         # Linux
-./build/native/termica.app/Contents/MacOS/termica --selftest   # macOS
-open build/native/termica.app                                  # macOS
+zig build
+./zig-out/bin/termica --selftest                           # Linux
+./zig-out/bin/termica                                      # Linux
+./zig-out/Termica.app/Contents/MacOS/termica --selftest     # macOS
+open zig-out/Termica.app                                  # macOS
+zig build --prefix /path/to/stage
 ```
 
-From Windows PowerShell, you can build inside WSL and launch via WSLg:
+The macOS app bundle retains its embedded fonts and application identity. `--prefix` changes the installation root; metadata `VERSION` and `ARCH`, README, LICENSE and notices are installed in `bin`, with upstream licenses at the prefix root. SDK/platform search paths can be supplied with `-Dmacos-sdk=...`, `-Dsystem-include-path=...`, `-Dsystem-library-path=...`, and `-Dsystem-framework-path=...`.
+
+From Windows PowerShell, build inside WSL and launch via WSLg:
 
 ```powershell
 wsl.exe --cd $PWD.Path
-# Inside WSL (with Fontconfig, GIO, libpng, X11/Wayland, OpenGL dev packages):
-cmake -S . -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build/native
+# Inside WSL, after installing Linux prerequisites and Zig 0.17.1:
+zig build
 exit
-
 pwsh -File ./run.ps1 -Wsl
 pwsh -File ./run.ps1 -Wsl -WslDistribution Ubuntu -SelfTest
 ```
 
-`run.ps1` accepts `-Font`, `-Size`, `-Preset`, `-SelfTest`, `-Wsl`, `-WslDistribution`, and `-WslBinary`. On WSLg, when `SDL_VIDEO_X11_XRANDR` is unset, `run.ps1` disables SDL's X11 RandR probe to avoid broken RandR outputs.
+`run.ps1` also accepts `-Font`, `-Size`, `-SelfTest`, `-Wsl`, `-WslDistribution`, and `-WslBinary`. WSL launches an existing Linux build and does not use native build options. An explicit `-WslBinary` cannot be combined with `-BuildDir`. WSL arguments are preserved without shell interpolation. On WSLg, when `SDL_VIDEO_X11_XRANDR` is unset, the wrapper disables SDL's X11 RandR probe to avoid broken RandR outputs.
 
 ## Command line
 
@@ -122,16 +118,15 @@ termica.exe --version                # print build revision and libghostty-vt ve
 - Read [DESIGN.md](../DESIGN.md) before modifying `pty.c`, `term.c`, or the input/render paths.
 - Run the self-test suite and ASan/UBSan build:
 
-```powershell
-.\build\llvm-mingw\termica.exe --selftest
-
-cmake -S . -B build/asan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo `
-  -DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang `
-  -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-clang++ `
-  -DTERMICA_SANITIZE=ON
-cmake --build build/asan
-.\build\asan\termica.exe --selftest
+```sh
+zig build test
+zig build window-test                       # Windows window-level tests
+zig build -Dsanitize=true
+zig build test -Dsanitize=true
+zig build -Doptimize=Debug
 ```
+
+Zig supplies UBSan but not the AddressSanitizer runtime. `-Dsanitize=true` instruments Termica, Lua and tomlc17 with ASan and UBSan and links a target-compatible external ASan runtime. Windows x86_64 discovers the LLVM-MinGW runtime through `x86_64-w64-mingw32-clang --print-runtime-dir`; alternatively pass `-Dasan-runtime-path=<runtime-directory>` and `-Dasan-dll=<runtime-DLL>`. Windows ARM64 ASan is not supported by LLVM-MinGW. Linux needs `libasan`; macOS uses the runtime shipped with Apple Clang. Normal development and release builds need no external compiler or sanitizer runtime.
 
 - When updating settings, status bar options, or key bindings, verify the generated reference is in sync:
 

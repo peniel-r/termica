@@ -27,13 +27,14 @@
 ## Quick start (Windows)
 
 ```powershell
-# 1. Toolchain (Scoop)
-scoop install cmake ninja git mingw-mstorsjo-llvm-ucrt
+# 1. Install official Zig 0.17.1 from https://ziglang.org/download/
+#    Extract it and add its directory to PATH (Git is optional).
+zig version  # must print 0.17.1
 
-# 2. Configure & build
+# 2. Native build (ReleaseFast, 0.3.0-dev; output: zig-out/bin)
 pwsh -File ./build.ps1
 
-# 3. Run (or run --selftest)
+# 3. Build and run (add -NoBuild to launch the existing build)
 pwsh -File ./run.ps1
 pwsh -File ./run.ps1 -SelfTest
 ```

@@ -55,6 +55,9 @@ dkms.conf
 *.dwo
 
 build/
+.zig-cache/
+zig-pkg/
+zig-out/
 # Release zips from scripts/package.ps1
 dist/
 

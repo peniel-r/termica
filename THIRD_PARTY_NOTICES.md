@@ -33,10 +33,18 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Windows WinRT headers
+
+Windows desktop notifications use [MinGW-w64](https://www.mingw-w64.org/)
+WinRT declarations, distributed by [MSYS2](https://packages.msys2.org/package/mingw-w64-x86_64-headers)
+and fetched by Zig. The headers are build-time dependencies, licensed under
+ZPL-2.1 and LGPL-2.1-or-later. Their upstream notices are included in
+`licenses/mingw-w64-headers/`.
+
 ## tomlc17
 
 The settings parser is [tomlc17](https://github.com/cktan/tomlc17), fetched by
-CMake at configure time.
+Zig's package manager during the build.
 
 ```text
 MIT License
@@ -65,7 +73,7 @@ SOFTWARE.
 ## Lua 5.4
 
 The configuration and scripting engine is [Lua](https://www.lua.org/) 5.4.7,
-fetched by CMake at configure time and compiled statically.
+fetched by Zig's package manager and compiled statically.
 
 ```text
 Copyright © 1994–2024 Lua.org, PUC-Rio.
@@ -92,7 +100,7 @@ SOFTWARE.
 ## PCRE2
 
 Scrollback regular-expression search uses [PCRE2](https://www.pcre2.org/),
-fetched by CMake and linked statically.
+fetched by Zig's package manager and linked statically.
 
 ```text
 Copyright (c) 1997-2007 University of Cambridge

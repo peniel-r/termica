@@ -3,9 +3,9 @@
     Run termica on Windows or inside WSL.
 
 .DESCRIPTION
-    Launches the program in the current terminal, so its stdout (renderer
-    name, cell size, bold/italic faces) shows up inline - there is no
-    separate console window, because the exe inherits this console.
+    Builds with Zig 0.17.1 before launching natively. -NoBuild runs an existing
+    installation without requiring Zig. The GUI inherits this console and the
+    wrapper waits for its exit. WSL launches an existing Linux build.
 
     The settings file decides the font face and size. -Font and -Size are
     one-run overrides: when they are omitted nothing is passed on the command
@@ -15,7 +15,7 @@
     (this is the documented libghostty-vt flow, see README).
 
     -Wsl launches a Linux build through WSLg. It defaults to
-    build/native/termica and uses the default WSL distribution. Build the
+    zig-out/bin/termica and uses the default WSL distribution. Build the
     Linux binary first using the instructions in README.md.
 
 .PARAMETER Font
@@ -25,9 +25,17 @@
 .PARAMETER Size
     Optional point size. Overrides `[font] size` for this run.
 
-.PARAMETER Preset
-    Which build/ subdirectory to run from. Defaults to llvm-mingw on Windows
-    and native with -Wsl.
+.PARAMETER BuildDir
+    Installation prefix to run from. Defaults to zig-out; the binary is in bin/.
+    Native runs build into this prefix unless -NoBuild is specified.
+.PARAMETER NoBuild
+    Skip the native build and launch the existing installation.
+.PARAMETER ZigPath
+    Native compiler executable. Defaults to the local build/tools toolchain, then PATH.
+.PARAMETER Optimize
+    Native Zig optimization mode. Defaults to ReleaseFast.
+.PARAMETER Sanitize
+    Enable native sanitizer checks during the build.
 
 .PARAMETER SelfTest
     Run "termica --selftest" instead of the GUI.
@@ -39,26 +47,34 @@
     Optional WSL distribution name. Defaults to the system's default distro.
 
 .PARAMETER WslBinary
-    Optional Linux path to a termica executable, for builds outside build/.
-    Cannot be combined with -Preset.
+    Optional Linux path to a termica executable, for custom installations.
+    Cannot be combined with -BuildDir.
 
 .EXAMPLE
     pwsh -File ./run.ps1
     pwsh -File ./run.ps1 -Font C:\Windows\Fonts\consola.ttf -Size 18
     pwsh -File ./run.ps1 -SelfTest
+    pwsh -File ./run.ps1 -NoBuild -SelfTest
+    pwsh -File ./run.ps1 -BuildDir build/dev -Optimize Debug
     pwsh -File ./run.ps1 -Wsl
     pwsh -File ./run.ps1 -Wsl -WslDistribution Ubuntu -SelfTest
-    pwsh -File ./run.ps1 -Wsl -WslBinary /home/user/termica/build/native/termica
+    pwsh -File ./run.ps1 -Wsl -WslBinary /home/user/termica/zig-out/bin/termica
 #>
 [CmdletBinding()]
 param(
     [string] $Font,
     [string] $Size,
-    [string] $Preset = 'llvm-mingw',
+    [string] $BuildDir = 'zig-out',
     [switch] $SelfTest,
     [switch] $Wsl,
     [string] $WslDistribution,
-    [string] $WslBinary
+    [string] $WslBinary,
+    [switch] $NoBuild,
+    [ValidateNotNullOrEmpty()]
+    [string] $ZigPath,
+    [ValidateSet('Debug', 'ReleaseSafe', 'ReleaseFast', 'ReleaseSmall')]
+    [string] $Optimize = 'ReleaseFast',
+    [bool] $Sanitize = $false
 )
 
 $ErrorActionPreference = 'Stop'
@@ -71,9 +87,14 @@ if (-not $Wsl -and ($PSBoundParameters.ContainsKey('WslDistribution') -or
 }
 
 if ($Wsl) {
+    if ($PSBoundParameters.ContainsKey('ZigPath') -or
+        $PSBoundParameters.ContainsKey('Optimize') -or
+        $PSBoundParameters.ContainsKey('Sanitize')) {
+        throw '-ZigPath, -Optimize and -Sanitize are native build options. Build the Linux executable inside WSL first.'
+    }
     if ($PSBoundParameters.ContainsKey('WslBinary') -and
-        $PSBoundParameters.ContainsKey('Preset')) {
-        throw '-WslBinary cannot be combined with -Preset.'
+        $PSBoundParameters.ContainsKey('BuildDir')) {
+        throw '-WslBinary cannot be combined with -BuildDir.'
     }
     if ($PSBoundParameters.ContainsKey('WslDistribution') -and -not $WslDistribution) {
         throw '-WslDistribution must not be empty.'
@@ -83,8 +104,7 @@ if ($Wsl) {
     }
     $wslCommand = Get-Command wsl.exe -ErrorAction Stop
     if (-not $WslBinary) {
-        if (-not $PSBoundParameters.ContainsKey('Preset')) { $Preset = 'native' }
-        $WslBinary = "./build/$Preset/termica"
+        $WslBinary = "$($BuildDir.Replace('\', '/'))/bin/termica"
     }
     $wslBaseArgs = @('--cd', $project)
     if ($WslDistribution) { $wslBaseArgs += @('--distribution', $WslDistribution) }
@@ -137,11 +157,7 @@ if ($Wsl) {
             if (-not $defaultBinary) {
                 throw "WSL executable '$WslBinary' is missing or not executable in the selected distribution."
             }
-            if ($Preset -eq 'native') {
-                $hint = 'In WSL, from this checkout, run: cmake -S . -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release; cmake --build build/native.'
-            } else {
-                $hint = 'Build the selected preset directory inside WSL as described in README.md.'
-            }
+            $hint = 'In WSL, from this checkout, run: zig build (Zig 0.17.1 required). For a custom -BuildDir, use zig build --prefix <directory>.'
             throw "WSL executable '$WslBinary' is missing or not executable. $hint Install the Linux prerequisites in README.md, or pass -WslBinary with an existing Linux build."
         }
         if ($check -ne 0) { exit $check }
@@ -161,9 +177,15 @@ if ($Wsl) {
     exit (Invoke-WslProcess $wslArgs)
 }
 
-$exe = Join-Path $project "build\$Preset\termica.exe"
-if (-not (Test-Path $exe)) {
-    throw "$exe not found - run 'pwsh -File ./build.ps1' first."
+$prefix = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BuildDir)
+if (-not $NoBuild) {
+    $buildOptions = @{ BuildDir = $prefix; Optimize = $Optimize; Sanitize = $Sanitize }
+    if ($ZigPath) { $buildOptions.ZigPath = $ZigPath }
+    & (Join-Path $project 'build.ps1') @buildOptions
+}
+$exe = Join-Path $prefix 'bin/termica.exe'
+if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+    throw "$exe not found - run 'pwsh -File ./build.ps1' for this prefix, or omit -NoBuild."
 }
 
 # termica.exe is a GUI-subsystem executable, so PowerShell returns from it
