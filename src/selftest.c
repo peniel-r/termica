@@ -2961,6 +2961,33 @@ static void test_statusbar_copilot(void)
     check(statusbar_render(&sb, &state, sb.right_format, line, sizeof line, runs, 16) > 0 &&
           strstr(line, "CP 245/300 (82%)") != NULL,
           "statusbar renders $copilot module into bar line");
+    {
+        Statusbar sb_disp;
+        StatusbarUsage ram_u = { 0 };
+        StatusbarState st_disp = { 0 };
+        const char *disp_toml =
+            "format = \"$ram\"\n"
+            "right_format = \"$copilot\"\n"
+            "[ram]\n"
+            "display = \"quantity\"\n"
+            "[copilot]\n"
+            "symbol = \"CP \"\n"
+            "display = \"percent\"\n";
+        statusbar_default(&sb_disp);
+        statusbar_usage(&ram_u, 8000000000ULL, 16000000000ULL, 8000000000ULL);
+        st_disp.ram.value = ram_u.value;
+        st_disp.ram.usage = &ram_u;
+        st_disp.copilot.value = usage.value;
+        st_disp.copilot.usage = &usage;
+        check(statusbar_parse_toml(&sb_disp, disp_toml, strlen(disp_toml)) &&
+              statusbar_render(&sb_disp, &st_disp, sb_disp.format, line, sizeof line, runs, 16) > 0 &&
+              ram_u.quantity[0] != '\0' && strstr(line, ram_u.quantity) != NULL &&
+              strstr(line, "%") == NULL,
+              "ram display = quantity shows quantities without percentage");
+        check(statusbar_render(&sb_disp, &st_disp, sb_disp.right_format, line, sizeof line, runs, 16) > 0 &&
+              strstr(line, "CP 82%") != NULL && strstr(line, "245/300") == NULL,
+              "copilot display = percent shows percentage without quantities");
+    }
     check(statusbar_copilot_parse_json(json_crit, strlen(json_crit), 25, 10, &usage, &sev) &&
           sev == 2,
           "statusbar_copilot_parse_json flags critical severity below threshold");

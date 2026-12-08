@@ -1293,7 +1293,7 @@ static bool extract_terminal(lua_State *L, int table_idx, Settings *s,
                     return false;
                 }
                 lua_Integer v = lua_tointeger(L, -1);
-                if (v < 30 || v > 86400) {
+                if (v < 15 || v > 86400) {
                     set_error(err, cap, "invalid terminal.copilot_poll_seconds");
                     lua_pop(L, 2);
                     return false;

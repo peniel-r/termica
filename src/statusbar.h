@@ -70,6 +70,12 @@ typedef enum {
     STATUSBAR_COPILOT,
     STATUSBAR_MODULE_COUNT
 } StatusbarModuleId;
+typedef enum {
+    STATUSBAR_DISPLAY_BOTH = 0,
+    STATUSBAR_DISPLAY_PERCENT,
+    STATUSBAR_DISPLAY_QUANTITY
+} StatusbarDisplayMode;
+
 
 typedef struct StatusbarModule {
     char format[256];          /* the [text]($style) template          */
@@ -126,6 +132,8 @@ typedef struct StatusbarModule {
     StatusbarStyle parsed_critical;
     int  warn_percent;
     int  critical_percent;
+    /* [ram], [disk], [copilot]: "both" | "percent" | "quantity" (default both). */
+    StatusbarDisplayMode display;
 } StatusbarModule;
 
 #define STATUSBAR_HEIGHT_MAX      96   /* maximum bar / image height (logical px) */
@@ -254,6 +262,7 @@ typedef struct StatusbarUsage {
     char used[32];
     char total[32];
     char free[32];
+    char quantity[64];
 } StatusbarUsage;
 
 void statusbar_usage(StatusbarUsage *out, uint64_t used, uint64_t total,

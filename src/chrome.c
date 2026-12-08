@@ -1690,7 +1690,7 @@ static bool statusbar_copilot_tick(const Statusbar *sb,
     }
     now = SDL_GetTicks();
     if (runtime->last_copilot_check_ms != 0 &&
-        now - runtime->last_copilot_check_ms < 5000)
+        now - runtime->last_copilot_check_ms < 2000)
         return false;
     runtime->last_copilot_check_ms = now;
 

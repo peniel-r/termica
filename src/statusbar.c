@@ -430,6 +430,21 @@ static bool apply_module(Statusbar *sb, int id, toml_datum_t table)
                 statusbar_style_parse(m->style, &m->parsed_style);
                 changed = true;
             }
+        } else if ((id == STATUSBAR_RAM || id == STATUSBAR_DISK ||
+                    id == STATUSBAR_COPILOT) &&
+                   key_is(key, "display") && value.type == TOML_STRING) {
+            if (key_is(value.u.str.ptr, "both")) {
+                m->display = STATUSBAR_DISPLAY_BOTH;
+                changed = true;
+            } else if (key_is(value.u.str.ptr, "percent") ||
+                       key_is(value.u.str.ptr, "percentage")) {
+                m->display = STATUSBAR_DISPLAY_PERCENT;
+                changed = true;
+            } else if (key_is(value.u.str.ptr, "quantity") ||
+                       key_is(value.u.str.ptr, "quantities")) {
+                m->display = STATUSBAR_DISPLAY_QUANTITY;
+                changed = true;
+            }
         } else if ((id == STATUSBAR_DISK || id == STATUSBAR_COPILOT) &&
                    key_is(key, "path") && value.type == TOML_STRING) {
             if (set_string(m->path, sizeof m->path, value.u.str.ptr,
@@ -764,11 +779,12 @@ static bool statusbar_known_key(int id, const char *key)
     if (id == STATUSBAR_CMD_DURATION) return key_is(key, "min_time");
     if (id == STATUSBAR_TIME) return key_is(key, "time_format");
     if (id == STATUSBAR_BUSY) return key_is(key, "idle");
-    if (id == STATUSBAR_DISK) return key_is(key, "path");
+    if (id == STATUSBAR_RAM) return key_is(key, "display");
+    if (id == STATUSBAR_DISK) return key_is(key, "path") || key_is(key, "display");
     if (id == STATUSBAR_COPILOT)
-        return key_is(key, "path") || key_is(key, "style_warning") ||
-               key_is(key, "style_critical") || key_is(key, "warn_percent") ||
-               key_is(key, "critical_percent");
+        return key_is(key, "path") || key_is(key, "display") ||
+               key_is(key, "style_warning") || key_is(key, "style_critical") ||
+               key_is(key, "warn_percent") || key_is(key, "critical_percent");
     if (id == STATUSBAR_CAVA)
         return key_is(key, "bars") || key_is(key, "framerate") ||
                key_is(key, "hide_when_silent") || key_is(key, "bar_chars") ||
@@ -1140,16 +1156,23 @@ void statusbar_format(const Statusbar *sb, char *out, size_t capacity)
                         &sb->modules[STATUSBAR_USER], true);
     append_module_table(out, capacity, &used, "hostname",
                         &sb->modules[STATUSBAR_HOSTNAME], true);
+    static const char *const display_names[] = { "both", "percent", "quantity" };
     append_module_table(out, capacity, &used, "ram",
                         &sb->modules[STATUSBAR_RAM], true);
+    append_kv_string(out, capacity, &used, "display",
+                     display_names[sb->modules[STATUSBAR_RAM].display]);
     append_module_table(out, capacity, &used, "cpu",
                         &sb->modules[STATUSBAR_CPU], true);
     append_module_table(out, capacity, &used, "disk",
                         &sb->modules[STATUSBAR_DISK], true);
     append_kv_string(out, capacity, &used, "path",
                      sb->modules[STATUSBAR_DISK].path);
+    append_kv_string(out, capacity, &used, "display",
+                     display_names[sb->modules[STATUSBAR_DISK].display]);
     append_module_table(out, capacity, &used, "copilot",
                         &sb->modules[STATUSBAR_COPILOT], true);
+    append_kv_string(out, capacity, &used, "display",
+                     display_names[sb->modules[STATUSBAR_COPILOT].display]);
     append_kv_string(out, capacity, &used, "style_warning",
                      sb->modules[STATUSBAR_COPILOT].style_warning);
     append_kv_string(out, capacity, &used, "style_critical",
@@ -1160,7 +1183,6 @@ void statusbar_format(const Statusbar *sb, char *out, size_t capacity)
                   sb->modules[STATUSBAR_COPILOT].critical_percent);
     append_kv_string(out, capacity, &used, "path",
                      sb->modules[STATUSBAR_COPILOT].path);
-
     {
         int idx;
         for (idx = 0; idx < sb->image_count; idx++) {
@@ -1544,6 +1566,8 @@ void statusbar_usage(StatusbarUsage *out, uint64_t used, uint64_t total,
     usage_bytes(out->free, sizeof out->free, available);
     snprintf(out->percentage, sizeof out->percentage, "%.1f%%",
              100.0 * (double)used / (double)total);
+    snprintf(out->quantity, sizeof out->quantity, "%s/%s",
+             out->used, out->total);
     snprintf(out->value, sizeof out->value, "%s/%s (%s)",
              out->used, out->total, out->percentage);
 }
@@ -1814,6 +1838,14 @@ static bool render_module(const StatusbarModule *module,
 
     symbol = value && value->symbol ? value->symbol : module->symbol;
     content = value && value->value ? value->value : "";
+    if (value && value->usage) {
+        if (module->display == STATUSBAR_DISPLAY_PERCENT &&
+            value->usage->percentage[0])
+            content = value->usage->percentage;
+        else if (module->display == STATUSBAR_DISPLAY_QUANTITY &&
+                 value->usage->quantity[0])
+            content = value->usage->quantity;
+    }
     StatusbarStyle mod_style = module_style(module, value);
     StatusbarStyle plain = bar_default_style();
     float scale = value && value->scale > 0.0f ? value->scale : 1.0f;
@@ -2110,6 +2142,7 @@ bool statusbar_copilot_parse_json(const char *json, size_t length,
         snprintf(out->free, sizeof out->free, "\xE2\x88\x9E");
         snprintf(out->total, sizeof out->total, "\xE2\x88\x9E");
         snprintf(out->used, sizeof out->used, "0");
+        snprintf(out->quantity, sizeof out->quantity, "\xE2\x88\x9E");
         return true;
     }
 
@@ -2130,6 +2163,7 @@ bool statusbar_copilot_parse_json(const char *json, size_t length,
     snprintf(out->free, sizeof out->free, "%lld", rem_i);
     snprintf(out->used, sizeof out->used, "%lld", used_i);
     snprintf(out->total, sizeof out->total, "%lld", ent_i);
+    snprintf(out->quantity, sizeof out->quantity, "%lld/%lld", rem_i, ent_i);
     snprintf(out->percentage, sizeof out->percentage, "%.0f%%", pct);
     snprintf(out->value, sizeof out->value, "%lld/%lld (%.0f%%)",
              rem_i, ent_i, pct);

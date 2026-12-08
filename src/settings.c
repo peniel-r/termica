@@ -36,7 +36,7 @@ void settings_default(Settings *settings)
         .cursor_shape     = SETTINGS_CURSOR_AUTO,
         .scrollback_lines = SETTINGS_SCROLLBACK_DEFAULT,
         .ipc              = false,
-        .copilot_poll_seconds = 300,
+        .copilot_poll_seconds = 60,
     };
     colors_preset(&settings->colors, "dark");
     keys_default(&settings->keys);

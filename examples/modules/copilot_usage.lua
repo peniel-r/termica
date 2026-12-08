@@ -9,6 +9,8 @@
 --   require("modules.copilot_usage").setup(config, {
 --     host = "aptv.ghe.com",
 --     position = "bottom_right", -- "top_right" | "bottom_right"
+--     visible = true,            -- set false to start hidden
+--     toggle_key = "Ctrl+Shift+G",
 --     warn_percent = 25,
 --     critical_percent = 10,
 --     detail_key = "Ctrl+Shift+U",
@@ -106,16 +108,19 @@ function M.setup(config, opts)
     local cache_path = opts.cache_path or default_cache_path()
     local host_label = opts.host or "aptv.ghe.com"
     local position = opts.position or "bottom_right"
-    local poll_ms = opts.poll_ms or 30000
+    local poll_ms = opts.poll_ms or 3000
     local warn_pct = opts.warn_percent or 25
     local crit_pct = opts.critical_percent or 10
-    local detail_key = opts.detail_key or "Ctrl+Shift+U"
+    local display = opts.display or "both" -- "both" | "percent" | "quantity"
+    local toggle_key = (opts.toggle_key == nil) and "Ctrl+Shift+G" or opts.toggle_key
+    local detail_key = (opts.detail_key == nil) and "Ctrl+Shift+U" or opts.detail_key
     local toast_low = opts.toast_on_low_budget ~= false
 
+    local state = { visible = opts.visible ~= false }
+    M.state = state
     local last_read_ms = -poll_ms
     local cached = nil
     local warned_level = "ok" -- "ok" | "warn" | "crit"
-
     local function refresh(now_ms, force)
         if force or (now_ms - last_read_ms >= poll_ms) then
             last_read_ms = now_ms
@@ -143,6 +148,9 @@ function M.setup(config, opts)
     end
 
     overlay.add(function(ctx)
+        if not state.visible then
+            return
+        end
         local snap = refresh(ctx.time_ms or 0, false)
         ctx:request_redraw(poll_ms)
         if not snap then
@@ -169,7 +177,13 @@ function M.setup(config, opts)
                 accent = "#e0af68"
             end
             local reset = short_reset_date(snap.reset_date)
-            label = string.format("Copilot %d/%d (%.0f%%)", snap.remaining, snap.entitlement, pct)
+            if display == "percent" or display == "percentage" then
+                label = string.format("Copilot %.0f%%", pct)
+            elseif display == "quantity" or display == "quantities" then
+                label = string.format("Copilot %d/%d", snap.remaining, snap.entitlement)
+            else
+                label = string.format("Copilot %d/%d (%.0f%%)", snap.remaining, snap.entitlement, pct)
+            end
             if reset ~= "" then
                 label = label .. " · " .. reset
             end
@@ -204,6 +218,17 @@ function M.setup(config, opts)
             end
         end
     end)
+
+    if config and toggle_key then
+        config.keys = config.keys or {}
+        config.keys[toggle_key] = termica.action_callback(function(window, _pane)
+            state.visible = not state.visible
+            if state.visible then
+                refresh(0, true)
+            end
+            window:request_redraw()
+        end)
+    end
 
     if config and detail_key then
         config.keys = config.keys or {}

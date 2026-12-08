@@ -31,7 +31,7 @@ function termica.config_builder()
       ipc = false,
       ipc_path = "",
       copilot_host = "",
-      copilot_poll_seconds = 300,
+      copilot_poll_seconds = 60,
       command = {},
       cwd = "",
       env = {},

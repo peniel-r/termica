@@ -9,7 +9,7 @@
 set -eu
 
 HOST="${TERMICA_GHE_HOST:-aptv.ghe.com}"
-INTERVAL=300
+INTERVAL=60
 ONCE=0
 CONFIG_BASE="${XDG_CONFIG_HOME:-$HOME/.config}"
 OUT_FILE="$CONFIG_BASE/termica/integrations/copilot/copilot-usage.json"

@@ -15,7 +15,7 @@
 
 param(
     [string]$HostName = $(if ($env:TERMICA_GHE_HOST) { $env:TERMICA_GHE_HOST } else { "aptv.ghe.com" }),
-    [int]$IntervalSeconds = 300,
+    [int]$IntervalSeconds = 60,
     [switch]$Once,
     [string]$OutFile = $(if ($env:APPDATA) { Join-Path $env:APPDATA "termica\integrations\copilot\copilot-usage.json" } elseif ($env:XDG_CONFIG_HOME) { Join-Path $env:XDG_CONFIG_HOME "termica\integrations\copilot\copilot-usage.json" } else { Join-Path $(if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }) ".config\termica\integrations\copilot\copilot-usage.json" }),
     [string]$TestJson = ""
@@ -240,5 +240,5 @@ if ($Once -or $TestJson) {
 
 while ($true) {
     Invoke-PollOnce
-    Start-Sleep -Seconds ([math]::Max(30, $IntervalSeconds))
+    Start-Sleep -Seconds ([math]::Max(15, $IntervalSeconds))
 }

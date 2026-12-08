@@ -144,8 +144,8 @@ CopilotPoll *copilot_poll_start(const char *host, int interval_seconds)
 
     if (!copilot_poll_valid_host(host))
         return nullptr;
-    if (interval_seconds < 30)
-        interval_seconds = 30;
+    if (interval_seconds < 15)
+        interval_seconds = 15;
     if (interval_seconds > 86400)
         interval_seconds = 86400;
     if (!resolve_poller_script(script, sizeof script))

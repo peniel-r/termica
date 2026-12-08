@@ -131,7 +131,7 @@ Termica can automatically launch and stop the hidden poller for you (no manual b
 
 ```lua
 config.terminal.copilot_host = "aptv.ghe.com"
-config.terminal.copilot_poll_seconds = 300 -- 30..86400 (default 300)
+config.terminal.copilot_poll_seconds = 60 -- 15..86400 (default 60)
 ```
 
 (Or run a manual one-shot check: `pwsh -NoProfile -File "$env:APPDATA\termica\integrations\copilot\ghe-usage-poll.ps1" -HostName aptv.ghe.com -Once`.)
@@ -141,6 +141,8 @@ config.terminal.copilot_poll_seconds = 300 -- 30..86400 (default 300)
 require("modules.copilot_usage").setup(config, {
   host = "aptv.ghe.com",
   position = "bottom_right", -- "top_right" | "bottom_right"
+  visible = true,            -- set false to start hidden
+  toggle_key = "Ctrl+Shift+G",
   warn_percent = 25,
   critical_percent = 10,
   detail_key = "Ctrl+Shift+U",

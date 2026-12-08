@@ -103,7 +103,7 @@ def settings_reference(settings, lua_engine, header):
         'terminal.ipc': ('ipc', 'Boolean; start the opt-in local IPC control server (Windows named pipe / POSIX Unix domain socket) for `termica ctl` and `termica ctl mcp`.'),
         'terminal.ipc_path': (None, 'Optional custom IPC pipe/socket path; empty uses a per-instance default and writes the discovery file.'),
         'terminal.copilot_host': (None, 'GitHub Enterprise or GitHub.com hostname (e.g. `aptv.ghe.com`) to auto-run the background Copilot usage poller; empty disables auto-polling.'),
-        'terminal.copilot_poll_seconds': ('copilot_poll_seconds', 'Integer from 30 to 86400; refresh interval in seconds for the managed Copilot usage poller.'),
+        'terminal.copilot_poll_seconds': ('copilot_poll_seconds', 'Integer from 15 to 86400; refresh interval in seconds for the managed Copilot usage poller.'),
         'colors.scheme': ('preset', '`dark`, `default` (alias for dark), or `light`; applied before individual overrides.'),
         'colors.palette': ('preset', 'Array of up to 16 `#RRGGBB` strings in ANSI order; entries override the scheme.'),
         'colors.foreground': ('preset', 'Default foreground; `#RRGGBB`.'),
@@ -171,7 +171,7 @@ def statusbar_reference(status, header):
     common = re.findall(r'key_is\(key,\s*"([^"]+)"\)', common_part)
     pieces = re.split(r'if \(id == STATUSBAR_(\w+)\)', known)
     module_keys = dict(zip(pieces[1::2], pieces[2::2]))
-    if set(module_keys) != {identifier for _, identifier in modules} - {'GIT_BRANCH', 'USER', 'HOSTNAME', 'RAM', 'CPU'}:
+    if set(module_keys) != {identifier for _, identifier in modules} - {'GIT_BRANCH', 'USER', 'HOSTNAME', 'CPU'}:
         raise ValueError('statusbar module keys changed; inspect generator')
     defaults = function(status, 'set_module_defaults')
     generic = defaults.split('m = &sb->modules[STATUSBAR_', 1)[0]
@@ -244,6 +244,7 @@ def statusbar_reference(status, header):
         'bar_chars': 'UTF-8 glyph ramp from lowest to highest level (at least 2 glyphs).',
         'cava_path': 'Optional path to the `cava` binary; empty searches `PATH`.',
         'path': 'UTF-8 folder; empty follows the active shell working directory, falling back to the application startup directory. Relative paths resolve from the application startup directory.',
+        'display': 'What `$value` shows: `both` (default), `percent` (percentage only), or `quantity` (used/total or remaining/total only).',
         'style_warning': 'Style applied when remaining quota is at or below `warn_percent` (or on auth error).',
         'style_critical': 'Style applied when remaining quota is at or below `critical_percent`.',
         'warn_percent': 'Warning threshold percentage (0–100).',
@@ -270,7 +271,8 @@ def statusbar_reference(status, header):
         rows = []
         for key in names:
             field = 'min_time_ms' if key == 'min_time' else key
-            value = (field_default(module_defaults[identifier], 'm', field) or
+            value = (code('"both"') if key == 'display' else
+                     field_default(module_defaults[identifier], 'm', field) or
                      field_default(generic, 'm', field))
             if value is None:
                 raise ValueError('missing default for ' + name + '.' + key)

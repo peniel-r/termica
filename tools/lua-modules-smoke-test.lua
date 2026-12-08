@@ -451,6 +451,34 @@ do
     check(#u_win.toasts == 1 and u_win.toasts[1]:find("aptv.ghe.com", 1, true) ~= nil and
           u_win.toasts[1]:find("Dec 31", 1, true) ~= nil,
           "copilot_usage detail hotkey showed host and reset date")
+    u_cfg.keys["Ctrl+Shift+G"].__termica_callback(u_win, nil)
+    check(not copilot_usage.state.visible, "copilot_usage toggle key hid the HUD")
+    local hidden_ctx = new_ctx(true)
+    hidden_ctx.time_ms = 6000
+    hooks["render-overlay"](hidden_ctx)
+    check(not has_command(hidden_ctx, "text", function(args)
+              return tostring(args[1]):find("Copilot 42/300", 1, true) ~= nil
+          end),
+          "copilot_usage drew nothing while hidden")
+    u_cfg.keys["Ctrl+Shift+G"].__termica_callback(u_win, nil)
+    check(copilot_usage.state.visible, "copilot_usage toggle key showed the HUD again")
+    local pct_cfg = { keys = {} }
+    copilot_usage.setup(pct_cfg, {
+        host = "aptv.ghe.com",
+        cache_path = usage_file,
+        display = "percent",
+        poll_ms = 1000,
+        toggle_key = false,
+        detail_key = false,
+    })
+    local pct_ctx = new_ctx(true)
+    pct_ctx.time_ms = 7000
+    hooks["render-overlay"](pct_ctx)
+    check(has_command(pct_ctx, "text", function(args)
+              local s = tostring(args[1])
+              return s:find("Copilot 14%", 1, true) ~= nil and s:find("42/300", 1, true) == nil
+          end),
+          "copilot_usage display = percent shows only percentage")
     os.remove(usage_file)
 end
 
