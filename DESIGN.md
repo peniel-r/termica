@@ -138,11 +138,11 @@ sequenceDiagram
 stateDiagram-v2
     [*] --> FirstFit: window created, grid measured
     FirstFit --> Spawned: CreatePseudoConsole(cols x rows)\nCreateProcessW (suspended)
-    Spawned --> Running: assign kill-on-close job, resume
+    Spawned --> Running: assign kill-on-close job, start I/O workers, resume child
     Running --> Running: resize -> ResizePseudoConsole
     Running --> Closing: shell exits (exit, crash)
     Running --> Closing: window closed / Ctrl+Shift+Q
-    Closing --> [*]: ClosePseudoConsole, join reader, close job (kills tree)
+    Closing --> [*]: stop writer, drain during ClosePseudoConsole, join reader, close job
 ```
 
 On Linux and macOS, each session uses an `openpty` master/slave and a new
@@ -187,6 +187,9 @@ These rules are invariants, so don't break them:
    it afterwards.
 5. **Grid refs are snapshots.** They stay valid only until the next mutating
    call. Long-lived anchors use `GhosttyTrackedGridRef`.
+6. **Workers are joined before their state is freed.** See
+   [ADR-026](#adr-026-memory-ownership-and-copy-elision) for shutdown and
+   buffer lifetime rules.
 
 ## Input routing
 
@@ -861,3 +864,37 @@ otherwise.
   and low-overhead 2D chrome/overlay extensibility while zero-hook frames pay
   zero Lua cost. Pre-alpha `termica.toml` compatibility is intentionally
   dropped; `statusbar.toml` and `top_bar.toml` continue working unmodified.
+
+### ADR-026: Memory ownership and copy elision
+
+- **Context:** Termica crosses thread, library, and Lua VM boundaries. Fewer
+  allocations or copies are useful only if ownership and invalidation remain
+  explicit. An arena does not prevent out-of-bounds access or stale pointers.
+- **Decision:**
+  - Scope arenas to data with one release point. [POSIX PTY launch scratch](src/pty_posix.c)
+    owns argument vectors, environment entries, and PATH candidates only for
+    launch. [Lua draw lists](src/lua_render.c) own copied strings until the
+    list is reset; reset the metadata, not the backing bytes, and initialize
+    each entry before publishing it. Keep the [Lua allocator cap](src/lua_engine.c)
+    for independently lived VM objects. Do not introduce a global allocator
+    for objects with unrelated lifetimes.
+  - Borrow only for synchronous consumption within the owner's validity
+    window. [Kitty RGBA uploads](src/image.c) validate dimensions, pitch, and
+    byte length before passing Ghostty-owned pixels to SDL. Cache the texture,
+    not the pixels: terminal mutation invalidates the borrow. Keep conversion
+    for other formats and keep owned copies across deferred or asynchronous
+    boundaries unless the API explicitly transfers ownership.
+  - [Windows PTY shutdown](src/pty.c) stops the writer and keeps the reader
+    draining without publishing output while ConPTY closes. Cancel pending
+    synchronous I/O as needed and confirm worker termination before closing
+    its pipe handle or freeing its buffers and locks. A timeout is not a join.
+    Check size arithmetic before growing a queue or expanding a reply.
+- **Consequences:** Keep the PTY ring-to-parser copy unless profiling shows a
+  material cost. Any replacement must reserve the borrowed bytes until parsing
+  returns, without holding the ring lock while parsing, and preserve FIFO,
+  backpressure, wakeups, and the per-pump work budget. Verify lifetime changes
+  with [sanitizers](docs/building.md#development--verification) and targeted
+  cases such as close under load, image replacement and animation, arena
+  exhaustion and reuse, or ring wrap and split sequences. Measure the affected
+  path against a matching baseline; do not infer idle memory or frame-time
+  gains from allocation counts alone.
