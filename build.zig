@@ -41,6 +41,7 @@ pub fn build(b: *std.Build) !void {
         &.{ "-std=c23", "-Wall", "-Wextra", "-pedantic" };
     exe.root_module.addCSourceFiles(.{ .files = &.{
         "src/main.c", "src/session.c", "src/input.c", "src/render.c", "src/image.c",
+        "src/layout.c",
         "src/chrome.c", "src/colors.c", "src/theme.c", "src/theme_gogh.c", "src/keys.c", "src/term.c", "src/pty.c",
         "src/embed.c", "src/console.c", "src/settings.c", "src/lua_engine.c", "src/lua_render.c",
         "src/ipc.c", "src/copilot_poll.c", "src/statusbar.c", "src/resources.c", "src/resources_test.c", "src/font_lookup.c",
