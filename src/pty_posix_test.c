@@ -89,6 +89,7 @@ static bool wait_for_text(Pty *pty, const char *needle, char *out, size_t cap)
 static void test_spawn_and_environment(const char *directory)
 {
     char error[256], output[8192], actual_cwd[4096], script[1024];
+    char large_value[8193];
     char *resolved = realpath(directory, actual_cwd);
     int fd = open("/dev/null", O_RDONLY);
     int sentinel = fd >= 0 ? fcntl(fd, F_DUPFD, 200) : -1;
@@ -97,18 +98,22 @@ static void test_spawn_and_environment(const char *directory)
         "", "unicode \\; $() \xe9\x9b\xaa"
     };
     PtyEnvEntry env[] = {
-        { "PATH", "/bin:/usr/bin" }, { "TERM", "xterm-custom" },
-        { "Term", "case-sensitive" }, { "TERMICA_TEST", "value with spaces" }
+        { "PATH", "/termica-no-such::/bin:/usr/bin" }, { "TERM", "overridden" },
+        { "TERM", "xterm-custom" }, { "Term", "case-sensitive" },
+        { "TERMICA_TEST", "value with spaces" }, { "TERMICA_LARGE", large_value }
     };
     Pty *pty;
     uint32_t code = 0;
     bool collected;
+    memset(large_value, 'x', sizeof large_value - 1);
+    large_value[sizeof large_value - 1] = '\0';
     snprintf(script, sizeof script,
              "printf 'ARG1:<%%s>\nARG2:<%%s>\nARG3:<%%s>\nENV:<%%s>|<%%s>|<%%s>|<%%s>\n' "
              "\"$1\" \"$2\" \"$3\" \"$TERM\" \"$Term\" \"$TERMICA_TEST\" \"$TERMICA\"; "
+             "printf 'LARGE:<%%s>\n' \"${#TERMICA_LARGE}\"; "
              "pwd; if [ -e /dev/fd/%d ]; then printf LEAK; else printf CLOSED; fi; exit 23",
              sentinel);
-    pty = pty_spawn_posix(argv, 7, directory, env, 4, 80, 24,
+    pty = pty_spawn_posix(argv, 7, directory, env, 6, 80, 24,
                           NULL, NULL, error, sizeof error);
     if (sentinel >= 0) close(sentinel);
     if (fd >= 0) close(fd);
@@ -122,6 +127,8 @@ static void test_spawn_and_environment(const char *directory)
           "POSIX argv preserves empty, quoted and Unicode arguments without evaluation");
     check(strstr(output, "ENV:<xterm-custom>|<case-sensitive>|<value with spaces>|<1>"),
           "POSIX environment overlays are case-sensitive and retain defaults");
+    check(strstr(output, "LARGE:<8192>") != NULL,
+          "POSIX child receives an environment entry larger than a scratch block");
     check(resolved && strstr(output, actual_cwd), "POSIX child uses the UTF-8 working directory");
     check(sentinel >= 0 && strstr(output, "CLOSED") && !strstr(output, "LEAK"),
           "POSIX child closes unrelated inherited descriptors");

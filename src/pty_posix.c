@@ -324,12 +324,59 @@ static void *watcher_main(void *argument)
     return NULL;
 }
 
-static void free_strings(char **items)
+/* Launch arguments, environment and PATH candidates all die at the exec
+ * handshake. Blocks never move, so vectors may borrow strings across blocks. */
+typedef struct SpawnBlock {
+    struct SpawnBlock *next;
+    size_t capacity;
+    alignas(char *) size_t used;
+} SpawnBlock;
+
+static void *spawn_alloc(SpawnBlock **arena, size_t size, size_t alignment)
 {
-    size_t i;
-    if (!items) return;
-    for (i = 0; items[i]; i++) free(items[i]);
-    free(items);
+    SpawnBlock *block = *arena;
+    size_t offset = 0;
+
+    if (block) {
+        size_t remaining = block->capacity - block->used;
+        size_t padding = (0u - block->used) & (alignment - 1);
+        if (padding <= remaining && size <= remaining - padding) {
+            offset = block->used + padding;
+            goto allocated;
+        }
+    }
+    size_t capacity = size < 4096 ? 4096 : size;
+    if (capacity > SIZE_MAX - sizeof *block) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    block = malloc(sizeof *block + capacity);
+    if (!block) return NULL;
+    block->next = *arena;
+    block->capacity = capacity;
+    *arena = block;
+
+allocated:
+    block->used = offset + size;
+    return (unsigned char *)(block + 1) + offset;
+}
+
+static char **spawn_vector(SpawnBlock **arena, size_t count)
+{
+    if (count > SIZE_MAX / sizeof(char *)) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    return spawn_alloc(arena, count * sizeof(char *), alignof(char *));
+}
+
+static void spawn_release(SpawnBlock *block)
+{
+    while (block) {
+        SpawnBlock *next = block->next;
+        free(block);
+        block = next;
+    }
 }
 
 static const char *env_value(char *const *items, const char *key)
@@ -341,7 +388,8 @@ static const char *env_value(char *const *items, const char *key)
     return NULL;
 }
 
-static bool env_set(char **items, const char *key, const char *value)
+static bool env_set(SpawnBlock **arena, char **items, const char *key,
+                    const char *value)
 {
     size_t i, keylen = strlen(key), vallen = strlen(value);
     char *entry;
@@ -349,14 +397,13 @@ static bool env_set(char **items, const char *key, const char *value)
         errno = ENOMEM;
         return false;
     }
-    entry = (char *)malloc(keylen + vallen + 2);
+    entry = spawn_alloc(arena, keylen + vallen + 2, 1);
     if (!entry) return false;
     memcpy(entry, key, keylen);
     entry[keylen] = '=';
     memcpy(entry + keylen + 1, value, vallen + 1);
     for (i = 0; items[i]; i++) {
         if (!strncmp(items[i], key, keylen) && items[i][keylen] == '=') {
-            free(items[i]);
             items[i] = entry;
             return true;
         }
@@ -366,7 +413,8 @@ static bool env_set(char **items, const char *key, const char *value)
     return true;
 }
 
-static char **build_environment(const PtyEnvEntry *extra, int count)
+static char **build_environment(SpawnBlock **arena, const PtyEnvEntry *extra,
+                                int count)
 {
     size_t inherited = 0, i;
     char **items;
@@ -378,61 +426,65 @@ static char **build_environment(const PtyEnvEntry *extra, int count)
         errno = EINVAL;
         return NULL;
     }
-    items = (char **)calloc(inherited + (size_t)count + 5, sizeof *items);
+    items = spawn_vector(arena, inherited + (size_t)count + 5);
     if (!items) return NULL;
     for (i = 0; i < inherited; i++) {
-        items[i] = strdup(environ[i]);
-        if (!items[i]) goto fail;
+        size_t length = strlen(environ[i]) + 1;
+        items[i] = spawn_alloc(arena, length, 1);
+        if (!items[i]) return NULL;
+        memcpy(items[i], environ[i], length);
     }
+    items[inherited] = NULL;
     value = env_value(items, "TERM");
     if ((!value || !*value || !strcasecmp(value, "dumb")) &&
-        !env_set(items, "TERM", "xterm-256color")) goto fail;
+        !env_set(arena, items, "TERM", "xterm-256color")) return NULL;
     value = env_value(items, "COLORTERM");
-    if ((!value || !*value) && !env_set(items, "COLORTERM", "truecolor")) goto fail;
-    if (!env_set(items, "TERMICA", "1") ||
-        !env_set(items, "TERMICA_SHELL_INTEGRATION", "1")) goto fail;
+    if ((!value || !*value) && !env_set(arena, items, "COLORTERM", "truecolor"))
+        return NULL;
+    if (!env_set(arena, items, "TERMICA", "1") ||
+        !env_set(arena, items, "TERMICA_SHELL_INTEGRATION", "1")) return NULL;
     for (i = 0; i < (size_t)count; i++) {
         if (!extra[i].key || !*extra[i].key || strchr(extra[i].key, '=') ||
             !extra[i].value) {
             errno = EINVAL;
-            goto fail;
+            return NULL;
         }
-        if (!env_set(items, extra[i].key, extra[i].value)) goto fail;
+        if (!env_set(arena, items, extra[i].key, extra[i].value)) return NULL;
     }
     return items;
-fail:
-    free_strings(items);
-    return NULL;
 }
 
 /* Resolve PATH into candidate strings before fork. Relative PATH components
  * stay relative so execve resolves them after the child's chdir. */
-static char **build_candidates(const char *program, char *const *environment)
+static char **build_candidates(SpawnBlock **arena, const char *program,
+                               char *const *environment)
 {
     const char *path, *cursor;
     char **result;
     size_t count = 1, index = 0, plen = strlen(program);
     if (strchr(program, '/')) {
-        result = (char **)calloc(2, sizeof *result);
-        if (result) {
-            result[0] = strdup(program);
-            if (!result[0]) { free(result); return NULL; }
-        }
+        result = spawn_vector(arena, 2);
+        if (!result) return NULL;
+        result[0] = (char *)program;
+        result[1] = NULL;
         return result;
     }
     path = env_value(environment, "PATH");
     if (!path) path = "/usr/local/bin:/usr/bin:/bin";
     for (cursor = path; *cursor; cursor++) if (*cursor == ':') count++;
-    result = (char **)calloc(count + 1, sizeof *result);
+    result = spawn_vector(arena, count + 1);
     if (!result) return NULL;
     cursor = path;
     for (;;) {
         const char *end = strchr(cursor, ':');
         size_t length = end ? (size_t)(end - cursor) : strlen(cursor);
         size_t prefix = length ? length : 1;
-        if (prefix > SIZE_MAX - plen - 2) { errno = ENOMEM; goto fail; }
-        result[index] = (char *)malloc(prefix + plen + 2);
-        if (!result[index]) goto fail;
+        if (prefix > SIZE_MAX - 2 || plen > SIZE_MAX - prefix - 2) {
+            errno = ENOMEM;
+            return NULL;
+        }
+        result[index] = spawn_alloc(arena, prefix + plen + 2, 1);
+        if (!result[index]) return NULL;
         if (length) memcpy(result[index], cursor, length);
         else result[index][0] = '.';
         result[index][prefix] = '/';
@@ -441,10 +493,8 @@ static char **build_candidates(const char *program, char *const *environment)
         if (!end) break;
         cursor = end + 1;
     }
+    result[index] = NULL;
     return result;
-fail:
-    free_strings(result);
-    return NULL;
 }
 
 char *pty_default_shell_posix(void)
@@ -689,6 +739,7 @@ Pty *pty_spawn_posix(const char *const *argv, int argc, const char *cwd_utf8,
                      char *error, size_t error_size)
 {
     Pty *pty = NULL;
+    SpawnBlock *scratch = NULL;
     char **environment = NULL, **candidates = NULL, **child_argv = NULL;
     int slave = -1, handshake[2] = {-1, -1}, rc, i;
     struct winsize dimensions;
@@ -721,12 +772,13 @@ Pty *pty_spawn_posix(const char *const *argv, int argc, const char *cwd_utf8,
         set_error(error, error_size, "SIGCHLD discards child status", EINVAL);
         return NULL;
     }
-    child_argv = (char **)calloc((size_t)argc + 1, sizeof *child_argv);
+    child_argv = spawn_vector(&scratch, (size_t)argc + 1);
     if (!child_argv) goto done;
     for (i = 0; i < argc; i++) child_argv[i] = (char *)argv[i];
-    environment = build_environment(env, env_count);
+    child_argv[argc] = NULL;
+    environment = build_environment(&scratch, env, env_count);
     if (!environment) { failure = "environment"; failure_code = errno; goto done; }
-    candidates = build_candidates(argv[0], environment);
+    candidates = build_candidates(&scratch, argv[0], environment);
     if (!candidates) { failure = "command path"; failure_code = errno; goto done; }
     pty = (Pty *)calloc(1, sizeof *pty);
     if (!pty) goto done;
@@ -822,9 +874,7 @@ done:
     if (slave >= 0) close(slave);
     if (handshake[0] >= 0) close(handshake[0]);
     if (handshake[1] >= 0) close(handshake[1]);
-    free(child_argv);
-    free_strings(environment);
-    free_strings(candidates);
+    spawn_release(scratch);
     if (!success) {
         set_error(error, error_size, failure, failure_code ? failure_code : ENOMEM);
         pty_close(pty);
