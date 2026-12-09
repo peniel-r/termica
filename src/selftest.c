@@ -2713,6 +2713,41 @@ static void test_pty_writer_queue(void)
     pty_close(pty);
 }
 
+static void test_pty_close_with_backpressure(void)
+{
+    char error[256];
+    const size_t ring_size = 1024u * 1024u;
+    Pty *pty = pty_spawn(L"powershell.exe -NoProfile -Command "
+                         L"\"[Console]::Write('x' * 2097152); Start-Sleep -Seconds 30\"",
+                         80, 24, NULL, NULL, error, sizeof error);
+    char *input;
+    Uint64 deadline;
+    Uint64 start;
+
+    if (!pty) {
+        check(false, "start child for ConPTY shutdown under backpressure");
+        return;
+    }
+    deadline = SDL_GetTicks() + 5000;
+    while (pty_pending(pty) < ring_size && SDL_GetTicks() < deadline)
+        SDL_Delay(5);
+    check(pty_pending(pty) == ring_size, "ConPTY output backs up before close");
+    input = SDL_malloc(2 * ring_size);
+    if (input) {
+        memset(input, 'x', 2 * ring_size);
+        check(pty_write(pty, input, 2 * ring_size),
+              "ConPTY queues a large write while output is backed up");
+        SDL_free(input);
+    } else {
+        check(false, "allocate the ConPTY backpressure input fixture");
+    }
+    check(!pty_write(pty, "x", SIZE_MAX), "ConPTY rejects an unrepresentable queue size");
+    SDL_Delay(20);
+    start = SDL_GetTicks();
+    pty_close(pty);
+    check(SDL_GetTicks() - start < 5000, "ConPTY closes promptly with unread output");
+}
+
 /* A full ring must request another bounded drain; the last OSC title must
  * arrive without waiting for the status-bar timer to wake the event loop. */
 static void test_session_pump_continuation(void)
@@ -3050,6 +3085,7 @@ int term_selftest(void)
 #ifdef _WIN32
     test_pty();
     test_pty_writer_queue();
+    test_pty_close_with_backpressure();
     test_session_pump_continuation();
     test_clipboard_write_conpty();
     test_kitty_graphics_conpty();

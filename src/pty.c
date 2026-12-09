@@ -46,9 +46,8 @@
 #define PTY_RING_BYTES (1024u * 1024u)
 #define PTY_READ_CHUNK 32768
 
-/* How long pty_close waits for the reader to see the pseudoconsole go
- * away before giving up on it. */
-#define PTY_READER_TIMEOUT_MS 5000
+/* Retry cancellation if shutdown raced with a worker submitting pipe I/O. */
+#define PTY_CANCEL_INTERVAL_MS 10
 #define PTY_EXIT_TIMEOUT_MS 3000
 
 /* The three pseudoconsole entry points, from the bundled conpty.dll when it
@@ -204,7 +203,7 @@ struct Pty {
     bool               wbroken;
 
     bool eof;
-    bool closing;
+    enum { PTY_READ_OPEN, PTY_READ_DRAIN, PTY_READ_STOP } read_state;
     bool wake_pending;      /* one notify per drain, not per chunk    */
 
     PtyNotifyFn notify;
@@ -316,7 +315,7 @@ static void wake_main(Pty *pty)
     bool notify;
 
     EnterCriticalSection(&pty->lock);
-    notify = !pty->wake_pending;
+    notify = pty->read_state == PTY_READ_OPEN && !pty->wake_pending;
     pty->wake_pending = true;
     WakeAllConditionVariable(&pty->has_data);
     LeaveCriticalSection(&pty->lock);
@@ -333,7 +332,7 @@ static DWORD WINAPI reader_main(LPVOID parameter)
 
     for (;;) {
         size_t offset = 0;
-        bool stop = false;
+        bool stop, notify;
 
         /* The output pipe is synchronous; a zero-length read is EOF, and
          * a failed read is EOF too (ERROR_BROKEN_PIPE when the child and
@@ -343,25 +342,30 @@ static DWORD WINAPI reader_main(LPVOID parameter)
             break;
 
         EnterCriticalSection(&pty->lock);
-        while (offset < read && !pty->closing) {
+        while (offset < read && pty->read_state == PTY_READ_OPEN) {
             size_t room;
             size_t take;
 
-            while (pty->ring_length == pty->ring_capacity && !pty->closing)
+            while (pty->ring_length == pty->ring_capacity &&
+                   pty->read_state == PTY_READ_OPEN)
                 SleepConditionVariableCS(&pty->has_space, &pty->lock, 100);
-            if (pty->closing)
+            if (pty->read_state != PTY_READ_OPEN)
                 break;
             room = pty->ring_capacity - pty->ring_length;
             take = read - offset < room ? read - offset : room;
             ring_push(pty, chunk + offset, take);
             offset += take;
         }
-        stop = pty->closing;
+        stop = pty->read_state == PTY_READ_STOP;
+        notify = pty->read_state == PTY_READ_OPEN;
         LeaveCriticalSection(&pty->lock);
 
+        /* Older ClosePseudoConsole implementations synchronously flush
+         * output. Keep draining without publishing bytes during shutdown. */
         if (stop)
             break;
-        wake_main(pty);
+        if (notify)
+            wake_main(pty);
     }
 
     EnterCriticalSection(&pty->lock);
@@ -382,15 +386,17 @@ static bool wqueue_push(Pty *pty, const uint8_t *data, size_t length)
 {
     size_t tail;
     size_t first;
+    size_t needed;
 
-    if (pty->wclosing || pty->wbroken)
+    if (pty->wclosing || pty->wbroken || length > SIZE_MAX - pty->wlen)
         return false;
-    if (pty->wlen + length > pty->wcap) {
+    needed = pty->wlen + length;
+    if (needed > pty->wcap) {
         size_t next_cap = pty->wcap ? pty->wcap : 16384u;
         uint8_t *next_buf;
 
-        while (next_cap < pty->wlen + length) {
-            if (next_cap > ((size_t)-1) / 2u)
+        while (next_cap < needed) {
+            if (next_cap > SIZE_MAX / 2u)
                 return false;
             next_cap *= 2u;
         }
@@ -1035,13 +1041,6 @@ Pty *pty_spawn_ex(const wchar_t *command_line, const char *cwd_utf8,
             AssignProcessToJobObject(pty->job, pty->process);
     }
 
-    if (ResumeThread(process.hThread) == (DWORD)-1) {
-        describe_win32_error(error, error_size, "ResumeThread");
-        goto done;
-    }
-    CloseHandle(process.hThread);
-    process.hThread = NULL;
-
     pty->reader = CreateThread(NULL, 0, reader_main, pty, 0, NULL);
     if (!pty->reader) {
         describe_win32_error(error, error_size, "CreateThread (reader)");
@@ -1052,6 +1051,13 @@ Pty *pty_spawn_ex(const wchar_t *command_line, const char *cwd_utf8,
         describe_win32_error(error, error_size, "CreateThread (writer)");
         goto done;
     }
+    if (ResumeThread(process.hThread) == (DWORD)-1) {
+        describe_win32_error(error, error_size, "ResumeThread");
+        goto done;
+    }
+    CloseHandle(process.hThread);
+    process.hThread = NULL;
+
     ok = true;
 
 done:
@@ -1221,6 +1227,8 @@ bool pty_write_reply(Pty *pty, const void *data, size_t length)
     }
     if (i + 1 >= length)
         return pty_write(pty, data, length);
+    if (length > SIZE_MAX / PTY_KEY_EVENT_MAX)
+        return false;
     encoded = (uint8_t *)malloc(length * PTY_KEY_EVENT_MAX);
     if (!encoded)
         return false;
@@ -1282,6 +1290,23 @@ bool pty_exit_code(Pty *pty, uint32_t *code)
 /* Close                                                                      */
 /* ------------------------------------------------------------------------- */
 
+static void join_io_thread(HANDLE thread)
+{
+    DWORD result;
+
+    if (!thread)
+        return;
+    result = WaitForSingleObject(thread, 0);
+    while (result == WAIT_TIMEOUT) {
+        CancelSynchronousIo(thread);
+        result = WaitForSingleObject(thread, PTY_CANCEL_INTERVAL_MS);
+    }
+    /* Never free the worker's state without confirming termination. */
+    if (result != WAIT_OBJECT_0)
+        abort();
+    CloseHandle(thread);
+}
+
 static void pty_free(Pty *pty)
 {
     if (!pty)
@@ -1289,7 +1314,7 @@ static void pty_free(Pty *pty)
 
     if (pty->lock_ready) {
         EnterCriticalSection(&pty->lock);
-        pty->closing = true;
+        pty->read_state = PTY_READ_DRAIN;
         WakeAllConditionVariable(&pty->has_space);
         LeaveCriticalSection(&pty->lock);
     }
@@ -1300,30 +1325,21 @@ static void pty_free(Pty *pty)
         LeaveCriticalSection(&pty->wlock);
     }
 
-    /* Closing the pseudoconsole ends conhost's session; that closes the
-     * output pipe, which unblocks ReadFile, which ends the reader thread. */
-    if (pty->console) {
-        conpty_api.close(pty->console);
-        pty->console = NULL;
-    }
-    if (pty->input != INVALID_HANDLE_VALUE) {
+    join_io_thread(pty->writer);
+    if (pty->input != INVALID_HANDLE_VALUE)
         CloseHandle(pty->input);
-        pty->input = INVALID_HANDLE_VALUE;
-    }
-    if (pty->output != INVALID_HANDLE_VALUE) {
-        CloseHandle(pty->output);
-        pty->output = INVALID_HANDLE_VALUE;
-    }
-    if (pty->writer) {
-        WaitForSingleObject(pty->writer, PTY_READER_TIMEOUT_MS);
-        CloseHandle(pty->writer);
-        pty->writer = NULL;
-    }
+
+    /* Keep the reader and its pipe alive while conhost flushes its output. */
+    if (pty->console)
+        conpty_api.close(pty->console);
     if (pty->reader) {
-        WaitForSingleObject(pty->reader, PTY_READER_TIMEOUT_MS);
-        CloseHandle(pty->reader);
-        pty->reader = NULL;
+        EnterCriticalSection(&pty->lock);
+        pty->read_state = PTY_READ_STOP;
+        LeaveCriticalSection(&pty->lock);
+        join_io_thread(pty->reader);
     }
+    if (pty->output != INVALID_HANDLE_VALUE)
+        CloseHandle(pty->output);
 
     /* Kill whatever the shell left behind, then make sure the direct child
      * is gone before its handle is released. */
