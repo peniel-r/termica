@@ -71,6 +71,7 @@ typedef struct LuaDrawContext {
     int          cell_height;
     uint64_t     time_ms;
     bool         focused;
+    bool         zen_mode;
     int          active_tab;
     int          tab_count;
     const char  *backdrop;
@@ -398,6 +399,7 @@ static int l_ctx_index(lua_State *L)
     if (strcmp(key, "cell_height") == 0) { lua_pushinteger(L, ctx->cell_height); return 1; }
     if (strcmp(key, "time_ms") == 0)     { lua_pushinteger(L, (lua_Integer)ctx->time_ms); return 1; }
     if (strcmp(key, "focused") == 0)     { lua_pushboolean(L, ctx->focused); return 1; }
+    if (strcmp(key, "zen_mode") == 0)    { lua_pushboolean(L, ctx->zen_mode); return 1; }
     if (strcmp(key, "active_tab") == 0)  { lua_pushinteger(L, ctx->active_tab); return 1; }
     if (strcmp(key, "tab_count") == 0)   { lua_pushinteger(L, ctx->tab_count); return 1; }
     if (strcmp(key, "backdrop") == 0)    { lua_pushstring(L, ctx->backdrop ? ctx->backdrop : "panel"); return 1; }
@@ -544,6 +546,8 @@ static void push_render_ctx_cb(lua_State *L, void *userdata)
         args->focused, app->active_session + 1, app->session_count,
         settings_backdrop_name((int)app->backdrop), app->panel_opacity,
         &args->guard);
+    if (args->guard)
+        ((LuaDrawContext *)args->guard)->zen_mode = app->zen_mode;
 }
 
 static void run_render_hook(App *app, enum LuaHookKind kind,

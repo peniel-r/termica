@@ -34,6 +34,11 @@ On Windows, files live in `%APPDATA%\termica\`: `termica.lua`, `statusbar.toml`,
 | `statusbar` | `true` | Boolean; show or hide the fixed bottom status bar. |
 | `top_bar` | `false` | Boolean; show or hide the fixed top bar. |
 
+**Zen mode:** Press `Ctrl+Shift+Z` to hide the title bar, tab strip, and both status bars. Termica centers itself at 85% of the current monitor’s usable width and height (Wayland compositors control positioning). Press it again to restore the previous placement and current configured chrome. Zen mode pauses managed Copilot polling and scheduled bar updates; in-flight Lua jobs can finish. The mode is not saved.
+
+To rebind the toggle, set `config.keys["Ctrl+Shift+Z"] = termica.action.DisableDefaultAssignment` and bind another chord to `termica.action.ToggleZenMode`. Lua draw hooks can read `ctx.zen_mode`.
+
+
 ### `config.terminal`
 
 | Key | Default | Meaning / accepted value |

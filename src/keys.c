@@ -138,6 +138,7 @@ static const NamedAction ACTION_NAMES[] = {
     { "next_tab",         KEY_ACTION_NEXT_TAB },
     { "prev_tab",         KEY_ACTION_PREV_TAB },
     { "toggle_tab_bar",   KEY_ACTION_TOGGLE_TAB_BAR },
+    { "toggle_zen_mode",  KEY_ACTION_TOGGLE_ZEN_MODE },
     { "search",           KEY_ACTION_SEARCH },
     { "quit",             KEY_ACTION_QUIT },
 };
@@ -451,5 +452,6 @@ void keys_default(KeyMap *map)
     keys_set(map, SDL_SCANCODE_TAB,      KEY_MOD_CTRL,  KEY_ACTION_NEXT_TAB);
     keys_set(map, SDL_SCANCODE_TAB,      cs,            KEY_ACTION_PREV_TAB);
     keys_set(map, SDL_SCANCODE_H,        cs,            KEY_ACTION_TOGGLE_TAB_BAR);
+    keys_set(map, SDL_SCANCODE_Z, cs, KEY_ACTION_TOGGLE_ZEN_MODE);
     keys_set(map, SDL_SCANCODE_F,        cs,            KEY_ACTION_SEARCH);
 }

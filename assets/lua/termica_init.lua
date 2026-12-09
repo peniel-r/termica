@@ -68,6 +68,7 @@ termica.action = {
   NextTab = "next_tab",
   PrevTab = "prev_tab",
   ToggleTabBar = "toggle_tab_bar",
+  ToggleZenMode = "toggle_zen_mode",
   Search = "search",
   Quit = "quit",
 }

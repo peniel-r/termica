@@ -388,7 +388,7 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
     if (s->search.open && action != KEY_ACTION_QUIT &&
         action != KEY_ACTION_NEW_TAB && action != KEY_ACTION_CLOSE_TAB &&
         action != KEY_ACTION_NEXT_TAB && action != KEY_ACTION_PREV_TAB &&
-        action != KEY_ACTION_TOGGLE_TAB_BAR) {
+        action != KEY_ACTION_TOGGLE_TAB_BAR && action != KEY_ACTION_TOGGLE_ZEN_MODE) {
         search_key(app, s, event, action);
         return;
     }
@@ -415,6 +415,10 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
             toast_active_tab(app);
         return;
     }
+    case KEY_ACTION_TOGGLE_ZEN_MODE:
+        if (!event->repeat)
+            app_toggle_zen_mode(app);
+        return;
     case KEY_ACTION_TOGGLE_TAB_BAR:
         if (!event->repeat) {
             app_toggle_tab_bar(app);

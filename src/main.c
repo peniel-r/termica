@@ -312,11 +312,28 @@ static void sync_ipc(App *app)
         toast_show(TOAST_WARNING, err[0] ? err : "Could not start local IPC server");
 }
 
+static int SDLCALL stop_zen_poller(void *poll)
+{
+    copilot_poll_stop(poll);
+    return 0;
+}
+
 static void sync_copilot_poll(App *app)
 {
     const char *host = app->settings.copilot_host;
     int interval = app->settings.copilot_poll_seconds;
 
+    if (app->zen_mode) {
+        if (app->copilot_poll) {
+            SDL_Thread *worker = SDL_CreateThread(stop_zen_poller, "stop Copilot", app->copilot_poll);
+            if (worker)
+                SDL_DetachThread(worker);
+            else
+                copilot_poll_stop(app->copilot_poll);
+            app->copilot_poll = NULL;
+        }
+        return;
+    }
     if (!host[0]) {
         if (app->copilot_poll) {
             copilot_poll_stop(app->copilot_poll);
@@ -570,9 +587,82 @@ static void sync_bar_cava(App *app, const Statusbar *sb,
 static void sync_cava(App *app)
 {
     sync_bar_cava(app, &app->statusbar, &app->statusbar_runtime,
-                   app->settings.statusbar);
+                   !app->zen_mode && app->settings.statusbar);
     sync_bar_cava(app, &app->top_bar, &app->top_bar_runtime,
-                   app->settings.top_bar);
+                   !app->zen_mode && app->settings.top_bar);
+}
+
+void app_toggle_zen_mode(App *app)
+{
+    SDL_Window *window = app->window;
+    SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+    bool enter = !app->zen_mode;
+    bool maximized = (flags & SDL_WINDOW_MAXIMIZED) != 0;
+    WindowDecoration decoration = (WindowDecoration)app->settings.decoration;
+    bool title = !enter && app->settings.title_bar && decoration != WINDOW_DECORATION_NATIVE;
+    SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+    SDL_Rect bounds;
+
+    if (flags & SDL_WINDOW_FULLSCREEN)
+        return;
+    if (enter) {
+        if (!SDL_GetDisplayUsableBounds(display, &bounds))
+            return;
+        if (maximized) {
+            SDL_RestoreWindow(window);
+            SDL_SyncWindow(window);
+        }
+        SDL_Rect *saved = &app->zen_restore_bounds;
+        SDL_GetWindowPosition(window, &saved->x, &saved->y);
+        SDL_GetWindowSize(window, &saved->w, &saved->h);
+        app->zen_was_maximized = maximized;
+        if (decoration == WINDOW_DECORATION_NATIVE)
+            decoration = WINDOW_DECORATION_ROUNDED;
+        int w = bounds.w * 85 / 100;
+        int h = bounds.h * 85 / 100;
+        bounds = (SDL_Rect){ bounds.x + (bounds.w - w) / 2,
+                             bounds.y + (bounds.h - h) / 2, w, h };
+    } else {
+        bounds = app->zen_restore_bounds;
+        SDL_Rect work;
+        if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForRect(&bounds), &work) &&
+            !SDL_HasRectIntersection(&bounds, &work)) {
+            bounds.w = SDL_min(bounds.w, work.w);
+            bounds.h = SDL_min(bounds.h, work.h);
+            bounds.x = work.x + (work.w - bounds.w) / 2;
+            bounds.y = work.y + (work.h - bounds.h) / 2;
+        }
+    }
+    if (!window_set_decoration(window, decoration, title)) {
+        if (enter && maximized)
+            SDL_MaximizeWindow(window);
+        toast_show(TOAST_WARNING, "Unable to change Zen mode decoration");
+        app->needs_redraw = true;
+        return;
+    }
+    app->zen_mode = enter;
+    app->decoration = decoration;
+    app->title_bar = title;
+    if (!enter && maximized) {
+        SDL_RestoreWindow(window);
+        SDL_SyncWindow(window);
+    }
+    SDL_SetWindowSize(window, bounds.w, bounds.h);
+    if (strcmp(SDL_GetCurrentVideoDriver(), "wayland") != 0)
+        SDL_SetWindowPosition(window, bounds.x, bounds.y);
+    SDL_SyncWindow(window);
+    if (!enter && app->zen_was_maximized)
+        SDL_MaximizeWindow(window);
+    app->backdrop = window_sync_chrome(window, (WindowBackdrop)app->settings.backdrop,
+                                       decoration, chrome_corner_radius(app));
+    sync_copilot_poll(app);
+    sync_cava(app);
+    fit_grid(app);
+    render_invalidate(app);
+    if (app->lua_render)
+        lua_render_invalidate(app->lua_render);
+    lua_engine_mark_statusbar_dirty(app->lua);
+    app->needs_redraw = true;
 }
 
 /* Kitty graphics animations ask for one redraw at a time. The frame computes
@@ -845,7 +935,10 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                 }
                 if (diff & SETTINGS_DIFF_WINDOW) {
                     WindowDecoration decoration = (WindowDecoration)next.decoration;
-                    bool title_bar = next.title_bar && decoration != WINDOW_DECORATION_NATIVE;
+                    if (app->zen_mode && decoration == WINDOW_DECORATION_NATIVE)
+                        decoration = WINDOW_DECORATION_ROUNDED;
+                    bool title_bar = !app->zen_mode && next.title_bar &&
+                                     decoration != WINDOW_DECORATION_NATIVE;
                     if ((decoration != app->decoration || title_bar != app->title_bar) &&
                         !window_set_decoration(app->window, decoration, title_bar)) {
                         toast_show(TOAST_WARNING, "Configuration reload: unable to change window frame");
@@ -1507,8 +1600,8 @@ int main(int argc, char **argv)
             app.needs_redraw = true;
         if (lua_engine_statusbar_is_dirty(app.lua) &&
             lua_engine_tick_statusbar(app.lua, &app,
-                                      &app.statusbar, app.settings.statusbar,
-                                      &app.top_bar, app.settings.top_bar))
+                                      &app.statusbar, !app.zen_mode && app.settings.statusbar,
+                                      &app.top_bar, !app.zen_mode && app.settings.top_bar))
             app.needs_redraw = true;
 
         /* Coalesce micro-bursts (e.g. ConPTY passthrough splitting a single

@@ -115,6 +115,9 @@ typedef struct App {
     WindowBackdrop   backdrop;
     WindowDecoration decoration;
     bool             title_bar;       /* the custom title bar is drawn     */
+    bool             zen_mode;
+    bool             zen_was_maximized;
+    SDL_Rect         zen_restore_bounds;
     int              title_hover;     /* button under the pointer, or -1   */
 
     int              grid_left;       /* pixel position of cell 0,0        */
@@ -218,6 +221,7 @@ void app_close_tab(App *app, int index);
 void app_switch_tab(App *app, int index);
 void app_next_tab(App *app, int delta);
 void app_toggle_tab_bar(App *app);
+void app_toggle_zen_mode(App *app);
 
 /* Apply a named theme (TOML file or built-in preset) live across all tabs,
  * persist to ui_overrides.toml, and trigger redraw. */

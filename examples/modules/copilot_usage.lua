@@ -148,7 +148,7 @@ function M.setup(config, opts)
     end
 
     overlay.add(function(ctx)
-        if not state.visible then
+        if ctx.zen_mode or not state.visible then
             return
         end
         local snap = refresh(ctx.time_ms or 0, false)

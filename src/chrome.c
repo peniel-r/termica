@@ -105,7 +105,7 @@ int chrome_title_bar_height(const App *app)
 
 bool chrome_tab_strip_visible(const App *app)
 {
-    return app && app->settings.tab_bar && app->session_count > 1;
+    return app && !app->zen_mode && app->settings.tab_bar && app->session_count > 1;
 }
 
 static int chrome_header_height(const App *app)
@@ -146,13 +146,13 @@ int chrome_statusbar_height(const App *app)
 {
     return app ? statusbar_height(app, &app->statusbar,
                                   &app->statusbar_glyphs,
-                                  app->settings.statusbar) : 0;
+                                  !app->zen_mode && app->settings.statusbar) : 0;
 }
 
 int chrome_top_bar_height(const App *app)
 {
     return app ? statusbar_height(app, &app->top_bar, &app->top_bar_glyphs,
-                                  app->settings.top_bar) : 0;
+                                  !app->zen_mode && app->settings.top_bar) : 0;
 }
 
 int chrome_statusbar_bottom_height(const App *app)
@@ -1719,19 +1719,20 @@ static bool statusbar_copilot_tick(const Statusbar *sb,
 void chrome_statusbar_tick(App *app)
 {
     const Session *s = app_active_session_const(app);
+    bool bottom = !app->zen_mode && app->settings.statusbar;
+    bool top = !app->zen_mode && app->settings.top_bar;
     bool redraw = statusbar_resources_tick(app, &app->statusbar,
                                            &app->statusbar_runtime,
-                                           app->settings.statusbar);
+                                           bottom);
     redraw |= statusbar_resources_tick(app, &app->top_bar,
                                        &app->top_bar_runtime,
-                                       app->settings.top_bar);
+                                       top);
     redraw |= statusbar_copilot_tick(&app->statusbar, &app->statusbar_runtime,
-                                     app->settings.statusbar);
+                                     bottom);
     redraw |= statusbar_copilot_tick(&app->top_bar, &app->top_bar_runtime,
-                                     app->settings.top_bar);
+                                     top);
     redraw |= lua_engine_tick_statusbar(app->lua, app,
-                                        &app->statusbar, app->settings.statusbar,
-                                        &app->top_bar, app->settings.top_bar);
+                                        &app->statusbar, bottom, &app->top_bar, top);
     time_t now;
     struct tm local;
     int second;
@@ -1739,7 +1740,7 @@ void chrome_statusbar_tick(App *app)
     if (s && search_pending(&s->search))
         redraw = true;
 
-    if (app->settings.statusbar || app->settings.top_bar) {
+    if (bottom || top) {
         if (s && s->term.command_running && app->busy_frame_count > 0) {
             app->busy_frame_index =
                 (app->busy_frame_index + 1) % app->busy_frame_count;
