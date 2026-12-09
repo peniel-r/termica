@@ -23,6 +23,7 @@
 #include "image.h"
 #include "input.h"
 #include "keys.h"
+#include "layout.h"
 #include "lua_engine.h"
 #include "ipc.h"
 #include "copilot_poll.h"
@@ -2829,6 +2830,36 @@ static void test_session_pump_continuation(void)
 #endif
 
 /* 2.2: tab keybindings, tab labels and multi-session lifecycle. */
+static void test_layout_ownership(void)
+{
+    Layout layout;
+    layout_init(&layout);
+    Workspace *workspace = layout_add_workspace(&layout, "main");
+    Pane *first = workspace ? layout_create_pane(&layout, 0, NULL) : NULL;
+    Tab *tab = first ? layout_add_tab(&layout, workspace, first) : NULL;
+    Pane *second = tab ? layout_create_pane(&layout, 0, NULL) : NULL;
+
+    if (!second) {
+        check(false, "create layout ownership fixture");
+        layout_free(&layout, NULL, NULL);
+        return;
+    }
+    uint32_t discarded = second->id;
+    check(!layout_split_pane(&layout, tab, 0, SPLIT_LEFT_RIGHT, 0.5f, second) &&
+          layout_discard_unattached_pane(&layout, discarded, NULL, NULL) &&
+          !layout_find_pane(&layout, discarded) && tab->active_pane_id == first->id,
+          "failed split can roll back without changing the active pane");
+
+    second = layout_create_pane(&layout, 0, NULL);
+    check(second && second->id > discarded &&
+          layout_split_pane(&layout, tab, first->id, SPLIT_TOP_BOTTOM, 0.5f, second) &&
+          !layout_add_tab(&layout, workspace, second) &&
+          !layout_discard_unattached_pane(&layout, second->id, NULL, NULL) &&
+          layout_tab_pane_count(tab) == 2,
+          "an attached pane cannot be registered in a second tree or discarded");
+    layout_free(&layout, NULL, NULL);
+}
+
 static void test_tabs(void)
 {
     KeyMap map;
@@ -3092,6 +3123,7 @@ int term_selftest(void)
     test_color_schemes();
     test_bell();
     test_tabs();
+    test_layout_ownership();
     test_tab_pointer_geometry();
     test_statusbar_settings();
     test_statusbar_render();
