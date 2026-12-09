@@ -88,20 +88,43 @@ static ImageCache *cache_get(ImageCache **cache, SDL_Renderer *renderer)
     return result;
 }
 
-/* The image's pixels, converted to the RGBA32 layout SDL wants. The caller
- * owns the returned buffer. */
-static uint8_t *image_pixels(Term *term, uint32_t id, uint32_t *out_width,
-                             uint32_t *out_height)
+static uint8_t *expand_rgba(const uint8_t *pixels, size_t count, size_t channels)
+{
+    uint8_t *rgba = SDL_malloc(count * 4);
+
+    if (!rgba)
+        return NULL;
+    if (channels == 3) {
+        for (size_t i = 0; i < count; i++) {
+            rgba[i * 4 + 0] = pixels[i * 3 + 0];
+            rgba[i * 4 + 1] = pixels[i * 3 + 1];
+            rgba[i * 4 + 2] = pixels[i * 3 + 2];
+            rgba[i * 4 + 3] = 255;
+        }
+    } else {
+        for (size_t i = 0; i < count; i++) {
+            uint8_t gray = pixels[i * channels];
+
+            rgba[i * 4 + 0] = gray;
+            rgba[i * 4 + 1] = gray;
+            rgba[i * 4 + 2] = gray;
+            rgba[i * 4 + 3] = channels == 2 ? pixels[i * 2 + 1] : 255;
+        }
+    }
+    return rgba;
+}
+
+static SDL_Texture *upload_texture(SDL_Renderer *renderer, Term *term,
+                                   uint32_t id, size_t *out_bytes)
 {
     GhosttyKittyGraphics graphics = NULL;
     GhosttyKittyGraphicsImage image;
-    GhosttyKittyImageFormat format = GHOSTTY_KITTY_IMAGE_FORMAT_RGBA;
+    GhosttyKittyImageFormat format;
     GhosttyString pixels = { 0 };
-    uint32_t width = 0;
-    uint32_t height = 0;
-    size_t count;
-    size_t index;
-    uint8_t *rgba;
+    uint32_t width = 0, height = 0;
+    size_t count, channels;
+    uint8_t *converted = NULL;
+    SDL_Texture *texture;
 
     if (!term || !term->handle)
         return NULL;
@@ -125,104 +148,40 @@ static uint8_t *image_pixels(Term *term, uint32_t id, uint32_t *out_width,
             GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS,
             &pixels) != GHOSTTY_SUCCESS)
         return NULL;
-    if (width == 0 || height == 0 || !pixels.ptr ||
-        (size_t)width > SIZE_MAX / (size_t)height)
+    if (!width || !height || !pixels.ptr || width > (uint32_t)INT_MAX / 4 ||
+        height > (uint32_t)INT_MAX || (size_t)height > SIZE_MAX / 4 / width)
         return NULL;
-    count = (size_t)width * (size_t)height;
-    if (count > SIZE_MAX / 4)
-        return NULL;
-
-    rgba = SDL_malloc(count * 4);
-    if (!rgba)
-        return NULL;
-
+    count = (size_t)width * height;
     switch (format) {
-    case GHOSTTY_KITTY_IMAGE_FORMAT_RGB:
-        if (pixels.len < count * 3) {
-            SDL_free(rgba);
-            return NULL;
-        }
-        for (index = 0; index < count; index++) {
-            rgba[index * 4 + 0] = pixels.ptr[index * 3 + 0];
-            rgba[index * 4 + 1] = pixels.ptr[index * 3 + 1];
-            rgba[index * 4 + 2] = pixels.ptr[index * 3 + 2];
-            rgba[index * 4 + 3] = 255;
-        }
-        break;
-    case GHOSTTY_KITTY_IMAGE_FORMAT_RGBA:
-        if (pixels.len < count * 4) {
-            SDL_free(rgba);
-            return NULL;
-        }
-        memcpy(rgba, pixels.ptr, count * 4);
-        break;
-    case GHOSTTY_KITTY_IMAGE_FORMAT_GRAY:
-        if (pixels.len < count) {
-            SDL_free(rgba);
-            return NULL;
-        }
-        for (index = 0; index < count; index++) {
-            uint8_t value = pixels.ptr[index];
-
-            rgba[index * 4 + 0] = value;
-            rgba[index * 4 + 1] = value;
-            rgba[index * 4 + 2] = value;
-            rgba[index * 4 + 3] = 255;
-        }
-        break;
-    case GHOSTTY_KITTY_IMAGE_FORMAT_GRAY_ALPHA:
-        if (pixels.len < count * 2) {
-            SDL_free(rgba);
-            return NULL;
-        }
-        for (index = 0; index < count; index++) {
-            uint8_t value = pixels.ptr[index * 2 + 0];
-
-            rgba[index * 4 + 0] = value;
-            rgba[index * 4 + 1] = value;
-            rgba[index * 4 + 2] = value;
-            rgba[index * 4 + 3] = pixels.ptr[index * 2 + 1];
-        }
-        break;
-    default:
-        SDL_free(rgba);
+    case GHOSTTY_KITTY_IMAGE_FORMAT_RGBA:       channels = 4; break;
+    case GHOSTTY_KITTY_IMAGE_FORMAT_RGB:        channels = 3; break;
+    case GHOSTTY_KITTY_IMAGE_FORMAT_GRAY_ALPHA: channels = 2; break;
+    case GHOSTTY_KITTY_IMAGE_FORMAT_GRAY:       channels = 1; break;
+    default: return NULL;
+    }
+    if (pixels.len < count * channels)
         return NULL;
+    if (channels != 4) {
+        converted = expand_rgba(pixels.ptr, count, channels);
+        if (!converted)
+            return NULL;
     }
 
-    *out_width = width;
-    *out_height = height;
-    return rgba;
-}
-
-static SDL_Texture *upload_texture(SDL_Renderer *renderer, Term *term,
-                                   uint32_t id, uint32_t *out_width,
-                                   uint32_t *out_height)
-{
-    uint32_t width = 0;
-    uint32_t height = 0;
-    uint8_t *pixels = image_pixels(term, id, &width, &height);
-    SDL_Texture *texture;
-
-    if (!pixels)
-        return NULL;
-    if (width > (uint32_t)INT_MAX || height > (uint32_t)INT_MAX ||
-        width > (uint32_t)INT_MAX / 4) {
-        SDL_free(pixels);
-        return NULL;
-    }
+    /* Ghostty owns RGBA pixels until the terminal is next modified. SDL
+     * consumes them during this call; only the resulting texture is cached. */
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
                                 SDL_TEXTUREACCESS_STATIC, (int)width,
                                 (int)height);
     if (texture &&
         (!SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND) ||
          !SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_LINEAR) ||
-         !SDL_UpdateTexture(texture, NULL, pixels, (int)width * 4))) {
+         !SDL_UpdateTexture(texture, NULL, converted ? converted : pixels.ptr,
+                            (int)width * 4))) {
         SDL_DestroyTexture(texture);
         texture = NULL;
     }
-    SDL_free(pixels);
-    *out_width = width;
-    *out_height = height;
+    SDL_free(converted);
+    *out_bytes = count * 4;
     return texture;
 }
 
@@ -234,8 +193,6 @@ static SDL_Texture *image_texture(ImageCache *cache, SDL_Renderer *renderer,
 {
     ImageEntry *entry = NULL;
     SDL_Texture *texture;
-    uint32_t width = 0;
-    uint32_t height = 0;
     size_t bytes;
     int i;
 
@@ -251,14 +208,9 @@ static SDL_Texture *image_texture(ImageCache *cache, SDL_Renderer *renderer,
         return entry->texture;
     }
 
-    texture = upload_texture(renderer, term, id, &width, &height);
+    texture = upload_texture(renderer, term, id, &bytes);
     if (!texture)
         return NULL;
-    if ((size_t)height > SIZE_MAX / 4 / (size_t)width) {
-        SDL_DestroyTexture(texture);
-        return NULL;
-    }
-    bytes = (size_t)width * (size_t)height * 4;
 
     /* Drop the old version of this image first. */
     if (entry) {
@@ -271,7 +223,7 @@ static SDL_Texture *image_texture(ImageCache *cache, SDL_Renderer *renderer,
     /* Make room by evicting the least-recently used textures. A single image
      * larger than the budget is still drawn; it just leaves no room for
      * others until it stops being used. */
-    while (cache->bytes + bytes > IMAGE_CACHE_BYTES) {
+    while (bytes > IMAGE_CACHE_BYTES || cache->bytes > IMAGE_CACHE_BYTES - bytes) {
         ImageEntry *victim = NULL;
 
         for (i = 0; i < IMAGE_CACHE_LIMIT; i++) {

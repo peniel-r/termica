@@ -1455,7 +1455,7 @@ static void test_image_draw(void)
     term_write_text(&term, "\033[3;4H");
     term_write_text(&term, "\033_Ga=T,f=32,s=1,v=1,i=9,z=0;/wAA/w==\033\\");
     term_write_text(&term, "\033[1;11H");
-    term_write_text(&term, "\033_Ga=T,f=32,s=1,v=1,i=10,z=-1;/wAA/w==\033\\");
+    term_write_text(&term, "\033_Ga=T,f=24,s=1,v=1,i=10,z=-1;/wAA\033\\");
     term_write_text(&term, "\033[5;16H");
     term_write_text(&term,
                     "\033_Ga=T,f=32,s=1,v=1,i=11,z=-2000000000;/wAA/w==\033\\");
@@ -1515,6 +1515,43 @@ static void test_image_draw(void)
         SDL_DestroySurface(shot);
     } else {
         check(false, "read the software renderer for the background layer");
+    }
+
+    /* The next animation frame must upload different pixels for the same ID. */
+    uint64_t next_ms = 0;
+    term_write_text(&term, "\033_Ga=f,i=9,f=32,s=1,v=1,z=50;AP8A/w==\033\\");
+    term_write_text(&term, "\033_Ga=a,i=9,r=1,z=50\033\\\033_Ga=a,i=9,s=3\033\\");
+    check(term_animation_tick(&term, 1000, &next_ms) && next_ms == 1050 &&
+          term_animation_tick(&term, next_ms, &next_ms) &&
+          ghostty_render_state_update(term.render_state, term.handle) == GHOSTTY_SUCCESS,
+          "Kitty animation advances and updates the render state");
+    draw_layer(&cache, renderer, &term, GHOSTTY_IMAGE_LAYER_ABOVE_TEXT);
+    shot = read_surface(renderer);
+    if (shot) {
+        Uint8 pixel[4];
+        surface_pixel(shot, 3 * 8, 2 * 16, pixel);
+        check(pixel[0] == 0 && pixel[1] == 255 && pixel[2] == 0,
+              "animated RGBA frame replaces the cached texture");
+        SDL_DestroySurface(shot);
+    } else {
+        check(false, "read the software renderer for the animated image");
+    }
+
+    /* Reuse the cached ID with different pixels; no pointer to the old
+     * version may survive the terminal update. */
+    term_write_text(&term, "\033[3;4H\033_Ga=T,f=32,s=1,v=1,i=9,z=0;AAD//w==\033\\");
+    check(ghostty_render_state_update(term.render_state, term.handle) ==
+          GHOSTTY_SUCCESS, "render state updates for replacement Kitty image");
+    draw_layer(&cache, renderer, &term, GHOSTTY_IMAGE_LAYER_ABOVE_TEXT);
+    shot = read_surface(renderer);
+    if (shot) {
+        Uint8 pixel[4];
+        surface_pixel(shot, 3 * 8, 2 * 16, pixel);
+        check(pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 255,
+              "replacement RGBA pixels replace the cached texture");
+        SDL_DestroySurface(shot);
+    } else {
+        check(false, "read the software renderer for the replacement image");
     }
 
     images_free(&cache);
