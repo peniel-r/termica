@@ -54,12 +54,17 @@ dkms.conf
 # debug information files
 *.dwo
 
+# Build files
 build/
 .zig-cache/
 zig-pkg/
 zig-out/
+
 # Release zips from scripts/package.ps1
 dist/
 
 # Scratch area for screenshots and probe programs
 .probe/
+
+__pycache__/
+*.py[cod]
