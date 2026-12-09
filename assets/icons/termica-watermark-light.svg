@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 848 848" width="1024" height="1024">
+  <defs>
+    <linearGradient id="outerGrad" x1="0" y1="88" x2="0" y2="936" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4A4A4A"/>
+      <stop offset="55%" stop-color="#383838"/>
+      <stop offset="100%" stop-color="#262626"/>
+    </linearGradient>
+    <linearGradient id="midGrad" x1="0" y1="124" x2="0" y2="900" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#969696"/>
+      <stop offset="100%" stop-color="#7A7A7A"/>
+    </linearGradient>
+    <linearGradient id="promptGrad" x1="0" y1="382" x2="0" y2="598" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#333333"/>
+      <stop offset="100%" stop-color="#1F1F1F"/>
+    </linearGradient>
+  </defs>
+
+  <g transform="translate(-88 -88)">
+  <!-- Outer dark-gray squircle with carved top-left & lower-left flame bays -->
+  <path fill="url(#outerGrad)" d="
+    M 416 88
+    H 752
+    A 184 184 0 0 1 936 272
+    V 752
+    A 184 184 0 0 1 752 936
+    H 272
+    A 184 184 0 0 1 88 752
+    V 626
+    C 88 594, 92 576, 106 582
+    C 138 596, 166 644, 206 626
+    C 238 612, 240 572, 206 544
+    C 162 508, 88 498, 88 452
+    V 272
+    A 184 184 0 0 1 232.0 92.4
+    C 248 89, 258 92, 254 106
+    C 244 138, 254 210, 304 212
+    C 356 214, 382 162, 376 112
+    C 374 94, 386 88, 416 88
+    Z
+  "/>
+
+  <!-- Middle mid-gray flame rim -->
+  <path fill="url(#midGrad)" d="
+    M 424 124
+    H 752
+    A 148 148 0 0 1 900 272
+    V 752
+    A 148 148 0 0 1 752 900
+    H 272
+    A 148 148 0 0 1 124 752
+    V 648
+    C 124 628, 132 626, 146 638
+    C 172 658, 202 668, 234 650
+    C 272 628, 272 568, 224 522
+    C 176 476, 124 472, 124 424
+    V 272
+    A 148 148 0 0 1 216.6 134.8
+    C 224 134, 228 142, 228 156
+    C 228 198, 254 248, 306 248
+    C 368 248, 404 194, 400 146
+    C 398 130, 406 124, 424 124
+    Z
+  "/>
+
+  <!-- Inner light-gray terminal body -->
+  <path fill="#F0F0F0" d="
+    M 438 160
+    H 752
+    A 112 112 0 0 1 864 272
+    V 752
+    A 112 112 0 0 1 752 864
+    H 272
+    A 112 112 0 0 1 160 752
+    V 724
+    C 160 682, 194 686, 234 686
+    C 282 686, 306 640, 302 586
+    C 298 532, 244 494, 196 456
+    C 166 432, 160 416, 160 390
+    V 272
+    A 112 112 0 0 1 183.8 203.0
+    C 198 185, 216 192, 226 220
+    C 238 254, 268 284, 314 284
+    C 376 284, 418 232, 418 182
+    C 418 166, 424 160, 438 160
+    Z
+  "/>
+
+  <!-- Prompt chevron '>' and underscore '_' -->
+  <g fill="url(#promptGrad)">
+    <path d="
+      M 438.6 382.4
+      A 12 12 0 0 1 455.6 382.4
+      L 551.7 478.5
+      A 12 12 0 0 1 551.7 495.5
+      L 455.6 591.6
+      A 12 12 0 0 1 438.6 591.6
+      L 418.4 571.4
+      A 12 12 0 0 1 418.4 554.4
+      L 481.6 491.2
+      A 6 6 0 0 0 481.6 482.8
+      L 418.4 419.6
+      A 12 12 0 0 1 418.4 402.6
+      Z
+    "/>
+    <rect x="590" y="544" width="184" height="54" rx="12" ry="12"/>
+  </g>
+  </g>
+</svg>
