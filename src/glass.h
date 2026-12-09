@@ -62,6 +62,7 @@ typedef struct Glass {
 
     /* Cache invalidation key for body_tex + corner_tex. */
     bool         cache_valid;
+    int          cached_material;
     bool         cached_obscure;
     int          cached_width;
     int          cached_height;
@@ -158,6 +159,24 @@ bool glass_set_wallpaper_rgb(Glass *glass, const uint8_t *rgb, int w, int h);
 /* Refresh window and monitor screen coordinates for live rim refraction.
  * Returns true when the quantized screen position changed. */
 bool glass_sync_window_rect(Glass *glass, SDL_Window *window);
+
+typedef enum GlassMaterial {
+    GLASS_MATERIAL_GLASS = 0,
+    GLASS_MATERIAL_GLASS_DARK = 1,
+    GLASS_MATERIAL_MICA = 2,
+    GLASS_MATERIAL_MICA_ALT = 3,
+    GLASS_MATERIAL_ACRYLIC = 4
+} GlassMaterial;
+
+/* Render a squircle-masked backdrop material (Liquid Glass, Mica, Mica Alt,
+ * or Acrylic) using the Kawase-blurred desktop wallpaper and 4x4 antialiased
+ * corner atlas. */
+void glass_draw_material(Glass *glass, SDL_Renderer *renderer,
+                         int width, int height, int corner_radius,
+                         SDL_Color base_bg, float opacity,
+                         GlassMaterial material,
+                         bool pointer_valid,
+                         float pointer_x, float pointer_y);
 
 /* Render the full-window Liquid Glass backdrop, convex bevel refraction,
  * vertical glass veil, inward specular sheen, and dual-contour opposing-light

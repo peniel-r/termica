@@ -285,6 +285,27 @@ static void test_software_render(void)
     check(a0 == 0 && ac > 40,
           "shared glass capsule clips pill corners and fills interior");
 
+    /* Squircle-masked Mica, Mica Alt, and Acrylic materials keep exterior
+     * corner pixels fully transparent (zero square corner bleed). */
+    {
+        static const GlassMaterial mats[3] = {
+            GLASS_MATERIAL_MICA, GLASS_MATERIAL_MICA_ALT, GLASS_MATERIAL_ACRYLIC
+        };
+        bool all_clean = true;
+        for (int mi = 0; mi < 3; mi++) {
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
+            SDL_RenderClear(renderer);
+            glass_draw_material(&glass, renderer, 240, 140, radius,
+                                dark_bg, 0.9f, mats[mi], false, 0.0f, 0.0f);
+            SDL_RenderPresent(renderer);
+            SDL_ReadSurfacePixel(frame, 0, 0, &r0, &g0, &b0, &a0);
+            SDL_ReadSurfacePixel(frame, 120, 70, &rc, &gc, &bc, &ac);
+            if (a0 != 0 || ac < 120)
+                all_clean = false;
+        }
+        check(all_clean,
+              "Mica, Mica Alt, and Acrylic materials clip exterior squircle corners cleanly");
+    }
     /* Re-init after device reset / DPI scale change succeeds cleanly. */
     glass_free(&glass);
     check(glass_init(&glass, renderer, 1.5f),

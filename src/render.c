@@ -1016,18 +1016,32 @@ void render_frame(App *app)
     /* 2. The panel: our rounded fill, Liquid Glass optics, or a tint over a
      * DWM backdrop. This is the terminal's default background, so image
      * layers below the cell backgrounds go over it. */
-    if (window_backdrop_is_glass(app->backdrop)) {
-        glass_draw(&app->glass, renderer, pixel_width, pixel_height,
-                   chrome_corner_radius(app), frame.default_background,
-                   app->panel_opacity,
-                   app->backdrop == WINDOW_BACKDROP_GLASS_DARK,
-                   app->link_pointer_valid,
-                   app->link_pointer_x * app->display_scale,
-                   app->link_pointer_y * app->display_scale);
-    } else {
-        panel_draw(&app->panel, renderer, pixel_width, pixel_height,
-                   chrome_corner_radius(app), chrome_panel_fill_color(app),
-                   CHROME_PANEL_BORDER);
+    {
+        int radius = chrome_corner_radius(app);
+        if (window_backdrop_is_glass(app->backdrop)) {
+            glass_draw(&app->glass, renderer, pixel_width, pixel_height,
+                       radius, frame.default_background,
+                       app->panel_opacity,
+                       app->backdrop == WINDOW_BACKDROP_GLASS_DARK,
+                       app->link_pointer_valid,
+                       app->link_pointer_x * app->display_scale,
+                       app->link_pointer_y * app->display_scale);
+        } else if (app->backdrop != WINDOW_BACKDROP_PANEL && radius > 0) {
+            GlassMaterial mat = app->backdrop == WINDOW_BACKDROP_MICA_ALT
+                ? GLASS_MATERIAL_MICA_ALT
+                : (app->backdrop == WINDOW_BACKDROP_ACRYLIC
+                    ? GLASS_MATERIAL_ACRYLIC : GLASS_MATERIAL_MICA);
+            SDL_Color no_fill = { 0, 0, 0, 0 };
+            glass_draw_material(&app->glass, renderer, pixel_width, pixel_height,
+                                radius, frame.default_background,
+                                app->panel_opacity, mat, false, 0.0f, 0.0f);
+            panel_draw(&app->panel, renderer, pixel_width, pixel_height,
+                       radius, no_fill, CHROME_PANEL_BORDER);
+        } else {
+            panel_draw(&app->panel, renderer, pixel_width, pixel_height,
+                       radius, chrome_panel_fill_color(app),
+                       CHROME_PANEL_BORDER);
+        }
     }
     lua_render_draw_background(app);
     chrome_draw_title_bar(app, pixel_width, pixel_height);
@@ -1080,18 +1094,32 @@ void render_frame(App *app)
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
         SDL_RenderClear(renderer);
-        if (window_backdrop_is_glass(app->backdrop)) {
-            glass_draw(&app->glass, renderer, pixel_width, pixel_height,
-                       chrome_corner_radius(app), frame.default_background,
-                       app->panel_opacity,
-                       app->backdrop == WINDOW_BACKDROP_GLASS_DARK,
-                       app->link_pointer_valid,
-                       app->link_pointer_x * app->display_scale,
-                       app->link_pointer_y * app->display_scale);
-        } else {
-            panel_draw(&app->panel, renderer, pixel_width, pixel_height,
-                       chrome_corner_radius(app), chrome_panel_fill_color(app),
-                       CHROME_PANEL_BORDER);
+        {
+            int radius = chrome_corner_radius(app);
+            if (window_backdrop_is_glass(app->backdrop)) {
+                glass_draw(&app->glass, renderer, pixel_width, pixel_height,
+                           radius, frame.default_background,
+                           app->panel_opacity,
+                           app->backdrop == WINDOW_BACKDROP_GLASS_DARK,
+                           app->link_pointer_valid,
+                           app->link_pointer_x * app->display_scale,
+                           app->link_pointer_y * app->display_scale);
+            } else if (app->backdrop != WINDOW_BACKDROP_PANEL && radius > 0) {
+                GlassMaterial mat = app->backdrop == WINDOW_BACKDROP_MICA_ALT
+                    ? GLASS_MATERIAL_MICA_ALT
+                    : (app->backdrop == WINDOW_BACKDROP_ACRYLIC
+                        ? GLASS_MATERIAL_ACRYLIC : GLASS_MATERIAL_MICA);
+                SDL_Color no_fill = { 0, 0, 0, 0 };
+                glass_draw_material(&app->glass, renderer, pixel_width, pixel_height,
+                                    radius, frame.default_background,
+                                    app->panel_opacity, mat, false, 0.0f, 0.0f);
+                panel_draw(&app->panel, renderer, pixel_width, pixel_height,
+                           radius, no_fill, CHROME_PANEL_BORDER);
+            } else {
+                panel_draw(&app->panel, renderer, pixel_width, pixel_height,
+                           radius, chrome_panel_fill_color(app),
+                           CHROME_PANEL_BORDER);
+            }
         }
         lua_render_draw_background(app);
         chrome_draw_title_bar(app, pixel_width, pixel_height);

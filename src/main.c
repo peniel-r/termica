@@ -97,7 +97,7 @@ static void fit_grid(App *app)
      * region follow the window size. */
     window_sync_chrome(app->window, app->backdrop, app->decoration,
                        chrome_corner_radius(app));
-    if (window_backdrop_is_glass(app->backdrop))
+    if (app->backdrop != WINDOW_BACKDROP_PANEL)
         glass_sync_window_rect(&app->glass, app->window);
     chrome_sync_tab_hit_region(app);
 
@@ -874,7 +874,7 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                     app->backdrop = window_sync_chrome(app->window,
                         (WindowBackdrop)next.backdrop, app->decoration,
                         chrome_corner_radius(app));
-                    if (window_backdrop_is_glass(app->backdrop))
+                    if (app->backdrop != WINDOW_BACKDROP_PANEL)
                         glass_sync_window_rect(&app->glass, app->window);
                     refit = true;
                 }
@@ -1047,12 +1047,12 @@ static void dispatch_event(App *app, const SDL_Event *event)
     case SDL_EVENT_WINDOW_MAXIMIZED:
         window_sync_chrome(app->window, app->backdrop, app->decoration,
                            chrome_corner_radius(app));
-        if (window_backdrop_is_glass(app->backdrop))
+        if (app->backdrop != WINDOW_BACKDROP_PANEL)
             glass_sync_window_rect(&app->glass, app->window);
         app->needs_redraw = true;
         break;
     case SDL_EVENT_WINDOW_MOVED:
-        if (window_backdrop_is_glass(app->backdrop) &&
+        if (app->backdrop != WINDOW_BACKDROP_PANEL &&
             glass_sync_window_rect(&app->glass, app->window))
             app->needs_redraw = true;
         break;

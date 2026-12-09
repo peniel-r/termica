@@ -501,7 +501,7 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
                     break;
                 }
             }
-            if (window_backdrop_is_glass(app->backdrop))
+            if (app->backdrop != WINDOW_BACKDROP_PANEL)
                 glass_sync_window_rect(&app->glass, app->window);
             app->settings.backdrop = (int)app->backdrop;
             if (app->backdrop != old) {

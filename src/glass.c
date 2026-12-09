@@ -812,8 +812,9 @@ static void sample_body_bilinear(const uint8_t *rgba, int bw, int bh,
 static bool rebuild_optical_cache(Glass *glass, SDL_Renderer *renderer,
                                   int width, int height, int radius,
                                   SDL_Color base_bg, float opacity,
-                                  bool obscure)
+                                  GlassMaterial material)
 {
+    bool obscure = material == GLASS_MATERIAL_GLASS_DARK;
     int bw = width / 4;
     int bh = height / 4;
     bool light_mode = ((int)base_bg.r + (int)base_bg.g + (int)base_bg.b) > 384;
@@ -908,121 +909,147 @@ static bool rebuild_optical_cache(Glass *glass, SDL_Renderer *renderer,
             glass_squircle_normal(px, py, half_w, half_h, (float)radius,
                                   &nx, &ny);
 
-            /* 1. Translucent base tint + 3-stop vertical Liquid Glass veil. */
-            {
-                float a_base = base_tint * opacity;
-                float a_veil = veil_a * opacity;
-                float out_a = a_base + a_veil * (1.0f - a_base);
+            if (material == GLASS_MATERIAL_MICA ||
+                material == GLASS_MATERIAL_MICA_ALT ||
+                material == GLASS_MATERIAL_ACRYLIC) {
+                float wp_r = base_r;
+                float wp_g = base_g;
+                float wp_b = base_b;
+                float wp_w;
+                float out_a;
 
-                if (out_a > 0.0001f) {
-                    col_r = (base_r * a_base * (1.0f - a_veil) + veil_r * a_veil) / out_a;
-                    col_g = (base_g * a_base * (1.0f - a_veil) + veil_g * a_veil) / out_a;
-                    col_b = (base_b * a_base * (1.0f - a_veil) + veil_b * a_veil) / out_a;
+                if (glass->wallpaper_rgb && glass->wallpaper_w > 0 &&
+                    glass->wallpaper_h > 0) {
+                    float bg_u = ((float)glass->win_screen_x + u_win * (float)width) / mon_w;
+                    float bg_v = ((float)glass->win_screen_y + v_win * (float)height) / mon_h;
+                    sample_bilinear_rgb(glass->wallpaper_rgb, glass->wallpaper_w,
+                                        glass->wallpaper_h, bg_u, bg_v,
+                                        &wp_r, &wp_g, &wp_b);
+                }
+                if (material == GLASS_MATERIAL_MICA) {
+                    wp_w = light_mode ? 0.16f : 0.22f;
+                    out_a = opacity;
+                } else if (material == GLASS_MATERIAL_MICA_ALT) {
+                    wp_w = light_mode ? 0.11f : 0.14f;
+                    out_a = opacity;
                 } else {
-                    col_r = base_r;
-                    col_g = base_g;
-                    col_b = base_b;
+                    wp_w = light_mode ? 0.36f : 0.42f;
+                    out_a = clampf(opacity * 0.84f, 0.0f, 1.0f);
                 }
+                col_r = base_r * (1.0f - wp_w) + wp_r * wp_w;
+                col_g = base_g * (1.0f - wp_w) + wp_g * wp_w;
+                col_b = base_b * (1.0f - wp_w) + wp_b * wp_w;
                 col_a = out_a;
-            }
+            } else {
+                /* 1. Translucent base tint + 3-stop vertical Liquid Glass veil. */
+                {
+                    float a_base = base_tint * opacity;
+                    float a_veil = veil_a * opacity;
+                    float out_a = a_base + a_veil * (1.0f - a_base);
 
-            /* 2. Convex circular-cap rim refraction + RGB chromatic dispersion
-             * from the pre-filtered desktop backdrop, plus adaptive hotspot
-             * suppression in `obscure` mode so bright yellow/white wallpaper
-             * patches are smoked down into rich, legible dark tones. */
-            if (glass->wallpaper_rgb && glass->wallpaper_w > 0 &&
-                glass->wallpaper_h > 0) {
-                float bg_u = ((float)glass->win_screen_x + u_win * (float)width) / mon_w;
-                float bg_v = ((float)glass->win_screen_y + v_win * (float)height) / mon_h;
-                float lens_u, lens_v;
-                float wp_r, wp_g, wp_b;
-                float raw_r, raw_g, raw_b, raw_luma;
-                float env_share;
-                float wp_bright = obscure
-                    ? (light_mode ? 0.92f : 0.28f)
-                    : (light_mode ? 1.04f : glass->optics.brightness);
+                    if (out_a > 0.0001f) {
+                        col_r = (base_r * a_base * (1.0f - a_veil) + veil_r * a_veil) / out_a;
+                        col_g = (base_g * a_base * (1.0f - a_veil) + veil_g * a_veil) / out_a;
+                        col_b = (base_b * a_base * (1.0f - a_veil) + veil_b * a_veil) / out_a;
+                    } else {
+                        col_r = base_r;
+                        col_g = base_g;
+                        col_b = base_b;
+                    }
+                    col_a = out_a;
+                }
 
-                sample_bilinear_rgb(glass->wallpaper_rgb, glass->wallpaper_w,
-                                    glass->wallpaper_h, bg_u, bg_v,
-                                    &raw_r, &raw_g, &raw_b);
-                raw_luma = raw_r * 0.2126f + raw_g * 0.7152f + raw_b * 0.0722f;
+                /* 2. Convex circular-cap rim refraction + RGB chromatic dispersion
+                 * from the pre-filtered desktop backdrop, plus adaptive hotspot
+                 * suppression in `obscure` mode so bright yellow/white wallpaper
+                 * patches are smoked down into rich, legible dark tones. */
+                if (glass->wallpaper_rgb && glass->wallpaper_w > 0 &&
+                    glass->wallpaper_h > 0) {
+                    float bg_u = ((float)glass->win_screen_x + u_win * (float)width) / mon_w;
+                    float bg_v = ((float)glass->win_screen_y + v_win * (float)height) / mon_h;
+                    float lens_u, lens_v;
+                    float wp_r, wp_g, wp_b;
+                    float raw_r, raw_g, raw_b, raw_luma;
+                    float env_share;
+                    float wp_bright = obscure
+                        ? (light_mode ? 0.92f : 0.28f)
+                        : (light_mode ? 1.04f : glass->optics.brightness);
 
-                if (obscure && !light_mode) {
-                    /* Adaptive hotspot damping: extra obsidian smoke directly
-                     * over high-luminance wallpaper regions. */
-                    float hotspot = smoothstepf(0.28f, 0.80f, raw_luma);
-                    float damper = 0.44f * hotspot * opacity;
-                    float next_a = col_a + damper * (1.0f - col_a);
+                    sample_bilinear_rgb(glass->wallpaper_rgb, glass->wallpaper_w,
+                                        glass->wallpaper_h, bg_u, bg_v,
+                                        &raw_r, &raw_g, &raw_b);
+                    raw_luma = raw_r * 0.2126f + raw_g * 0.7152f + raw_b * 0.0722f;
+
+                    if (obscure && !light_mode) {
+                        float hotspot = smoothstepf(0.28f, 0.80f, raw_luma);
+                        float damper = 0.44f * hotspot * opacity;
+                        float next_a = col_a + damper * (1.0f - col_a);
+                        if (next_a > 0.0001f) {
+                            col_r = (col_r * col_a * (1.0f - damper) + 0.015f * damper) / next_a;
+                            col_g = (col_g * col_a * (1.0f - damper) + 0.020f * damper) / next_a;
+                            col_b = (col_b * col_a * (1.0f - damper) + 0.040f * damper) / next_a;
+                        }
+                        col_a = next_a;
+                    }
+
+                    glass_refract_uv(bg_u, bg_v, nx, ny, clamped_d, refr_band,
+                                     lens_depth, glass->optics.magnify_strength,
+                                     center_u, center_v, mon_w, mon_h,
+                                     &lens_u, &lens_v);
+                    glass_sample_rgb_drift(
+                        glass->wallpaper_rgb, glass->wallpaper_w, glass->wallpaper_h,
+                        lens_u, lens_v, nx, ny,
+                        drift_px / mon_w, drift_px / mon_h, edge_q,
+                        &wp_r, &wp_g, &wp_b);
+                    glass_color_boost(&wp_r, &wp_g, &wp_b,
+                                      glass->optics.saturation, wp_bright);
+
+                    env_share = obscure ? (0.08f * edge_q)
+                                        : (0.02f + 0.24f * edge_q);
+                    env_share *= (0.35f + 0.65f * opacity);
+                    if (env_share > 0.0005f) {
+                        float next_a = col_a + env_share * (1.0f - col_a);
+                        if (next_a > 0.0001f) {
+                            col_r = (col_r * col_a * (1.0f - env_share) + wp_r * env_share) / next_a;
+                            col_g = (col_g * col_a * (1.0f - env_share) + wp_g * env_share) / next_a;
+                            col_b = (col_b * col_a * (1.0f - env_share) + wp_b * env_share) / next_a;
+                        }
+                        col_a = next_a;
+                    }
+                } else if (edge_q > 0.001f) {
+                    float prism_scale = obscure ? 0.35f : 1.0f;
+                    float prism_r = (0.72f + 0.22f * nx) * prism_scale;
+                    float prism_g = (0.84f - 0.06f * ny) * prism_scale;
+                    float prism_b = (0.98f - 0.18f * nx) * prism_scale;
+                    float prism_a = (obscure ? 0.06f : 0.10f) * edge_q *
+                                    (0.4f + 0.6f * opacity);
+                    float next_a = col_a + prism_a * (1.0f - col_a);
+
                     if (next_a > 0.0001f) {
-                        col_r = (col_r * col_a * (1.0f - damper) + 0.015f * damper) / next_a;
-                        col_g = (col_g * col_a * (1.0f - damper) + 0.020f * damper) / next_a;
-                        col_b = (col_b * col_a * (1.0f - damper) + 0.040f * damper) / next_a;
+                        col_r = (col_r * col_a * (1.0f - prism_a) + prism_r * prism_a) / next_a;
+                        col_g = (col_g * col_a * (1.0f - prism_a) + prism_g * prism_a) / next_a;
+                        col_b = (col_b * col_a * (1.0f - prism_a) + prism_b * prism_a) / next_a;
                     }
                     col_a = next_a;
                 }
 
-                glass_refract_uv(bg_u, bg_v, nx, ny, clamped_d, refr_band,
-                                 lens_depth, glass->optics.magnify_strength,
-                                 center_u, center_v, mon_w, mon_h,
-                                 &lens_u, &lens_v);
-                glass_sample_rgb_drift(
-                    glass->wallpaper_rgb, glass->wallpaper_w, glass->wallpaper_h,
-                    lens_u, lens_v, nx, ny,
-                    drift_px / mon_w, drift_px / mon_h, edge_q,
-                    &wp_r, &wp_g, &wp_b);
-                glass_color_boost(&wp_r, &wp_g, &wp_b,
-                                  glass->optics.saturation, wp_bright);
+                /* 3. Inward exponential specular sheen. */
+                {
+                    float band = sheen_band > 1.0f ? sheen_band : 1.0f;
+                    float angular = 0.65f + 0.55f * clampf(-ny * 0.5f + 0.5f, 0.0f, 1.0f);
+                    float rim = expf(-inside * (3.0f / band));
+                    float sheen_a = clampf(rim * sheen_str * angular, 0.0f, 0.85f) *
+                                    (0.45f + 0.55f * opacity);
+                    float next_a = col_a + sheen_a * (1.0f - col_a);
 
-                env_share = obscure ? (0.08f * edge_q)
-                                    : (0.02f + 0.24f * edge_q);
-                env_share *= (0.35f + 0.65f * opacity);
-                if (env_share > 0.0005f) {
-                    float next_a = col_a + env_share * (1.0f - col_a);
                     if (next_a > 0.0001f) {
-                        col_r = (col_r * col_a * (1.0f - env_share) + wp_r * env_share) / next_a;
-                        col_g = (col_g * col_a * (1.0f - env_share) + wp_g * env_share) / next_a;
-                        col_b = (col_b * col_a * (1.0f - env_share) + wp_b * env_share) / next_a;
+                        col_r = (col_r * col_a * (1.0f - sheen_a) + 0.87f * sheen_a) / next_a;
+                        col_g = (col_g * col_a * (1.0f - sheen_a) + 0.93f * sheen_a) / next_a;
+                        col_b = (col_b * col_a * (1.0f - sheen_a) + 1.00f * sheen_a) / next_a;
                     }
                     col_a = next_a;
                 }
-            } else if (edge_q > 0.001f) {
-                /* Subtle prismatic grazing-angle dispersion when no wallpaper
-                 * buffer is present: warm outer prism -> cool cyan inner bevel. */
-                float prism_scale = obscure ? 0.35f : 1.0f;
-                float prism_r = (0.72f + 0.22f * nx) * prism_scale;
-                float prism_g = (0.84f - 0.06f * ny) * prism_scale;
-                float prism_b = (0.98f - 0.18f * nx) * prism_scale;
-                float prism_a = (obscure ? 0.06f : 0.10f) * edge_q *
-                                (0.4f + 0.6f * opacity);
-                float next_a = col_a + prism_a * (1.0f - col_a);
-
-                if (next_a > 0.0001f) {
-                    col_r = (col_r * col_a * (1.0f - prism_a) + prism_r * prism_a) / next_a;
-                    col_g = (col_g * col_a * (1.0f - prism_a) + prism_g * prism_a) / next_a;
-                    col_b = (col_b * col_a * (1.0f - prism_a) + prism_b * prism_a) / next_a;
-                }
-                col_a = next_a;
             }
-
-            /* 3. Inward exponential specular sheen (highlight.glsl):
-             * lgRimAngularWeight(outNorm) * exp(-inside * 3 / band), tinted
-             * cool specular ice-white (0.87, 0.93, 1.0). */
-            {
-                float band = sheen_band > 1.0f ? sheen_band : 1.0f;
-                float angular = 0.65f + 0.55f * clampf(-ny * 0.5f + 0.5f, 0.0f, 1.0f);
-                float rim = expf(-inside * (3.0f / band));
-                float sheen_a = clampf(rim * sheen_str * angular, 0.0f, 0.85f) *
-                                (0.45f + 0.55f * opacity);
-                float next_a = col_a + sheen_a * (1.0f - col_a);
-
-                if (next_a > 0.0001f) {
-                    col_r = (col_r * col_a * (1.0f - sheen_a) + 0.87f * sheen_a) / next_a;
-                    col_g = (col_g * col_a * (1.0f - sheen_a) + 0.93f * sheen_a) / next_a;
-                    col_b = (col_b * col_a * (1.0f - sheen_a) + 1.00f * sheen_a) / next_a;
-                }
-                col_a = next_a;
-            }
-
             dst[0] = (uint8_t)(clampf(col_r, 0.0f, 1.0f) * 255.0f + 0.5f);
             dst[1] = (uint8_t)(clampf(col_g, 0.0f, 1.0f) * 255.0f + 0.5f);
             dst[2] = (uint8_t)(clampf(col_b, 0.0f, 1.0f) * 255.0f + 0.5f);
@@ -1095,6 +1122,7 @@ static bool rebuild_optical_cache(Glass *glass, SDL_Renderer *renderer,
     }
 
     glass->cache_valid = true;
+    glass->cached_material = (int)material;
     glass->cached_obscure = obscure;
     glass->cached_width = width;
     glass->cached_height = height;
@@ -1233,10 +1261,11 @@ static void draw_body_subrect(SDL_Renderer *renderer, SDL_Texture *body_tex,
     SDL_RenderTexture(renderer, body_tex, &src, &dst);
 }
 
-void glass_draw(Glass *glass, SDL_Renderer *renderer,
-                int width, int height, int corner_radius,
-                SDL_Color base_bg, float opacity, bool obscure,
-                bool pointer_valid, float pointer_x, float pointer_y)
+void glass_draw_material(Glass *glass, SDL_Renderer *renderer,
+                         int width, int height, int corner_radius,
+                         SDL_Color base_bg, float opacity,
+                         GlassMaterial material,
+                         bool pointer_valid, float pointer_x, float pointer_y)
 {
     int radius = corner_radius;
     int op_q;
@@ -1260,7 +1289,7 @@ void glass_draw(Glass *glass, SDL_Renderer *renderer,
 
     op_q = (int)(opacity * 1000.0f + 0.5f);
     if (!glass->cache_valid ||
-        glass->cached_obscure != obscure ||
+        glass->cached_material != (int)material ||
         glass->cached_width != width ||
         glass->cached_height != height ||
         glass->cached_radius != radius ||
@@ -1272,7 +1301,7 @@ void glass_draw(Glass *glass, SDL_Renderer *renderer,
         glass->cached_win_y != glass->win_screen_y ||
         glass->cached_wp_gen != glass->wallpaper_gen) {
         if (!rebuild_optical_cache(glass, renderer, width, height, radius,
-                                   base_bg, opacity, obscure))
+                                   base_bg, opacity, material))
             return;
     }
 
@@ -1307,6 +1336,17 @@ void glass_draw(Glass *glass, SDL_Renderer *renderer,
         c_dst = (SDL_FRect){ fw - fr, fh - fr, fr, fr };
         SDL_RenderTexture(renderer, glass->corner_tex, &c_src, &c_dst);
     }
+}
+
+void glass_draw(Glass *glass, SDL_Renderer *renderer,
+                int width, int height, int corner_radius,
+                SDL_Color base_bg, float opacity, bool obscure,
+                bool pointer_valid, float pointer_x, float pointer_y)
+{
+    glass_draw_material(glass, renderer, width, height, corner_radius,
+                        base_bg, opacity,
+                        obscure ? GLASS_MATERIAL_GLASS_DARK : GLASS_MATERIAL_GLASS,
+                        pointer_valid, pointer_x, pointer_y);
 }
 
 /* ------------------------------------------------------------------------- */

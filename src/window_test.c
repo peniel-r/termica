@@ -40,40 +40,9 @@ static bool captionless(HWND handle)
 {
     RECT outer, client;
     return frame_rects(handle, &outer, &client) &&
-           client.left - outer.left == 1 && client.top - outer.top == 1 &&
-           outer.right - client.right == 1 && outer.bottom - client.bottom == 1;
+           client.left == outer.left && client.top == outer.top &&
+           outer.right == client.right && outer.bottom == client.bottom;
 }
-
-/* DWM blends the border with the desktop. Allow that blend, but keep the
- * tolerance below the difference between the red and gray test colors. */
-static bool matches_color(COLORREF pixel, COLORREF color)
-{
-    return pixel != CLR_INVALID &&
-           abs((int)GetRValue(pixel) - (int)GetRValue(color)) <= 40 &&
-           abs((int)GetGValue(pixel) - (int)GetGValue(color)) <= 40 &&
-           abs((int)GetBValue(pixel) - (int)GetBValue(color)) <= 40;
-}
-
-/* Inspect the composed desktop, not the renderer: DWM paints outside the
- * client surface, and a successful attribute call alone proves nothing. */
-static bool border_pixels(HWND handle, COLORREF color)
-{
-    RECT outer;
-    HDC screen;
-    bool ok;
-    if (!GetWindowRect(handle, &outer))
-        return false;
-    screen = GetDC(NULL);
-    if (!screen)
-        return false;
-    ok = matches_color(GetPixel(screen, (outer.left + outer.right) / 2, outer.top), color) &&
-         matches_color(GetPixel(screen, outer.left, (outer.top + outer.bottom) / 2), color) &&
-         matches_color(GetPixel(screen, outer.right - 1, (outer.top + outer.bottom) / 2), color) &&
-         matches_color(GetPixel(screen, (outer.left + outer.right) / 2, outer.bottom - 1), color);
-    ReleaseDC(NULL, screen);
-    return ok;
-}
-
 static void paint(SDL_Window *window, SDL_Renderer *renderer, const Panel *panel,
                   int radius)
 {
@@ -95,10 +64,7 @@ int main(int argc, char **argv)
     SDL_Renderer *renderer;
     HWND handle, owner;
     Panel panel;
-    RECT outer, client, region_bounds;
-    HRGN region;
-    COLORREF focused = RGB(248, 64, 24), unfocused = RGB(105, 105, 105);
-    bool border_api;
+    RECT outer, client;
     int radius;
     (void)argc;
     (void)argv;
@@ -135,41 +101,21 @@ int main(int argc, char **argv)
     radius = panel.radius;
     window_sync_chrome(window, WINDOW_BACKDROP_PANEL, WINDOW_DECORATION_ROUNDED, radius);
     paint(window, renderer, &panel, radius);
-    check(captionless(handle), "Rounded transparent window has a thin frame and no title bar");
-
-    border_api = SUCCEEDED(DwmSetWindowAttribute(handle, 34, &focused, sizeof focused));
-    if (border_api) {
-        settle();
-        check(border_pixels(handle, focused), "Focused color paints all four native border edges");
-        DwmSetWindowAttribute(handle, 34, &unfocused, sizeof unfocused);
-        settle();
-        check(border_pixels(handle, unfocused), "Unfocused color replaces the native border without a client redraw");
-    } else {
-        printf("SKIP  DWM border colors require Windows 11\n");
-    }
+    check(captionless(handle), "Rounded transparent window has no title bar or 1px DWM edge border");
 
     window_sync_chrome(window, WINDOW_BACKDROP_MICA, WINDOW_DECORATION_ROUNDED, radius);
     SDL_SetWindowSize(window, 520, 280);
     settle();
     window_sync_chrome(window, WINDOW_BACKDROP_MICA, WINDOW_DECORATION_ROUNDED, radius);
     paint(window, renderer, &panel, radius);
-    region = CreateRectRgn(0, 0, 0, 0);
-    if (GetWindowRgn(handle, region) != ERROR && frame_rects(handle, &outer, &client)) {
-        GetRgnBox(region, &region_bounds);
-        check(region_bounds.right == outer.right - outer.left &&
-              region_bounds.bottom == outer.bottom - outer.top,
-              "Rounded backdrop region includes the native border after resizing");
-        check(!PtInRegion(region, 0, 0) && PtInRegion(region, (outer.right - outer.left) / 2, 0),
-              "Backdrop region retains rounded corners and the top border");
-    } else {
-        printf("SKIP  Mica region requires a supported Windows backdrop\n");
-    }
-    DeleteObject(region);
-    if (border_api) {
+    check(captionless(handle), "Rounded window stays borderless after resizing");
+
+    {
         static const struct {
             WindowBackdrop mode;
             const char *name;
         } backdrops[] = {
+            { WINDOW_BACKDROP_PANEL,      "panel" },
             { WINDOW_BACKDROP_MICA,       "mica" },
             { WINDOW_BACKDROP_MICA_ALT,   "mica_alt" },
             { WINDOW_BACKDROP_ACRYLIC,    "acrylic" },
@@ -185,19 +131,13 @@ int main(int argc, char **argv)
                                WINDOW_DECORATION_ROUNDED, radius);
             paint(window, renderer, &panel, radius);
             snprintf(msg, sizeof msg,
-                     "Backdrop '%s' keeps thin 1px frame and no title bar",
+                     "Backdrop '%s' stays cleanly borderless with no title bar",
                      backdrops[i].name);
             check(captionless(handle), msg);
-            DwmSetWindowAttribute(handle, 34, &focused, sizeof focused);
-            settle();
-            snprintf(msg, sizeof msg,
-                     "Backdrop '%s' does not clip any native border edge",
-                     backdrops[i].name);
-            check(border_pixels(handle, focused), msg);
         }
     }
 
-    /* Minimize and restore must preserve the captionless 1px frame. */
+    /* Minimize and restore must preserve the borderless custom frame. */
     SDL_MinimizeWindow(window);
     settle();
     SDL_RestoreWindow(window);
@@ -205,7 +145,7 @@ int main(int argc, char **argv)
     window_sync_chrome(window, WINDOW_BACKDROP_GLASS_DARK,
                        WINDOW_DECORATION_ROUNDED, radius);
     paint(window, renderer, &panel, radius);
-    check(captionless(handle), "Minimize and restore keeps thin frame and no title bar");
+    check(captionless(handle), "Minimize and restore keeps borderless frame and no title bar");
 
     check(window_set_decoration(window, WINDOW_DECORATION_NATIVE, false), "Switch to native decoration");
     window_sync_chrome(window, WINDOW_BACKDROP_MICA, WINDOW_DECORATION_NATIVE, 0);
@@ -227,13 +167,7 @@ int main(int argc, char **argv)
     check(window_set_decoration(window, WINDOW_DECORATION_ROUNDED, false), "Switch back to rounded decoration");
     window_sync_chrome(window, WINDOW_BACKDROP_PANEL, WINDOW_DECORATION_ROUNDED, radius);
     paint(window, renderer, &panel, radius);
-    check(captionless(handle), "Returning to rounded removes the title bar again");
-    if (border_api) {
-        DwmSetWindowAttribute(handle, 34, &focused, sizeof focused);
-        settle();
-        check(border_pixels(handle, focused), "Border survives native-to-rounded decoration changes");
-    }
-
+    check(captionless(handle), "Returning to rounded removes the title bar and edge border again");
     panel_free(&panel);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);

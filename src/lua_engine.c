@@ -1634,7 +1634,7 @@ static int l_win_set_backdrop(lua_State *L)
     app->backdrop = window_sync_chrome(app->window, (WindowBackdrop)backdrop,
                                        app->decoration,
                                        chrome_corner_radius(app));
-    if (window_backdrop_is_glass(app->backdrop))
+    if (app->backdrop != WINDOW_BACKDROP_PANEL)
         glass_sync_window_rect(&app->glass, app->window);
     app->settings.backdrop = (int)app->backdrop;
     ui_settings_save(app, "backdrop");

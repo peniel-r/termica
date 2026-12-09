@@ -4,8 +4,6 @@
 
 #include "window.h"
 
-#include "geometry.h"
-
 #include <string.h>
 
 #ifdef _WIN32
@@ -17,9 +15,6 @@
 /* A few pixels at the window edge resize, the top strip drags the window.
  * These are SDL window coordinates, not pixels, so they do not scale. */
 #define RESIZE_BORDER 8
-
-/* Segments per corner when the squircle is turned into a window region. */
-#define REGION_CORNER_STEPS 28
 
 /* What the hit test needs to know. Only one window exists, so this is set
  * once by window_create and read by the callback. */
@@ -82,9 +77,14 @@ enum {
     TT_DWMWA_TRANSITIONS_FORCEDISABLED = 3,
     TT_DWMWA_USE_IMMERSIVE_DARK_MODE = 20,
     TT_DWMWA_WINDOW_CORNER_PREFERENCE = 33,
+    TT_DWMWA_BORDER_COLOR = 34,
     TT_DWMWA_SYSTEMBACKDROP_TYPE = 38
 };
 enum { TT_DWMWCP_DONOTROUND = 1, TT_DWMWCP_ROUND = 2 };
+enum {
+    TT_DWMWA_COLOR_NONE = 0xFFFFFFFEu,
+    TT_DWMWA_COLOR_DEFAULT = 0xFFFFFFFFu
+};
 enum {
     TT_DWMSBT_NONE = 1,
     TT_DWMSBT_MAINWINDOW = 2,      /* Mica                 */
@@ -120,11 +120,9 @@ typedef BOOL (WINAPI *TtSetWindowCompositionAttributeFn)(
 /* What is currently applied, so a resize does not redo the frame work. */
 static WindowBackdrop applied_backdrop;
 static bool applied_native;
+static bool applied_custom_rounded;
 static bool applied_backdrop_valid;
 static bool applied_accent_blur;
-static int region_radius;         /* 0 when the window has no region */
-static int region_width;
-static int region_height;
 
 static bool set_accent_blur(HWND handle, bool enable)
 {
@@ -181,24 +179,10 @@ static HWND window_handle(SDL_Window *window)
                                         SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
 }
 
-static bool is_maximized_or_iconic(HWND handle)
-{
-    WINDOWPLACEMENT placement;
-
-    if (IsZoomed(handle) || IsIconic(handle))
-        return true;
-    ZeroMemory(&placement, sizeof placement);
-    placement.length = sizeof placement;
-    return GetWindowPlacement(handle, &placement) &&
-           placement.showCmd == SW_MAXIMIZE;
-}
-
-/* SDL removes the entire non-client area of borderless windows. Leave one
- * physical pixel for DWM to paint instead: window managers can then color
- * the native border without a caption or any change to our hit test.
- * Suppress undocumented NC theme draws (0xAE/0xAF), but let WM_NCPAINT reach
- * DefSubclassProc so Windows does not permanently disable DWM non-client
- * rendering (which would break the Windows 11 frame when switching to native). */
+/* Suppress undocumented NC theme draws (0xAE/0xAF) on custom borderless
+ * windows, leaving 0px non-client border so DWM never paints extra edge lines
+ * outside our antialiased squircle corners. Let WM_NCPAINT reach
+ * DefSubclassProc so switching back to native keeps the Windows 11 frame. */
 static LRESULT CALLBACK custom_frame_proc(HWND handle, UINT message,
                                           WPARAM wparam, LPARAM lparam,
                                           UINT_PTR id, DWORD_PTR data)
@@ -213,19 +197,9 @@ static LRESULT CALLBACK custom_frame_proc(HWND handle, UINT message,
         return 0;
     if (message == WM_NCCALCSIZE && (flags & SDL_WINDOW_BORDERLESS) &&
         !(flags & SDL_WINDOW_FULLSCREEN)) {
-        RECT *rect;
-        LRESULT result = 0;
-
-        if (wparam) {
-            /* Keep SDL's monitor work-area calculation when maximized. */
-            result = DefSubclassProc(handle, message, wparam, lparam);
-            rect = &((NCCALCSIZE_PARAMS *)lparam)->rgrc[0];
-        } else {
-            rect = (RECT *)lparam;
-        }
-        if (!is_maximized_or_iconic(handle))
-            InflateRect(rect, -1, -1);
-        return result;
+        if (wparam)
+            return DefSubclassProc(handle, message, wparam, lparam);
+        return 0;
     }
     return DefSubclassProc(handle, message, wparam, lparam);
 }
@@ -253,6 +227,8 @@ static void apply_dark_frame(SDL_Window *window, WindowDecoration decoration)
     HWND handle = window_handle(window);
     int corner = decoration == WINDOW_DECORATION_NATIVE
                      ? TT_DWMWCP_ROUND : TT_DWMWCP_DONOTROUND;
+    COLORREF border_color = decoration == WINDOW_DECORATION_NATIVE
+                                ? TT_DWMWA_COLOR_DEFAULT : TT_DWMWA_COLOR_NONE;
     BOOL dark = TRUE;
     BOOL disable_transitions = decoration != WINDOW_DECORATION_NATIVE
                                    ? TRUE : FALSE;
@@ -261,6 +237,8 @@ static void apply_dark_frame(SDL_Window *window, WindowDecoration decoration)
         return;
     DwmSetWindowAttribute(handle, TT_DWMWA_WINDOW_CORNER_PREFERENCE,
                           &corner, sizeof corner);
+    DwmSetWindowAttribute(handle, TT_DWMWA_BORDER_COLOR,
+                          &border_color, sizeof border_color);
     DwmSetWindowAttribute(handle, TT_DWMWA_USE_IMMERSIVE_DARK_MODE,
                           &dark, sizeof dark);
     DwmSetWindowAttribute(handle, TT_DWMWA_TRANSITIONS_FORCEDISABLED,
@@ -294,7 +272,7 @@ static void set_caption_styles(HWND handle, WindowBackdrop backdrop,
  * the frame is extended over the client area; Acrylic needs no extension.
  * False when the OS does not know the material (before Windows 11 22H2). */
 static bool apply_backdrop(SDL_Window *window, WindowBackdrop backdrop,
-                           bool native)
+                           bool native, bool custom_rounded)
 {
     HWND handle = window_handle(window);
     MARGINS margins;
@@ -304,9 +282,45 @@ static bool apply_backdrop(SDL_Window *window, WindowBackdrop backdrop,
     if (!handle)
         return false;
     if (applied_backdrop_valid && applied_backdrop == backdrop &&
-        applied_native == native) {
+        applied_native == native && applied_custom_rounded == custom_rounded) {
         /* SDL may restore caption style bits when leaving maximized state;
          * re-enforce them cheaply (no-op if unchanged). */
+        set_caption_styles(handle, backdrop, native);
+        return true;
+    }
+
+    /* On Windows 11, DWMWA_SYSTEMBACKDROP_TYPE (Mica/Acrylic) and
+     * ACCENT_ENABLE_BLURBEHIND ignore SetWindowRgn and only round to 0px or
+     * 8px, which bleeds square corner triangles outside pronounced macOS
+     * squircle corners. For custom-framed rounded windows, keep DWM backdrop
+     * disabled (per-pixel swapchain alpha) and let glass.c render the
+     * wallpaper-blurred material inside the 4x4 antialiased squircle mask. */
+    if (custom_rounded) {
+        MARGINS no_margins = { 0, 0, 0, 0 };
+        int none = TT_DWMSBT_NONE;
+        HRGN empty_rgn;
+
+        if (applied_accent_blur) {
+            set_accent_blur(handle, false);
+            applied_accent_blur = false;
+        }
+        DwmExtendFrameIntoClientArea(handle, &no_margins);
+        DwmSetWindowAttribute(handle, TT_DWMWA_SYSTEMBACKDROP_TYPE,
+                              &none, sizeof none);
+        empty_rgn = CreateRectRgn(-1, -1, 0, 0);
+        if (empty_rgn) {
+            DWM_BLURBEHIND bb;
+            ZeroMemory(&bb, sizeof bb);
+            bb.dwFlags = DWM_BB_ENABLE | DWM_BB_BLURREGION;
+            bb.fEnable = TRUE;
+            bb.hRgnBlur = empty_rgn;
+            DwmEnableBlurBehindWindow(handle, &bb);
+            DeleteObject(empty_rgn);
+        }
+        applied_backdrop = backdrop;
+        applied_native = native;
+        applied_custom_rounded = true;
+        applied_backdrop_valid = true;
         set_caption_styles(handle, backdrop, native);
         return true;
     }
@@ -334,6 +348,7 @@ static bool apply_backdrop(SDL_Window *window, WindowBackdrop backdrop,
         applied_backdrop = backdrop;
         applied_backdrop_valid = true;
         applied_native = native;
+        applied_custom_rounded = false;
         set_caption_styles(handle, backdrop, native);
         return true;
     }
@@ -377,98 +392,15 @@ static bool apply_backdrop(SDL_Window *window, WindowBackdrop backdrop,
         applied_backdrop = WINDOW_BACKDROP_PANEL;
         applied_backdrop_valid = true;
         applied_native = native;
+        applied_custom_rounded = false;
         return false;
     }
     applied_backdrop = backdrop;
     applied_backdrop_valid = true;
     applied_native = native;
-
+    applied_custom_rounded = false;
     set_caption_styles(handle, backdrop, native);
     return true;
-}
-
-static int append_corner(POINT *points, int count, float centre_x,
-                         float centre_y, float radius, float from_angle,
-                         float to_angle)
-{
-    float xs[REGION_CORNER_STEPS + 1];
-    float ys[REGION_CORNER_STEPS + 1];
-    int written = geometry_squircle_arc(centre_x, centre_y, radius, from_angle,
-                                        to_angle, REGION_CORNER_STEPS, xs, ys);
-    int point;
-
-    for (point = 0; point < written; point++) {
-        points[count].x = (LONG)(xs[point] + 0.5f);
-        points[count].y = (LONG)(ys[point] + 0.5f);
-        count++;
-    }
-    return count;
-}
-
-/* Shape the window itself: the squircle as a polygon region. */
-static void apply_region(SDL_Window *window, int corner_radius)
-{
-    HWND handle = window_handle(window);
-    POINT points[4 * (REGION_CORNER_STEPS + 1)];
-    HRGN region;
-    int width;
-    int height;
-    int count = 0;
-    RECT bounds;
-    POINT origin = { 0, 0 };
-    float radius;
-
-    if (!handle)
-        return;
-    if (corner_radius <= 0) {
-        HRGN existing = CreateRectRgn(0, 0, 0, 0);
-        bool has_region = existing && GetWindowRgn(handle, existing) != ERROR;
-        if (existing)
-            DeleteObject(existing);
-        if (region_radius > 0 || has_region) {
-            SetWindowRgn(handle, NULL, TRUE);
-            region_radius = 0;
-            SetWindowPos(handle, NULL, 0, 0, 0, 0,
-                         SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE |
-                         SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-        return;
-    }
-
-    if (!GetWindowRect(handle, &bounds) || !ClientToScreen(handle, &origin))
-        return;
-    width = bounds.right - bounds.left;
-    height = bounds.bottom - bounds.top;
-    corner_radius += origin.x - bounds.left;
-    radius = (float)corner_radius;
-    if (radius * 2.0f > (float)width || radius * 2.0f > (float)height) {
-        SetWindowRgn(handle, NULL, TRUE);
-        region_radius = 0;
-        return;
-    }
-    if (corner_radius == region_radius && width == region_width &&
-        height == region_height)
-        return;
-
-    /* Clockwise from the top-left corner: an arc, then a straight run to
-     * the next one. */
-    count = append_corner(points, count, radius, radius, radius,
-                          -SDL_PI_F / 2.0f, -SDL_PI_F);
-    count = append_corner(points, count, radius, (float)height - radius, radius,
-                          SDL_PI_F, SDL_PI_F / 2.0f);
-    count = append_corner(points, count, (float)width - radius,
-                          (float)height - radius, radius,
-                          SDL_PI_F / 2.0f, 0.0f);
-    count = append_corner(points, count, (float)width - radius, radius, radius,
-                          0.0f, -SDL_PI_F / 2.0f);
-
-    region = CreatePolygonRgn(points, count, WINDING);
-    if (!region)
-        return;
-    SetWindowRgn(handle, region, TRUE);  /* the system owns the region now */
-    region_radius = corner_radius;
-    region_width = width;
-    region_height = height;
 }
 
 void window_flash_taskbar(SDL_Window *window)
@@ -494,18 +426,14 @@ static void apply_dark_frame(SDL_Window *window, WindowDecoration decoration)
 }
 static bool install_custom_frame(SDL_Window *window) { (void)window; return true; }
 static bool apply_backdrop(SDL_Window *window, WindowBackdrop backdrop,
-                           bool native)
+                           bool native, bool custom_rounded)
 {
     (void)window;
     (void)native;
+    (void)custom_rounded;
     /* DWM and Windows wallpaper refraction are not available here. Do not
      * claim a backdrop was installed when the platform cannot supply it. */
     return backdrop == WINDOW_BACKDROP_PANEL;
-}
-static void apply_region(SDL_Window *window, int corner_radius)
-{
-    (void)window;
-    (void)corner_radius;
 }
 void window_flash_taskbar(SDL_Window *window)
 {
@@ -569,12 +497,9 @@ bool window_set_decoration(SDL_Window *window, WindowDecoration decoration,
             applied_backdrop_valid = false;
         }
 #endif
-        apply_region(window, 0);
     }
     if (!SDL_SetWindowBordered(window, native))
         return false;
-    if (native)
-        apply_region(window, 0);
     if (!SDL_SetWindowHitTest(window, native ? NULL : hit_test, NULL)) {
         SDL_SetWindowBordered(window, old_native);
         return false;
@@ -593,14 +518,13 @@ WindowBackdrop window_sync_chrome(SDL_Window *window, WindowBackdrop backdrop,
                                   int corner_radius)
 {
     bool native = decoration == WINDOW_DECORATION_NATIVE;
+    bool custom_rounded;
+
     if (decoration == WINDOW_DECORATION_SQUARE || native ||
         (SDL_GetWindowFlags(window) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN)))
         corner_radius = 0;
-    if (!apply_backdrop(window, backdrop, native))
+    custom_rounded = !native && corner_radius > 0;
+    if (!apply_backdrop(window, backdrop, native, custom_rounded))
         return WINDOW_BACKDROP_PANEL;
-    /* Shape all custom-framed rounded windows (panel, mica, acrylic, glass)
-     * so the outer frame and any DWM backdrop match our pronounced macOS
-     * squircle instead of Windows 11's 8px rounding. */
-    apply_region(window, !native ? corner_radius : 0);
     return backdrop;
 }
