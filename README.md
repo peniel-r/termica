@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/icons/termica-256.png" alt="termica" width="128" height="128" />
+
 # termica
 
 **A native terminal emulator for Windows, Linux and macOS, built on [libghostty-vt](https://lib.ghostty.org/vt/), SDL3 and Lua 5.4.**
