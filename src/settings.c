@@ -22,6 +22,7 @@ void settings_default(Settings *settings)
         .point_size       = 11.0f,
         .ligatures        = true,
         .panel_opacity    = 1.0f,
+        .corner_radius    = 18.0f,
         .backdrop         = 1, /* WINDOW_BACKDROP_MICA */
         .decoration       = SETTINGS_DECORATION_NATIVE,
         .title_bar        = true,
@@ -229,6 +230,7 @@ unsigned settings_diff(const Settings *old, const Settings *next)
     if (memcmp(&old->keys, &next->keys, sizeof old->keys))
         diff |= SETTINGS_DIFF_KEYS;
     if (old->panel_opacity != next->panel_opacity ||
+        old->corner_radius != next->corner_radius ||
         old->backdrop != next->backdrop ||
         old->decoration != next->decoration ||
         old->title_bar != next->title_bar ||

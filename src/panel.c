@@ -80,26 +80,35 @@ static SDL_Texture *build_corner_mask(SDL_Renderer *renderer, int size,
     return texture;
 }
 
-bool panel_init(Panel *panel, SDL_Renderer *renderer, float display_scale)
+bool panel_init_radius(Panel *panel, SDL_Renderer *renderer,
+                       float display_scale, int radius)
 {
     memset(panel, 0, sizeof *panel);
     if (display_scale <= 0.0f)
         display_scale = 1.0f;
 
-    panel->radius = geometry_corner_radius(display_scale);
+    panel->radius = radius > 0 ? radius : 0;
     panel->border_width = 1.5f * display_scale;
     if (panel->border_width < 1.0f)
         panel->border_width = 1.0f;
 
-    panel->fill_corner = build_corner_mask(renderer, panel->radius,
-                                           panel->border_width, false);
-    panel->border_corner = build_corner_mask(renderer, panel->radius,
-                                             panel->border_width, true);
-    if (!panel->fill_corner || !panel->border_corner) {
-        panel_free(panel);
-        return false;
+    if (panel->radius > 0) {
+        panel->fill_corner = build_corner_mask(renderer, panel->radius,
+                                               panel->border_width, false);
+        panel->border_corner = build_corner_mask(renderer, panel->radius,
+                                                 panel->border_width, true);
+        if (!panel->fill_corner || !panel->border_corner) {
+            panel_free(panel);
+            return false;
+        }
     }
     return true;
+}
+
+bool panel_init(Panel *panel, SDL_Renderer *renderer, float display_scale)
+{
+    return panel_init_radius(panel, renderer, display_scale,
+                             geometry_corner_radius(display_scale));
 }
 
 void panel_free(Panel *panel)
@@ -151,7 +160,7 @@ void panel_draw(const Panel *panel, SDL_Renderer *renderer,
     float panel_height = (float)height;
 
     /* A square frame: one fill and four straight border runs. */
-    if (radius <= 0) {
+    if (radius <= 0 || !panel->fill_corner || !panel->border_corner) {
         fill_rectangle(renderer, 0.0f, 0.0f, panel_width, panel_height, fill);
         fill_rectangle(renderer, 0.0f, 0.0f, panel_width,
                        panel->border_width, border);

@@ -37,6 +37,7 @@
 #include "toast.h"
 #include "console.h"
 #include "embed.h"
+#include "geometry.h"
 #include "font_lookup.h"
 #include "input.h"
 #include "image.h"
@@ -172,13 +173,15 @@ static void handle_display_scale_changed(App *app)
         app->glyphs = next_glyphs;
         render_invalidate(app);
     }
-    if (panel_init(&next_panel, app->renderer, new_scale)) {
-        panel_free(&app->panel);
-        app->panel = next_panel;
-    }
     {
+        int corner_px = geometry_corner_radius_pt(app->settings.corner_radius,
+                                                  new_scale);
+        if (panel_init_radius(&next_panel, app->renderer, new_scale, corner_px)) {
+            panel_free(&app->panel);
+            app->panel = next_panel;
+        }
         Glass next_glass;
-        if (glass_init(&next_glass, app->renderer, new_scale)) {
+        if (glass_init_radius(&next_glass, app->renderer, new_scale, corner_px)) {
             glass_free(&app->glass);
             app->glass = next_glass;
             glass_sync_window_rect(&app->glass, app->window);
@@ -852,6 +855,22 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                         app->title_bar = title_bar;
                     }
                     app->panel_opacity = next.panel_opacity;
+                    if (next.corner_radius != old.corner_radius) {
+                        int corner_px = geometry_corner_radius_pt(
+                            next.corner_radius, app->display_scale);
+                        Panel next_panel;
+                        Glass next_glass;
+                        if (panel_init_radius(&next_panel, app->renderer,
+                                              app->display_scale, corner_px)) {
+                            panel_free(&app->panel);
+                            app->panel = next_panel;
+                        }
+                        if (glass_init_radius(&next_glass, app->renderer,
+                                              app->display_scale, corner_px)) {
+                            glass_free(&app->glass);
+                            app->glass = next_glass;
+                        }
+                    }
                     app->backdrop = window_sync_chrome(app->window,
                         (WindowBackdrop)next.backdrop, app->decoration,
                         chrome_corner_radius(app));
@@ -1060,12 +1079,18 @@ static void dispatch_event(App *app, const SDL_Event *event)
         panel_free(&app->panel);
         glass_free(&app->glass);
         images_free(&app->images);
-        if (!panel_init(&app->panel, app->renderer, app->display_scale))
-            fprintf(stderr, "panel reset: %s\n", SDL_GetError());
-        if (!glass_init(&app->glass, app->renderer, app->display_scale))
-            fprintf(stderr, "glass reset: %s\n", SDL_GetError());
-        else
-            glass_sync_window_rect(&app->glass, app->window);
+        {
+            int corner_px = geometry_corner_radius_pt(
+                app->settings.corner_radius, app->display_scale);
+            if (!panel_init_radius(&app->panel, app->renderer,
+                                   app->display_scale, corner_px))
+                fprintf(stderr, "panel reset: %s\n", SDL_GetError());
+            if (!glass_init_radius(&app->glass, app->renderer,
+                                   app->display_scale, corner_px))
+                fprintf(stderr, "glass reset: %s\n", SDL_GetError());
+            else
+                glass_sync_window_rect(&app->glass, app->window);
+        }
         app->needs_redraw = true;
         break;
     default:
@@ -1379,15 +1404,21 @@ int main(int argc, char **argv)
            app.glyphs.italic ? "yes" : "no");
     fflush(stdout);
 
-    if (!panel_init(&app.panel, app.renderer, app.display_scale)) {
-        fprintf(stderr, "panel_init: %s\n", SDL_GetError());
-        diagnostics_log("startup.panel_failed", 0);
-        goto cleanup;
-    }
-    if (!glass_init(&app.glass, app.renderer, app.display_scale)) {
-        fprintf(stderr, "glass_init: %s\n", SDL_GetError());
-        diagnostics_log("startup.glass_failed", 0);
-        goto cleanup;
+    {
+        int corner_px = geometry_corner_radius_pt(app.settings.corner_radius,
+                                                  app.display_scale);
+        if (!panel_init_radius(&app.panel, app.renderer, app.display_scale,
+                               corner_px)) {
+            fprintf(stderr, "panel_init: %s\n", SDL_GetError());
+            diagnostics_log("startup.panel_failed", 0);
+            goto cleanup;
+        }
+        if (!glass_init_radius(&app.glass, app.renderer, app.display_scale,
+                               corner_px)) {
+            fprintf(stderr, "glass_init: %s\n", SDL_GetError());
+            diagnostics_log("startup.glass_failed", 0);
+            goto cleanup;
+        }
     }
     glass_sync_window_rect(&app.glass, app.window);
 

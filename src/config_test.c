@@ -1,6 +1,7 @@
 /* Self-test coverage for Lua configuration, transactional reload, UI overrides,
  * 2D render draw-list recording, and statusbar/top_bar TOML configuration. */
 #include "cava.h"
+#include "geometry.h"
 #include "lua_engine.h"
 #include "lua_render.h"
 #include "settings.h"
@@ -1203,6 +1204,49 @@ int config_test(void)
             }
             free(gthemes);
         }
+    }
+
+    /* macOS squircle corner geometry and config.window.corner_radius */
+    {
+        int r1x = geometry_corner_radius(1.0f);
+        int r2x = geometry_corner_radius(2.0f);
+        config_check(r1x == 24 && r2x == 48,
+                     "default macOS corner radius is 18pt (24px @ 1x, 48px @ 2x)",
+                     &failures);
+        config_check(geometry_corner_radius_pt(0.0f, 1.0f) == 0 &&
+                     geometry_corner_radius_pt(24.0f, 1.0f) == 32,
+                     "geometry_corner_radius_pt converts custom point radii",
+                     &failures);
+        /* Pronounced p=2.6 curve cuts deeper at 45deg than the old L4 box
+         * (at 0.80*r, 0.80*r: L4 was inside (0.82 <= 1), p=2.6 is outside (~1.12 > 1)). */
+        config_check(!geometry_inside_squircle(0.80f * 24.0f, 0.80f * 24.0f, 24.0f) &&
+                     geometry_inside_squircle(0.74f * 24.0f, 0.74f * 24.0f, 24.0f),
+                     "p=2.6 macOS squircle has pronounced corner curvature",
+                     &failures);
+
+        Settings cs = {};
+        LuaEngine *ceng = nullptr;
+        settings_default(&cs);
+        config_check(cs.corner_radius == 18.0f,
+                     "settings_default sets corner_radius to 18pt", &failures);
+        config_check(reload_lua_string(&cs, &ceng,
+                                       "return { window = { corner_radius = 24 } }\n",
+                                       &diff, error, sizeof error) &&
+                     (diff & SETTINGS_DIFF_WINDOW) != 0 &&
+                     cs.corner_radius == 24.0f,
+                     "window.corner_radius parses and triggers SETTINGS_DIFF_WINDOW",
+                     &failures);
+        config_check(!reload_lua_string(&cs, &ceng,
+                                        "return { window = { corner_radius = 99 } }\n",
+                                        &diff, error, sizeof error) &&
+                     cs.corner_radius == 24.0f,
+                     "window.corner_radius rejects values > 48", &failures);
+        config_check(!reload_lua_string(&cs, &ceng,
+                                        "return { window = { corner_radius = -2 } }\n",
+                                        &diff, error, sizeof error) &&
+                     cs.corner_radius == 24.0f,
+                     "window.corner_radius rejects negative values", &failures);
+        lua_engine_destroy(ceng);
     }
 
     if (failures) printf("config tests: %d failure(s)\n", failures);

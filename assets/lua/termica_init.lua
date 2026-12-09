@@ -13,6 +13,7 @@ function termica.config_builder()
     },
     window = {
       opacity = 1.0,
+      corner_radius = 18.0,
       backdrop = "mica",
       decoration = "native",
       title_bar = true,

@@ -25,9 +25,13 @@ typedef struct Panel {
     SDL_Texture *border_corner;  /* the same corner as an outline     */
 } Panel;
 
-/* Build the corner masks for the given display scale. */
-bool panel_init(Panel *panel, SDL_Renderer *renderer, float display_scale);
+/* Build the corner masks for the given display scale and pixel radius
+ * (`radius <= 0` creates a square panel without corner masks). */
+bool panel_init_radius(Panel *panel, SDL_Renderer *renderer,
+                       float display_scale, int radius);
 
+/* Build the corner masks for the given display scale using the default radius. */
+bool panel_init(Panel *panel, SDL_Renderer *renderer, float display_scale);
 /* Free the masks. Safe on a zeroed struct. */
 void panel_free(Panel *panel);
 

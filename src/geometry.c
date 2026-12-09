@@ -6,32 +6,38 @@
 
 #include <SDL3/SDL_stdinc.h>
 
-/* The macOS corner is 10 points; a point is 1/72 inch and SDL works in
+/* macOS Sequoia/Tahoe continuous corner default in points; SDL works in
  * pixels at 96 dpi before the display scale is applied. */
-#define CORNER_RADIUS_POINTS 10.0f
-#define POINTS_PER_INCH      72.0f
-#define PIXELS_PER_INCH      96.0f
+#define POINTS_PER_INCH 72.0f
+#define PIXELS_PER_INCH 96.0f
 
-int geometry_corner_radius(float display_scale)
+int geometry_corner_radius_pt(float radius_pt, float display_scale)
 {
     int radius;
 
+    if (radius_pt <= 0.0f)
+        return 0;
     if (display_scale <= 0.0f)
         display_scale = 1.0f;
-    radius = (int)(CORNER_RADIUS_POINTS * (PIXELS_PER_INCH / POINTS_PER_INCH) *
+    radius = (int)(radius_pt * (PIXELS_PER_INCH / POINTS_PER_INCH) *
                    display_scale + 0.5f);
     return radius < 4 ? 4 : radius;
 }
 
+int geometry_corner_radius(float display_scale)
+{
+    return geometry_corner_radius_pt(GEOMETRY_DEFAULT_CORNER_RADIUS_PT,
+                                     display_scale);
+}
+
 bool geometry_inside_squircle(float offset_x, float offset_y, float radius)
 {
-    float x = offset_x / radius;
-    float y = offset_y / radius;
-    float x_squared = x * x;
-    float y_squared = y * y;
+    float x = SDL_fabsf(offset_x) / radius;
+    float y = SDL_fabsf(offset_y) / radius;
 
-    /* x^4 + y^4 <= 1, with the squares reused. */
-    return x_squared * x_squared + y_squared * y_squared <= 1.0f;
+    /* |x|^p + |y|^p <= 1 with p = GEOMETRY_SQUIRCLE_EXPONENT. */
+    return SDL_powf(x, GEOMETRY_SQUIRCLE_EXPONENT) +
+           SDL_powf(y, GEOMETRY_SQUIRCLE_EXPONENT) <= 1.0f;
 }
 
 bool geometry_inside_squircle_ring(float offset_x, float offset_y,
@@ -59,11 +65,10 @@ int geometry_squircle_arc(float centre_x, float centre_y, float radius,
                       ((float)point / (float)steps);
         float cosine = SDL_cosf(angle);
         float sine = SDL_sinf(angle);
-        /* Superellipse parametrisation for the exponent 4:
-         * sign(c) * |c|^(2/4), which is a square root. */
-        float x = SDL_sqrtf(SDL_fabsf(cosine));
-        float y = SDL_sqrtf(SDL_fabsf(sine));
-
+        /* Superellipse parametrisation for exponent p:
+         * sign(c) * |c|^(2/p). */
+        float x = SDL_powf(SDL_fabsf(cosine), 2.0f / GEOMETRY_SQUIRCLE_EXPONENT);
+        float y = SDL_powf(SDL_fabsf(sine), 2.0f / GEOMETRY_SQUIRCLE_EXPONENT);
         if (cosine < 0.0f)
             x = -x;
         if (sine < 0.0f)

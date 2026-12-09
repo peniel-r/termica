@@ -1,10 +1,10 @@
 /*
  * termica - squircle geometry.
  *
- * macOS windows do not use circular corners: their corners have continuous
- * curvature. The usual approximation is a superellipse, a "squircle":
+ * macOS windows use continuous-curvature superellipse ("squircle") corners
+ * rather than circular arcs or Windows 11's tight 8px rounding:
  *
- *     |u / r|^4 + |v / r|^4 <= 1
+ *     |u / r|^p + |v / r|^p <= 1   (p = 2.6)
  *
  * where (u, v) is measured in pixels from the corner centre and r is the
  * corner radius. Everything here is plain math, no SDL and no Windows, so
@@ -19,10 +19,15 @@
 
 #include <stdbool.h>
 
-/* macOS Big Sur and later use a 10 pt corner. Returns that in pixels for
- * the given display scale, never less than 4 pixels. */
-int geometry_corner_radius(float display_scale);
+#define GEOMETRY_DEFAULT_CORNER_RADIUS_PT 18.0f
+#define GEOMETRY_SQUIRCLE_EXPONENT        2.6f
 
+/* Convert a logical point corner radius (<= 0 disables rounding) into
+ * physical pixels for `display_scale`. */
+int geometry_corner_radius_pt(float radius_pt, float display_scale);
+
+/* Default macOS-style corner radius in pixels for `display_scale`. */
+int geometry_corner_radius(float display_scale);
 /* Is (offset_x, offset_y), measured in pixels from the corner centre along
  * both axes, inside the squircle of the given radius? */
 bool geometry_inside_squircle(float offset_x, float offset_y, float radius);

@@ -2256,6 +2256,19 @@ static bool extract_window(lua_State *L, int table_idx, Settings *s,
                     return false;
                 }
                 s->panel_opacity = (float)n;
+            } else if (strcmp(key, "corner_radius") == 0) {
+                if (lua_type(L, -1) != LUA_TNUMBER) {
+                    set_error(err, cap, "invalid window.corner_radius");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                double n = lua_tonumber(L, -1);
+                if (!isfinite(n) || n < 0.0 || n > 48.0) {
+                    set_error(err, cap, "invalid window.corner_radius");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->corner_radius = (float)n;
             } else if (strcmp(key, "backdrop") == 0) {
                 const char *str = nullptr;
                 int backdrop = 0;

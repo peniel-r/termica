@@ -139,9 +139,12 @@ SDL_Color glass_rim_color(float x, float y, float width, float height,
                           bool pointer_valid,
                           float pointer_x, float pointer_y);
 
-/* Build GPU masks and state for the given display scale. */
-bool glass_init(Glass *glass, SDL_Renderer *renderer, float display_scale);
+/* Build GPU masks and state for the given display scale and corner pixel radius. */
+bool glass_init_radius(Glass *glass, SDL_Renderer *renderer,
+                       float display_scale, int radius);
 
+/* Build GPU masks and state for the given display scale using the default radius. */
+bool glass_init(Glass *glass, SDL_Renderer *renderer, float display_scale);
 /* Release all textures and buffers. Safe on a zeroed struct. */
 void glass_free(Glass *glass);
 

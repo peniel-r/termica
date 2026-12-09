@@ -26,6 +26,7 @@ On Windows, files live in `%APPDATA%\termica\`: `termica.lua`, `statusbar.toml`,
 | Key | Default | Meaning / accepted value |
 | --- | --- | --- |
 | `opacity` | `1.0` | Number from 0 to 1. |
+| `corner_radius` | `18.0` | Number from 0 to 48 points; macOS-style continuous squircle corner radius for custom frames (`rounded`/`compact`). `0` disables rounding. |
 | `backdrop` | `"mica"` | `panel`, `mica`, `mica_alt` (also `mica-alt`), `acrylic`, `glass` (also `liquid_glass`, `liquid-glass`), or `glass_dark` (smoked/obscure variant; also `glass-dark`, `glass_alt`, `glass-alt`, `glass_obscure`). |
 | `decoration` | `"native"` | `rounded`, `square`, `compact`, or `native`. |
 | `title_bar` | `true` | Boolean; ignored for the native frame. |

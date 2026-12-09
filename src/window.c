@@ -19,7 +19,7 @@
 #define RESIZE_BORDER 8
 
 /* Segments per corner when the squircle is turned into a window region. */
-#define REGION_CORNER_STEPS 12
+#define REGION_CORNER_STEPS 28
 
 /* What the hit test needs to know. Only one window exists, so this is set
  * once by window_create and read by the callback. */
@@ -251,8 +251,8 @@ static bool install_custom_frame(SDL_Window *window)
 static void apply_dark_frame(SDL_Window *window, WindowDecoration decoration)
 {
     HWND handle = window_handle(window);
-    int corner = decoration == WINDOW_DECORATION_SQUARE
-                     ? TT_DWMWCP_DONOTROUND : TT_DWMWCP_ROUND;
+    int corner = decoration == WINDOW_DECORATION_NATIVE
+                     ? TT_DWMWCP_ROUND : TT_DWMWCP_DONOTROUND;
     BOOL dark = TRUE;
     BOOL disable_transitions = decoration != WINDOW_DECORATION_NATIVE
                                    ? TRUE : FALSE;
@@ -593,17 +593,14 @@ WindowBackdrop window_sync_chrome(SDL_Window *window, WindowBackdrop backdrop,
                                   int corner_radius)
 {
     bool native = decoration == WINDOW_DECORATION_NATIVE;
-    bool rounded_by_backdrop = !native &&
-                               (backdrop == WINDOW_BACKDROP_MICA ||
-                                backdrop == WINDOW_BACKDROP_MICA_ALT ||
-                                window_backdrop_is_glass(backdrop));
-
     if (decoration == WINDOW_DECORATION_SQUARE || native ||
         (SDL_GetWindowFlags(window) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN)))
         corner_radius = 0;
     if (!apply_backdrop(window, backdrop, native))
         return WINDOW_BACKDROP_PANEL;
-    /* The drawn panel rounds itself; only a DWM backdrop needs a region. */
-    apply_region(window, rounded_by_backdrop ? corner_radius : 0);
+    /* Shape all custom-framed rounded windows (panel, mica, acrylic, glass)
+     * so the outer frame and any DWM backdrop match our pronounced macOS
+     * squircle instead of Windows 11's 8px rounding. */
+    apply_region(window, !native ? corner_radius : 0);
     return backdrop;
 }

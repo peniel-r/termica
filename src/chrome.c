@@ -89,8 +89,11 @@ int chrome_corner_radius(const App *app)
 int chrome_padding(const App *app)
 {
     float padding = app->decoration == WINDOW_DECORATION_COMPACT ? 8.0f : 12.0f;
+    int px = (int)(padding * app->display_scale);
+    int radius = chrome_corner_radius(app);
+    int min_clear = radius > 0 ? (int)((float)radius * 0.45f) : 0;
 
-    return (int)(padding * app->display_scale);
+    return px < min_clear ? min_clear : px;
 }
 
 int chrome_title_bar_height(const App *app)

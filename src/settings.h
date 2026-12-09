@@ -91,6 +91,7 @@ typedef struct Settings {
     char           font_fallback[SETTINGS_MAX_FALLBACKS][256];
     int            font_fallback_count;
     float          panel_opacity;    /* default 1.0, 0..1                        */
+    float          corner_radius;    /* custom-frame corner radius in pt (0..48, default 18) */
     int            backdrop;         /* WindowBackdrop value, default mica       */
     int            decoration;       /* SettingsDecoration, default native       */
     bool           title_bar;        /* draw a custom title bar, default true    */

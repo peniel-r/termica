@@ -81,9 +81,8 @@ float glass_squircle_sdf(float px, float py, float half_w, float half_h,
     if (r <= 0.0f) {
         corner_len = sqrtf(cx * cx + cy * cy);
     } else {
-        float c2x = cx * cx;
-        float c2y = cy * cy;
-        corner_len = sqrtf(sqrtf(c2x * c2x + c2y * c2y));
+        const float p = GEOMETRY_SQUIRCLE_EXPONENT;
+        corner_len = powf(powf(cx, p) + powf(cy, p), 1.0f / p);
     }
     return inside_d + corner_len - r;
 }
@@ -103,8 +102,9 @@ void glass_squircle_normal(float px, float py, float half_w, float half_h,
 
     if (cx > 0.001f || cy > 0.001f) {
         if (r > 0.0f) {
-            gx = cx * cx * cx;
-            gy = cy * cy * cy;
+            const float pm1 = GEOMETRY_SQUIRCLE_EXPONENT - 1.0f;
+            gx = cx > 0.0f ? powf(cx, pm1) : 0.0f;
+            gy = cy > 0.0f ? powf(cy, pm1) : 0.0f;
         } else {
             gx = cx;
             gy = cy;
@@ -657,7 +657,8 @@ bool glass_sync_window_rect(Glass *glass, SDL_Window *window)
 /* Lifecycle                                                                 */
 /* ------------------------------------------------------------------------- */
 
-bool glass_init(Glass *glass, SDL_Renderer *renderer, float display_scale)
+bool glass_init_radius(Glass *glass, SDL_Renderer *renderer,
+                       float display_scale, int radius)
 {
     if (!glass || !renderer)
         return false;
@@ -667,7 +668,7 @@ bool glass_init(Glass *glass, SDL_Renderer *renderer, float display_scale)
 
     glass->display_scale = display_scale;
     glass_default_optics(&glass->optics);
-    glass->mask_radius = geometry_corner_radius(display_scale);
+    glass->mask_radius = radius > 0 ? radius : geometry_corner_radius(display_scale);
     glass->keyline_width = 0.95f * display_scale;
     if (glass->keyline_width < 0.85f)
         glass->keyline_width = 0.85f;
@@ -699,6 +700,12 @@ bool glass_init(Glass *glass, SDL_Renderer *renderer, float display_scale)
         return false;
     }
     return true;
+}
+
+bool glass_init(Glass *glass, SDL_Renderer *renderer, float display_scale)
+{
+    return glass_init_radius(glass, renderer, display_scale,
+                             geometry_corner_radius(display_scale));
 }
 
 void glass_free(Glass *glass)
