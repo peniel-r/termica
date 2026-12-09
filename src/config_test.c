@@ -337,7 +337,17 @@ int config_test(void)
         void *guard = nullptr;
         const char *draw_script =
             "local termica = require('termica')\n"
+            "local frame = 0\n"
             "termica.on('render-overlay', function(ctx)\n"
+            "  frame = frame + 1\n"
+            "  if frame == 2 then\n"
+            "    ctx:text(string.rep('x', 16383), 0, 0, '#ffffff')\n"
+            "    ctx:text('overflow', 0, 0, '#ffffff')\n"
+            "    return\n"
+            "  elseif frame == 3 then\n"
+            "    ctx:text('reused', 0, 0, '#ffffff')\n"
+            "    return\n"
+            "  end\n"
             "  ctx:fill_rect(0, 0, ctx.width, 4, '#88c0d0ff')\n"
             "  ctx:stroke_rect(2, 2, 20, 10, { 255, 0, 128, 200 }, 2)\n"
             "  ctx:rounded_rect(4, 4, 30, 12, 4, '#112233', '#ffffff')\n"
@@ -371,6 +381,26 @@ int config_test(void)
                      list.cmds[5].op == LUA_DRAW_IMAGE,
                      "DrawContext records 2D primitives and redraw delay",
                      &failures);
+        guard = nullptr;
+        hook_ok = lua_engine_call_hook(draw_eng, LUA_HOOK_RENDER_OVERLAY,
+                                       test_push_draw_ctx, &pack,
+                                       error, sizeof error);
+        lua_render_release_context(guard);
+        config_check(hook_ok && list.redraw_delay_ms == 0 && list.count == 1 &&
+                     list.cmds[0].op == LUA_DRAW_TEXT &&
+                     strlen(list.arena + list.cmds[0].text_offset) ==
+                         LUA_RENDER_TEXT_ARENA - 1,
+                     "DrawContext accepts the exact arena limit and drops overflow",
+                     &failures);
+
+        guard = nullptr;
+        hook_ok = lua_engine_call_hook(draw_eng, LUA_HOOK_RENDER_OVERLAY,
+                                       test_push_draw_ctx, &pack,
+                                       error, sizeof error);
+        lua_render_release_context(guard);
+        config_check(hook_ok && list.count == 1 && list.cmds[0].op == LUA_DRAW_TEXT &&
+                     strcmp(list.arena + list.cmds[0].text_offset, "reused") == 0,
+                     "DrawContext reuses a full arena on the next frame", &failures);
         lua_engine_destroy(draw_eng);
     }
 

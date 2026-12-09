@@ -179,11 +179,19 @@ static LuaDrawContext *check_ctx(lua_State *L, int idx)
     return ctx;
 }
 
+static void draw_list_reset(LuaDrawList *list)
+{
+    /* Commands are initialized when appended; strings are written before
+     * publication. No command or arena bytes are live after this reset. */
+    list->count = 0;
+    list->arena_used = 0;
+    list->redraw_delay_ms = 0;
+}
+
 static bool arena_append(LuaDrawList *list, const char *str, size_t len,
                          uint32_t *out_offset, uint32_t *out_length)
 {
-    if (len > LUA_RENDER_TEXT_ARENA ||
-        list->arena_used + len + 1 > LUA_RENDER_TEXT_ARENA)
+    if (len >= sizeof list->arena - list->arena_used)
         return false;
     *out_offset = (uint32_t)list->arena_used;
     *out_length = (uint32_t)len;
@@ -447,7 +455,7 @@ bool lua_render_push_context(lua_State *L, LuaDrawList *list,
 {
     if (!L || !list)
         return false;
-    *list = (LuaDrawList){};
+    draw_list_reset(list);
     ensure_draw_context_metatable(L);
     LuaDrawContext *ctx = (LuaDrawContext *)lua_newuserdatauv(L, sizeof *ctx, 0);
     *ctx = (LuaDrawContext){
@@ -565,15 +573,16 @@ static void run_render_hook(App *app, enum LuaHookKind kind,
         .guard        = nullptr,
     };
 
-    *list = (LuaDrawList){};
-    if (!lua_engine_has_hook(app->lua, kind))
+    if (!lua_engine_has_hook(app->lua, kind)) {
+        draw_list_reset(list);
         return;
+    }
 
     bool ok = lua_engine_call_hook(app->lua, kind, push_render_ctx_cb, &args,
                                    err, sizeof err);
     lua_render_release_context(args.guard);
     if (!ok) {
-        *list = (LuaDrawList){};
+        draw_list_reset(list);
         lua_engine_disable_hook(app->lua, kind);
         fprintf(stderr, "lua render hook error: %s\n", err);
         toast_show(TOAST_WARNING, "Lua render hook failed; disabled until reload");
@@ -589,8 +598,8 @@ void lua_render_prepare(App *app, int pixel_width, int pixel_height)
     bool has_fg = app->lua && lua_engine_has_hook(app->lua, LUA_HOOK_RENDER_OVERLAY);
     if (!has_bg && !has_fg) {
         if (app->lua_render) {
-            app->lua_render->bg_list.count = 0;
-            app->lua_render->overlay_list.count = 0;
+            draw_list_reset(&app->lua_render->bg_list);
+            draw_list_reset(&app->lua_render->overlay_list);
             app->lua_render->next_redraw_ms = 0;
         }
         app->lua_next_redraw_ms = 0;
