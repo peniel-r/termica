@@ -553,7 +553,11 @@ static void ensure_sys(void)
     ghostty_sys_set(GHOSTTY_SYS_OPT_DECODE_PNG, GHOSTTY_CALLBACK(decode_png));
 }
 
-bool term_init(Term *term, uint16_t columns, uint16_t rows)
+static _Atomic uint64_t next_image_cache_id;
+
+/* Takes ownership of `handle` when supplied. */
+static bool term_init_with_handle(Term *term, uint16_t columns, uint16_t rows,
+                                  GhosttyTerminal handle)
 {
     bool ok = false;
     uint64_t image_limit = TERM_IMAGE_STORAGE_LIMIT;
@@ -564,7 +568,9 @@ bool term_init(Term *term, uint16_t columns, uint16_t rows)
     term->rows = rows;
     ensure_sys();
 
-    if (ghostty_terminal_new(NULL, &term->handle, columns, rows)
+    term->handle = handle;
+    term->image_cache_id = ++next_image_cache_id;
+    if (!handle && ghostty_terminal_new(NULL, &term->handle, columns, rows)
             != GHOSTTY_SUCCESS)
         goto done;
     if (ghostty_render_state_new(NULL, &term->render_state) != GHOSTTY_SUCCESS)
@@ -629,6 +635,41 @@ done:
     if (!ok)
         term_free(term);
     return ok;
+}
+
+bool term_init(Term *term, uint16_t columns, uint16_t rows)
+{
+    return term_init_with_handle(term, columns, rows, NULL);
+}
+
+bool term_init_snapshot(Term *term, uint16_t columns, uint16_t rows,
+                        const uint8_t *bytes, size_t length)
+{
+    GhosttySnapshotDecoder decoder = NULL;
+    GhosttyTerminal handle = NULL;
+    uint64_t image_limit = TERM_IMAGE_STORAGE_LIMIT;
+    size_t continuation_limit = 1024u * 1024u;
+    bool compress = true;
+    uint64_t consumed = 0;
+
+    ensure_sys();
+    if (ghostty_snapshot_decoder_new_buf(NULL, &decoder, bytes, length) != GHOSTTY_SUCCESS)
+        return false;
+    bool ok = ghostty_snapshot_decoder_set(decoder, GHOSTTY_SNAPSHOT_DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT,
+                                            &image_limit) == GHOSTTY_SUCCESS &&
+              ghostty_snapshot_decoder_set(decoder, GHOSTTY_SNAPSHOT_DECODER_OPT_MAX_CONTINUATION_BYTES,
+                                            &continuation_limit) == GHOSTTY_SUCCESS &&
+              ghostty_snapshot_decoder_set(decoder, GHOSTTY_SNAPSHOT_DECODER_OPT_COMPRESS_HISTORY,
+                                            &compress) == GHOSTTY_SUCCESS &&
+              ghostty_snapshot_decoder_decode(decoder, &handle) == GHOSTTY_SUCCESS &&
+              ghostty_snapshot_decoder_get(decoder, GHOSTTY_SNAPSHOT_DECODER_DATA_SOURCE_OFFSET,
+                                           &consumed) == GHOSTTY_SUCCESS && consumed == length;
+    ghostty_snapshot_decoder_free(decoder);
+    if (!ok) {
+        ghostty_terminal_free(handle);
+        return false;
+    }
+    return term_init_with_handle(term, columns, rows, handle);
 }
 
 void term_free(Term *term)

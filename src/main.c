@@ -25,6 +25,9 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3_ttf/SDL_ttf.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "app.h"
 #include "chrome.h"
@@ -47,6 +50,11 @@
 #include "lua_render.h"
 #include "render.h"
 #include "ui_settings.h"
+#include "session_store.h"
+#include "mux_client.h"
+#include "mux_ipc.h"
+#include "mux_server.h"
+#include "mux_view.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -61,38 +69,24 @@
  * inside the side padding. Resizes the terminal when the grid changed. */
 static void fit_grid(App *app)
 {
-    int pixel_width;
-    int pixel_height;
-    int padding;
-    int columns;
-    int rows;
-    int grid_right;
-    int grid_bottom;
-    int i;
+    int pixel_width, pixel_height;
 
     SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
-    padding = chrome_padding(app);
-    app->grid_left = padding;
-    app->grid_top = chrome_top(app);
-
-    columns = (pixel_width - 2 * padding) / app->glyphs.cell_width;
-    rows = (pixel_height - app->grid_top - padding -
-            chrome_statusbar_bottom_height(app)) /
-           app->glyphs.cell_height;
-    if (columns < 1)
-        columns = 1;
-    if (rows < 1)
-        rows = 1;
-
-    if (columns != app->columns || rows != app->rows) {
-        app->columns = columns;
-        app->rows = rows;
-        for (i = 0; i < app->session_count; i++) {
-            session_resize(app->sessions[i], (uint16_t)columns, (uint16_t)rows,
-                           (uint32_t)app->glyphs.cell_width,
-                           (uint32_t)app->glyphs.cell_height);
-        }
+    int padding = chrome_padding(app), top = chrome_top(app);
+    int width = SDL_max(1, pixel_width - 2 * padding);
+    int height = SDL_max(1, pixel_height - top - padding - chrome_statusbar_bottom_height(app));
+    int cw = app->glyphs.cell_width, ch = app->glyphs.cell_height;
+    for (int w = 0; w < app->layout.workspace_count; w++) {
+        Workspace *ws = app->layout.workspaces[w];
+        for (int t = 0; t < ws->tab_count; t++)
+            layout_compute(&app->layout, ws->tabs[t], padding, top, width, height,
+                           SDL_max(1, (int)(2 * app->display_scale)), cw, ch);
     }
+    Pane *active = layout_active_pane(&app->layout);
+    app->grid_left = active && active->visible ? active->grid_left : padding;
+    app->grid_top = active && active->visible ? active->grid_top : top;
+    app->columns = active && active->visible ? active->columns : SDL_max(1, width / cw);
+    app->rows = active && active->visible ? active->rows : SDL_max(1, height / ch);
     /* The window region, Liquid Glass screen coordinates and clickable tab
      * region follow the window size. */
     window_sync_chrome(app->window, app->backdrop, app->decoration,
@@ -101,16 +95,35 @@ static void fit_grid(App *app)
         glass_sync_window_rect(&app->glass, app->window);
     chrome_sync_tab_hit_region(app);
 
-    grid_right = app->grid_left + app->columns * app->glyphs.cell_width;
-    grid_bottom = app->grid_top + app->rows * app->glyphs.cell_height;
-    for (i = 0; i < app->session_count; i++) {
-        session_update_geometry(app->sessions[i], (uint32_t)pixel_width,
-                                (uint32_t)pixel_height,
-                                (uint32_t)app->grid_left,
-                                (uint32_t)app->grid_top, (uint32_t)grid_right,
-                                (uint32_t)grid_bottom);
+    for (int i = 0; i < app->layout.pane_count; i++) {
+        Pane *p = app->layout.panes[i];
+        Session *s = p->session;
+        if (!p->visible)
+            continue;
+        if (app->mux) {
+            uint16_t cols = (uint16_t)SDL_min(512, p->columns);
+            uint16_t rows = (uint16_t)SDL_min(512, p->rows);
+            if (app->mux_controller && s->remote_synced &&
+                (s->term.columns != cols || s->term.rows != rows))
+                mux_client_send_resize(app->mux, p->id, cols, rows);
+            s->term.cell_width = (uint32_t)cw;
+            s->term.cell_height = (uint32_t)ch;
+        } else if (s->term.columns != p->columns || s->term.rows != p->rows ||
+                   s->term.cell_width != (uint32_t)cw || s->term.cell_height != (uint32_t)ch) {
+            session_resize(s, (uint16_t)p->columns, (uint16_t)p->rows, (uint32_t)cw, (uint32_t)ch);
+        }
+        session_update_geometry(s, (uint32_t)pixel_width, (uint32_t)pixel_height,
+                                (uint32_t)p->grid_left, (uint32_t)p->grid_top,
+                                (uint32_t)(p->grid_left + p->columns * cw),
+                                (uint32_t)(p->grid_top + p->rows * ch));
     }
     app->needs_redraw = true;
+}
+
+void app_refit_layout(App *app)
+{
+    render_invalidate(app);
+    fit_grid(app);
 }
 
 static void open_statusbar_font(App *app, const char *grid_font_path);
@@ -198,10 +211,8 @@ static void invalidate_lua_tab_titles(App *app)
 {
     if (!app)
         return;
-    for (int i = 0; i < app->session_count; i++) {
-        if (app->sessions[i])
-            app->sessions[i]->lua_tab_title_valid = false;
-    }
+    for (int i = 0; i < app->layout.pane_count; i++)
+        app->layout.panes[i]->session->lua_tab_title_valid = false;
 }
 
 static void refresh_git_for_active(App *app)
@@ -217,39 +228,67 @@ static void refresh_git_for_active(App *app)
     lua_engine_mark_statusbar_dirty(app->lua);
 }
 
-int app_find_tab_by_id(const App *app, uint64_t tab_id)
+static int locate_tab(const App *app, uint64_t id, int *workspace)
 {
-    if (!app || tab_id == 0)
-        return -1;
-    for (int i = 0; i < app->session_count; i++) {
-        if (app->sessions[i] && app->sessions[i]->tab_id == tab_id)
-            return i;
+    for (int w = 0; app && id && w < app->layout.workspace_count; w++) {
+        const Workspace *ws = app->layout.workspaces[w];
+        for (int t = 0; t < ws->tab_count; t++) {
+            if (ws->tabs[t]->id == id) {
+                *workspace = w;
+                return t;
+            }
+        }
     }
     return -1;
 }
 
-bool app_new_tab_ex(App *app, const SessionSpawnOptions *opts, bool activate,
-                    uint64_t *out_tab_id)
+Session *app_session_by_tab_id(const App *app, uint64_t id, int *index)
+{
+    int w;
+    int t = locate_tab(app, id, &w);
+    if (t < 0)
+        return NULL;
+    const Tab *tab = app->layout.workspaces[w]->tabs[t];
+    Pane *pane = layout_find_pane(&app->layout, tab->active_pane_id);
+    if (index)
+        *index = t;
+    return pane ? pane->session : NULL;
+}
+
+bool app_set_session_user_var(App *app, Session *s, const char *key, const char *value)
+{
+    if (!app->mux)
+        return term_set_user_var(&s->term, key, value);
+    if (!app->mux_controller || !s->remote_synced)
+        return false;
+    MuxBuf b = {0};
+    mux_buf_u32(&b, s->remote_id);
+    mux_buf_str(&b, key);
+    mux_buf_str(&b, value);
+    bool sent = !b.oom && mux_client_send(app->mux, MUX_MSG_USER_VAR, b.data, b.len);
+    mux_buf_free(&b);
+    return sent;
+}
+
+static void release_pane(Pane *pane, void *ctx)
+{
+    (void)ctx;
+    if (!pane->session)
+        return;
+    session_free(pane->session);
+    free(pane->session);
+}
+
+static Session *create_session(App *app, uint16_t cols, uint16_t rows)
 {
     Session *s;
-    SessionSpawnOptions effective = { 0 };
-    uint16_t cols = (uint16_t)(app->columns > 0 ? app->columns : 80);
-    uint16_t rows = (uint16_t)(app->rows > 0 ? app->rows : 24);
-
-    if (out_tab_id)
-        *out_tab_id = 0;
-    if (app->session_count >= APP_MAX_TABS) {
-        toast_show(TOAST_WARNING, "Maximum number of tabs reached");
-        return false;
-    }
     s = (Session *)calloc(1, sizeof *s);
     if (!s)
-        return false;
+        return NULL;
     if (!session_init(s, cols, rows, input_handle_clipboard_write, app)) {
         free(s);
-        return false;
+        return NULL;
     }
-    s->tab_id = ++app->next_tab_id;
     term_set_clipboard_read(&s->term, clipboard_handle_read, app);
     term_set_scrollback_lines(&s->term, (size_t)app->settings.scrollback_lines);
     s->term.progress_changed = true;
@@ -259,28 +298,116 @@ bool app_new_tab_ex(App *app, const SessionSpawnOptions *opts, bool activate,
                     (uint32_t)app->glyphs.cell_height);
     }
 
-    input_autoscroll_start(app, 0);
-    app->sessions[app->session_count] = s;
-    if (activate || app->session_count == 0)
-        app->active_session = app->session_count;
-    app->session_count++;
-    render_invalidate(app);
+    return s;
+}
 
-    /* Refit first if the tab strip just appeared, so the new shell spawns at
-     * the exact post-strip grid dimensions. */
-    fit_grid(app);
+static void spawn_session(App *app, Pane *pane, const SessionSpawnOptions *opts)
+{
+    SessionSpawnOptions effective = {0};
     if (opts)
         effective = *opts;
     if (!effective.ipc_path && app->ipc)
         effective.ipc_path = ipc_path(app->ipc);
-    session_spawn_shell_ex(s, &app->settings, &effective,
-                           (uint16_t)app->columns, (uint16_t)app->rows,
+    session_spawn_shell_ex(pane->session, &app->settings, &effective,
+                           pane->session->term.columns, pane->session->term.rows,
                            on_pty_output, app);
+}
+
+static void focus_changed(App *app)
+{
+    Session *s = app_active_session(app);
+    if (s) {
+        s->term.progress_changed = true;
+        app->command_was_running = s->term.command_running;
+    }
     invalidate_lua_tab_titles(app);
+    app_refit_layout(app);
     refresh_git_for_active(app);
-    app->needs_redraw = true;
+}
+
+static void poll_mux(App *app);
+
+static void send_mux_layout(App *app)
+{
+    if (app->mux && app->mux_controller)
+        mux_client_send_layout_sync(app->mux, &app->layout);
+}
+
+void app_finish_divider_drag(App *app)
+{
+    app->drag_divider = NULL;
+    send_mux_layout(app);
+}
+
+bool app_new_tab_ex(App *app, const SessionSpawnOptions *opts, bool activate,
+                    uint64_t *out_tab_id)
+{
+    Workspace *ws = layout_active_workspace(&app->layout);
     if (out_tab_id)
-        *out_tab_id = s->tab_id;
+        *out_tab_id = 0;
+    if (app->mux) {
+        if (!app->mux_controller || !ws)
+            return false;
+        PtyEnvEntry env[SETTINGS_MAX_ENV];
+        MuxSpawn spawn = { .background = !activate };
+        if (opts) {
+            if (opts->env_count < 0 || opts->env_count > (int)SDL_arraysize(env))
+                return false;
+            for (int i = 0; i < opts->env_count; ++i)
+                env[i] = (PtyEnvEntry){opts->env[i].key, opts->env[i].value};
+            spawn.argv = opts->command;
+            spawn.argc = opts->command_argc;
+            spawn.env = env;
+            spawn.env_count = opts->env_count;
+        }
+        if (out_tab_id) {
+            if (++app->mux_request == 0)
+                ++app->mux_request;
+            spawn.request_id = app->mux_request;
+        }
+        if (!mux_client_send_new_tab_with(app->mux, ws->id, (uint16_t)SDL_min(512, app->columns),
+                           (uint16_t)SDL_min(512, app->rows), opts ? opts->cwd : NULL, &spawn))
+            return false;
+        if (!out_tab_id)
+            return true;
+        uint64_t deadline = SDL_GetTicks() + 2000;
+        while (app->running && app->mux_acked_request != spawn.request_id && SDL_GetTicks() < deadline) {
+            poll_mux(app);
+            if (app->mux_acked_request != spawn.request_id)
+                SDL_Delay(1);
+        }
+        if (app->mux_acked_request == spawn.request_id)
+            *out_tab_id = app->mux_created_tab;
+        return *out_tab_id != 0;
+    }
+    if (!ws || ws->tab_count >= LAYOUT_MAX_TABS ||
+        app->layout.pane_count >= LAYOUT_MAX_PANES) {
+        toast_show(TOAST_WARNING, "Maximum number of panes or tabs reached");
+        return false;
+    }
+    Session *s = create_session(app, 80, 24);
+    if (!s)
+        return false;
+    Pane *pane = layout_create_pane(&app->layout, 0, s);
+    if (!pane) {
+        session_free(s);
+        free(s);
+        return false;
+    }
+    int previous = ws->active_tab;
+    Tab *tab = layout_add_tab(&app->layout, ws, pane);
+    if (!tab) {
+        layout_discard_unattached_pane(&app->layout, pane->id, release_pane, NULL);
+        return false;
+    }
+    if (!activate && ws->tab_count > 1)
+        ws->active_tab = previous;
+    app->drag_divider = NULL;
+    s->tab_id = tab->id;
+    focus_changed(app);
+    spawn_session(app, pane, opts);
+    if (out_tab_id)
+        *out_tab_id = tab->id;
     return true;
 }
 
@@ -351,70 +478,342 @@ static void sync_copilot_poll(App *app)
         toast_show(TOAST_WARNING, "Could not start Copilot usage poller");
 }
 
-void app_close_tab(App *app, int index)
+static void close_workspace_tab(App *app, int workspace, int index)
 {
-    int i;
-
-    if (index < 0 || index >= app->session_count)
+    Workspace *ws = workspace >= 0 && workspace < app->layout.workspace_count
+                  ? app->layout.workspaces[workspace] : NULL;
+    if (!ws || index < 0 || index >= ws->tab_count)
         return;
-    render_invalidate(app);
-    input_autoscroll_start(app, 0);
-    session_free(app->sessions[index]);
-    free(app->sessions[index]);
-    for (i = index; i + 1 < app->session_count; i++)
-        app->sessions[i] = app->sessions[i + 1];
-    app->session_count--;
-    app->sessions[app->session_count] = NULL;
-    app->tab_hover = -1;
-    app->tab_new_hover = false;
-
-    if (app->session_count == 0) {
-        app->active_session = 0;
-        app->running = false;
+    if (app->mux) {
+        if (app->mux_controller) {
+            Pane *members[LAYOUT_MAX_PANES];
+            int n = layout_collect_tab_panes(&app->layout, ws->tabs[index], members, LAYOUT_MAX_PANES);
+            for (int i = 0; i < n; i++)
+                if (!mux_client_send_close_pane(app->mux, members[i]->id))
+                    break;
+        }
         return;
     }
-    if (app->active_session >= app->session_count)
-        app->active_session = app->session_count - 1;
-    else if (index < app->active_session)
-        app->active_session--;
-    app->sessions[app->active_session]->term.progress_changed = true;
+    app->drag_divider = NULL;
+    input_autoscroll_start(app, 0);
+    layout_remove_tab(&app->layout, ws, index, release_pane, NULL);
+    app->tab_hover = -1;
+    app->tab_new_hover = false;
+    if (!ws->tab_count) {
+        layout_remove_workspace(&app->layout, workspace, release_pane, NULL);
+        if (!app->layout.workspace_count) {
+            app->running = false;
+            return;
+        }
+    }
+    focus_changed(app);
+}
 
-    invalidate_lua_tab_titles(app);
-    fit_grid(app);
-    refresh_git_for_active(app);
-    app->needs_redraw = true;
+void app_close_tab(App *app, int index)
+{
+    close_workspace_tab(app, app->layout.active_workspace, index);
+}
+
+bool app_close_tab_id(App *app, uint64_t id)
+{
+    int workspace;
+    int index = locate_tab(app, id, &workspace);
+    if (index < 0 || (app->mux && !app->mux_controller))
+        return false;
+    close_workspace_tab(app, workspace, index);
+    return true;
+}
+
+bool app_focus_tab_id(App *app, uint64_t id)
+{
+    int workspace;
+    int index = locate_tab(app, id, &workspace);
+    if (index < 0)
+        return false;
+    if (workspace == app->layout.active_workspace) {
+        app_switch_tab(app, index);
+    } else {
+        input_autoscroll_start(app, 0);
+        app->drag_divider = NULL;
+        app->tab_hover = -1;
+        app->layout.active_workspace = workspace;
+        app->layout.workspaces[workspace]->active_tab = index;
+        focus_changed(app);
+        send_mux_layout(app);
+    }
+    return true;
 }
 
 void app_switch_tab(App *app, int index)
 {
-    if (app->session_count <= 0)
+    Workspace *ws = layout_active_workspace(&app->layout);
+    if (!ws || !ws->tab_count)
         return;
-    if (index < 0)
-        index = 0;
-    if (index >= app->session_count)
-        index = app->session_count - 1;
-    if (index == app->active_session)
+    index = SDL_clamp(index, 0, ws->tab_count - 1);
+    if (index == ws->active_tab)
         return;
+    app->drag_divider = NULL;
     input_autoscroll_start(app, 0);
-    app->active_session = index;
-    render_invalidate(app);
-    app->sessions[index]->term.progress_changed = true;
-    app->command_was_running = app->sessions[index]->term.command_running;
-    invalidate_lua_tab_titles(app);
-    refresh_git_for_active(app);
-    app->needs_redraw = true;
+    ws->active_tab = index;
+    focus_changed(app);
+    send_mux_layout(app);
 }
 
 void app_next_tab(App *app, int delta)
 {
     int next;
 
-    if (app->session_count <= 1)
+    int count = app_tab_count(app);
+    if (count <= 1)
         return;
-    next = (app->active_session + delta) % app->session_count;
+    next = (app_tab_index(app) + delta) % count;
     if (next < 0)
-        next += app->session_count;
+        next += count;
     app_switch_tab(app, next);
+}
+
+bool app_split_pane(App *app, SplitDir direction)
+{
+    Tab *tab = layout_active_tab(&app->layout);
+    Session *current = app_active_session(app);
+    if (!tab || app->layout.pane_count == LAYOUT_MAX_PANES)
+        return false;
+    if (app->mux)
+        return app->mux_controller && mux_client_send_split(app->mux, tab->active_pane_id,
+                   direction, 0.5f, (uint16_t)SDL_min(512, app->columns),
+                   (uint16_t)SDL_min(512, app->rows), term_pwd(&current->term));
+    Session *s = create_session(app, 80, 24);
+    if (!s)
+        return false;
+    Pane *pane = layout_create_pane(&app->layout, 0, s);
+    if (!pane) {
+        session_free(s);
+        free(s);
+        return false;
+    }
+    input_autoscroll_start(app, 0);
+    if (!layout_split_pane(&app->layout, tab, tab->active_pane_id, direction, 0.5f, pane)) {
+        layout_discard_unattached_pane(&app->layout, pane->id, release_pane, NULL);
+        return false;
+    }
+    app->drag_divider = NULL;
+    s->tab_id = tab->id;
+    focus_changed(app);
+    SessionSpawnOptions opts = { .cwd = term_pwd(&current->term) };
+    spawn_session(app, pane, &opts);
+    return true;
+}
+
+static void close_pane(App *app, uint32_t id)
+{
+    Pane *members[LAYOUT_MAX_PANES];
+    Layout *layout = &app->layout;
+    for (int w = 0; w < layout->workspace_count; w++) {
+        Workspace *ws = layout->workspaces[w];
+        for (int t = 0; t < ws->tab_count; t++) {
+            Tab *tab = ws->tabs[t];
+            int n = layout_collect_tab_panes(layout, tab, members, LAYOUT_MAX_PANES);
+            for (int p = 0; p < n; p++) {
+                if (members[p]->id != id)
+                    continue;
+                input_autoscroll_start(app, 0);
+                app->drag_divider = NULL;
+                if (!layout_close_pane(layout, tab, id, release_pane, NULL)) {
+                    layout_remove_tab(layout, ws, t, release_pane, NULL);
+                    if (!ws->tab_count)
+                        layout_remove_workspace(layout, w, release_pane, NULL);
+                }
+                app->tab_hover = -1;
+                if (!layout->workspace_count)
+                    app->running = false;
+                else
+                    focus_changed(app);
+                return;
+            }
+        }
+    }
+}
+
+void app_close_active_pane(App *app)
+{
+    Pane *pane = layout_active_pane(&app->layout);
+    if (app->mux) {
+        if (pane && app->mux_controller)
+            mux_client_send_close_pane(app->mux, pane->id);
+        return;
+    }
+    if (pane)
+        close_pane(app, pane->id);
+}
+
+void app_focus_pane(App *app, uint32_t id)
+{
+    Tab *tab = layout_active_tab(&app->layout);
+    if (!tab || tab->active_pane_id == id)
+        return;
+    input_autoscroll_start(app, 0);
+    app->drag_divider = NULL;
+    app->link_pointer_valid = false;
+    tab->active_pane_id = id;
+    focus_changed(app);
+    send_mux_layout(app);
+}
+
+static void rekey_tree(SplitNode *node, uint32_t offset)
+{
+    if (node->kind == SPLIT_NODE_LEAF) {
+        node->pane_id += offset;
+    } else {
+        rekey_tree(node->first, offset);
+        rekey_tree(node->second, offset);
+    }
+}
+
+static bool restore_session(App *app)
+{
+    SavedSession saved;
+    if (!session_store_load(NULL, app->session_name, &saved))
+        return false;
+    Layout *next = &saved.layout;
+    /* Never let existing IPC IDs address a different shell after restore. */
+    uint32_t offset = app->layout.pane_count ? app->layout.next_id : 0;
+    if (offset > UINT32_MAX - next->next_id)
+        goto failed;
+    for (int i = 0; i < next->pane_count; i++) {
+        Session *s = create_session(app, 80, 24);
+        if (!s)
+            goto failed;
+        next->panes[i]->session = s;
+        if (saved.panes[i].title)
+            SDL_strlcpy(s->term.title, saved.panes[i].title, sizeof s->term.title);
+    }
+    for (int w = 0; w < next->workspace_count; w++) {
+        Workspace *ws = next->workspaces[w];
+        ws->id += offset;
+        for (int t = 0; t < ws->tab_count; t++) {
+            Tab *tab = ws->tabs[t];
+            Pane *members[LAYOUT_MAX_PANES];
+            int n = layout_collect_tab_panes(next, tab, members, LAYOUT_MAX_PANES);
+            tab->id += offset;
+            for (int i = 0; i < n; i++)
+                members[i]->session->tab_id = tab->id;
+            tab->active_pane_id += offset;
+            if (tab->zoomed_pane_id)
+                tab->zoomed_pane_id += offset;
+            rekey_tree(tab->root, offset);
+        }
+    }
+    for (int i = 0; i < next->pane_count; i++)
+        next->panes[i]->id += offset;
+    next->next_id += offset;
+    input_autoscroll_start(app, 0);
+    app->drag_divider = NULL;
+    app->tab_hover = -1;
+    layout_free(&app->layout, release_pane, NULL);
+    app->layout = *next;
+    *next = (Layout){0};
+    focus_changed(app);
+    for (int i = 0; i < app->layout.pane_count; i++) {
+        SessionSpawnOptions opts = { .cwd = saved.panes[i].cwd };
+        spawn_session(app, app->layout.panes[i], &opts);
+    }
+    session_store_free(&saved);
+    return true;
+
+failed:
+    layout_free(next, release_pane, NULL);
+    session_store_free(&saved);
+    return false;
+}
+
+void app_pane_action(App *app, KeyAction action)
+{
+    Layout *layout = &app->layout;
+    Tab *tab = layout_active_tab(layout);
+    if (!tab)
+        return;
+    if (app->mux && !app->mux_controller && action != KEY_ACTION_WORKSPACE_NEXT &&
+        action != KEY_ACTION_WORKSPACE_PREV)
+        return;
+    input_autoscroll_start(app, 0);
+    app->drag_divider = NULL;
+    switch (action) {
+    case KEY_ACTION_PANE_FOCUS_LEFT: case KEY_ACTION_PANE_FOCUS_RIGHT:
+    case KEY_ACTION_PANE_FOCUS_UP: case KEY_ACTION_PANE_FOCUS_DOWN:
+        if (layout_focus_direction(layout, tab, (FocusDir)(action - KEY_ACTION_PANE_FOCUS_LEFT)))
+            focus_changed(app);
+        break;
+    case KEY_ACTION_PANE_RESIZE_LEFT: case KEY_ACTION_PANE_RESIZE_RIGHT:
+    case KEY_ACTION_PANE_RESIZE_UP: case KEY_ACTION_PANE_RESIZE_DOWN:
+        if (layout_resize_pane(tab, tab->active_pane_id,
+                               (FocusDir)(action - KEY_ACTION_PANE_RESIZE_LEFT), 0.05f))
+            app_refit_layout(app);
+        break;
+    case KEY_ACTION_PANE_SWAP_NEXT: case KEY_ACTION_PANE_SWAP_PREV:
+        if (layout_swap_pane(tab, tab->active_pane_id, action == KEY_ACTION_PANE_SWAP_NEXT ? 1 : -1))
+            app_refit_layout(app);
+        break;
+    case KEY_ACTION_PANE_ZOOM:
+        layout_toggle_zoom(tab);
+        app_refit_layout(app);
+        break;
+    case KEY_ACTION_WORKSPACE_NEW: {
+        int previous = layout->active_workspace;
+        char name[32];
+        SDL_snprintf(name, sizeof name, "Workspace %u", layout->next_id);
+        if (app->mux) {
+            mux_client_send_new_workspace(app->mux, name, (uint16_t)SDL_min(512, app->columns),
+                                          (uint16_t)SDL_min(512, app->rows), NULL);
+            return;
+        }
+        if (layout_add_workspace(layout, name)) {
+            layout->active_workspace = layout->workspace_count - 1;
+            if (!app_new_tab(app)) {
+                layout_remove_workspace(layout, layout->active_workspace, release_pane, NULL);
+                layout->active_workspace = previous;
+            }
+        }
+        break;
+    }
+    case KEY_ACTION_WORKSPACE_NEXT: case KEY_ACTION_WORKSPACE_PREV:
+        if (layout->workspace_count > 1) {
+            int delta = action == KEY_ACTION_WORKSPACE_NEXT ? 1 : -1;
+            layout->active_workspace = (layout->active_workspace + delta + layout->workspace_count) %
+                                       layout->workspace_count;
+            app->tab_hover = -1;
+            focus_changed(app);
+            toast_show(TOAST_INFO, layout_active_workspace(layout)->name);
+        }
+        break;
+    case KEY_ACTION_SESSION_SAVE:
+        if (session_store_save(layout, NULL, app->session_name))
+            toast_show(TOAST_INFO, "Session layout saved");
+        else
+            toast_show(TOAST_ERROR, "Could not save session layout");
+        break;
+    case KEY_ACTION_SESSION_RESTORE: {
+        if (app->mux) {
+            toast_show(TOAST_INFO, "Detach instead of replacing a live mux session");
+            return;
+        }
+        const SDL_MessageBoxButtonData buttons[] = {
+            { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel" },
+            { 0, 1, "Restore" }
+        };
+        const SDL_MessageBoxData box = {
+            SDL_MESSAGEBOX_WARNING, app->window, "Restore session?",
+            "Restoring replaces the current layout and starts new shells.",
+            SDL_arraysize(buttons), buttons, NULL
+        };
+        int choice = 0;
+        if (SDL_ShowMessageBox(&box, &choice) && choice == 1 && !restore_session(app))
+            toast_show(TOAST_ERROR, "Could not restore saved session");
+        break;
+    }
+    default:
+        break;
+    }
+    send_mux_layout(app);
 }
 
 void app_toggle_tab_bar(App *app)
@@ -439,8 +838,8 @@ bool app_apply_theme(App *app, const char *name, char *error, size_t error_cap)
         return false;
 
     app->settings.colors = next_colors;
-    for (i = 0; i < app->session_count; i++)
-        term_set_colors(&app->sessions[i]->term, &app->settings.colors);
+    for (i = 0; i < app->layout.pane_count; i++)
+        term_set_colors(&app->layout.panes[i]->session->term, &app->settings.colors);
     render_invalidate(app);
     if (app->lua_render)
         lua_render_invalidate(app->lua_render);
@@ -509,6 +908,161 @@ static void on_pty_output(void *userdata)
             return;
         SDL_Delay(1);
     }
+}
+
+static void on_mux_event(void *unused)
+{
+    (void)unused;
+    SDL_Event wake = { .user = { .type = SDL_EVENT_USER, .code = APP_EVENT_PTY } };
+    SDL_PushEvent(&wake);
+}
+
+static bool apply_mux_event(App *app, const MuxEvent *event)
+{
+    MuxReader r = {event->payload, event->length, 0};
+    switch (event->type) {
+    case MUX_EVENT_DISCONNECTED:
+        fprintf(stderr, "Mux disconnected: %s\n", event->payload ? (const char *)event->payload : "connection closed");
+        return false;
+    case MUX_MSG_WELCOME: {
+        uint32_t version;
+        uint8_t controller;
+        if (!mux_read_u32(&r, &version) || version != MUX_PROTO_VERSION ||
+            !mux_read_str(&r, NULL, 0) || !mux_read_u8(&r, &controller) ||
+            controller > 1 || r.pos != r.len)
+            return false;
+        app->mux_controller = controller != 0;
+        if (app->mux_ready)
+            app_refit_layout(app);
+        toast_show(TOAST_INFO, controller ? "Mux: you control this session" : "Mux: observing session");
+        return true;
+    }
+    case MUX_MSG_ERROR: {
+        char message[256];
+        if (!mux_read_str(&r, message, sizeof message) || r.pos != r.len)
+            return false;
+        fprintf(stderr, "Mux: %s\n", message);
+        toast_show(TOAST_WARNING, message);
+        return app->mux_ready;
+    }
+    case MUX_MSG_NEW_PANE: {
+        uint32_t request, tab;
+        if (!mux_read_u32(&r, &request) || !mux_read_u32(&r, &tab) || r.pos != r.len)
+            return false;
+        app->mux_acked_request = request;
+        app->mux_created_tab = tab;
+        return true;
+    }
+    case MUX_MSG_STATE_SNAPSHOT:
+        app->drag_divider = NULL;
+        app->tab_hover = -1;
+        app->link_pointer_valid = false;
+        input_autoscroll_start(app, 0);
+        break;
+    case MUX_MSG_PANE_SNAPSHOT: case MUX_MSG_PANE_EXITED:
+    case MUX_MSG_OUTPUT: case MUX_MSG_RESIZE: case MUX_MSG_USER_VAR:
+        break;
+    default:
+        return false;
+    }
+    if (!mux_view_apply(&app->layout, app->mux, event))
+        return false;
+    if (event->type == MUX_MSG_STATE_SNAPSHOT || event->type == MUX_MSG_PANE_SNAPSHOT) {
+        app->mux_ready = app->layout.pane_count > 0;
+        for (int i = 0; i < app->layout.pane_count; i++)
+            if (!app->layout.panes[i]->session->remote_synced)
+                app->mux_ready = false;
+        if (app->mux_ready)
+            focus_changed(app);
+    }
+    app->needs_redraw = true;
+    return true;
+}
+
+static void poll_mux(App *app)
+{
+    if (!app->mux)
+        return;
+    size_t bytes = 0;
+    for (int i = 0; i < 64; i++) {
+        MuxEvent event;
+        if (!mux_client_poll(app->mux, &event))
+            return;
+        bytes += event.length;
+        bool ok = apply_mux_event(app, &event);
+        mux_event_free(&event);
+        if (!ok) {
+            app->mux_failed = true;
+            app->running = false;
+            return;
+        }
+        if (bytes >= 1024u * 1024u)
+            break;
+    }
+    on_mux_event(NULL);
+}
+
+static int run_mux_cli(const char *exe, const char *command, const char *name)
+{
+    if (strcmp(command, "ls") == 0)
+        return mux_cli_list();
+    if (strcmp(command, "kill") == 0)
+        return mux_cli_kill(name);
+    if (strcmp(command, "serve") == 0) {
+        Settings settings;
+        LuaEngine *lua = NULL;
+        char error[256] = "";
+        (void)settings_load_lua(&settings, &lua, error, sizeof error);
+        lua_engine_destroy(lua);
+        if (error[0]) {
+            fprintf(stderr, "%s\n", error);
+            return 1;
+        }
+        return mux_server_run(name, &settings);
+    }
+    if (strcmp(command, "start") == 0) {
+        if (mux_ipc_is_listening(name))
+            return 0;
+        const char *args[] = {exe, "mux", "serve", name, NULL};
+        bool started = false;
+#ifdef _WIN32
+        wchar_t *line = pty_build_command_line(args, 4);
+        STARTUPINFOW startup = { .cb = sizeof startup };
+        PROCESS_INFORMATION child = {0};
+        /* SDL's Windows launcher inherits handles even in background mode.
+         * A CLI caller's output pipe must reach EOF when this command exits. */
+        if (line && CreateProcessW(NULL, line, NULL, NULL, FALSE, DETACHED_PROCESS,
+                                   NULL, NULL, &startup, &child)) {
+            CloseHandle(child.hThread);
+            CloseHandle(child.hProcess);
+            started = true;
+        }
+        free(line);
+#else
+        SDL_PropertiesID props = SDL_CreateProperties();
+        SDL_Process *process = NULL;
+        if (props && SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args) &&
+            SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true))
+            process = SDL_CreateProcessWithProperties(props);
+        SDL_DestroyProperties(props);
+        if (process) {
+            SDL_DestroyProcess(process);
+            started = true;
+        }
+#endif
+        if (started) {
+            uint64_t deadline = SDL_GetTicks() + 3000;
+            do {
+                if (mux_ipc_is_listening(name))
+                    return 0;
+                SDL_Delay(20);
+            } while (SDL_GetTicks() < deadline);
+        }
+        fprintf(stderr, "Could not start mux session '%s'\n", name);
+        return 1;
+    }
+    fprintf(stderr, "Usage: termica mux {start|serve|attach|ls|kill} [name]\n");
+    return 1;
 }
 
 /* The cursor blink. A timer wakes the event loop twice a second so the
@@ -921,14 +1475,14 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                     app->needs_redraw = true;
                 }
                 if (diff & SETTINGS_DIFF_COLORS) {
-                    for (i = 0; i < app->session_count; i++)
-                        term_set_colors(&app->sessions[i]->term, &next.colors);
+                    for (i = 0; i < app->layout.pane_count; i++)
+                        term_set_colors(&app->layout.panes[i]->session->term, &next.colors);
                 }
                 if (diff & SETTINGS_DIFF_TERMINAL) {
                     if (next.cursor_shape != old.cursor_shape)
                         render_invalidate(app);
-                    for (i = 0; i < app->session_count; i++)
-                        term_set_scrollback_lines(&app->sessions[i]->term,
+                    for (i = 0; i < app->layout.pane_count; i++)
+                        term_set_scrollback_lines(&app->layout.panes[i]->session->term,
                                                   (size_t)next.scrollback_lines);
                     sync_ipc(app);
                     sync_copilot_poll(app);
@@ -1221,17 +1775,21 @@ static bool sync_session_and_git(App *app)
     Session *active;
     GitStatus result;
     bool more_output = false;
-    int i;
-
-    /* Drain every session's output so background tabs never stall their pty
-     * ring buffers, and close any tab whose shell has exited. */
-    for (i = 0; i < app->session_count; ) {
-        Session *s = app->sessions[i];
+    uint32_t ids[LAYOUT_MAX_PANES];
+    int count = app->layout.pane_count;
+    for (int i = 0; i < count; i++)
+        ids[i] = app->layout.panes[i]->id;
+    for (int i = 0; i < count; i++) {
+        Pane *pane = layout_find_pane(&app->layout, ids[i]);
+        if (!pane)
+            continue;
+        Session *s = pane->session;
         bool exited_now = false;
         bool more = false;
         bool prev_running = s->term.command_running;
 
-        if (session_pump(s, &exited_now, &more) && i == app->active_session)
+        Tab *tab = layout_active_tab(&app->layout);
+        if (session_pump(s, &exited_now, &more) && tab && s->tab_id == tab->id && pane->visible)
             app->needs_redraw = true;
         more_output = more_output || more;
         if (s->term.title_changed || s->term.pwd_changed ||
@@ -1244,7 +1802,7 @@ static bool sync_session_and_git(App *app)
         {
             TermNotification notification;
             while (term_take_notification(&s->term, &notification)) {
-                bool allowed = notification_allowed(app, &notification);
+                bool allowed = (!app->mux || app->mux_controller) && notification_allowed(app, &notification);
                 if (allowed && !desktop_signal_notify(true, notification.title,
                         strlen(notification.title), notification.body,
                         strlen(notification.body)))
@@ -1261,22 +1819,23 @@ static bool sync_session_and_git(App *app)
                 lua_engine_emit_user_var_changed(app->lua, app, s,
                                                  uv.key, uv.value);
                 lua_engine_mark_statusbar_dirty(app->lua);
+                if (!layout_find_pane(&app->layout, ids[i]))
+                    break;
             }
         }
 
+        if (!layout_find_pane(&app->layout, ids[i]))
+            continue;
         if (s->term.title_changed) {
             s->term.title_changed = false;
             if (chrome_tab_strip_visible(app))
                 app->needs_redraw = true;
-            if (i == app->active_session)
+            if (s == app_active_session(app))
                 SDL_SetWindowTitle(app->window, APP_TITLE);
         }
 
-        if (exited_now) {
-            app_close_tab(app, i);
-            continue;
-        }
-        i++;
+        if (exited_now)
+            close_pane(app, ids[i]);
     }
     /* A budget-limited drain leaves the PTY wake coalesced until its ring
      * empties. Queue one further turn instead of waiting for a timer; input
@@ -1358,6 +1917,8 @@ int main(int argc, char **argv)
     const char *font_path;
     const char *font_label;
     const char *requested_font = NULL;
+    bool restore_on_start = false;
+    const char *attach_name = NULL;
     ConfigWatch *watch = NULL;
     bool size_override = false;
     float point_size = 0.0f;   /* 0 means "whatever the settings say" */
@@ -1385,6 +1946,13 @@ int main(int argc, char **argv)
 
     if (argc > 1 && strcmp(argv[1], "themes") == 0)
         return theme_cli_main(argc, argv);
+    if (argc > 1 && strcmp(argv[1], "mux") == 0) {
+        const char *command = argc > 2 ? argv[2] : "";
+        const char *name = argc > 3 ? argv[3] : "default";
+        if (strcmp(command, "attach") != 0)
+            return run_mux_cli(argv[0], command, name);
+        attach_name = name;
+    }
 
     diagnostics_option = getenv("TERMICA_DIAGNOSTICS");
     if (!diagnostics_init(!diagnostics_option || strcmp(diagnostics_option, "0") != 0))
@@ -1392,6 +1960,8 @@ int main(int argc, char **argv)
 
     char startup_lua_err[256] = "";
     memset(&app, 0, sizeof app);
+    layout_init(&app.layout);
+    app.layout_ready = true;
     app.running = true;
     app.cursor_lit = true;
     app.last_time_second = -1;
@@ -1407,11 +1977,20 @@ int main(int argc, char **argv)
 
     /* Command-line arguments win over the file: the file is what the app
      * remembers, the arguments are what the user asked for this once. */
-    for (index = 1; index < argc; index++) {
+    app.session_name = "default";
+    for (index = attach_name ? SDL_min(argc, 4) : 1; index < argc; index++) {
         float size;
 
         if (strcmp(argv[index], "--ipc") == 0) {
             app.settings.ipc = true;
+        } else if (strcmp(argv[index], "--session") == 0 ||
+                   strcmp(argv[index], "--restore-session") == 0) {
+            restore_on_start = strcmp(argv[index], "--restore-session") == 0;
+            if (++index == argc) {
+                fprintf(stderr, "Missing session name\n");
+                goto cleanup;
+            }
+            app.session_name = argv[index];
         } else if (is_point_size(argv[index], &size)) {
             point_size = size;
             size_override = true;
@@ -1536,7 +2115,23 @@ int main(int argc, char **argv)
 
     /* Open the initial tab (measures the grid, spawns the shell, requests
      * initial git status). */
-    if (!app_new_tab(&app)) {
+    if (attach_name) {
+        char error[256] = "";
+        fit_grid(&app);
+        app.mux = mux_client_connect(attach_name, (uint16_t)SDL_min(512, app.columns),
+                                     (uint16_t)SDL_min(512, app.rows), on_mux_event, NULL,
+                                     error, sizeof error);
+        if (!app.mux) {
+            fprintf(stderr, "%s\n", error);
+            goto cleanup;
+        }
+    }
+    if (restore_on_start && !restore_session(&app)) {
+        fprintf(stderr, "Could not restore session '%s'\n", app.session_name);
+        goto cleanup;
+    }
+    if (!attach_name && !restore_on_start &&
+        (!layout_add_workspace(&app.layout, "main") || !app_new_tab(&app))) {
         fprintf(stderr, "libghostty-vt setup failed\n");
         goto cleanup;
     }
@@ -1573,6 +2168,9 @@ int main(int argc, char **argv)
             } while (app.running && SDL_PollEvent(&event));
         }
 
+        poll_mux(&app);
+        if (app.mux && !app.mux_ready)
+            continue;
         (void)sync_session_and_git(&app);
         ipc_pump(app.ipc, &app);
         {
@@ -1684,13 +2282,15 @@ int main(int argc, char **argv)
             redraw_since_ms = 0;
         }
     }
-    exit_code = 0;
+    exit_code = app.mux_failed ? 1 : 0;
 
 cleanup:
     /* UI edits are saved when made; closing never rewrites configuration. */
     config_watch_stop(watch);
     ipc_stop(app.ipc);
     app.ipc = NULL;
+    mux_client_detach(app.mux);
+    app.mux = NULL;
     copilot_poll_stop(app.copilot_poll);
     app.copilot_poll = NULL;
     if (app.statusbar_timer)
@@ -1713,12 +2313,7 @@ cleanup:
     resources_close(app.statusbar_runtime.resources);
     resources_close(app.top_bar_runtime.resources);
     SDL_free(app.resource_startup_directory);
-    for (index = 0; index < app.session_count; index++) {
-        session_free(app.sessions[index]);
-        free(app.sessions[index]);
-        app.sessions[index] = NULL;
-    }
-    app.session_count = 0;
+    layout_free(&app.layout, release_pane, NULL);
     chrome_statusbar_images_invalidate(&app);
     render_free(&app);
     images_free(&app.images);

@@ -585,18 +585,21 @@ static Session *resolve_target_session(App *app, const char *params, size_t plen
 {
     int64_t tab_id = 0;
     int64_t tab_index = 0;
-    int idx = app->active_session;
+    int idx = app_tab_index(app);
 
-    if (params && json_get_int64(params, plen, "tab_id", &tab_id) && tab_id > 0) {
-        idx = app_find_tab_by_id(app, (uint64_t)tab_id);
-    } else if (params && json_get_int64(params, plen, "tab_index", &tab_index)) {
+    if (params && json_get_int64(params, plen, "tab_id", &tab_id))
+        return tab_id > 0 ? app_session_by_tab_id(app, (uint64_t)tab_id, out_index) : NULL;
+    if (params && json_get_int64(params, plen, "tab_index", &tab_index)) {
+        if (tab_index < 1 || tab_index > app_tab_count(app))
+            return NULL;
         idx = (int)tab_index - 1;
     }
-    if (idx < 0 || idx >= app->session_count)
+    Session *s = app_tab_session(app, idx);
+    if (!s)
         return nullptr;
     if (out_index)
         *out_index = idx;
-    return app->sessions[idx];
+    return s;
 }
 
 static char *make_ipc_error(const char *id_raw, size_t id_len, const char *msg)
@@ -646,7 +649,7 @@ static char *execute_ipc_request(IpcServer *server, App *app,
         jbuf_append(&res, ",\"ipc_path\":");
         jbuf_append_cstr(&res, server ? server->path : "");
         jbuf_append(&res, ",\"tab_count\":");
-        jbuf_append_int(&res, app ? app->session_count : 0);
+        jbuf_append_int(&res, app_tab_count(app));
         jbuf_append(&res, "}}\n");
         return res.data;
     }
@@ -658,11 +661,13 @@ static char *execute_ipc_request(IpcServer *server, App *app,
 
     if (strcmp(method, "list_tabs") == 0) {
         const Session *active = app_active_session_const(app);
+        int tab_count = app_tab_count(app);
+        int active_tab = app_tab_index(app);
         jbuf_append(&res, "{\"active_tab_id\":");
         jbuf_append_uint(&res, active ? active->tab_id : 0u);
         jbuf_append(&res, ",\"tabs\":[");
-        for (int i = 0; i < app->session_count; i++) {
-            const Session *s = app->sessions[i];
+        for (int i = 0; i < tab_count; i++) {
+            const Session *s = app_tab_session(app, i);
             const char *pwd = term_pwd(&s->term);
             if (i > 0)
                 jbuf_append_ch(&res, ',');
@@ -671,7 +676,7 @@ static char *execute_ipc_request(IpcServer *server, App *app,
             jbuf_append(&res, ",\"tab_index\":");
             jbuf_append_int(&res, i + 1);
             jbuf_append(&res, ",\"is_active\":");
-            jbuf_append(&res, i == app->active_session ? "true" : "false");
+            jbuf_append(&res, i == active_tab ? "true" : "false");
             jbuf_append(&res, ",\"title\":");
             jbuf_append_cstr(&res, s->term.title);
             jbuf_append(&res, ",\"cwd\":");
@@ -772,8 +777,9 @@ static char *execute_ipc_request(IpcServer *server, App *app,
             jbuf_free(&res);
             return make_ipc_error(id_raw, id_len, "could not create tab");
         }
-        int idx = app_find_tab_by_id(app, tab_id);
-        if (idx >= 0 && app->sessions[idx] &&
+        int idx = -1;
+        Session *s = app_session_by_tab_id(app, tab_id, &idx);
+        if (s &&
             json_find_field(params, plen, "user_vars", &obj, &obj_len) &&
             obj_len >= 2u && obj[0] == '{') {
             const char *p = obj + 1;
@@ -793,7 +799,7 @@ static char *execute_ipc_request(IpcServer *server, App *app,
                 if (!v_end) break;
                 if (json_decode_string(p, (size_t)(k_end - p), k, sizeof k, nullptr) &&
                     json_decode_string(v_start, (size_t)(v_end - v_start), v, sizeof v, nullptr)) {
-                    term_set_user_var(&app->sessions[idx]->term, k, v);
+                    app_set_session_user_var(app, s, k, v);
                 }
                 p = json_skip_ws(v_end, end);
                 if (p < end && *p == ',')
@@ -809,12 +815,11 @@ static char *execute_ipc_request(IpcServer *server, App *app,
     }
 
     if (strcmp(method, "close_tab") == 0) {
-        int idx = -1;
-        if (!resolve_target_session(app, params, plen, &idx)) {
+        Session *s = resolve_target_session(app, params, plen, NULL);
+        if (!s || !app_close_tab_id(app, s->tab_id)) {
             jbuf_free(&res);
             return make_ipc_error(id_raw, id_len, "tab not found");
         }
-        app_close_tab(app, idx);
         jbuf_append(&res, "{\"closed\":true}}\n");
         return res.data;
     }
@@ -826,7 +831,7 @@ static char *execute_ipc_request(IpcServer *server, App *app,
             jbuf_free(&res);
             return make_ipc_error(id_raw, id_len, "tab not found");
         }
-        app_switch_tab(app, idx);
+        app_focus_tab_id(app, s->tab_id);
         jbuf_append(&res, "{\"tab_id\":");
         jbuf_append_uint(&res, s->tab_id);
         jbuf_append(&res, ",\"tab_index\":");
@@ -927,7 +932,7 @@ static char *execute_ipc_request(IpcServer *server, App *app,
             return make_ipc_error(id_raw, id_len, "missing name");
         }
         (void)json_get_string(params, plen, "value", value, sizeof value, nullptr);
-        if (!term_set_user_var(&s->term, name, value)) {
+        if (!app_set_session_user_var(app, s, name, value)) {
             jbuf_free(&res);
             return make_ipc_error(id_raw, id_len, "invalid user var name or table full");
         }
@@ -2362,11 +2367,17 @@ int ipc_selftest(void)
         if (ipc_check(&failures, srv != nullptr, "ipc_start creates native pipe/socket")) {
             App *app = (App *)calloc(1u, sizeof *app);
             Session *s = (Session *)calloc(1u, sizeof *s);
-            if (app && s && session_init(s, 80, 24, nullptr, nullptr)) {
-                s->tab_id = 7;
-                app->sessions[0] = s;
-                app->session_count = 1;
-                app->active_session = 0;
+            bool session_ready = app && s && session_init(s, 80, 24, nullptr, nullptr);
+            Tab *tab = nullptr;
+            if (session_ready) {
+                layout_init(&app->layout);
+                Workspace *ws = layout_add_workspace(&app->layout, nullptr);
+                Pane *pane = ws ? layout_create_pane(&app->layout, 0, s) : nullptr;
+                if (pane)
+                    tab = layout_add_tab(&app->layout, ws, pane);
+            }
+            if (ipc_check(&failures, tab != nullptr, "create IPC loopback tab fixture")) {
+                s->tab_id = tab->id = 7;
                 term_set_user_var(&s->term, "AGENT_NAME", "claude");
                 term_write(&s->term, "hello agent\r\n", 13u);
 
@@ -2402,7 +2413,9 @@ int ipc_selftest(void)
                           strcmp(st, "thinking") == 0,
                           "IPC loopback set_user_var updates session user_vars");
                 free(resp);
-
+            }
+            if (session_ready) {
+                layout_free(&app->layout, nullptr, nullptr);
                 session_free(s);
             }
             free(s);

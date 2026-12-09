@@ -898,3 +898,23 @@ otherwise.
   exhaustion and reuse, or ring wrap and split sequences. Measure the affected
   path against a matching baseline; do not infer idle memory or frame-time
   gains from allocation counts alone.
+
+### ADR-027: Layout, saved sessions, and live multiplexing
+
+- **Decision:** Use the split tree as the window's sole topology. A tab ID
+  identifies a tab, not a shell; tab-targeted actions use its active pane.
+  Selection, IME, search, and rendering belong to the client view. One-pane
+  tabs retain the normal cached grid path and all panes share window budgets.
+- **Persistence:** A named save is an explicit, atomic layout-and-CWD file.
+  Restoring starts fresh shells and does not replay terminal output, persist
+  commands, or restore a running process. Closing a normal window writes no
+  session file automatically.
+- **Daemon:** `mux start` is explicit. The daemon owns live PTYs and terminal
+  replies, and clients decode binary Ghostty checkpoints before ordered live
+  output. The controlling client sends input and resize; observers are
+  promoted on detach. The daemon remains alive after a window closes. Queued
+  frames own their bytes; a slow client is disconnected rather than skipping
+  output and corrupting its terminal replica. This transport is same-user and
+  local-only, independent of the opt-in CLI/MCP control endpoint.
+
+For commands and Lua key bindings, see [Multiplexer](docs/multiplexer.md).

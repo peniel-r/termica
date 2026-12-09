@@ -1569,21 +1569,10 @@ static App *require_live_app(lua_State *L, const LuaWindowProxy *p)
     return p->app;
 }
 
-static bool session_is_live(const App *app, const Session *session)
-{
-    if (!app || !session)
-        return false;
-    for (int i = 0; i < app->session_count; i++) {
-        if (app->sessions[i] == session)
-            return true;
-    }
-    return false;
-}
-
 static LuaPaneProxy *check_pane_proxy(lua_State *L, int idx)
 {
     LuaPaneProxy *p = (LuaPaneProxy *)luaL_checkudata(L, idx, LUA_PANE_MT);
-    if (!p->alive || !session_is_live(p->app, p->session))
+    if (!p->alive || !p->app || !app_has_session(p->app, p->session))
         luaL_error(L, "pane proxy is no longer valid");
     return p;
 }
@@ -1776,16 +1765,14 @@ static int l_win_new_tab(lua_State *L)
         return 1;
     }
     if (has_user_vars) {
-        int idx = app_find_tab_by_id(app, tab_id);
-        if (idx >= 0 && app->sessions[idx]) {
+        Session *s = app_session_by_tab_id(app, tab_id, NULL);
+        if (s) {
             lua_getfield(L, 2, "user_vars");
             lua_pushnil(L);
             while (lua_next(L, -2) != 0) {
                 if (lua_type(L, -2) == LUA_TSTRING &&
                     lua_type(L, -1) == LUA_TSTRING) {
-                    term_set_user_var(&app->sessions[idx]->term,
-                                      lua_tostring(L, -2),
-                                      lua_tostring(L, -1));
+                    app_set_session_user_var(app, s, lua_tostring(L, -2), lua_tostring(L, -1));
                 }
                 lua_pop(L, 1);
             }
@@ -1810,13 +1797,7 @@ static int l_win_focus_tab_by_id(lua_State *L)
     LuaWindowProxy *p = check_window_proxy(L, 1);
     App *app = require_live_app(L, p);
     lua_Integer id = luaL_checkinteger(L, 2);
-    int idx = (id > 0) ? app_find_tab_by_id(app, (uint64_t)id) : -1;
-    if (idx < 0) {
-        lua_pushboolean(L, 0);
-        return 1;
-    }
-    app_switch_tab(app, idx);
-    lua_pushboolean(L, 1);
+    lua_pushboolean(L, id > 0 && app_focus_tab_id(app, (uint64_t)id));
     return 1;
 }
 
@@ -1824,16 +1805,18 @@ static int l_win_get_tabs(lua_State *L)
 {
     LuaWindowProxy *p = check_window_proxy(L, 1);
     App *app = require_live_app(L, p);
-    lua_createtable(L, app->session_count, 0);
-    for (int i = 0; i < app->session_count; i++) {
-        const Session *s = app->sessions[i];
+    int tab_count = app_tab_count(app);
+    int active_tab = app_tab_index(app);
+    lua_createtable(L, tab_count, 0);
+    for (int i = 0; i < tab_count; i++) {
+        const Session *s = app_tab_session(app, i);
         const char *pwd = term_pwd(&s->term);
         lua_createtable(L, 0, 7);
         lua_pushinteger(L, i + 1);
         lua_setfield(L, -2, "tab_index");
         lua_pushinteger(L, (lua_Integer)s->tab_id);
         lua_setfield(L, -2, "tab_id");
-        lua_pushboolean(L, i == app->active_session);
+        lua_pushboolean(L, i == active_tab);
         lua_setfield(L, -2, "is_active");
         lua_pushstring(L, s->term.title);
         lua_setfield(L, -2, "title");
@@ -1855,14 +1838,14 @@ static int l_win_send_text_to_tab(lua_State *L)
     lua_Integer id = luaL_checkinteger(L, 2);
     size_t len = 0;
     const char *text = luaL_checklstring(L, 3, &len);
-    int idx = (id > 0) ? app_find_tab_by_id(app, (uint64_t)id) : -1;
-    if (idx < 0 || !app->sessions[idx]) {
+    Session *s = id > 0 ? app_session_by_tab_id(app, (uint64_t)id, NULL) : NULL;
+    if (!s) {
         lua_pushboolean(L, 0);
         return 1;
     }
     if (len > 0) {
-        session_jump_to_bottom(app->sessions[idx]);
-        session_send(app->sessions[idx], text, len);
+        session_jump_to_bottom(s);
+        session_send(s, text, len);
     }
     lua_pushboolean(L, 1);
     return 1;
@@ -1872,7 +1855,7 @@ static int l_win_close_tab(lua_State *L)
 {
     LuaWindowProxy *p = check_window_proxy(L, 1);
     App *app = require_live_app(L, p);
-    int index = app->active_session;
+    int index = app_tab_index(app);
     if (!lua_isnoneornil(L, 2))
         index = (int)luaL_checkinteger(L, 2) - 1;
     app_close_tab(app, index);
@@ -1941,9 +1924,9 @@ static int l_win_get_dimensions(lua_State *L)
     lua_setfield(L, -2, "rows");
     lua_pushnumber(L, (double)app->display_scale);
     lua_setfield(L, -2, "display_scale");
-    lua_pushinteger(L, app->active_session + 1);
+    lua_pushinteger(L, app_tab_index(app) + 1);
     lua_setfield(L, -2, "active_tab");
-    lua_pushinteger(L, app->session_count);
+    lua_pushinteger(L, app_tab_count(app));
     lua_setfield(L, -2, "tab_count");
     return 1;
 }
@@ -2024,7 +2007,7 @@ static int l_pane_set_user_var(lua_State *L)
     LuaPaneProxy *p = check_pane_proxy(L, 1);
     const char *key = luaL_checkstring(L, 2);
     const char *val = lua_isnoneornil(L, 3) ? "" : luaL_checkstring(L, 3);
-    bool ok = term_set_user_var(&p->session->term, key, val);
+    bool ok = app_set_session_user_var(p->app, p->session, key, val);
     if (ok && p->app) {
         p->session->lua_tab_title_valid = false;
         if (p->app->lua_render)

@@ -356,8 +356,8 @@ static void toast_active_tab(App *app)
     Session *s = app_active_session(app);
     if (!s)
         return;
-    chrome_tab_label(s, app->active_session, label, sizeof label);
-    snprintf(message, sizeof message, "Tab %d: %s", app->active_session + 1, label);
+    chrome_tab_label(s, app_tab_index(app), label, sizeof label);
+    snprintf(message, sizeof message, "Tab %d: %s", app_tab_index(app) + 1, label);
     toast_show(TOAST_INFO, message);
     app->needs_redraw = true;
 }
@@ -403,18 +403,38 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
         return;
     case KEY_ACTION_CLOSE_TAB:
         if (!event->repeat) {
-            app_close_tab(app, app->active_session);
+            app_close_tab(app, app_tab_index(app));
             toast_active_tab(app);
         }
         return;
     case KEY_ACTION_NEXT_TAB:
     case KEY_ACTION_PREV_TAB: {
-        int previous = app->active_session;
+        int previous = app_tab_index(app);
         app_next_tab(app, action == KEY_ACTION_NEXT_TAB ? 1 : -1);
-        if (app->active_session != previous)
+        if (app_tab_index(app) != previous)
             toast_active_tab(app);
         return;
     }
+    case KEY_ACTION_SPLIT_RIGHT: case KEY_ACTION_SPLIT_DOWN:
+        if (!event->repeat && !app_split_pane(app, action == KEY_ACTION_SPLIT_RIGHT
+                                              ? SPLIT_LEFT_RIGHT : SPLIT_TOP_BOTTOM))
+            toast_show(TOAST_WARNING, "Could not split pane");
+        return;
+    case KEY_ACTION_PANE_CLOSE:
+        if (!event->repeat)
+            app_close_active_pane(app);
+        return;
+    case KEY_ACTION_PANE_FOCUS_LEFT: case KEY_ACTION_PANE_FOCUS_RIGHT:
+    case KEY_ACTION_PANE_FOCUS_UP: case KEY_ACTION_PANE_FOCUS_DOWN:
+    case KEY_ACTION_PANE_RESIZE_LEFT: case KEY_ACTION_PANE_RESIZE_RIGHT:
+    case KEY_ACTION_PANE_RESIZE_UP: case KEY_ACTION_PANE_RESIZE_DOWN:
+    case KEY_ACTION_PANE_SWAP_NEXT: case KEY_ACTION_PANE_SWAP_PREV:
+    case KEY_ACTION_PANE_ZOOM: case KEY_ACTION_WORKSPACE_NEW:
+    case KEY_ACTION_WORKSPACE_NEXT: case KEY_ACTION_WORKSPACE_PREV:
+    case KEY_ACTION_SESSION_SAVE: case KEY_ACTION_SESSION_RESTORE:
+        if (!event->repeat)
+            app_pane_action(app, action);
+        return;
     case KEY_ACTION_TOGGLE_ZEN_MODE:
         if (!event->repeat)
             app_toggle_zen_mode(app);
@@ -849,6 +869,10 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
 
     if (!s)
         return;
+    if (!pressed && event->button == SDL_BUTTON_LEFT && app->drag_divider) {
+        app_finish_divider_drag(app);
+        return;
+    }
     if (!pressed && event->button == SDL_BUTTON_LEFT &&
         app->link_click_consumed) {
         app->link_click_consumed = false;
@@ -916,6 +940,25 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
                 app->needs_redraw = true;
             }
             return;
+        }
+    }
+    if (pressed && !s->mouse_held && !s->select.dragging && !s->bar_drag) {
+        Tab *tab = layout_active_tab(&app->layout);
+        int px = (int)(event->x * app->display_scale);
+        int py = (int)(event->y * app->display_scale);
+        SplitNode *divider = event->button == SDL_BUTTON_LEFT
+            && (!app->mux || app->mux_controller) ? layout_divider_at(tab, px, py, 2) : NULL;
+        if (divider) {
+            app->drag_divider = divider;
+            app->drag_ratio = divider->ratio;
+            app->drag_origin = divider->dir == SPLIT_LEFT_RIGHT ? (float)px : (float)py;
+            app->drag_extent = divider->div_span;
+            return;
+        }
+        Pane *pane = layout_pane_at(&app->layout, tab, px, py);
+        if (pane && pane->session != s) {
+            app_focus_pane(app, pane->id);
+            s = pane->session;
         }
     }
 
@@ -1025,6 +1068,17 @@ void input_handle_mouse_motion(App *app, const SDL_MouseMotionEvent *event)
 
     if (!s)
         return;
+    if (app->drag_divider) {
+        SplitNode *divider = app->drag_divider;
+        float pos = (divider->dir == SPLIT_LEFT_RIGHT ? event->x : event->y) * app->display_scale;
+        float ratio = SDL_clamp(app->drag_ratio + (pos - app->drag_origin) / app->drag_extent,
+                                LAYOUT_MIN_RATIO, LAYOUT_MAX_RATIO);
+        if (divider->ratio != ratio) {
+            divider->ratio = ratio;
+            app_refit_layout(app);
+        }
+        return;
+    }
     {
         int old_x = 0, old_y = 0, new_x = 0, new_y = 0;
         bool old_inside = app->link_pointer_valid &&

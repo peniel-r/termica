@@ -105,7 +105,7 @@ int chrome_title_bar_height(const App *app)
 
 bool chrome_tab_strip_visible(const App *app)
 {
-    return app && !app->zen_mode && app->settings.tab_bar && app->session_count > 1;
+    return app && !app->zen_mode && app->settings.tab_bar && app_tab_count(app) > 1;
 }
 
 static int chrome_header_height(const App *app)
@@ -343,6 +343,7 @@ static bool compute_tab_layout(const App *app, TabLayout *out)
     if (!chrome_tab_strip_visible(app))
         return false;
 
+    int tab_count = app_tab_count(app);
     SDL_GetWindowSizeInPixels(app->window, &win_w, &win_h);
     (void)win_h;
     if (chrome_custom_frame(app) && app->title_bar) {
@@ -362,14 +363,14 @@ static bool compute_tab_layout(const App *app, TabLayout *out)
     available = win_w - out->start_x - right_reserved - out->new_width;
     if (available < min_width)
         available = min_width;
-    tab_w = available / app->session_count;
+    tab_w = available / tab_count;
     if (tab_w > max_width)
         tab_w = max_width;
     if (tab_w < min_width)
         tab_w = min_width;
 
     out->tab_width = tab_w;
-    out->new_x = out->start_x + app->session_count * tab_w;
+    out->new_x = out->start_x + tab_count * tab_w;
     out->right_edge = out->new_x + out->new_width;
     return true;
 }
@@ -459,7 +460,7 @@ bool chrome_tab_hit(const App *app, float x, float y, int *out_tab,
         int index = (ix - layout.start_x) / layout.tab_width;
         int local_x = (ix - layout.start_x) % layout.tab_width;
 
-        if (index >= 0 && index < app->session_count) {
+        if (index >= 0 && index < app_tab_count(app)) {
             if (out_tab)
                 *out_tab = index;
             if (out_close && local_x >= layout.tab_width - layout.close_width)
@@ -497,11 +498,14 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
     bool light_bg = ((int)app->settings.colors.background.r +
                      (int)app->settings.colors.background.g +
                      (int)app->settings.colors.background.b) > 384;
+    int tab_count = app_tab_count(app);
+    int active_tab = app_tab_index(app);
     int i;
 
-    for (i = 0; i < app->session_count; i++) {
+    for (i = 0; i < tab_count; i++) {
+        Session *s_item = app_tab_session(app, i);
         int tx = start_x + i * tab_w;
-        bool active = (i == app->active_session);
+        bool active = (i == active_tab);
         bool hovered = (i == app->tab_hover);
         SDL_Color bg = { 255, 255, 255, active ? 32 : (hovered ? 18 : 6) };
         SDL_Color accent = app->settings.colors.has_accent
@@ -541,7 +545,6 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
         }
 
         if (app->lua && lua_engine_has_hook(app->lua, LUA_HOOK_FORMAT_TAB_TITLE)) {
-            Session *s_item = app->sessions[i];
             if (!s_item->lua_tab_title_valid) {
                 if (!lua_engine_format_tab_title(app->lua, s_item, i, active,
                                                  s_item->lua_tab_title,
@@ -553,7 +556,7 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
             }
             SDL_strlcpy(label, s_item->lua_tab_title, sizeof label);
         } else {
-            chrome_tab_label(app->sessions[i], i, label, sizeof label);
+            chrome_tab_label(s_item, i, label, sizeof label);
         }
         if (text_y < 0)
             text_y = 0;

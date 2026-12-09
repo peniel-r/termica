@@ -37,7 +37,9 @@ On Windows, Termica requires Windows 10 version 1809 or later; Mica and Acrylic 
 
 ## Known limitations
 
-- Native pane splits and session restoration are not implemented yet.
+- Saved sessions restore layout and working directories, not running processes
+  or scrollback. Use a [live multiplexer session](multiplexer.md) to keep shells
+  running after closing the window.
 - On Windows, Kitty graphics require `conpty.dll` and `OpenConsole.exe` (`Microsoft.Windows.Console.ConPTY`) beside `termica.exe`; builds and release zips include them. Inbox ConPTY consumes APC sequences, and ConPTY answers DA1 itself so programs probing Kitty support with APC + DA1 may not detect it. Sixel is not supported.
 - Windows backdrop materials (`mica`, `mica_alt`, `acrylic`, `glass`, `glass_dark`) fall back to the drawn panel on Linux and macOS; native compositor blur is not implemented there.
 - Linux taskbar progress has no standard freedesktop protocol. The macOS backend has not yet been validated on native macOS hardware.

@@ -78,6 +78,7 @@ typedef struct TermUserVar {
 
 struct Term {
     GhosttyTerminal               handle;        /* the screen state      */
+    uint64_t                      image_cache_id; /* window-cache namespace */
     GhosttyRenderState            render_state;  /* the frame we draw     */
     GhosttyRenderStateRowIterator row_iterator;  /* walks the rows        */
     GhosttyRenderStateRowCells    cell_iterator; /* walks a row's cells   */
@@ -196,6 +197,8 @@ bool term_take_user_var_event(Term *term, TermUserVar *out);
 
 /* Create the terminal and everything around it. False on failure. */
 bool term_init(Term *term, uint16_t columns, uint16_t rows);
+bool term_init_snapshot(Term *term, uint16_t columns, uint16_t rows,
+                        const uint8_t *bytes, size_t length);
 
 /* Advance playing Kitty graphics animations to `now_ms`. Returns true and
  * writes the next frame's time when a redraw is due, false when nothing is

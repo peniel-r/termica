@@ -17,6 +17,7 @@
 #define IMAGE_CACHE_BYTES (64u * 1024u * 1024u)
 
 typedef struct ImageEntry {
+    uint64_t     terminal_id;
     uint32_t     id;
     uint64_t     generation;
     uint64_t     last_used;
@@ -198,7 +199,8 @@ static SDL_Texture *image_texture(ImageCache *cache, SDL_Renderer *renderer,
 
     cache->tick++;
     for (i = 0; i < IMAGE_CACHE_LIMIT; i++) {
-        if (cache->entries[i].texture && cache->entries[i].id == id) {
+        if (cache->entries[i].texture && cache->entries[i].id == id &&
+            cache->entries[i].terminal_id == term->image_cache_id) {
             entry = &cache->entries[i];
             break;
         }
@@ -258,6 +260,7 @@ static SDL_Texture *image_texture(ImageCache *cache, SDL_Renderer *renderer,
         cache->bytes -= entry->bytes;
     }
     entry->id = id;
+    entry->terminal_id = term->image_cache_id;
     entry->generation = generation;
     entry->last_used = cache->tick;
     entry->bytes = bytes;

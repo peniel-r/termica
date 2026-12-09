@@ -56,9 +56,9 @@ def write_table(lines, columns, rows):
 def settings_reference(settings, lua_engine, header):
     tables = {
         'font': ['face', 'size', 'ligatures', 'fallback'],
-        'window': ['opacity', 'backdrop', 'decoration', 'title_bar', 'tab_bar', 'statusbar', 'top_bar'],
+        'window': ['opacity', 'corner_radius', 'backdrop', 'decoration', 'title_bar', 'tab_bar', 'statusbar', 'top_bar'],
         'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines', 'ipc', 'ipc_path', 'copilot_host', 'copilot_poll_seconds'],
-        'colors': ['scheme', 'palette', 'foreground', 'background', 'cursor', 'selection_foreground', 'selection_fg', 'selection_background', 'selection_bg'],
+        'colors': ['scheme', 'palette', 'foreground', 'background', 'cursor', 'accent', 'selection_foreground', 'selection_fg', 'selection_background', 'selection_bg'],
     }
     extract_tbl = function(lua_engine, 'extract_config_table')
     dispatched = set(re.findall(r'"(font|window|terminal|colors|keys)"', extract_tbl))
@@ -84,6 +84,7 @@ def settings_reference(settings, lua_engine, header):
         'font.ligatures': ('ligatures', "Boolean; shape adjacent ASCII cells so the font's programming ligatures render."),
         'font.fallback': (None, 'Array of up to SETTINGS_MAX_FALLBACKS nonempty font families or paths; then OS and Symbols Nerd Font fallback.'),
         'window.opacity': ('panel_opacity', 'Number from 0 to 1.'),
+        'window.corner_radius': ('corner_radius', 'Number from 0 to 48 points; macOS-style continuous squircle corner radius for custom frames (`rounded`/`compact`). `0` disables rounding.'),
         'window.backdrop': ('backdrop', '`panel`, `mica`, `mica_alt` (also `mica-alt`), `acrylic`, `glass` (also `liquid_glass`, `liquid-glass`), or `glass_dark` (smoked/obscure variant; also `glass-dark`, `glass_alt`, `glass-alt`, `glass_obscure`).'),
         'window.decoration': ('decoration', '`rounded`, `square`, `compact`, or `native`.'),
         'window.title_bar': ('title_bar', 'Boolean; ignored for the native frame.'),
@@ -104,11 +105,12 @@ def settings_reference(settings, lua_engine, header):
         'terminal.ipc_path': (None, 'Optional custom IPC pipe/socket path; empty uses a per-instance default and writes the discovery file.'),
         'terminal.copilot_host': (None, 'GitHub Enterprise or GitHub.com hostname (e.g. `aptv.ghe.com`) to auto-run the background Copilot usage poller; empty disables auto-polling.'),
         'terminal.copilot_poll_seconds': ('copilot_poll_seconds', 'Integer from 15 to 86400; refresh interval in seconds for the managed Copilot usage poller.'),
-        'colors.scheme': ('preset', '`dark`, `default` (alias for dark), or `light`; applied before individual overrides.'),
+        'colors.scheme': ('preset', 'Theme name (from `themes/*.toml`) or built-in preset (`dark`, `default`, `light`); applied before individual overrides.'),
         'colors.palette': ('preset', 'Array of up to 16 `#RRGGBB` strings in ANSI order; entries override the scheme.'),
         'colors.foreground': ('preset', 'Default foreground; `#RRGGBB`.'),
         'colors.background': ('preset', 'Default background; `#RRGGBB`.'),
         'colors.cursor': ('preset', 'Cursor colour; `#RRGGBB`.'),
+        'colors.accent': (None, 'Optional active tab accent colour; `#RRGGBB`. Defaults to the built-in frost colour.'),
         'colors.selection_foreground': ('preset', 'Selection foreground; `#RRGGBB`.'),
         'colors.selection_fg': ('preset', 'Alias for `selection_foreground`.'),
         'colors.selection_background': ('preset', 'Selection background; `#RRGGBB`.'),
@@ -146,7 +148,26 @@ def settings_reference(settings, lua_engine, header):
 
     lines = []
     for table, names in tables.items():
-        lines.extend(['### `config.' + table + '`', ''])
+        if table == 'colors':
+            lines.extend([
+                '### `config.theme` and `config.colors`', '',
+                'Termica includes a TOML theme engine. Place `<name>.toml` theme files in:', '',
+                r'- **Windows**: `%APPDATA%\termica\themes` (fallback: `~/.config/termica/themes`)',
+                '- **Linux / macOS**: `$XDG_CONFIG_HOME/termica/themes` (fallback: `~/.config/termica/themes`)', '',
+                'Select a theme in `termica.lua` with `config.theme = "tokyo-night"` or `config.colors.scheme = "tokyo-night"`. Individual `config.colors.*` keys override the loaded theme. Edits to the active theme `.toml` file trigger live reload. See [`examples/themes/`](../examples/themes/) for examples.', '',
+                'Theme files support `name`, `author`, `variant`, a `[colors]` table or flat keys, `palette`, named ANSI colours, Alacritty/WezTerm-style colour subtables, and an optional active-tab `accent`.', '',
+                'Lua APIs: `termica.themes.list()`, `termica.themes.load(name)`, `termica.themes.dirs()`, `window:set_theme(name)`, `window:get_theme()`, and `window:cycle_theme([delta])`. The `cycle_theme` action and Lua theme switches persist to `ui_overrides.toml`.', '',
+                'Install themes from [Gogh](https://github.com/Gogh-Co/Gogh):', '',
+                '```powershell',
+                'termica themes gogh',
+                'termica themes gogh --list --filter solar',
+                'termica themes gogh "Ayu Mirage" "Monokai Pro"',
+                'termica themes gogh --all',
+                'termica themes list',
+                '```', '',
+            ])
+        else:
+            lines.extend(['### `config.' + table + '`', ''])
         rows = []
         for name in names:
             field, desc = notes[table + '.' + name]
@@ -154,6 +175,11 @@ def settings_reference(settings, lua_engine, header):
                 desc = re.sub(r'\b' + constant + r'\b', value, desc)
             rows.append((code(name), default(field), desc))
         write_table(lines, ('Key', 'Default', 'Meaning / accepted value'), rows)
+        if table == 'window':
+            lines.extend([
+                '**Zen mode:** Press `Ctrl+Shift+Z` to hide the title bar, tab strip, and both status bars. Termica centers itself at 85% of the current monitor’s usable width and height (Wayland compositors control positioning). Press it again to restore the previous placement and current configured chrome. Zen mode pauses managed Copilot polling and scheduled bar updates; in-flight Lua jobs can finish. The mode is not saved.', '',
+                'To rebind the toggle, set `config.keys["Ctrl+Shift+Z"] = termica.action.DisableDefaultAssignment` and bind another chord to `termica.action.ToggleZenMode`. Lua draw hooks can read `ctx.zen_mode`.', '',
+            ])
     return lines
 
 

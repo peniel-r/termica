@@ -17,6 +17,8 @@
 /* Everything the cell drawing needs from the frame it belongs to. */
 typedef struct FrameContext {
     App                      *app;
+    int                       grid_left, grid_top, columns, rows;
+    bool                      focused;
     GhosttyRenderStateColors  colors;
     SDL_Color                 default_foreground;
     SDL_Color                 default_background;
@@ -43,14 +45,14 @@ typedef struct CellPaint {
     bool            hyperlink;
 } CellPaint;
 
-static float cell_x(const App *app, int column)
+static float cell_x(const FrameContext *frame, int column)
 {
-    return (float)(app->grid_left + column * app->glyphs.cell_width);
+    return (float)(frame->grid_left + column * frame->app->glyphs.cell_width);
 }
 
-static float cell_y(const App *app, int row)
+static float cell_y(const FrameContext *frame, int row)
 {
-    return (float)(app->grid_top + row * app->glyphs.cell_height);
+    return (float)(frame->grid_top + row * frame->app->glyphs.cell_height);
 }
 
 /* A block cursor covers the glyph, so the glyph is drawn again in the
@@ -63,8 +65,8 @@ static void draw_cell_glyph(const FrameContext *frame, const CellPaint *cell,
     if (style->hidden || cell->text_length == 0)
         return;
     glyphs_draw_text(&app->glyphs, (const char *)cell->text, cell->text_length,
-                     cell_x(app, cell->column),
-                     cell_y(app, cell->row) - frame->row_offset,
+                     cell_x(frame, cell->column),
+                     cell_y(frame, cell->row) - frame->row_offset,
                      style->bold, style->italic,
                      covered ? frame->default_background : style->foreground);
 }
@@ -73,8 +75,8 @@ static void draw_cell_cursor(const FrameContext *frame, const CellPaint *cell,
                              const CellStyle *style)
 {
     App *app = frame->app;
-    float x = cell_x(app, cell->column);
-    float y = cell_y(app, cell->row) - frame->row_offset;
+    float x = cell_x(frame, cell->column);
+    float y = cell_y(frame, cell->row) - frame->row_offset;
     float width = (float)app->glyphs.cell_width;
     float height = (float)app->glyphs.cell_height;
 
@@ -205,8 +207,8 @@ static void draw_cell_background(const FrameContext *frame,
 {
     App *app = frame->app;
     CellStyle style;
-    float x = cell_x(app, cell->column);
-    float y = cell_y(app, cell->row) - frame->row_offset;
+    float x = cell_x(frame, cell->column);
+    float y = cell_y(frame, cell->row) - frame->row_offset;
     float width = (float)app->glyphs.cell_width * (cell->wide ? 2.0f : 1.0f);
     float height = (float)app->glyphs.cell_height;
 
@@ -220,8 +222,8 @@ static void draw_cell_decorations(const FrameContext *frame,
                                   const CellStyle *style)
 {
     App *app = frame->app;
-    float x = cell_x(app, cell->column);
-    float y = cell_y(app, cell->row) - frame->row_offset;
+    float x = cell_x(frame, cell->column);
+    float y = cell_y(frame, cell->row) - frame->row_offset;
     float width = (float)app->glyphs.cell_width * (cell->wide ? 2.0f : 1.0f);
     float height = (float)app->glyphs.cell_height;
 
@@ -244,44 +246,33 @@ static void draw_cell_decorations(const FrameContext *frame,
 /* Where the IME should put its candidate window: the cell the terminal
  * cursor is in. The render state already knows it, so this is computed
  * while drawing rather than guessed from history. */
-static void update_text_input_area(App *app)
+static void update_text_input_area(const FrameContext *frame, int cursor_column,
+                                   int cursor_row)
 {
-    Session *s = app_active_session(app);
-    GhosttyRenderStateCursor cursor_state =
-        GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
-    SDL_Rect area;
-
-    if (!s || ghostty_render_state_get(s->term.render_state,
-                                       GHOSTTY_RENDER_STATE_DATA_CURSOR,
-                                       &cursor_state) != GHOSTTY_SUCCESS)
-        return;
-    if (!cursor_state.visible || !cursor_state.viewport_has_value)
-        return;
-
+    App *app = frame->app;
     /* Window coordinates, not pixels: divide the layout back out. */
-    area.x = (int)((float)(app->grid_left +
-                           cursor_state.viewport_x * app->glyphs.cell_width) /
-                   app->display_scale);
-    area.y = (int)((float)(app->grid_top +
-                           cursor_state.viewport_y * app->glyphs.cell_height) /
-                   app->display_scale);
-    area.w = (int)((float)app->glyphs.cell_width / app->display_scale);
-    area.h = (int)((float)app->glyphs.cell_height / app->display_scale);
+    SDL_Rect area = {
+        (int)(cell_x(frame, cursor_column) / app->display_scale),
+        (int)(cell_y(frame, cursor_row) / app->display_scale),
+        (int)((float)app->glyphs.cell_width / app->display_scale),
+        (int)((float)app->glyphs.cell_height / app->display_scale),
+    };
     SDL_SetTextInputArea(app->window, &area, 0);
 }
 
 /* The text the IME is still composing. It is not in the screen buffer, so
  * without this the user types and sees nothing until the commit. */
-static void draw_composition(App *app, int cursor_column, int cursor_row)
+static void draw_composition(const FrameContext *frame, const Session *session,
+                             int cursor_column, int cursor_row)
 {
-    const Session *s = app_active_session_const(app);
-    const char *text = s ? s->composing : NULL;
+    App *app = frame->app;
+    const char *text = session->composing;
     int column = cursor_column;
 
-    if (!s || s->composing_length == 0)
+    if (session->composing_length == 0)
         return;
 
-    while (*text && column < app->columns) {
+    while (*text && column < frame->columns) {
         char utf8[8];
         char *end;
         Uint32 codepoint = SDL_StepUTF8(&text, NULL);
@@ -291,8 +282,8 @@ static void draw_composition(App *app, int cursor_column, int cursor_row)
         end = SDL_UCS4ToUTF8(codepoint, utf8);
         *end = '\0';
         glyphs_draw_text(&app->glyphs, utf8, (size_t)(end - utf8),
-                         cell_x(app, column), cell_y(app, cursor_row), false,
-                         false, CHROME_STATUS_TEXT);
+                         cell_x(frame, column), cell_y(frame, cursor_row),
+                         false, false, CHROME_STATUS_TEXT);
         column++;
     }
 }
@@ -320,6 +311,7 @@ struct RenderCache {
     uint8_t *search_cells;
     int width, height, rows, columns, grid_left, grid_top, cell_width, cell_height;
     Session *session;
+    uint32_t pane_id;
     GhosttyRenderStateColors colors;
     ColorScheme scheme;
     float opacity;
@@ -363,8 +355,10 @@ void render_free(App *app)
     app->render_cache = NULL;
 }
 
-static struct RenderCache *cache_prepare(App *app, int width, int height)
+static struct RenderCache *cache_prepare(const FrameContext *frame,
+                                          int width, int height)
 {
+    App *app = frame->app;
     struct RenderCache *cache = app->render_cache;
     bool changed;
 
@@ -375,8 +369,8 @@ static struct RenderCache *cache_prepare(App *app, int width, int height)
         app->render_cache = cache;
     }
     changed = cache->width != width || cache->height != height ||
-              cache->rows != app->rows || cache->columns != app->columns ||
-              cache->grid_left != app->grid_left || cache->grid_top != app->grid_top ||
+              cache->rows != frame->rows || cache->columns != frame->columns ||
+              cache->grid_left != frame->grid_left || cache->grid_top != frame->grid_top ||
               cache->cell_width != app->glyphs.cell_width ||
               cache->cell_height != app->glyphs.cell_height;
     if (changed) {
@@ -384,22 +378,22 @@ static struct RenderCache *cache_prepare(App *app, int width, int height)
         cache->unavailable = false;
         cache->width = width;
         cache->height = height;
-        cache->rows = app->rows;
-        cache->columns = app->columns;
-        cache->grid_left = app->grid_left;
-        cache->grid_top = app->grid_top;
+        cache->rows = frame->rows;
+        cache->columns = frame->columns;
+        cache->grid_left = frame->grid_left;
+        cache->grid_top = frame->grid_top;
         cache->cell_width = app->glyphs.cell_width;
         cache->cell_height = app->glyphs.cell_height;
     }
-    if (cache->unavailable || width <= 0 || height <= 0 || app->rows <= 0 ||
-        app->columns <= 0 || app->glyphs.cell_height <= 0 ||
+    if (cache->unavailable || width <= 0 || height <= 0 || frame->rows <= 0 ||
+        frame->columns <= 0 || app->glyphs.cell_height <= 0 ||
         app->glyphs.cell_height > INT_MAX / 2 ||
-        (size_t)app->rows > SIZE_MAX / (size_t)app->columns)
+        (size_t)frame->rows > SIZE_MAX / (size_t)frame->columns)
         return NULL;
     if (!cache->row) {
-        cache->row = SDL_calloc((size_t)app->rows, sizeof *cache->row);
-        cache->scratch = SDL_calloc((size_t)app->rows, sizeof *cache->scratch);
-        cache->search_cells = SDL_calloc((size_t)app->rows * (size_t)app->columns, 1);
+        cache->row = SDL_calloc((size_t)frame->rows, sizeof *cache->row);
+        cache->scratch = SDL_calloc((size_t)frame->rows, sizeof *cache->scratch);
+        cache->search_cells = SDL_calloc((size_t)frame->rows * (size_t)frame->columns, 1);
         if (!cache->row || !cache->scratch || !cache->search_cells) {
             cache_release_rows(cache);
             cache->unavailable = true;
@@ -469,8 +463,8 @@ static void run_flush(const FrameContext *frame, const TextRun *run,
                       int row_position)
 {
     App *app = frame->app;
-    float x = cell_x(app, run->column);
-    float y = cell_y(app, row_position) - frame->row_offset;
+    float x = cell_x(frame, run->column);
+    float y = cell_y(frame, row_position) - frame->row_offset;
     float width = (float)app->glyphs.cell_width;
     float height = (float)app->glyphs.cell_height;
     bool shaped;
@@ -515,7 +509,8 @@ static void paint_row(FrameContext *frame, Session *session, int row_position,
     int column = 0;
 
     memset(&run, 0, sizeof run);
-    while (ghostty_render_state_row_cells_next(term->cell_iterator)) {
+    while (column < frame->columns &&
+           ghostty_render_state_row_cells_next(term->cell_iterator)) {
         CellPaint cell;
         GhosttyCell raw_cell = 0;
         GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
@@ -545,7 +540,7 @@ static void paint_row(FrameContext *frame, Session *session, int row_position,
         cell.text_length = cell.text ? grapheme.len : 0;
         cell.at_cursor = cursor_drawn && column == cursor_column && row_position == cursor_row;
         cell.selected = selection_start >= 0 && column >= selection_start && column <= selection_end;
-        if (row_position >= 0)
+        if (frame->focused && row_position >= 0)
             cell.search_match = search_cell(&session->search,
                 search_offset + (uint64_t)row_position, (unsigned)column);
         cell.hyperlink = frame->hovered_link &&
@@ -601,7 +596,7 @@ static SDL_Texture *cache_texture(App *app, const struct RenderCache *cache,
 }
 
 /* Read one row's selection, hover and cursor state. */
-static void row_geometry(const FrameContext *frame, App *app,
+static void row_geometry(const FrameContext *frame,
                          GhosttyRenderStateRowIterator iterator, int32_t y,
                          bool cursor_drawn, int cursor_column, int cursor_row,
                          int *selection_start, int *selection_end,
@@ -625,7 +620,7 @@ static void row_geometry(const FrameContext *frame, App *app,
         *hover_start = y == frame->hovered_link->start_y
                            ? frame->hovered_link->start_x : 0;
         *hover_end = y == frame->hovered_link->end_y
-                         ? frame->hovered_link->end_x : app->columns - 1;
+                         ? frame->hovered_link->end_x : frame->columns - 1;
     }
     if (cursor_drawn && y == cursor_row)
         *cursor = cursor_column;
@@ -708,8 +703,9 @@ static bool cache_remap_rows(Term *term, struct RenderCache *cache, int rows)
  * they are composited separately in render_frame, with the image layers in
  * between. */
 static bool grid_build(FrameContext *frame, Session *session,
-                       struct RenderCache *cache, bool cursor_drawn,
-                       int cursor_column, int cursor_row, uint64_t search_offset,
+                       struct RenderCache *cache, uint32_t pane_id,
+                       bool cursor_drawn, int cursor_column, int cursor_row,
+                       uint64_t search_offset,
                        bool *out_full)
 {
     App *app = frame->app;
@@ -720,13 +716,13 @@ static bool grid_build(FrameContext *frame, Session *session,
 
     if (ghostty_render_state_get(term->render_state,
             GHOSTTY_RENDER_STATE_DATA_DIRTY, &damage) != GHOSTTY_SUCCESS ||
-        cache->session != session ||
+        cache->session != session || cache->pane_id != pane_id ||
         memcmp(&cache->colors, &frame->colors, sizeof cache->colors) != 0 ||
         memcmp(&cache->scheme, &app->settings.colors, sizeof cache->scheme) != 0 ||
         cache->opacity != app->panel_opacity)
         full = true;
     if (!full && damage != GHOSTTY_RENDER_STATE_DIRTY_FALSE) {
-        if (!cache_remap_rows(term, cache, app->rows))
+        if (!cache_remap_rows(term, cache, frame->rows))
             return false;
     }
     if (ghostty_render_state_get(term->render_state,
@@ -741,9 +737,9 @@ static bool grid_build(FrameContext *frame, Session *session,
 
         if (ghostty_render_state_row_get(term->row_iterator,
                 GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &y) != GHOSTTY_SUCCESS ||
-            y < 0 || y >= app->rows)
+            y < 0 || y >= frame->rows)
             continue;
-        row_geometry(frame, app, term->row_iterator, y, cursor_drawn,
+        row_geometry(frame, term->row_iterator, y, cursor_drawn,
                      cursor_column, cursor_row, &selection_start, &selection_end,
                      &hover_start, &hover_end, &cursor);
 
@@ -751,7 +747,7 @@ static bool grid_build(FrameContext *frame, Session *session,
             bool row_dirty = true;
             bool id_valid;
             uint8_t *search = cache->search_cells +
-                              (size_t)y * (size_t)app->columns;
+                              (size_t)y * (size_t)frame->columns;
             row = &cache->row[y];
             id_valid = ghostty_render_state_row_get(term->row_iterator,
                 GHOSTTY_RENDER_STATE_ROW_DATA_ID, &id) == GHOSTTY_SUCCESS;
@@ -766,7 +762,7 @@ static bool grid_build(FrameContext *frame, Session *session,
                 cursor != row->cursor_column ||
                 (cursor >= 0 && frame->cursor_style != row->cursor_style);
             if (session->search.open || cache->search_open) {
-                for (i = 0; i < app->columns; i++) {
+                for (i = 0; i < frame->columns; i++) {
                     uint8_t match = (uint8_t)search_cell(&session->search,
                         search_offset + (uint64_t)y, (unsigned)i);
                     if (search[i] != match) {
@@ -788,7 +784,7 @@ static bool grid_build(FrameContext *frame, Session *session,
             if (!row->text)
                 return false;
         }
-        frame->row_offset = app->grid_top + y * app->glyphs.cell_height;
+        frame->row_offset = frame->grid_top + y * app->glyphs.cell_height;
         for (i = 0; i < 2; i++) {
             SDL_Texture *target = i == 0 ? row->background : row->text;
 
@@ -832,7 +828,7 @@ static bool grid_composite(App *app, struct RenderCache *cache, DrawPhase phase)
         float dest_height = (float)(cache->cell_height *
                                     (phase == DRAW_BACKGROUND ? 1 : 2));
         SDL_FRect destination = { 0.0f,
-            (float)(app->grid_top + i * app->glyphs.cell_height),
+            (float)(cache->grid_top + i * cache->cell_height),
             (float)cache->width, dest_height };
         if (!cache->row[i].valid)
             continue;
@@ -851,7 +847,6 @@ static bool grid_direct(FrameContext *frame, Session *session, DrawPhase phase,
                         bool cursor_drawn, int cursor_column, int cursor_row,
                         uint64_t search_offset)
 {
-    App *app = frame->app;
     Term *term = &session->term;
 
     if (ghostty_render_state_get(term->render_state,
@@ -864,12 +859,11 @@ static bool grid_direct(FrameContext *frame, Session *session, DrawPhase phase,
 
         if (ghostty_render_state_row_get(term->row_iterator,
                 GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &y) != GHOSTTY_SUCCESS ||
-            y < 0 || y >= app->rows)
+            y < 0 || y >= frame->rows)
             continue;
-        row_geometry(frame, app, term->row_iterator, y, cursor_drawn,
+        row_geometry(frame, term->row_iterator, y, cursor_drawn,
                      cursor_column, cursor_row, &selection_start, &selection_end,
                      &hover_start, &hover_end, &cursor);
-        frame->row_offset = app->grid_top + y * app->glyphs.cell_height;
         if (ghostty_render_state_row_get(term->row_iterator,
                 GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
                 &term->cell_iterator) != GHOSTTY_SUCCESS)
@@ -878,17 +872,138 @@ static bool grid_direct(FrameContext *frame, Session *session, DrawPhase phase,
                   cursor_drawn, cursor_column, cursor_row, search_offset,
                   phase);
     }
-    frame->row_offset = 0;
     return true;
 }
 
-/* Draw one image layer, clipped to the cell grid. */
-static void draw_image_layer(App *app, Session *session, GhosttyImageLayer layer)
+
+static void draw_image_layer(const FrameContext *frame, Session *session,
+                             ImageCache **images, GhosttyImageLayer layer)
 {
-    images_draw(&app->images, app->renderer, &session->term, layer,
-                app->grid_left, app->grid_top,
-                app->columns * app->glyphs.cell_width,
-                app->rows * app->glyphs.cell_height);
+    App *app = frame->app;
+    if (images)
+        images_draw(images, app->renderer, &session->term, layer,
+                    frame->grid_left, frame->grid_top,
+                    frame->columns * app->glyphs.cell_width,
+                    frame->rows * app->glyphs.cell_height);
+}
+
+static bool draw_grid(FrameContext *frame, Session *session,
+                      struct RenderCache *cache, ImageCache **images,
+                      bool cursor_drawn, int cursor_column, int cursor_row,
+                      uint64_t search_offset)
+{
+    draw_image_layer(frame, session, images, GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND);
+    if (cache ? !grid_composite(frame->app, cache, DRAW_BACKGROUND)
+              : !grid_direct(frame, session, DRAW_BACKGROUND, cursor_drawn,
+                             cursor_column, cursor_row, search_offset))
+        return false;
+    draw_image_layer(frame, session, images, GHOSTTY_IMAGE_LAYER_BELOW_TEXT);
+    if (cache ? !grid_composite(frame->app, cache, DRAW_TEXT)
+              : !grid_direct(frame, session, DRAW_TEXT, cursor_drawn,
+                             cursor_column, cursor_row, search_offset))
+        return false;
+    draw_image_layer(frame, session, images, GHOSTTY_IMAGE_LAYER_ABOVE_TEXT);
+    return true;
+}
+
+static void tick_images(App *app, Term *term, uint64_t now_ms)
+{
+    uint64_t next_ms = 0;
+
+    /* Ticking invalidates image handles; do it before capturing this state. */
+    if (term_animation_tick(term, now_ms, &next_ms)) {
+        if (!next_ms)
+            next_ms = now_ms + IMAGE_MIN_FRAME_MS;
+        if (!app->image_next_ms || next_ms < app->image_next_ms)
+            app->image_next_ms = next_ms;
+    }
+}
+
+static bool capture_grid(FrameContext *frame, Term *term)
+{
+    App *app = frame->app;
+
+    if (ghostty_render_state_update(term->render_state, term->handle) != GHOSTTY_SUCCESS)
+        return false;
+    frame->colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
+    ghostty_render_state_get(term->render_state, GHOSTTY_RENDER_STATE_DATA_COLORS,
+                             &frame->colors);
+    frame->default_foreground = style_color(frame->colors.foreground, 1.0f);
+    frame->default_background = (SDL_Color){ app->settings.colors.background.r,
+        app->settings.colors.background.g, app->settings.colors.background.b, 255 };
+    frame->cursor_color = frame->colors.cursor_has_value
+        ? style_color(frame->colors.cursor, 1.0f) : frame->default_foreground;
+    frame->cursor_style = GHOSTTY_CURSOR_STYLE_BLOCK;
+    return true;
+}
+
+static void draw_window_background(App *app, SDL_Color default_background,
+                                   int width, int height)
+{
+    SDL_Renderer *renderer = app->renderer;
+    int radius = chrome_corner_radius(app);
+
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
+    SDL_RenderClear(renderer);
+
+    /* The panel is the default terminal backdrop; images go over it. */
+    if (window_backdrop_is_glass(app->backdrop)) {
+        glass_draw(&app->glass, renderer, width, height, radius,
+                   default_background, app->panel_opacity,
+                   app->backdrop == WINDOW_BACKDROP_GLASS_DARK,
+                   app->link_pointer_valid,
+                   app->link_pointer_x * app->display_scale,
+                   app->link_pointer_y * app->display_scale);
+    } else if (app->backdrop != WINDOW_BACKDROP_PANEL && radius > 0) {
+        GlassMaterial mat = app->backdrop == WINDOW_BACKDROP_MICA_ALT
+            ? GLASS_MATERIAL_MICA_ALT
+            : (app->backdrop == WINDOW_BACKDROP_ACRYLIC
+                ? GLASS_MATERIAL_ACRYLIC : GLASS_MATERIAL_MICA);
+        SDL_Color no_fill = { 0, 0, 0, 0 };
+        glass_draw_material(&app->glass, renderer, width, height, radius,
+                            default_background, app->panel_opacity,
+                            mat, false, 0.0f, 0.0f);
+        panel_draw(&app->panel, renderer, width, height, radius, no_fill,
+                   CHROME_PANEL_BORDER);
+    } else {
+        panel_draw(&app->panel, renderer, width, height, radius,
+                   chrome_panel_fill_color(app), CHROME_PANEL_BORDER);
+    }
+    lua_render_draw_background(app);
+    chrome_draw_title_bar(app, width, height);
+}
+
+static void draw_dividers(SDL_Renderer *renderer, const SplitNode *node)
+{
+    if (!node || node->kind != SPLIT_NODE_BRANCH)
+        return;
+    if (node->div_w > 0 && node->div_h > 0)
+        chrome_fill_rect(renderer, (float)node->div_x, (float)node->div_y,
+                         (float)node->div_w, (float)node->div_h,
+                         CHROME_PANEL_BORDER);
+    draw_dividers(renderer, node->first);
+    draw_dividers(renderer, node->second);
+}
+
+static bool clip_pane(SDL_Renderer *renderer, const Pane *pane)
+{
+    SDL_Rect clip = { pane->x, pane->y, pane->w, pane->h };
+    return SDL_SetRenderClipRect(renderer, &clip);
+}
+
+static bool draw_unfocused_pane(App *app, const Pane *pane, uint64_t now_ms)
+{
+    Session *session = pane->session;
+    FrameContext frame = { .app = app, .grid_left = pane->grid_left,
+        .grid_top = pane->grid_top, .columns = pane->columns, .rows = pane->rows };
+
+    tick_images(app, &session->term, now_ms);
+    if (!capture_grid(&frame, &session->term) || !clip_pane(app->renderer, pane))
+        return false;
+    return draw_grid(&frame, session, NULL,
+                     &app->images,
+                     false, 0, 0, 0);
 }
 
 void render_frame(App *app)
@@ -896,23 +1011,32 @@ void render_frame(App *app)
     SDL_Renderer *renderer = app->renderer;
     Session *session = app_active_session(app);
     Term *term = session ? &session->term : NULL;
-    GhosttyRenderStateColors state_colors =
-        GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
+    const Tab *tab = app->layout_ready ? layout_active_tab(&app->layout) : NULL;
+    uint32_t pane_id = tab ? tab->active_pane_id : 0;
+    bool split = tab && tab->root && tab->root->kind == SPLIT_NODE_BRANCH;
+    const Pane *focused = split ? layout_find_pane(&app->layout, pane_id) : NULL;
+    bool show_focused = !split || (focused && focused->visible);
     GhosttyRenderStateCursor cursor_state =
         GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
     GhosttyTerminalScrollbar search_bar = {0};
     Hyperlink hovered_link;
-    bool have_hovered_link = false;
-    FrameContext frame;
-    struct RenderCache *cache;
+    FrameContext frame = { .app = app, .focused = true,
+        .grid_left = focused ? focused->grid_left : app->grid_left,
+        .grid_top = focused ? focused->grid_top : app->grid_top,
+        .columns = focused ? focused->columns : app->columns,
+        .rows = focused ? focused->rows : app->rows };
+    struct RenderCache *cache = NULL;
+    Pane *panes[LAYOUT_MAX_PANES];
+    int painted = 0;
     int pixel_width;
     int pixel_height;
     int cursor_column = 0;
     int cursor_row = 0;
-    bool cursor_drawn = false;
+    bool cursor_drawn;
     bool cursor_valid = false;
-    bool grid_painted;
+    bool grid_painted = false;
     bool full = false;
+    uint64_t now_ms;
 
     if (!term)
         return;
@@ -921,56 +1045,32 @@ void render_frame(App *app)
         search_refresh(&session->search, term);
         term_scrollbar(term, &search_bar);
     }
-    if (app->link_pointer_valid && app->glyphs.cell_width > 0 &&
+    if (show_focused && app->link_pointer_valid && app->glyphs.cell_width > 0 &&
         app->glyphs.cell_height > 0 &&
-        app->link_pointer_x >= app->grid_left &&
-        app->link_pointer_y >= app->grid_top &&
+        app->link_pointer_x >= frame.grid_left &&
+        app->link_pointer_y >= frame.grid_top &&
         chrome_search_hit(app, app->link_pointer_x, app->link_pointer_y) ==
             CHROME_SEARCH_NONE) {
-        int x = (int)((app->link_pointer_x - app->grid_left) /
+        int x = (int)((app->link_pointer_x - frame.grid_left) /
                       app->glyphs.cell_width);
-        int y = (int)((app->link_pointer_y - app->grid_top) /
+        int y = (int)((app->link_pointer_y - frame.grid_top) /
                       app->glyphs.cell_height);
-        if (x < app->columns && y < app->rows)
-            have_hovered_link = hyperlink_at(term, x, y, &hovered_link);
+        if (x < frame.columns && y < frame.rows &&
+            hyperlink_at(term, x, y, &hovered_link))
+            frame.hovered_link = &hovered_link;
     }
 
     SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
     lua_render_prepare(app, pixel_width, pixel_height);
 
-    /* Animations advance before the render state is captured, so the frame
-     * we draw is the one the clock asked for. The tick invalidates image
-     * handles; nothing below holds one across it. */
-    {
-        uint64_t now_ms = SDL_GetTicks();
-        uint64_t next_ms = 0;
-
-        if (term_animation_tick(term, now_ms, &next_ms))
-            app->image_next_ms = next_ms ? next_ms : now_ms + IMAGE_MIN_FRAME_MS;
-        else
-            app->image_next_ms = 0;
-    }
-
-    /* Capture the frame after search and hover have read the grid. */
-    if (ghostty_render_state_update(term->render_state, term->handle) != GHOSTTY_SUCCESS) {
+    now_ms = SDL_GetTicks();
+    app->image_next_ms = 0;
+    if (show_focused)
+        tick_images(app, term, now_ms);
+    if (!capture_grid(&frame, term)) {
         render_invalidate(app);
         return;
     }
-
-    /* Defaults and cursor, before walking the rows. */
-    ghostty_render_state_get(term->render_state,
-                             GHOSTTY_RENDER_STATE_DATA_COLORS, &state_colors);
-    frame.app = app;
-    frame.colors = state_colors;
-    frame.default_foreground = style_color(state_colors.foreground, 1.0f);
-    frame.default_background.r = app->settings.colors.background.r;
-    frame.default_background.g = app->settings.colors.background.g;
-    frame.default_background.b = app->settings.colors.background.b;
-    frame.default_background.a = 255;
-    frame.cursor_color = state_colors.cursor_has_value
-                         ? style_color(state_colors.cursor, 1.0f)
-                         : frame.default_foreground;
-    frame.cursor_style = GHOSTTY_CURSOR_STYLE_BLOCK;
 
     if (ghostty_render_state_get(term->render_state,
                                  GHOSTTY_RENDER_STATE_DATA_CURSOR,
@@ -980,7 +1080,6 @@ void render_frame(App *app)
         if (cursor_state.visible && cursor_state.viewport_has_value) {
             cursor_column = cursor_state.viewport_x;
             cursor_row = cursor_state.viewport_y;
-            cursor_drawn = true;
             cursor_valid = true;
         }
     }
@@ -1002,159 +1101,83 @@ void render_frame(App *app)
     default:
         break;
     }
-    /* A blinking cursor is only drawn half the time. */
-    if (app->cursor_blinks && !app->cursor_lit)
-        cursor_drawn = false;
+    cursor_drawn = cursor_valid && (!app->cursor_blinks || app->cursor_lit);
 
-    /* 1. Clear to fully transparent; everything below blends over this. */
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    frame.hovered_link = have_hovered_link ? &hovered_link : NULL;
-    frame.row_offset = 0;
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
-    SDL_RenderClear(renderer);
-
-    /* 2. The panel: our rounded fill, Liquid Glass optics, or a tint over a
-     * DWM backdrop. This is the terminal's default background, so image
-     * layers below the cell backgrounds go over it. */
-    {
-        int radius = chrome_corner_radius(app);
-        if (window_backdrop_is_glass(app->backdrop)) {
-            glass_draw(&app->glass, renderer, pixel_width, pixel_height,
-                       radius, frame.default_background,
-                       app->panel_opacity,
-                       app->backdrop == WINDOW_BACKDROP_GLASS_DARK,
-                       app->link_pointer_valid,
-                       app->link_pointer_x * app->display_scale,
-                       app->link_pointer_y * app->display_scale);
-        } else if (app->backdrop != WINDOW_BACKDROP_PANEL && radius > 0) {
-            GlassMaterial mat = app->backdrop == WINDOW_BACKDROP_MICA_ALT
-                ? GLASS_MATERIAL_MICA_ALT
-                : (app->backdrop == WINDOW_BACKDROP_ACRYLIC
-                    ? GLASS_MATERIAL_ACRYLIC : GLASS_MATERIAL_MICA);
-            SDL_Color no_fill = { 0, 0, 0, 0 };
-            glass_draw_material(&app->glass, renderer, pixel_width, pixel_height,
-                                radius, frame.default_background,
-                                app->panel_opacity, mat, false, 0.0f, 0.0f);
-            panel_draw(&app->panel, renderer, pixel_width, pixel_height,
-                       radius, no_fill, CHROME_PANEL_BORDER);
-        } else {
-            panel_draw(&app->panel, renderer, pixel_width, pixel_height,
-                       radius, chrome_panel_fill_color(app),
-                       CHROME_PANEL_BORDER);
-        }
-    }
-    lua_render_draw_background(app);
-    chrome_draw_title_bar(app, pixel_width, pixel_height);
-
-    /* 3. Images below the cell backgrounds, above the panel fill. */
-    draw_image_layer(app, session, GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND);
-
-    /* 4. Rebuild only damaged row layers, then composite backgrounds, the
-     * below-text images and the text. On failure, discard partial layers and
-     * repaint the whole frame directly in the same layer order. */
-    cache = cache_prepare(app, pixel_width, pixel_height);
-    grid_painted = cache && grid_build(&frame, session, cache, cursor_drawn,
-                                       cursor_column, cursor_row,
-                                       search_bar.offset, &full);
-    if (grid_painted) {
-        grid_painted = grid_composite(app, cache, DRAW_BACKGROUND);
-        if (grid_painted) {
-            draw_image_layer(app, session, GHOSTTY_IMAGE_LAYER_BELOW_TEXT);
-            grid_painted = grid_composite(app, cache, DRAW_TEXT);
-        }
-        if (grid_painted)
-            draw_image_layer(app, session, GHOSTTY_IMAGE_LAYER_ABOVE_TEXT);
-        if (!grid_painted) {
+    /* Only the focused grid uses row textures. Build them before drawing to
+     * the window so target failures can fall back without redrawing chrome. */
+    if (show_focused) {
+        cache = cache_prepare(&frame, pixel_width, pixel_height);
+        if (cache && !grid_build(&frame, session, cache, pane_id, cursor_drawn,
+                                 cursor_column, cursor_row, search_bar.offset, &full)) {
             if (!SDL_SetRenderTarget(renderer, NULL)) {
                 render_invalidate(app);
                 return;
             }
             cache_release_rows(cache);
             cache->unavailable = true;
-        } else {
+            cache = NULL;
+            frame.row_offset = 0;
+        }
+    }
+
+    draw_window_background(app, frame.default_background, pixel_width, pixel_height);
+
+    if (show_focused && (!split || clip_pane(renderer, focused))) {
+        grid_painted = draw_grid(&frame, session, cache,
+                                 &app->images,
+                                 cursor_drawn, cursor_column, cursor_row,
+                                 search_bar.offset);
+        if (cache && !grid_painted) {
+            /* Don't present a partially composited grid. The next frame
+             * will paint directly, without calling Lua twice in this frame. */
+            SDL_Event event = { .type = SDL_EVENT_USER };
+            event.user.code = APP_EVENT_IMAGE;
+            SDL_SetRenderClipRect(renderer, NULL);
+            cache_release_rows(cache);
+            cache->unavailable = true;
+            SDL_PushEvent(&event);
+            return;
+        }
+        if (cache) {
             cache->valid = true;
             if (full) {
                 cache->session = session;
+                cache->pane_id = pane_id;
                 cache->colors = frame.colors;
                 cache->scheme = app->settings.colors;
                 cache->opacity = app->panel_opacity;
             }
             cache->search_open = session->search.open;
         }
-    } else if (cache) {
-        if (!SDL_SetRenderTarget(renderer, NULL)) {
-            render_invalidate(app);
-            return;
+
+        /* The preedit stays visible during the cursor's blink-off phase. */
+        if (cursor_valid && !session->search.open) {
+            draw_composition(&frame, session, cursor_column, cursor_row);
+            update_text_input_area(&frame, cursor_column, cursor_row);
         }
-        cache_release_rows(cache);
-        cache->unavailable = true;
     }
-    if (!grid_painted) {
-        frame.row_offset = 0;
-        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
-        SDL_RenderClear(renderer);
-        {
-            int radius = chrome_corner_radius(app);
-            if (window_backdrop_is_glass(app->backdrop)) {
-                glass_draw(&app->glass, renderer, pixel_width, pixel_height,
-                           radius, frame.default_background,
-                           app->panel_opacity,
-                           app->backdrop == WINDOW_BACKDROP_GLASS_DARK,
-                           app->link_pointer_valid,
-                           app->link_pointer_x * app->display_scale,
-                           app->link_pointer_y * app->display_scale);
-            } else if (app->backdrop != WINDOW_BACKDROP_PANEL && radius > 0) {
-                GlassMaterial mat = app->backdrop == WINDOW_BACKDROP_MICA_ALT
-                    ? GLASS_MATERIAL_MICA_ALT
-                    : (app->backdrop == WINDOW_BACKDROP_ACRYLIC
-                        ? GLASS_MATERIAL_ACRYLIC : GLASS_MATERIAL_MICA);
-                SDL_Color no_fill = { 0, 0, 0, 0 };
-                glass_draw_material(&app->glass, renderer, pixel_width, pixel_height,
-                                    radius, frame.default_background,
-                                    app->panel_opacity, mat, false, 0.0f, 0.0f);
-                panel_draw(&app->panel, renderer, pixel_width, pixel_height,
-                           radius, no_fill, CHROME_PANEL_BORDER);
-            } else {
-                panel_draw(&app->panel, renderer, pixel_width, pixel_height,
-                           radius, chrome_panel_fill_color(app),
-                           CHROME_PANEL_BORDER);
+
+    if (split) {
+        if (!tab->zoomed_pane_id) {
+            int count = layout_collect_tab_panes(&app->layout, tab, panes,
+                                                 LAYOUT_MAX_PANES);
+            /* Keep successful entries at the front for the post-present clean. */
+            for (int i = 0; i < count; i++) {
+                Pane *pane = panes[i];
+                if (pane != focused && pane->visible && pane->session &&
+                    draw_unfocused_pane(app, pane, now_ms))
+                    panes[painted++] = pane;
             }
         }
-        lua_render_draw_background(app);
-        chrome_draw_title_bar(app, pixel_width, pixel_height);
-        draw_image_layer(app, session, GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND);
-        grid_painted = grid_direct(&frame, session, DRAW_BACKGROUND,
-                                   cursor_drawn, cursor_column, cursor_row,
-                                   search_bar.offset);
-        if (grid_painted) {
-            draw_image_layer(app, session, GHOSTTY_IMAGE_LAYER_BELOW_TEXT);
-            grid_painted = grid_direct(&frame, session, DRAW_TEXT, cursor_drawn,
-                                       cursor_column, cursor_row,
-                                       search_bar.offset);
-        }
-        if (grid_painted)
-            draw_image_layer(app, session, GHOSTTY_IMAGE_LAYER_ABOVE_TEXT);
+        SDL_SetRenderClipRect(renderer, NULL);
+        draw_dividers(renderer, tab->root);
     }
 
-    /* 5. Uncommitted IME text goes on top of the cell the terminal cursor
-     * is in: the screen buffer does not have it yet, so this is the only
-     * place a user can see what they are mid-way through typing. It is
-     * gated on the cursor being on screen, not on the blink phase - the
-     * preedit must not strobe with the cursor. */
-    if (cursor_valid && !session->search.open) {
-        draw_composition(app, cursor_column, cursor_row);
-        update_text_input_area(app);
-    }
+    if (show_focused)
+        chrome_draw_scrollbar(app);
+    chrome_draw_statusbar(app, pixel_width, pixel_height, frame.default_foreground);
 
-    /* 6. The scrollback indicator, over the right edge of the grid. */
-    chrome_draw_scrollbar(app);
-
-    /* 7. Both fixed bars, sharing the styled drawing path and panel backdrop. */
-    chrome_draw_statusbar(app, pixel_width, pixel_height,
-                          frame.default_foreground);
-
-    /* 8. Visual bell flash overlay, when active. */
+    /* Visual bell flash overlay, when active. */
     if (app->bell_flash_until_ms > 0 &&
         SDL_GetTicks() < app->bell_flash_until_ms) {
         SDL_Color no_border = { 0, 0, 0, 0 };
@@ -1171,15 +1194,19 @@ void render_frame(App *app)
     chrome_draw_search(app);
     toast_render(app);
 
-    /* Only mark damage consumed if the complete frame is presented. */
-    if (SDL_RenderPresent(renderer) && grid_painted)
-        ghostty_render_state_clean(term->render_state);
-    else
+    /* Only consume damage for grids that reached the presented frame. */
+    if (SDL_RenderPresent(renderer)) {
+        if (grid_painted)
+            ghostty_render_state_clean(term->render_state);
+        else if (show_focused)
+            render_invalidate(app);
+        for (int i = 0; i < painted; i++)
+            ghostty_render_state_clean(panes[i]->session->term.render_state);
+    } else {
         render_invalidate(app);
+    }
     if (search_pending(&session->search)) {
-        SDL_Event event;
-        SDL_zero(event);
-        event.type = SDL_EVENT_USER;
+        SDL_Event event = { .type = SDL_EVENT_USER };
         event.user.code = APP_EVENT_SEARCH;
         SDL_PushEvent(&event);
     }

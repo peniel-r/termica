@@ -185,7 +185,7 @@ Workspace *layout_add_workspace(Layout *l, const char *name)
 {
     Workspace *ws;
 
-    if (!l || l->workspace_count >= LAYOUT_MAX_WORKSPACES)
+    if (!l || l->next_id == UINT32_MAX || l->workspace_count >= LAYOUT_MAX_WORKSPACES)
         return NULL;
     ws = (Workspace *)calloc(1, sizeof *ws);
     if (!ws)
@@ -261,7 +261,7 @@ Pane *layout_create_pane(Layout *l, uint32_t forced_id, struct Session *session)
     Pane *p;
     uint32_t id;
 
-    if (!l || l->pane_count >= LAYOUT_MAX_PANES)
+    if (!l || l->next_id == UINT32_MAX || l->pane_count >= LAYOUT_MAX_PANES)
         return NULL;
     if (forced_id != 0) {
         if (forced_id < l->next_id || forced_id == UINT32_MAX ||
@@ -286,7 +286,7 @@ Tab *layout_add_tab(Layout *l, Workspace *ws, Pane *initial_pane)
 {
     Tab *tab;
 
-    if (!l || !ws || !initial_pane || ws->tab_count >= LAYOUT_MAX_TABS ||
+    if (!l || !ws || !initial_pane || l->next_id == UINT32_MAX || ws->tab_count >= LAYOUT_MAX_TABS ||
         layout_find_pane(l, initial_pane->id) != initial_pane ||
         pane_attached(l, initial_pane->id))
         return NULL;
@@ -429,12 +429,14 @@ static void assign_pane_rect(Pane *p, int x, int y, int w, int h,
     p->w = w;
     p->h = h;
     p->visible = true;
-    p->grid_left = x + inner_pad;
-    p->grid_top = y + inner_pad;
+    int xpad = inner_pad < w / 2 ? inner_pad : w / 2;
+    int ypad = inner_pad < h / 2 ? inner_pad : h / 2;
+    p->grid_left = x + xpad;
+    p->grid_top = y + ypad;
 
     if (cell_w > 0 && cell_h > 0) {
-        int avail_w = w - 2 * inner_pad;
-        int avail_h = h - 2 * inner_pad;
+        int avail_w = w - 2 * xpad;
+        int avail_h = h - 2 * ypad;
         cols = avail_w / cell_w;
         rows = avail_h / cell_h;
         if (cols < 1)
@@ -468,7 +470,7 @@ static void hide_tree_panes(const Layout *l, SplitNode *node)
 
 static void compute_node(const Layout *l, SplitNode *node, int x, int y,
                          int w, int h, int divider_px, int inner_pad,
-                         int cell_w, int cell_h)
+                         int cell_w, int cell_h, uint32_t focus)
 {
     if (!node)
         return;
@@ -483,12 +485,14 @@ static void compute_node(const Layout *l, SplitNode *node, int x, int y,
 
     int extent = node->dir == SPLIT_LEFT_RIGHT ? w : h;
     if (extent < 2) {
-        compute_node(l, node->first, x, y, w, h, divider_px, inner_pad,
-                     cell_w, cell_h);
+        SplitNode *shown = find_leaf(node->second, focus) ? node->second : node->first;
+        compute_node(l, shown, x, y, w, h, divider_px, inner_pad,
+                     cell_w, cell_h, focus);
         return;
     }
     if (divider_px > extent - 2)
         divider_px = extent - 2;
+    node->div_span = extent - divider_px;
 
     if (node->dir == SPLIT_LEFT_RIGHT) {
         int usable = w - divider_px;
@@ -508,9 +512,9 @@ static void compute_node(const Layout *l, SplitNode *node, int x, int y,
         node->div_h = h;
 
         compute_node(l, node->first, x, y, first_w, h, divider_px, inner_pad,
-                     cell_w, cell_h);
+                     cell_w, cell_h, focus);
         compute_node(l, node->second, x + first_w + divider_px, y, second_w, h,
-                     divider_px, inner_pad, cell_w, cell_h);
+                     divider_px, inner_pad, cell_w, cell_h, focus);
     } else {
         int usable = h - divider_px;
         int first_h;
@@ -529,9 +533,9 @@ static void compute_node(const Layout *l, SplitNode *node, int x, int y,
         node->div_h = divider_px;
 
         compute_node(l, node->first, x, y, w, first_h, divider_px, inner_pad,
-                     cell_w, cell_h);
+                     cell_w, cell_h, focus);
         compute_node(l, node->second, x, y + first_h + divider_px, w, second_h,
-                     divider_px, inner_pad, cell_w, cell_h);
+                     divider_px, inner_pad, cell_w, cell_h, focus);
     }
 }
 
@@ -559,7 +563,7 @@ void layout_compute(const Layout *l, Tab *tab, int area_x, int area_y,
 
     inner_pad = (tab->root->kind == SPLIT_NODE_BRANCH) ? 4 : 0;
     compute_node(l, tab->root, area_x, area_y, area_w, area_h,
-                 divider_px, inner_pad, cell_w, cell_h);
+                 divider_px, inner_pad, cell_w, cell_h, tab->active_pane_id);
 }
 
 static uint32_t find_neighbor(const Layout *l, const Tab *tab,

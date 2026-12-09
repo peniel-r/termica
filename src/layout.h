@@ -66,6 +66,7 @@ typedef struct SplitNode {
     int               div_y;
     int               div_w;
     int               div_h;
+    int               div_span;  /* split-axis space excluding divider */
 } SplitNode;
 
 typedef struct Tab {

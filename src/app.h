@@ -16,6 +16,7 @@
 #include "git.h"
 #include "glass.h"
 #include "glyph.h"
+#include "layout.h"
 #include "panel.h"
 #include "session.h"
 #include "settings.h"
@@ -27,6 +28,7 @@
 typedef struct LuaEngine LuaEngine;
 typedef struct LuaRenderState LuaRenderState;
 typedef struct IpcServer IpcServer;
+typedef struct MuxClient MuxClient;
 typedef struct CopilotPoll CopilotPoll;
 
 /* Over a DWM backdrop the panel is only a light tint: the material is the
@@ -52,9 +54,6 @@ typedef struct CopilotPoll CopilotPoll;
 #define STATUSBAR_MAX_FRAMES 16
 #define STATUSBAR_LINE_BYTES 4096
 #define STATUSBAR_MAX_RUNS 64
-
-/* Maximum simultaneous tabs in one window. */
-#define APP_MAX_TABS 16
 
 /* SDL_EVENT_USER codes pushed by timers and the pty reader thread. */
 enum {
@@ -100,12 +99,22 @@ typedef struct App {
     struct RenderCache *render_cache; /* private to render.c               */
     struct ImageCache  *images;       /* private to image.c                */
 
-    Session         *sessions[APP_MAX_TABS];
-    int              session_count;
-    int              active_session;
+    Layout           layout;
+    bool             layout_ready;
+    const char      *session_name;  /* borrowed from argv, or "default" */
+    MuxClient       *mux;
+    bool             mux_controller;
+    bool             mux_ready;
+    uint32_t         mux_request;
+    uint32_t         mux_acked_request;
+    uint32_t         mux_created_tab;
+    bool             mux_failed;
+    SplitNode       *drag_divider;    /* cleared before any topology edit */
+    float            drag_ratio;
+    float            drag_origin;
+    int              drag_extent;
     int              tab_hover;       /* tab index under pointer, or -1    */
     bool             tab_new_hover;   /* '+' button under pointer          */
-    uint64_t         next_tab_id;
 
     float            display_scale;
     char             font_path[512];  /* resolved grid font, or "" built-in */
@@ -191,21 +200,43 @@ typedef struct App {
     uint64_t         last_render_ms;  /* last frame present tick           */
 } App;
 
-/* Active tab session, or NULL if no sessions exist. */
+static inline int app_tab_count(const App *app)
+{
+    const Workspace *ws = app ? layout_active_workspace(&app->layout) : NULL;
+    return ws ? ws->tab_count : 0;
+}
+
+static inline int app_tab_index(const App *app)
+{
+    const Workspace *ws = app ? layout_active_workspace(&app->layout) : NULL;
+    return ws ? ws->active_tab : 0;
+}
+
+static inline Session *app_tab_session(const App *app, int index)
+{
+    const Workspace *ws = app ? layout_active_workspace(&app->layout) : NULL;
+    if (!ws || index < 0 || index >= ws->tab_count)
+        return NULL;
+    Pane *pane = layout_find_pane(&app->layout, ws->tabs[index]->active_pane_id);
+    return pane ? pane->session : NULL;
+}
+
+static inline bool app_has_session(const App *app, const Session *session)
+{
+    for (int i = 0; session && i < app->layout.pane_count; i++)
+        if (app->layout.panes[i]->session == session)
+            return true;
+    return false;
+}
+
 static inline Session *app_active_session(App *app)
 {
-    if (!app || app->session_count <= 0 || app->active_session < 0 ||
-        app->active_session >= app->session_count)
-        return NULL;
-    return app->sessions[app->active_session];
+    return app_tab_session(app, app_tab_index(app));
 }
 
 static inline const Session *app_active_session_const(const App *app)
 {
-    if (!app || app->session_count <= 0 || app->active_session < 0 ||
-        app->active_session >= app->session_count)
-        return NULL;
-    return app->sessions[app->active_session];
+    return app_tab_session(app, app_tab_index(app));
 }
 
 /* Live font zoom (PLAN 1.3): re-open grid glyphs at `point_size`, refit the
@@ -216,12 +247,21 @@ void app_set_font_size(App *app, float point_size);
 bool app_new_tab(App *app);
 bool app_new_tab_ex(App *app, const SessionSpawnOptions *opts, bool activate,
                     uint64_t *out_tab_id);
-int app_find_tab_by_id(const App *app, uint64_t tab_id);
+Session *app_session_by_tab_id(const App *app, uint64_t id, int *index);
+bool app_focus_tab_id(App *app, uint64_t id);
+bool app_close_tab_id(App *app, uint64_t id);
+bool app_set_session_user_var(App *app, Session *s, const char *key, const char *value);
 void app_close_tab(App *app, int index);
 void app_switch_tab(App *app, int index);
 void app_next_tab(App *app, int delta);
 void app_toggle_tab_bar(App *app);
 void app_toggle_zen_mode(App *app);
+bool app_split_pane(App *app, SplitDir direction);
+void app_close_active_pane(App *app);
+void app_focus_pane(App *app, uint32_t id);
+void app_pane_action(App *app, KeyAction action);
+void app_refit_layout(App *app);
+void app_finish_divider_drag(App *app);
 
 /* Apply a named theme (TOML file or built-in preset) live across all tabs,
  * persist to ui_overrides.toml, and trigger redraw. */

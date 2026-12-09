@@ -47,6 +47,10 @@ typedef struct Session {
     uint64_t      tab_id;           /* monotonic per-window tab identifier  */
     Term          term;
     Pty          *pty;              /* the shell behind the grid            */
+    bool (*remote_send)(void *, uint32_t, const void *, size_t);
+    void *remote_ctx;
+    uint32_t remote_id;
+    bool remote_synced;            /* received the initial VT checkpoint */
 
     SelectionDrag select;
     Search        search;          /* independent find bar and results     */

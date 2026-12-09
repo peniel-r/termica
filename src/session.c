@@ -45,7 +45,11 @@ void session_free(Session *s)
 
 void session_send(Session *s, const void *data, size_t length)
 {
-    if (s->pty && length > 0)
+    if (!length)
+        return;
+    if (s->remote_send)
+        s->remote_send(s->remote_ctx, s->remote_id, data, length);
+    else if (s->pty)
         pty_write(s->pty, data, length);
 }
 
@@ -450,6 +454,29 @@ static bool confirm_unsafe_paste(SDL_Window *window)
     return pressed == 0;
 }
 
+static void write_remote_paste(void *userdata, const void *data, size_t length)
+{
+    Session *s = userdata;
+    s->remote_send(s->remote_ctx, s->remote_id, data, length);
+}
+
+static bool paste_text(Session *s, const char *text, size_t length,
+                       bool allow_unsafe, bool *rejected)
+{
+    Term *term = &s->term;
+    if (!s->remote_send)
+        return term_paste(term, text, length, allow_unsafe, rejected);
+
+    /* Ghostty emits the encoded paste synchronously through the term writer.
+     * Restore the passive replica's sink before processing any more output. */
+    TermWriteFn writer = term->writer;
+    void *writer_userdata = term->writer_userdata;
+    term_set_writer(term, write_remote_paste, s);
+    bool pasted = term_paste(term, text, length, allow_unsafe, rejected);
+    term_set_writer(term, writer, writer_userdata);
+    return pasted;
+}
+
 /* Paste the clipboard the way the program asked for it. The library frames
  * bracketed paste and rejects unsafe text; the rejection is confirmed with
  * the user and then retried. */
@@ -463,9 +490,9 @@ bool session_paste(Session *s, SDL_Window *window)
         return false;
     length = strlen(clipboard);
     session_jump_to_bottom(s);
-    if (!term_paste(&s->term, clipboard, length, false, &rejected) &&
+    if (!paste_text(s, clipboard, length, false, &rejected) &&
         rejected && confirm_unsafe_paste(window))
-        term_paste(&s->term, clipboard, length, true, NULL);
+        paste_text(s, clipboard, length, true, NULL);
     SDL_free(clipboard);
     return true;
 }

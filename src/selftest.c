@@ -50,6 +50,8 @@ int config_watch_posix_selftest(void);
 int hyperlink_posix_selftest(void);
 #endif
 
+int mux_selftest(void);
+
 static int failure_count;
 
 static void check(bool passed, const char *description)
@@ -2130,6 +2132,15 @@ static void test_statusbar_resources(void)
           "non-string disk path rejects reload transactionally without partial changes");
 }
 
+static bool add_test_tab(Layout *layout, Workspace *ws, Session *session)
+{
+    Pane *pane = layout_create_pane(layout, 0, session);
+    Tab *tab = pane ? layout_add_tab(layout, ws, pane) : NULL;
+    if (tab && session)
+        session->tab_id = tab->id;
+    return tab != NULL;
+}
+
 static void test_dual_bars(void)
 {
     App *app = calloc(1, sizeof *app);
@@ -2141,6 +2152,12 @@ static void test_dual_bars(void)
     const char *top = "height = 200\nformat = '$user'\n[user]\nsymbol = 'TOP:'\nstyle = 'fg:#112233 bold'\n";
     const char *bottom = "height = 18\nformat = '$hostname'\n[hostname]\nsymbol = 'BOTTOM:'\nstyle = 'fg:#445566'\n";
     if (!app) { check(false, "allocate dual bar test state"); return; }
+    layout_init(&app->layout);
+    Workspace *ws = layout_add_workspace(&app->layout, NULL);
+    if (!ws || !add_test_tab(&app->layout, ws, NULL)) {
+        check(false, "create tab fixture for dual bars");
+        goto done;
+    }
     settings_default(&app->settings);
     statusbar_default(&app->statusbar);
     statusbar_default(&app->top_bar);
@@ -2172,12 +2189,17 @@ static void test_dual_bars(void)
             app->title_bar = true;
             for (tabs = 1; tabs <= 2; tabs++) {
                 int without_top;
-                app->session_count = tabs;
+                if (tabs == 2 && !add_test_tab(&app->layout, ws, NULL)) {
+                    check(false, "create second tab for dual bars");
+                    goto done;
+                }
                 app->settings.top_bar = false;
                 without_top = chrome_top(app);
                 app->settings.top_bar = true;
                 check(chrome_top(app) == without_top + chrome_top_bar_height(app),
                       "top bar reserves its height after header without losing native or tab padding");
+                if (tabs == 2)
+                    layout_remove_tab(&app->layout, ws, 1, NULL, NULL);
             }
         }
     }
@@ -2187,11 +2209,13 @@ static void test_dual_bars(void)
         static const WindowDecoration custom[] = { WINDOW_DECORATION_ROUNDED,
             WINDOW_DECORATION_SQUARE, WINDOW_DECORATION_COMPACT };
         app->decoration = custom[i];
-        app->session_count = 1;
         app->settings.tab_bar = true;
         check(chrome_top(app) == 0 && !chrome_tab_strip_visible(app),
               "titleless single tab reserves no hidden header space");
-        app->session_count = 2;
+        if (!add_test_tab(&app->layout, ws, NULL)) {
+            check(false, "create second tab for dual bars");
+            goto done;
+        }
         check(chrome_tab_strip_visible(app) && chrome_top(app) > 0,
               "enabled multiple tabs reserve visible tab strip space");
         app->settings.tab_bar = false;
@@ -2201,6 +2225,7 @@ static void test_dual_bars(void)
         check(chrome_top(app) == chrome_top_bar_height(app),
               "top modules start at the client edge when title and tabs are hidden");
         app->settings.top_bar = false;
+        layout_remove_tab(&app->layout, ws, 1, NULL, NULL);
     }
     state.user.value = "alice";
     state.hostname.value = "host";
@@ -2215,6 +2240,8 @@ static void test_dual_bars(void)
           strcmp(app->top_bar.modules[STATUSBAR_USER].symbol, "TOP:") == 0 &&
           strcmp(app->statusbar.modules[STATUSBAR_HOSTNAME].symbol, "BOTTOM:") == 0,
           "invalid top bar reload preserves both live configurations");
+done:
+    layout_free(&app->layout, NULL, NULL);
     free(app);
 }
 
@@ -2412,8 +2439,12 @@ static void test_prompt_duration_without_output_start(void)
         return;
     }
     settings_default(&app->settings);
-    app->sessions[0] = &session;
-    app->session_count = 1;
+    layout_init(&app->layout);
+    Workspace *ws = layout_add_workspace(&app->layout, NULL);
+    if (!ws || !add_test_tab(&app->layout, ws, &session)) {
+        check(false, "create tab fixture for prompt duration");
+        goto done;
+    }
     enter.scancode = SDL_SCANCODE_RETURN;
 
     write_string(session.term.handle, "\x1b]133;A\x07\x1b]133;B\x07");
@@ -2447,6 +2478,8 @@ static void test_prompt_duration_without_output_start(void)
     write_string(session.term.handle, "\x1b]133;A\x07\x1b]133;D;0\x07");
     check(!session.term.last_duration_known,
           "a new prompt discards an unused provisional start");
+done:
+    layout_free(&app->layout, NULL, NULL);
     session_free(&session);
     free(app);
 }
@@ -2858,9 +2891,12 @@ static void test_layout_ownership(void)
           layout_tab_pane_count(tab) == 2,
           "an attached pane cannot be registered in a second tree or discarded");
     layout_compute(&layout, tab, 0, 0, 1, 1, 6, 8, 16);
-    check(layout_pane_at(&layout, tab, 0, 0) == first &&
+    check(layout_pane_at(&layout, tab, 0, 0) == second &&
           layout_pane_at(&layout, tab, 0, 1) == NULL,
           "a one-pixel split does not place a pane outside its viewport");
+    layout.next_id = UINT32_MAX;
+    check(!layout_create_pane(&layout, 0, NULL) && !layout_add_workspace(&layout, "overflow"),
+          "exhausted layout IDs cannot wrap or create an invalid pane");
     layout_free(&layout, NULL, NULL);
 }
 
@@ -2926,7 +2962,12 @@ static void test_tab_pointer_geometry(void)
     if (!app->window) { check(false, "create tab pointer test window"); free(app); return; }
     SDL_GetWindowSize(app->window, &width, &height);
     SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
-    app->session_count = 2;
+    layout_init(&app->layout);
+    Workspace *ws = layout_add_workspace(&app->layout, NULL);
+    if (!ws || !add_test_tab(&app->layout, ws, NULL) || !add_test_tab(&app->layout, ws, NULL)) {
+        check(false, "create tab fixtures for pointer geometry");
+        goto done;
+    }
     for (frame = 0; frame < 3; frame++) for (title = 0; title < 2; title++) {
         app->decoration = frames[frame];
         app->title_bar = title != 0;
@@ -2980,8 +3021,10 @@ static void test_tab_pointer_geometry(void)
     app->settings.tab_bar = false;
     check(!chrome_tab_hit(app, 20, 10, &tab, &close, &is_new), "hidden tab strip cannot receive clicks");
     app->settings.tab_bar = true;
-    app->session_count = 1;
+    layout_remove_tab(&app->layout, ws, 1, NULL, NULL);
     check(!chrome_tab_hit(app, 20, 10, &tab, &close, &is_new), "single tab has no hidden tab targets");
+done:
+    layout_free(&app->layout, NULL, NULL);
     SDL_DestroyWindow(app->window);
     free(app);
 }
@@ -3128,6 +3171,7 @@ int term_selftest(void)
     test_bell();
     test_tabs();
     test_layout_ownership();
+    failure_count += mux_selftest();
     test_tab_pointer_geometry();
     test_statusbar_settings();
     test_statusbar_render();

@@ -551,7 +551,7 @@ static void push_render_ctx_cb(lua_State *L, void *userdata)
         L, args->list, args->pixel_width, args->pixel_height,
         app->display_scale, app->grid_left, app->grid_top, grid_w, grid_h,
         app->glyphs.cell_width, app->glyphs.cell_height, args->now_ms,
-        args->focused, app->active_session + 1, app->session_count,
+        args->focused, app_tab_index(app) + 1, app_tab_count(app),
         settings_backdrop_name((int)app->backdrop), app->panel_opacity,
         &args->guard);
     if (args->guard)
@@ -623,8 +623,8 @@ void lua_render_prepare(App *app, int pixel_width, int pixel_height)
         .width          = pixel_width,
         .height         = pixel_height,
         .scale          = app->display_scale,
-        .active_session = app->active_session,
-        .session_count  = app->session_count,
+        .active_session = app_tab_index(app),
+        .session_count  = app_tab_count(app),
         .focused        = focused,
         .opacity        = app->panel_opacity,
         .backdrop       = (int)app->backdrop,

@@ -91,6 +91,7 @@ See [docs/configuration.md](docs/configuration.md#default-key-bindings) for all 
 |---|---|
 | [docs/building.md](docs/building.md) | Build prerequisites, Windows/Linux/macOS/WSLg, release zips, CLI, tests |
 | [docs/scripting.md](docs/scripting.md) | `termica.lua` API, `require()` modules, callbacks, 2D `DrawContext`, watchdogs |
+| [docs/multiplexer.md](docs/multiplexer.md) | Split panes, workspaces, named saves, and live daemon sessions |
 | [docs/configuration.md](docs/configuration.md) | Generated reference for `termica.lua`, `statusbar.toml`, `top_bar.toml`, and keys |
 | [docs/status-bar.md](docs/status-bar.md) | Top & bottom status bars, modules, images, and shell integration snippets |
 | [docs/agent-integrations.md](docs/agent-integrations.md) | Agentic LLM harness integrations (OpenCode, OMP, Pi, Claude, Codex, Antigravity-CLI, Copilot), `termica ctl`, and built-in MCP server |
