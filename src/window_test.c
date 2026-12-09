@@ -102,6 +102,13 @@ int main(int argc, char **argv)
     window_sync_chrome(window, WINDOW_BACKDROP_PANEL, WINDOW_DECORATION_ROUNDED, radius);
     paint(window, renderer, &panel, radius);
     check(captionless(handle), "Rounded transparent window has no title bar or 1px DWM edge border");
+    {
+        LONG_PTR style = GetWindowLongPtr(handle, GWL_STYLE);
+        const LONG_PTR snap_bits = WS_CAPTION | WS_THICKFRAME |
+                                   WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_SYSMENU;
+        check((style & snap_bits) == snap_bits,
+              "Custom-framed window keeps Win32 snap/FancyZones style bits");
+    }
 
     window_sync_chrome(window, WINDOW_BACKDROP_MICA, WINDOW_DECORATION_ROUNDED, radius);
     SDL_SetWindowSize(window, 520, 280);

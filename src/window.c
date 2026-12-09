@@ -245,29 +245,6 @@ static void apply_dark_frame(SDL_Window *window, WindowDecoration decoration)
                           &disable_transitions, sizeof disable_transitions);
 }
 
-/* Drop the caption and caption-button styles while custom-framed so Windows
- * never flashes a classic title bar on focus changes or minimize/restore.
- * Keeping WS_THICKFRAME preserves the 1px DWM border for window managers. */
-static void set_caption_styles(HWND handle, WindowBackdrop backdrop,
-                               bool native)
-{
-    LONG_PTR style = GetWindowLongPtr(handle, GWL_STYLE);
-    LONG_PTR next = style;
-
-    (void)backdrop;
-    if (!native)
-        next &= ~(LONG_PTR)(WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX |
-                            WS_MAXIMIZEBOX);
-    else
-        next |= WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
-    if (next == style)
-        return;
-    SetWindowLongPtr(handle, GWL_STYLE, next);
-    SetWindowPos(handle, NULL, 0, 0, 0, 0,
-                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
-                 SWP_NOACTIVATE);
-}
-
 /* Pick the DWM system backdrop. Mica and Mica Alt only cover the frame, so
  * the frame is extended over the client area; Acrylic needs no extension.
  * False when the OS does not know the material (before Windows 11 22H2). */
@@ -282,12 +259,8 @@ static bool apply_backdrop(SDL_Window *window, WindowBackdrop backdrop,
     if (!handle)
         return false;
     if (applied_backdrop_valid && applied_backdrop == backdrop &&
-        applied_native == native && applied_custom_rounded == custom_rounded) {
-        /* SDL may restore caption style bits when leaving maximized state;
-         * re-enforce them cheaply (no-op if unchanged). */
-        set_caption_styles(handle, backdrop, native);
+        applied_native == native && applied_custom_rounded == custom_rounded)
         return true;
-    }
 
     /* On Windows 11, DWMWA_SYSTEMBACKDROP_TYPE (Mica/Acrylic) and
      * ACCENT_ENABLE_BLURBEHIND ignore SetWindowRgn and only round to 0px or
@@ -321,7 +294,6 @@ static bool apply_backdrop(SDL_Window *window, WindowBackdrop backdrop,
         applied_native = native;
         applied_custom_rounded = true;
         applied_backdrop_valid = true;
-        set_caption_styles(handle, backdrop, native);
         return true;
     }
 
@@ -349,7 +321,6 @@ static bool apply_backdrop(SDL_Window *window, WindowBackdrop backdrop,
         applied_backdrop_valid = true;
         applied_native = native;
         applied_custom_rounded = false;
-        set_caption_styles(handle, backdrop, native);
         return true;
     }
 
@@ -399,7 +370,6 @@ static bool apply_backdrop(SDL_Window *window, WindowBackdrop backdrop,
     applied_backdrop_valid = true;
     applied_native = native;
     applied_custom_rounded = false;
-    set_caption_styles(handle, backdrop, native);
     return true;
 }
 
