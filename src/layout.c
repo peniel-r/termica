@@ -422,10 +422,8 @@ static void assign_pane_rect(Pane *p, int x, int y, int w, int h,
 
     if (!p)
         return;
-    if (w < 1)
-        w = 1;
-    if (h < 1)
-        h = 1;
+    if (w <= 0 || h <= 0)
+        return;
     p->x = x;
     p->y = y;
     p->w = w;
@@ -451,10 +449,11 @@ static void assign_pane_rect(Pane *p, int x, int y, int w, int h,
     p->rows = rows;
 }
 
-static void hide_tree_panes(const Layout *l, const SplitNode *node)
+static void hide_tree_panes(const Layout *l, SplitNode *node)
 {
     if (!node)
         return;
+    node->div_x = node->div_y = node->div_w = node->div_h = 0;
     if (node->kind == SPLIT_NODE_LEAF) {
         Pane *p = layout_find_pane(l, node->pane_id);
         if (p) {
@@ -473,6 +472,8 @@ static void compute_node(const Layout *l, SplitNode *node, int x, int y,
 {
     if (!node)
         return;
+    if (w <= 0 || h <= 0)
+        return;
     if (node->kind == SPLIT_NODE_LEAF) {
         Pane *p = layout_find_pane(l, node->pane_id);
         node->div_x = node->div_y = node->div_w = node->div_h = 0;
@@ -480,13 +481,20 @@ static void compute_node(const Layout *l, SplitNode *node, int x, int y,
         return;
     }
 
+    int extent = node->dir == SPLIT_LEFT_RIGHT ? w : h;
+    if (extent < 2) {
+        compute_node(l, node->first, x, y, w, h, divider_px, inner_pad,
+                     cell_w, cell_h);
+        return;
+    }
+    if (divider_px > extent - 2)
+        divider_px = extent - 2;
+
     if (node->dir == SPLIT_LEFT_RIGHT) {
         int usable = w - divider_px;
         int first_w;
         int second_w;
 
-        if (usable < 2)
-            usable = 2;
         first_w = (int)((float)usable * clamp_ratio(node->ratio) + 0.5f);
         if (first_w < 1)
             first_w = 1;
@@ -508,8 +516,6 @@ static void compute_node(const Layout *l, SplitNode *node, int x, int y,
         int first_h;
         int second_h;
 
-        if (usable < 2)
-            usable = 2;
         first_h = (int)((float)usable * clamp_ratio(node->ratio) + 0.5f);
         if (first_h < 1)
             first_h = 1;

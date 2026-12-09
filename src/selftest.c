@@ -2857,6 +2857,10 @@ static void test_layout_ownership(void)
           !layout_discard_unattached_pane(&layout, second->id, NULL, NULL) &&
           layout_tab_pane_count(tab) == 2,
           "an attached pane cannot be registered in a second tree or discarded");
+    layout_compute(&layout, tab, 0, 0, 1, 1, 6, 8, 16);
+    check(layout_pane_at(&layout, tab, 0, 0) == first &&
+          layout_pane_at(&layout, tab, 0, 1) == NULL,
+          "a one-pixel split does not place a pane outside its viewport");
     layout_free(&layout, NULL, NULL);
 }
 
