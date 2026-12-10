@@ -53,12 +53,12 @@ void glass_default_optics(GlassOptics *optics)
 {
     if (!optics)
         return;
-    optics->refraction_width   = 52.0f;
-    optics->edge_lens_depth    = 34.0f;
-    optics->magnify_strength   = 0.032f;
-    optics->rgb_drift          = 10.0f;
-    optics->highlight_width    = 10.0f;
-    optics->highlight_strength = 0.085f;
+    optics->refraction_width   = 28.0f;
+    optics->edge_lens_depth    = 14.0f;
+    optics->magnify_strength   = 0.012f;
+    optics->rgb_drift          = 4.5f;
+    optics->highlight_width    = 8.0f;
+    optics->highlight_strength = 0.065f;
     optics->saturation         = 1.33f;
     optics->brightness         = 1.10f;
     optics->gradient_center    = 0.56f;
@@ -932,10 +932,13 @@ static bool rebuild_optical_cache(Glass *glass, SDL_Renderer *renderer,
     int bh = height / 2;
     bool light_mode = ((int)base_bg.r + (int)base_bg.g + (int)base_bg.b) > 384;
     float scale = glass->display_scale > 0.0f ? glass->display_scale : 1.0f;
-    float refr_band = (obscure ? 36.0f : glass->optics.refraction_width) * scale;
-    float lens_depth = (obscure ? 24.0f : glass->optics.edge_lens_depth) * scale;
-    float drift_px = (obscure ? 7.0f : glass->optics.rgb_drift) * scale;
-    float sheen_band = (obscure ? 6.0f : glass->optics.highlight_width) * scale;
+    float refr_band = (obscure ? 22.0f : glass->optics.refraction_width) * scale;
+    float lens_depth = (obscure ? 10.0f : glass->optics.edge_lens_depth) * scale;
+    float magnify = obscure
+        ? glass->optics.magnify_strength * 0.75f
+        : glass->optics.magnify_strength;
+    float drift_px = (obscure ? 3.5f : glass->optics.rgb_drift) * scale;
+    float sheen_band = (obscure ? 5.0f : glass->optics.highlight_width) * scale;
     float sheen_str = obscure
         ? (light_mode ? 0.07f : 0.040f)
         : (glass->optics.highlight_strength * (light_mode ? 1.25f : 1.0f));
@@ -1098,7 +1101,7 @@ static bool rebuild_optical_cache(Glass *glass, SDL_Renderer *renderer,
                     float wp_r, wp_g, wp_b;
 
                     glass_refract_uv(bg_u, bg_v, nx, ny, clamped_d, refr_band,
-                                     lens_depth, glass->optics.magnify_strength,
+                                     lens_depth, magnify,
                                      center_u, center_v, mon_w, mon_h,
                                      &lens_u, &lens_v);
                     glass_sample_rgb_drift(

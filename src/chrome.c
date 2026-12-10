@@ -815,7 +815,25 @@ void chrome_draw_title_bar(App *app, int pixel_width, int pixel_height)
                 hover.b = 255;
                 hover.a = 26;
             }
-            if (glass_mode) {
+            if (index == WINDOW_TITLE_BAR_BUTTONS - 1 && radius > 0) {
+                /* Paint the close button through the panel's own shape, so
+                 * its hover follows the top-right squircle instead of
+                 * leaving a square notch or overhanging capsule beside the curve. */
+                SDL_Color no_border = { 0, 0, 0, 0 };
+                SDL_Color close_col = glass_mode
+                    ? (SDL_Color){ 214, 58, 66, 210 }
+                    : hover;
+                SDL_Rect button_clip;
+
+                button_clip.x = (int)area.x;
+                button_clip.y = 0;
+                button_clip.w = pixel_width - (int)area.x;
+                button_clip.h = height;
+                SDL_SetRenderClipRect(renderer, &button_clip);
+                panel_draw(&app->panel, renderer, pixel_width, pixel_height,
+                           radius, close_col, no_border);
+                SDL_SetRenderClipRect(renderer, NULL);
+            } else if (glass_mode) {
                 float pad = 3.0f * app->display_scale;
                 SDL_Color pill_col = (index == WINDOW_TITLE_BAR_BUTTONS - 1)
                     ? (SDL_Color){ 214, 58, 66, 210 }
@@ -826,21 +844,6 @@ void chrome_draw_title_bar(App *app, int pixel_width, int pixel_height)
                                    area.w - 2.0f * pad, area.h - 2.0f * pad,
                                    6.0f * app->display_scale, pill_col,
                                    light_bg, 0.65f);
-            } else if (index == WINDOW_TITLE_BAR_BUTTONS - 1 && radius > 0) {
-                /* Paint the close button through the panel's own shape, so
-                 * its hover follows the top-right squircle instead of
-                 * leaving a square notch beside the curve. */
-                SDL_Color no_border = { 0, 0, 0, 0 };
-                SDL_Rect button_clip;
-
-                button_clip.x = (int)area.x;
-                button_clip.y = 0;
-                button_clip.w = (int)area.w;
-                button_clip.h = height;
-                SDL_SetRenderClipRect(renderer, &button_clip);
-                panel_draw(&app->panel, renderer, pixel_width, pixel_height,
-                           radius, hover, no_border);
-                SDL_SetRenderClipRect(renderer, NULL);
             } else {
                 chrome_fill_rect(renderer, area.x, area.y, area.w, area.h,
                                  hover);
