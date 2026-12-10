@@ -13,7 +13,9 @@
 
     The zip holds one top-level folder with termica.exe, ghostty-vt.dll,
     conpty.dll, OpenConsole.exe, install.ps1, VERSION, the README, LICENSE,
-    third-party notices and a licenses\ folder.
+    third-party notices, starter configs (`termica.lua`, `statusbar.toml`,
+    `top_bar.toml`), `examples/` (bars, themes, and Lua modules including
+    `folder_tree.lua`), `integrations/`, and `licenses/`.
 
 .PARAMETER Target
     Optional Zig Windows target: x86_64-windows-gnu or aarch64-windows-gnu.
@@ -27,6 +29,18 @@
 .PARAMETER ZigPath
     Compiler executable. Defaults to the local build/tools toolchain, then PATH.
 
+.PARAMETER Install
+    After the zip is written, run install.ps1 from the staged package.
+
+.PARAMETER InstallDir
+    Install location passed to install.ps1 (requires -Install).
+
+.PARAMETER NoPath
+    Pass -NoPath to install.ps1 (requires -Install).
+
+.PARAMETER NoShortcut
+    Pass -NoShortcut to install.ps1 (requires -Install).
+
 .EXAMPLE
     pwsh -File ./scripts/package.ps1
 #>
@@ -39,11 +53,20 @@ param(
     [string] $Optimize = 'ReleaseFast',
     [bool] $Sanitize = $false,
     [ValidateNotNullOrEmpty()]
-    [string] $ZigPath
+    [string] $ZigPath,
+    [switch] $Install,
+    [ValidateNotNullOrEmpty()]
+    [string] $InstallDir,
+    [switch] $NoPath,
+    [switch] $NoShortcut
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+
+if (-not $Install -and ($InstallDir -or $NoPath -or $NoShortcut)) {
+    throw '-InstallDir, -NoPath and -NoShortcut require -Install.'
+}
 
 $project = Split-Path -Parent $PSScriptRoot
 if (-not $OutputDir) { $OutputDir = Join-Path $project 'dist' }
@@ -91,7 +114,8 @@ $stage = $releaseStage
 
 $required = 'termica.exe', 'ghostty-vt.dll', 'conpty.dll', 'OpenConsole.exe',
             'install.ps1', 'VERSION', 'ARCH', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
-            'licenses', 'examples', 'integrations', 'termica.lua', 'statusbar.toml', 'top_bar.toml'
+            'licenses', 'licenses\clay.txt', 'examples', 'examples\modules\folder_tree.lua',
+            'integrations', 'termica.lua', 'statusbar.toml', 'top_bar.toml'
 foreach ($file in $required) {
     if (-not (Test-Path -LiteralPath (Join-Path $stage $file))) {
         throw "The staged package lacks $file"
@@ -119,11 +143,23 @@ if (-not $SkipSelfTest) {
 }
 
 Write-Step "Zip"
-# The archive holds the folder itself, so extracting gives termica-<ver>-...\
-Compress-Archive -LiteralPath $stage -DestinationPath $zip -CompressionLevel Optimal
-$hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-Set-Content -LiteralPath "$zip.sha256" -Value "$hash  $name.zip" -Encoding ascii -NoNewline
-Remove-Item -LiteralPath $stage -Recurse -Force
+try {
+    # The archive holds the folder itself, so extracting gives termica-<ver>-...\
+    Compress-Archive -LiteralPath $stage -DestinationPath $zip -CompressionLevel Optimal
+    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    Set-Content -LiteralPath "$zip.sha256" -Value "$hash  $name.zip" -Encoding ascii -NoNewline
+
+    if ($Install) {
+        Write-Step 'Install from staged package'
+        $installArgs = @{}
+        if ($InstallDir) { $installArgs.InstallDir = $InstallDir }
+        if ($NoPath) { $installArgs.NoPath = $true }
+        if ($NoShortcut) { $installArgs.NoShortcut = $true }
+        & (Join-Path $stage 'install.ps1') @installArgs
+    }
+} finally {
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+}
 
 $size = [math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 2)
 Write-Step "Done"

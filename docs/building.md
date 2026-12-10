@@ -35,7 +35,7 @@ Windows installs `ghostty-vt.dll`, `conpty.dll`, and `OpenConsole.exe` beside `z
 
 ### Dependency packages and cache recovery
 
-Dependency URLs and content hashes are pinned in `build.zig.zon` and `build-support/graphics/build.zig.zon`; platform libraries and resources are assembled by the native build. The first build fetches SDL3 3.4.20, SDL3_ttf 3.2.2, Lua 5.4.7, tomlc17, bitmap PNG and PlutoSVG support, and libghostty-vt 1.0.1. Cached `curl` steps download the PCRE2 10.46 source archive and, on Windows, ConPTY 1.25.261109001; a Zig host tool verifies their pinned SHA-256 before extraction. Do not replace a hash to bypass a download or integrity failure: version/URL and hash updates belong together.
+Dependency URLs and content hashes are pinned in `build.zig.zon` and `build-support/graphics/build.zig.zon`; platform libraries and resources are assembled by the native build. The first build fetches SDL3 3.4.20, SDL3_ttf 3.2.2, Lua 5.4.7, Clay 0.14, tomlc17, bitmap PNG and PlutoSVG support, and libghostty-vt 1.0.1. Cached `curl` steps download the PCRE2 10.46 source archive and, on Windows, ConPTY 1.25.261109001; a Zig host tool verifies their pinned SHA-256 before extraction. Do not replace a hash to bypass a download or integrity failure: version/URL and hash updates belong together.
 
 ```sh
 zig build --fetch
@@ -56,7 +56,7 @@ Extract `termica-<version>-windows-<arch>.zip` and run inside the extracted dire
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-This installs per-user into `%LOCALAPPDATA%\Programs\termica` without elevation, adds it to the user `PATH`, creates a Start menu shortcut, and registers Termica under **Settings > Apps**. Re-run from a newer zip to upgrade. Options: `-NoPath`, `-NoShortcut`, `-InstallDir <dir>`.
+This installs per-user into `%LOCALAPPDATA%\Programs\termica` without elevation, adds it to the user `PATH`, creates a Start menu shortcut, seeds missing starter configs and bundled Lua modules (`examples/modules/`, including `folder_tree.lua`) into `%APPDATA%\termica`, and registers Termica under **Settings > Apps**. Re-run from a newer zip to upgrade. Options: `-NoPath`, `-NoShortcut`, `-InstallDir <dir>`.
 
 Uninstall from **Settings > Apps**, or with:
 
@@ -66,13 +66,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\
 
 Configuration files in `%APPDATA%\termica` are preserved across upgrades and uninstalls. Release binaries are unsigned, so Windows may display a SmartScreen prompt on downloaded zips.
 
+### Build and install in one step
+
+```powershell
+pwsh -File ./build.ps1 -Install
+```
+
+Builds the release package exactly like `-Release` (including the staged `--selftest`), writes the zip and `.sha256`, then runs `install.ps1` directly from the staged package. Close any running Termica from the install directory first. Accepts `-InstallDir <dir>`, `-NoPath`, and `-NoShortcut`, which are only valid with `-Install`.
+
 ### Package a release zip
 
 ```powershell
 pwsh -File ./build.ps1 -Release
 ```
 
-Runs `zig build -Drelease=true --prefix <stage>`, checks staged `bin/VERSION` and `bin/ARCH`, flattens the executable and runtime dependencies beside the installed licenses and installer, runs the full `--selftest` from that layout, and writes `dist\termica-<version>-windows-<arch>.zip` with its `.sha256`. The self test must prove the bundled ConPTY loaded. `scripts/package.ps1` accepts `-OutputDir`, optional `-Target x86_64-windows-gnu` or `-Target aarch64-windows-gnu`, and explicit `-SkipSelfTest` for hosts unable to execute the target. Cross-compilation does not silently skip validation.
+Runs `zig build -Drelease=true --prefix <stage>`, checks staged `bin/VERSION` and `bin/ARCH`, flattens the executable and runtime dependencies beside starter configs, `examples/` (including `examples/modules/folder_tree.lua`), `integrations/`, installed licenses (including `licenses/clay.txt`), and installer, runs the full `--selftest` from that layout, and writes `dist\termica-<version>-windows-<arch>.zip` with its `.sha256`. The self test must prove the bundled ConPTY loaded. `scripts/package.ps1` accepts `-OutputDir`, optional `-Target x86_64-windows-gnu` or `-Target aarch64-windows-gnu`, and explicit `-SkipSelfTest` for hosts unable to execute the target. Cross-compilation does not silently skip validation.
 
 ## Linux, macOS, and WSLg
 
@@ -114,7 +122,7 @@ termica.exe --version                # print build revision and libghostty-vt ve
 
 ## Development & verification
 
-- Project C sources compile as strict **C23** (`-Wall -Wextra -pedantic`); vendored C dependencies (`lua` on C99, `tomlc17` on C17) stay isolated on their own targets.
+- Project C sources compile as strict **C23** (`-Wall -Wextra -pedantic`); vendored C dependencies (`lua` and `clay` on C99, `tomlc17` on C17) stay isolated on their own targets.
 - Read [DESIGN.md](../DESIGN.md) before modifying `pty.c`, `term.c`, or the input/render paths.
 - Run the self-test suite and ASan/UBSan build:
 

@@ -12,6 +12,7 @@
 #include "colors.h"
 #include "keys.h"
 #include "lua_render.h"
+#include "lua_ui.h"
 #include "session.h"
 #include "settings.h"
 #include "toast.h"
@@ -83,6 +84,8 @@ typedef struct LuaAllocState {
 
 struct LuaEngine {
     lua_State    *L;
+    App          *app;
+    LuaUiState   *ui_state;
     LuaAllocState alloc;
     char          config_dir[512];
     uint64_t      deadline_ns;
@@ -281,6 +284,14 @@ static bool parse_hook_name(const char *name, enum LuaHookKind *out)
     }
     if (strcmp(name, "user-var-changed") == 0) {
         *out = LUA_HOOK_USER_VAR_CHANGED;
+        return true;
+    }
+    if (strcmp(name, "pane-focus-changed") == 0) {
+        *out = LUA_HOOK_PANE_FOCUS_CHANGED;
+        return true;
+    }
+    if (strcmp(name, "pane-cwd-changed") == 0) {
+        *out = LUA_HOOK_PANE_CWD_CHANGED;
         return true;
     }
     return false;
@@ -1547,6 +1558,7 @@ static int luaopen_termica(lua_State *L)
     lua_pushvalue(L, -2); /* pass `termica` module table as `...` */
     lua_call(L, 1, 0);
 
+    lua_ui_register(L, engine);
     return 1;
 }
 
@@ -3177,6 +3189,7 @@ LuaEngine *lua_engine_create(const char *config_dir,
         return nullptr;
     }
     engine->L = L;
+    engine->ui_state = lua_ui_create();
 
     luaL_openlibs(L);
     lua_gc(L, LUA_GCGEN, 20, 100);
@@ -3230,8 +3243,14 @@ void lua_engine_destroy(LuaEngine *engine)
         free(job->buf);
         job->buf = nullptr;
     }
-    if (engine->L)
+    if (engine->L) {
+        lua_ui_destroy(engine->ui_state, engine->L);
+        engine->ui_state = nullptr;
         lua_close(engine->L);
+    } else {
+        lua_ui_destroy(engine->ui_state, nullptr);
+        engine->ui_state = nullptr;
+    }
     free(engine->statusbar_overlay);
     free(engine->top_bar_overlay);
     free(engine);
@@ -3574,6 +3593,109 @@ void lua_engine_emit_user_var_changed(LuaEngine *engine, App *app,
         lua_pop(L, 1);
         lua_engine_disable_hook(engine, LUA_HOOK_USER_VAR_CHANGED);
     }
+}
+
+void lua_engine_emit_pane_focus_changed(LuaEngine *engine, App *app,
+                                        Session *session)
+{
+    if (!lua_engine_has_hook(engine, LUA_HOOK_PANE_FOCUS_CHANGED) || !session)
+        return;
+
+    lua_State *L = engine->L;
+    lua_rawgeti(L, LUA_REGISTRYINDEX,
+                engine->hook_refs[LUA_HOOK_PANE_FOCUS_CHANGED]);
+    if (lua_type(L, -1) != LUA_TFUNCTION) {
+        lua_pop(L, 1);
+        return;
+    }
+
+    LuaWindowProxy *win = push_window_proxy(L, app, engine);
+    LuaPaneProxy *pane = push_pane_proxy(L, app, session);
+
+    begin_budget(engine, LUA_HOOK_BUDGET_NS);
+    int status = lua_pcall(L, 2, 0, 0);
+    end_budget(engine);
+
+    win->alive = false;
+    pane->alive = false;
+    if (status != LUA_OK) {
+        const char *err = lua_tostring(L, -1);
+        fprintf(stderr, "lua pane-focus-changed: %s\n", err ? err : "error");
+        toast_show(TOAST_WARNING, "Lua pane-focus-changed failed; disabled until reload");
+        lua_pop(L, 1);
+        lua_engine_disable_hook(engine, LUA_HOOK_PANE_FOCUS_CHANGED);
+    }
+}
+
+void lua_engine_emit_pane_cwd_changed(LuaEngine *engine, App *app,
+                                      Session *session, const char *cwd)
+{
+    if (!lua_engine_has_hook(engine, LUA_HOOK_PANE_CWD_CHANGED) || !session)
+        return;
+
+    lua_State *L = engine->L;
+    lua_rawgeti(L, LUA_REGISTRYINDEX,
+                engine->hook_refs[LUA_HOOK_PANE_CWD_CHANGED]);
+    if (lua_type(L, -1) != LUA_TFUNCTION) {
+        lua_pop(L, 1);
+        return;
+    }
+
+    LuaWindowProxy *win = push_window_proxy(L, app, engine);
+    LuaPaneProxy *pane = push_pane_proxy(L, app, session);
+    lua_pushstring(L, cwd ? cwd : "");
+
+    begin_budget(engine, LUA_HOOK_BUDGET_NS);
+    int status = lua_pcall(L, 3, 0, 0);
+    end_budget(engine);
+
+    win->alive = false;
+    pane->alive = false;
+    if (status != LUA_OK) {
+        const char *err = lua_tostring(L, -1);
+        fprintf(stderr, "lua pane-cwd-changed: %s\n", err ? err : "error");
+        toast_show(TOAST_WARNING, "Lua pane-cwd-changed failed; disabled until reload");
+        lua_pop(L, 1);
+        lua_engine_disable_hook(engine, LUA_HOOK_PANE_CWD_CHANGED);
+    }
+}
+
+lua_State *lua_engine_state(LuaEngine *engine)
+{
+    return engine ? engine->L : nullptr;
+}
+
+LuaEngine *lua_engine_from_state(lua_State *L)
+{
+    return L ? engine_from_lua(L) : nullptr;
+}
+
+LuaUiState *lua_engine_ui_state(LuaEngine *engine)
+{
+    return engine ? engine->ui_state : nullptr;
+}
+
+void lua_engine_set_app(LuaEngine *engine, App *app)
+{
+    if (engine)
+        engine->app = app;
+}
+
+App *lua_engine_app(const LuaEngine *engine)
+{
+    return engine ? engine->app : nullptr;
+}
+
+void lua_engine_begin_hook_budget(LuaEngine *engine)
+{
+    if (engine)
+        begin_budget(engine, LUA_HOOK_BUDGET_NS);
+}
+
+void lua_engine_end_hook_budget(LuaEngine *engine)
+{
+    if (engine)
+        end_budget(engine);
 }
 
 void lua_engine_gc_step(LuaEngine *engine)

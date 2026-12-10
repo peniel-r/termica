@@ -27,6 +27,8 @@
 
 typedef struct LuaEngine LuaEngine;
 typedef struct LuaRenderState LuaRenderState;
+typedef struct UiLayoutState UiLayoutState;
+typedef struct FsWorker FsWorker;
 typedef struct IpcServer IpcServer;
 typedef struct MuxClient MuxClient;
 typedef struct CopilotPoll CopilotPoll;
@@ -66,7 +68,8 @@ enum {
     APP_EVENT_CAVA       = 7,
     APP_EVENT_LUA_ANIM   = 8,
     APP_EVENT_IPC        = 9,
-    APP_EVENT_GLASS      = 10
+    APP_EVENT_GLASS      = 10,
+    APP_EVENT_FS         = 11
 };
 
 /* Each visible bar owns its sampling, audio and renderer resources. */
@@ -141,6 +144,8 @@ typedef struct App {
     CopilotPoll     *copilot_poll;
     LuaEngine       *lua;
     LuaRenderState  *lua_render;
+    UiLayoutState   *ui_layout;
+    FsWorker        *fs_worker;
     IpcServer       *ipc;
     Statusbar        statusbar;
     Glyphs           statusbar_glyphs;

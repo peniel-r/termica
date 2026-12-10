@@ -9,6 +9,7 @@
 #include "lua_engine.h"
 #include "lua_render.h"
 #include "toast.h"
+#include "ui_layout.h"
 #include "ui_settings.h"
 
 #include <string.h>
@@ -575,6 +576,13 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
     default:
         break;
     }
+    if (app->ui_layout &&
+        ui_layout_handle_key_down(app, app->ui_layout, event->key,
+                                  (uint16_t)event->mod)) {
+        app->swallow_text = input_key_is_text(event);
+        app->needs_redraw = true;
+        return;
+    }
     if (input_key_is_text(event)) {
         /* SDL_EVENT_TEXT_INPUT carries the character. Sending it through the
          * encoder as well is what duplicates every key in Kitty keyboard
@@ -762,6 +770,23 @@ static void apply_mouse_shape(App *app)
     GhosttyMouseShape shape;
     SDL_Cursor *cursor;
 
+    if (app->ui_layout) {
+        bool override = false;
+        SDL_SystemCursor ui_cur = ui_layout_cursor(app->ui_layout, &override);
+        if (override) {
+            cursor = SDL_CreateSystemCursor(ui_cur);
+            if (cursor && SDL_SetCursor(cursor)) {
+                if (app->cursor)
+                    SDL_DestroyCursor(app->cursor);
+                app->cursor = cursor;
+                app->shape = (GhosttyMouseShape)-1;
+            } else if (cursor) {
+                SDL_DestroyCursor(cursor);
+            }
+            return;
+        }
+    }
+
     if (!s || !term_mouse_shape(&s->term, &shape))
         return;
     if (app->cursor && shape == app->shape)
@@ -945,6 +970,17 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
             return;
         }
     }
+    if (app->ui_layout &&
+        ui_layout_handle_mouse_button(app, app->ui_layout,
+                                      event->x * app->display_scale,
+                                      event->y * app->display_scale,
+                                      pressed, event->button, event->clicks,
+                                      (uint16_t)modifiers)) {
+        if (ui_layout_consume_pending_pty_refit(app->ui_layout))
+            app_refit_layout(app);
+        app->needs_redraw = true;
+        return;
+    }
     if (pressed && !s->mouse_held && !s->select.dragging && !s->bar_drag) {
         Tab *tab = layout_active_tab(&app->layout);
         int px = (int)(event->x * app->display_scale);
@@ -1082,6 +1118,22 @@ void input_handle_mouse_motion(App *app, const SDL_MouseMotionEvent *event)
         }
         return;
     }
+    if (app->ui_layout) {
+        bool need_refit = false;
+        bool dragging_sash = ui_layout_handle_mouse_motion(
+            app, app->ui_layout,
+            event->x * app->display_scale,
+            event->y * app->display_scale,
+            (event->state & SDL_BUTTON_LMASK) != 0,
+            &need_refit);
+        if (need_refit && ui_layout_consume_pending_pty_refit(app->ui_layout))
+            app_refit_layout(app);
+        if (dragging_sash) {
+            apply_mouse_shape(app);
+            app->needs_redraw = true;
+            return;
+        }
+    }
     {
         int old_x = 0, old_y = 0, new_x = 0, new_y = 0;
         bool old_inside = app->link_pointer_valid &&
@@ -1184,6 +1236,14 @@ void input_handle_mouse_wheel(App *app, const SDL_MouseWheelEvent *event)
 
     if (!s || ticks == 0.0f)
         return;
+    if (app->ui_layout &&
+        ui_layout_handle_mouse_wheel(app, app->ui_layout,
+                                     event->mouse_x * app->display_scale,
+                                     event->mouse_y * app->display_scale,
+                                     event->x, event->y)) {
+        app->needs_redraw = true;
+        return;
+    }
     if (event->direction == SDL_MOUSEWHEEL_FLIPPED)
         ticks = -ticks;
     /* Scrolling up (positive, away from the user) shows older lines, which

@@ -83,5 +83,6 @@ end)
 -- require("modules.tab_titles").setup({ show_git = true })
 -- require("modules.custom_bars").setup(config, { preset = "bars/dev_context.toml" })
 -- require("modules.weather_bar").setup(config, { bar = "top_bar", location = "", units = "m" })
+-- require("modules.folder_tree").setup(config, { key = "Ctrl+Shift+E", width = 260, visible = false })
 
 return config

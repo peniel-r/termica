@@ -42,6 +42,7 @@ int config_test(void);
 int search_selftest(void);
 int glyph_atlas_selftest(void);
 int resources_selftest(void);
+int ui_selftest(void);
 #ifndef _WIN32
 int pty_posix_selftest(void);
 int git_posix_selftest(void);
@@ -3294,6 +3295,7 @@ int term_selftest(void)
     failure_count += glyph_atlas_selftest();
     failure_count += resources_selftest();
     failure_count += glass_selftest();
+    failure_count += ui_selftest();
     failure_count += ipc_selftest();
 #ifdef _WIN32
     test_pty();

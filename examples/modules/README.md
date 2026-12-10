@@ -25,6 +25,7 @@ $XDG_CONFIG_HOME/termica/     (Linux/macOS; defaults to ~/.config/termica/)
     ├── agent_hub.lua
     ├── copilot_usage.lua
     ├── custom_bars.lua
+    ├── folder_tree.lua
     └── weather_bar.lua
 ```
 
@@ -85,6 +86,13 @@ require("modules.tab_titles").setup({
   max_length = 64,
 })
 
+-- Left-docked Liquid Glass folder tree synchronized with the active pane CWD.
+require("modules.folder_tree").setup(config, {
+  key = "Ctrl+Shift+E",
+  width = 260,
+  visible = false,
+})
+
 return config
 ```
 
@@ -104,6 +112,7 @@ return config
 | `copilot_usage.lua` | GitHub Enterprise / Copilot remaining quota HUD pill with color-coded progress bar, low-budget warning toasts, and `Ctrl+Shift+U` detail view. |
 | `custom_bars.lua` | Hybrid TOML + Lua bar composition (`termica.load_toml`, `termica.statusbar.merge`, `config.statusbar`) and event-driven `$custom.venv`, `$custom.node`, and `$custom.agent` status bar modules (`examples/bars/dev_context.toml`). |
 | `weather_bar.lua` | Live `$custom.weather` Nerd Font weather icon + temperature in `statusbar` or `top_bar` fetched asynchronously from `wttr.in` via `curl` (`termica.spawn_async` + `examples/bars/weather.toml` + disk cache + `Ctrl+Shift+Y` forecast toast). |
+| `folder_tree.lua` | Left/right Clay sidebar (`termica.panel.register`) synced to the active split pane's CWD (`pane-focus-changed`, `pane-cwd-changed`), backed by `termica.fs.list_dir_async`, per-root LRU cache, sash resize, scroll, and keyboard/mouse navigation. |
 
 ## Hook ownership
 
@@ -125,6 +134,11 @@ end)
 `tab_titles.setup()` registers `format-tab-title` directly, so it replaces any
 other tab-title formatter; comment the other one out.
 
+`folder_tree.setup()` registers `pane-focus-changed` and `pane-cwd-changed`
+directly so switching split panes or running `cd` refreshes the workspace root
+automatically. Pass `key = false` in options to manage `folder_tree.toggle()`
+yourself instead of binding `Ctrl+Shift+E`.
+
 `quick_actions` reserves its `Ctrl+Shift+1`..`Ctrl+Shift+9` chords even while
 the menu is closed; those chords are swallowed while the launcher is hidden.
 Change `action_prefix` if they collide with your own bindings.
@@ -135,7 +149,8 @@ Change `action_prefix` if they collide with your own bindings.
 of these modules headlessly with fake DrawContext, Window, and Pane objects. It
 covers overlay composition/error isolation, clock and glow rendering, the
 cheat-sheet toggle, key tools, pomodoro transitions, quick actions, theme
-application, watermark image commands, and tab-title git parsing:
+application, watermark image commands, folder-tree panel construction/sync,
+and tab-title git parsing:
 
 ```bash
 lua tools/lua-modules-smoke-test.lua
@@ -155,6 +170,10 @@ The test needs Lua 5.4 and does not require a built termica binary.
 - Overlays draw over terminal content. These modules keep their footprints
   small (a corner badge, a border, a toggled panel), but they are opt-in for
   that reason.
+- Declarative UI panels (`folder_tree.lua` and custom `termica.panel` builders)
+  use zero Clay arena memory when hidden or unregistered, skip layout solves
+  while terminal input/rendering is idle, and run background directory scans on
+  the bounded `fs_worker` thread (`FS_MAX_ENTRIES = 512`).
 - `pomodoro` counts with wall-clock `os.time()`. If the window is minimized or
   the machine sleeps, the phase catches up on the next overlay evaluation.
 - `watermark`'s default `path` is relative to `termica.lua`; copy

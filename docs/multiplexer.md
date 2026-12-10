@@ -46,3 +46,7 @@ wire limit; a session whose checkpoint exceeds this limit refuses attach
 rather than replaying incomplete terminal state. The daemon keeps running.
 
 Mux endpoints are local and restricted to the current account. The daemon loads the Lua configuration when started; restarting the daemon is required for changes to its launch settings to take effect. The existing `termica ctl`/MCP service remains separately opt-in. Terminal clipboard escape requests are not serviced in daemon mode; explicit copy and paste from the UI remain available to the controlling client.
+
+## Synced Lua UI panels & layouts
+
+Split navigation (`focus_pane_*`, clicking a pane) and OSC 7 directory updates notify Lua via `pane-focus-changed` and `pane-cwd-changed`, and `termica.workspace.apply_layout` coordinates docked panels and splits together. See [Scripting › Declarative UI Panels](scripting.md#declarative-ui-panels--async-filesystem-termicapanel-termicafs-termicaworkspace) and [`examples/modules/folder_tree.lua`](../examples/modules/folder_tree.lua).

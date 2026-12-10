@@ -68,7 +68,22 @@ pub fn link(b: *std.Build, exe: *std.Build.Step.Compile, target: std.Build.Resol
     exe.root_module.linkLibrary(pcre_lib);
     if (target.result.os.tag != .windows) exe.root_module.linkSystemLibrary("m", .{});
 
+    const clay = b.dependency("clay", .{});
+    const clay_lib = library(b, "clay", target, optimize);
+    clay_lib.root_module.sanitize_c = exe.root_module.sanitize_c;
+    clay_lib.root_module.addIncludePath(clay.path("clay-0.14"));
+    clay_lib.root_module.addCSourceFile(.{
+        .file = b.path("src/clay_impl.c"),
+        .flags = if (sanitize)
+            &.{ "-std=c99", "-fsanitize=address", "-fno-omit-frame-pointer", "-g" }
+        else
+            &.{"-std=c99"},
+    });
+    clay_lib.installHeader(clay.path("clay-0.14/clay.h"), "clay.h");
+    exe.root_module.linkLibrary(clay_lib);
+
     b.getInstallStep().dependOn(&b.addInstallFile(toml.path("LICENSE"), "licenses/tomlc17.txt").step);
+    b.getInstallStep().dependOn(&b.addInstallFile(clay.path("clay-0.14/LICENSE.md"), "licenses/clay.txt").step);
     b.getInstallStep().dependOn(&b.addInstallFile(pcre.path(b, "LICENCE.md"), "licenses/PCRE2.txt").step);
 }
 

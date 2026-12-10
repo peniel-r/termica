@@ -45,6 +45,7 @@ pub fn build(b: *std.Build) !void {
         "src/mux_server.c", "src/mux_view.c", "src/mux_test.c",
         "src/chrome.c", "src/colors.c", "src/theme.c", "src/theme_gogh.c", "src/keys.c", "src/term.c", "src/pty.c",
         "src/embed.c", "src/console.c", "src/settings.c", "src/lua_engine.c", "src/lua_render.c",
+        "src/lua_ui.c", "src/ui_layout.c", "src/ui_render.c", "src/ui_test.c", "src/fs_worker.c",
         "src/ipc.c", "src/copilot_poll.c", "src/statusbar.c", "src/resources.c", "src/resources_test.c", "src/font_lookup.c",
         "src/selftest.c", "src/clipboard.c", "src/config_watch.c", "src/config_test.c",
         "src/desktop_signal.c", "src/desktop_signal_test.c", "src/diagnostics.c", "src/diagnostics_test.c",

@@ -106,6 +106,66 @@ package.preload["termica"] = function()
             end,
             refresh = function() end,
         },
+        panel = {
+            specs = {},
+            dirty = 0,
+            focused_id = nil,
+            register = function(spec)
+                package.loaded["termica"].panel.specs[spec.id] = spec
+                return true
+            end,
+            unregister = function(id)
+                package.loaded["termica"].panel.specs[id] = nil
+                return true
+            end,
+            show = function(id)
+                local s = package.loaded["termica"].panel.specs[id]
+                if s then s.visible = true end
+                return s ~= nil
+            end,
+            hide = function(id)
+                local s = package.loaded["termica"].panel.specs[id]
+                if s then s.visible = false end
+                return s ~= nil
+            end,
+            toggle = function(id)
+                local s = package.loaded["termica"].panel.specs[id]
+                if not s then return false end
+                s.visible = not s.visible
+                return s.visible
+            end,
+            is_visible = function(id)
+                local s = package.loaded["termica"].panel.specs[id]
+                return s ~= nil and s.visible == true
+            end,
+            focus = function(id)
+                package.loaded["termica"].panel.focused_id = id
+                return true
+            end,
+            mark_dirty = function(_id)
+                package.loaded["termica"].panel.dirty = package.loaded["termica"].panel.dirty + 1
+            end,
+        },
+        fs = {
+            queue = {},
+            next_id = 0,
+            list_dir_async = function(path, opts, cb)
+                if type(opts) == "function" then
+                    cb = opts
+                    opts = {}
+                end
+                local f = package.loaded["termica"].fs
+                f.next_id = f.next_id + 1
+                f.queue[#f.queue + 1] = {
+                    req_id = f.next_id,
+                    path = path,
+                    opts = opts or {},
+                    cb = cb,
+                }
+                return f.next_id
+            end,
+            cancel = function(_req_id) end,
+        },
         config_dir = root,
         platform = "linux",
         color_presets = {
@@ -680,6 +740,81 @@ do
           detail_win.window_toasts[1]:find("Humidity 42%", 1, true) ~= nil,
           "weather_bar Ctrl+Shift+Y toast displays full wttr.in details")
     os.remove(cache_file)
+end
+
+-- folder_tree: CWD-synchronized Clay sidebar + async fs worker integration
+do
+    local termica_mod = package.loaded["termica"]
+    local folder_tree = require("modules.folder_tree")
+    local ft_cfg = { keys = {} }
+    hooks["pane-focus-changed"] = nil
+    hooks["pane-cwd-changed"] = nil
+    termica_mod.fs.queue = {}
+
+    folder_tree.setup(ft_cfg, {
+        key = "Ctrl+Shift+E",
+        width = 260,
+        visible = false,
+    })
+    local spec = termica_mod.panel.specs.folder_tree
+    check(type(spec) == "table" and spec.width == 260 and spec.visible == false,
+          "folder_tree registered Clay panel with expected dimensions")
+    check(type(ft_cfg.keys["Ctrl+Shift+E"]) == "table",
+          "folder_tree bound Ctrl+Shift+E toggle keybinding")
+    ft_cfg.keys["Ctrl+Shift+E"].__termica_callback()
+    check(spec.visible == true,
+          "folder_tree toggle keybinding toggles visibility")
+
+    -- Focus change uses pane:get_cwd() and schedules async directory listing.
+    local p1 = new_pane()
+    p1.cwd = "/repo/alpha"
+    hooks["pane-focus-changed"](new_window(), p1)
+    check(#termica_mod.fs.queue == 1 and termica_mod.fs.queue[1].path == "/repo/alpha",
+          "folder_tree pane-focus-changed queries pane:get_cwd() and starts async scan")
+
+    local first_job = termica_mod.fs.queue[1]
+    -- Trigger CWD change before first scan finishes (generation becomes stale).
+    hooks["pane-cwd-changed"](new_window(), p1, "/repo/beta")
+    check(#termica_mod.fs.queue == 2 and termica_mod.fs.queue[2].path == "/repo/beta",
+          "folder_tree pane-cwd-changed enqueues updated root scan")
+
+    local second_job = termica_mod.fs.queue[2]
+    -- Deliver newer generation first, then stale older generation for /repo/beta (should be ignored if mismatched gen).
+    second_job.cb({
+        { name = "src", is_dir = true, is_symlink = false, size = 0, mtime = 1 },
+        { name = "README.md", is_dir = false, is_symlink = false, size = 42, mtime = 1 },
+    }, nil, { req_id = second_job.req_id, generation = second_job.opts.generation, path = "/repo/beta", truncated = false })
+
+    first_job.cb({
+        { name = "stale_dir", is_dir = true, is_symlink = false, size = 0, mtime = 1 },
+    }, nil, { req_id = first_job.req_id, generation = first_job.opts.generation, path = "/repo/alpha", truncated = false })
+
+    -- Build rendered UI nodes via fake UiBuilder and verify texts + click/key events.
+    local texts = {}
+    local fake_ui = {}
+    function fake_ui:column(_opts, fn) if fn then fn() end end
+    function fake_ui:row(_opts, fn) if fn then fn() end end
+    function fake_ui:scroll(_id, _opts, fn) if fn then fn() end end
+    function fake_ui:button(_id, _opts, fn) if fn then fn() end end
+    function fake_ui:divider(_opts) end
+    function fake_ui:spacer(_px) end
+    function fake_ui:text(str, _opts) texts[#texts + 1] = str end
+
+    spec.on_build(fake_ui, { id = "folder_tree", width = 260, height = 600, cwd = "/repo/beta" })
+    local rendered = table.concat(texts, "\n")
+    check(rendered:find("/repo/beta", 1, true) ~= nil and
+          rendered:find("> src", 1, true) ~= nil and
+          rendered:find("README.md", 1, true) ~= nil,
+          "folder_tree on_build renders root header and directory/file rows")
+
+    -- Click folder row -> expands it and requests subdirectory scan; Up/Down/R/H navigate cleanly.
+    check(spec.on_event({ type = "click", id = "row:/repo/beta/src" }) == true and
+          #termica_mod.fs.queue == 3 and termica_mod.fs.queue[3].path == "/repo/beta/src",
+          "folder_tree clicking folder row expands directory and scans child folder")
+    check(spec.on_event({ type = "key", key = "Down" }) == true,
+          "folder_tree handles Down key navigation")
+    check(spec.on_event({ type = "key", key = "H" }) == true and #termica_mod.fs.queue == 4,
+          "folder_tree H key toggles hidden files and rescans")
 end
 
 print(string.format("PASS: %d module smoke checks", checks))

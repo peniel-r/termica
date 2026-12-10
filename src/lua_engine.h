@@ -25,6 +25,8 @@ enum LuaHookKind : uint8_t {
     LUA_HOOK_CONFIG_RELOADED,
     LUA_HOOK_WINDOW_CONFIG_CHANGED,
     LUA_HOOK_USER_VAR_CHANGED,
+    LUA_HOOK_PANE_FOCUS_CHANGED,
+    LUA_HOOK_PANE_CWD_CHANGED,
     LUA_HOOK_COUNT
 };
 
@@ -99,6 +101,23 @@ void lua_engine_emit_simple_event(LuaEngine *engine, App *app,
 void lua_engine_emit_user_var_changed(LuaEngine *engine, App *app,
                                       Session *session, const char *name,
                                       const char *value);
+/* Invoke `pane-focus-changed` hook with (window, pane). */
+void lua_engine_emit_pane_focus_changed(LuaEngine *engine, App *app,
+                                        Session *session);
+/* Invoke `pane-cwd-changed` hook with (window, pane, cwd). */
+void lua_engine_emit_pane_cwd_changed(LuaEngine *engine, App *app,
+                                      Session *session, const char *cwd);
+
+/* Bridges used by lua_ui.c for panel/fs registration and budget control. */
+typedef struct lua_State lua_State;
+typedef struct LuaUiState LuaUiState;
+lua_State  *lua_engine_state(LuaEngine *engine);
+LuaEngine  *lua_engine_from_state(lua_State *L);
+LuaUiState *lua_engine_ui_state(LuaEngine *engine);
+void        lua_engine_set_app(LuaEngine *engine, App *app);
+App        *lua_engine_app(const LuaEngine *engine);
+void        lua_engine_begin_hook_budget(LuaEngine *engine);
+void        lua_engine_end_hook_budget(LuaEngine *engine);
 
 /* Statusbar / top_bar composition and throttled custom Lua bar modules. */
 void lua_engine_seed_bar_defaults(const LuaEngine *engine, Statusbar *statusbar);

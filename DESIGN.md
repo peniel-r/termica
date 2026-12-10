@@ -69,11 +69,11 @@ It never reimplements an escape sequence.
 
 | Module | Responsibility | Depends on |
 |---|---|---|
-| `main.c` | Entry point, CLI parsing, startup/teardown, timers, `fit_grid`, event loop | `app`, `session`, `input`, `render`, `chrome`, `console`, `embed`, `font_lookup`, `lua_engine`, `lua_render`, `ui_settings` |
+| `main.c` | Entry point, CLI parsing, startup/teardown, timers, `fit_grid`, event loop | `app`, `session`, `input`, `render`, `chrome`, `console`, `embed`, `font_lookup`, `lua_engine`, `lua_render`, `lua_ui`, `ui_layout`, `fs_worker`, `ui_settings` |
 | `app.h` | Shared `App` struct, layout/timer constants and `SDL_EVENT_USER` codes | `session`, `git`, `glyph`, `panel`, `settings`, `statusbar`, `ui_settings`, `window` |
 | `session.{h,c}` | Per-tab terminal, PTY, search, selection, IME and bounded output pump | `term`, `pty`, `search`, SDL |
-| `input.{h,c}` | Keyboard, text/IME, mouse, search and hyperlink interaction | `app`, `chrome`, `hyperlink`, `lua_engine`, `lua_render` |
-| `render.{h,c}` | Damage-tracked grid row cache, Lua 2D layers, search highlights and hovered links | `app`, `chrome`, `lua_render`, `style` |
+| `input.{h,c}` | Keyboard, text/IME, mouse, search and hyperlink interaction | `app`, `chrome`, `hyperlink`, `lua_engine`, `lua_render`, `ui_layout` |
+| `render.{h,c}` | Damage-tracked grid row cache, Lua 2D layers, Clay UI panel rendering, search highlights and hovered links | `app`, `chrome`, `lua_render`, `ui_layout`, `ui_render`, `style` |
 | `chrome.{h,c}` | Frame geometry, tab strip (with optional Lua formatting), search overlay and status bar | `app`, `lua_engine` |
 | `term.{h,c}` | Terminal state, encoders, selection and OSC callbacks | libghostty-vt |
 | `pty.{h,c}`, `pty_posix.c` | ConPTY or POSIX PTY, child process, asynchronous FIFO I/O, resize and cleanup | Win32 or POSIX, **no SDL** |
@@ -83,8 +83,13 @@ It never reimplements an escape sequence.
 | `panel.{h,c}` | Translucent panel fill and border, antialiased corner masks | SDL renderer |
 | `glass.{h,c}` | Liquid Glass surface optics (squircle SDF, convex rim refraction, RGB dispersion, Dual Kawase wallpaper blur, opposing-light specular contours and glass capsules) | SDL renderer, `geometry`, WIC (Win32) |
 | `window.{h,c}` | Window creation, decoration presets, hit test, DWM/composition backdrop, `SetWindowRgn` | SDL, DWM |
-| `lua_engine.{h,c}` | Embedded Lua 5.4 VM, `termica` module, nested config extraction, watchdogs, memory cap, proxies | Lua 5.4, `settings`, `keys`, `colors`, `app` |
+| `lua_engine.{h,c}` | Embedded Lua 5.4 VM, `termica` module, nested config extraction, watchdogs, memory cap, proxies | Lua 5.4, `lua_ui`, `settings`, `keys`, `colors`, `app` |
 | `lua_render.{h,c}` | Retained 2D background/overlay draw lists (`DrawContext`), dirty caching, texture cache | Lua 5.4, `chrome`, `glyph`, SDL renderer |
+| `clay_impl.c` | Isolated C99 build unit for Clay v0.14 (`CLAY_IMPLEMENTATION`) | Clay v0.14 (`clay.h`) |
+| `ui_layout.{h,c}`, `ui_internal.h` | Lazy Clay layout solver, zero-panel fast path, viewport computation, sash resize, hit testing and scroll containers | Clay v0.14, SDL |
+| `ui_render.{h,c}` | Translates `Clay_RenderCommandArray` to SDL3 primitives, Liquid Glass capsules, borders, scissor clips and glyphs | `ui_internal`, `glass`, `glyph`, SDL renderer |
+| `lua_ui.{h,c}` | `termica.panel`, `termica.fs`, `termica.workspace.apply_layout`, `UiBuilder` with element-stack unwinding and FS polling | Lua 5.4, `lua_engine`, `ui_internal`, `fs_worker` |
+| `fs_worker.{h,c}` | Bounded async directory scanner thread (`FS_QUEUE_CAP = 16`, `FS_MAX_ENTRIES = 512`), cancellation and `APP_EVENT_FS` wakeup | Win32/POSIX, SDL threads |
 | `settings.{h,c}`, `statusbar.{h,c}` | Lua config lifecycle (`termica.lua`), shared validators, and Starship-style TOML bars | `lua_engine`, tomlc17 (bars) |
 | `config_watch.{h,c}`, `ui_settings.{h,c}` | Windows, Linux and macOS file watches (`termica.lua`, `require`d modules, bar TOMLs) and separate `ui_overrides.toml` persistence | Win32/POSIX, SDL, tomlc17 |
 | `search.{h,c}` | Incremental scrollback search and match navigation | libghostty-vt, PCRE2 |
@@ -918,3 +923,14 @@ otherwise.
   local-only, independent of the opt-in CLI/MCP control endpoint.
 
 For commands and Lua key bindings, see [Multiplexer](docs/multiplexer.md).
+
+### ADR-028: Clay-Backed Declarative Panel Layout & Async Filesystem Worker
+
+- **Context:** Split panes and chrome bars already have a dedicated grid and bar layout ([`layout.c`](src/layout.c), [`chrome.c`](src/chrome.c)), while Lua scripts needed rich composable UI sidebars, drawers, and floating panels without bloating the core terminal path or coupling scripting directly to Clay internals.
+- **Decision:**
+  - Isolate [`clay.h`](build-support/core.zig) (v0.14) to a C99 wrapper translation unit ([`clay_impl.c`](src/clay_impl.c)) and three internal C23 files ([`ui_layout.c`](src/ui_layout.c), [`ui_render.c`](src/ui_render.c), [`ui_internal.h`](src/ui_internal.h)). Public Termica headers (`app.h`, `ui_layout.h`, `lua_engine.h`, `lua_ui.h`) never include `clay.h`.
+  - Use a **two-stage layout**: Clay resolves outer docked panels and computes the central `"terminal-viewport"` rectangle (excluding floating overlays), then `fit_grid` runs `layout_compute` inside that viewport and resizes PTYs only when `(columns, rows)` actually changes or on throttled (16 ms) sash drags.
+  - Keep a **zero-panel fast path** (`clay_arena_bytes == 0`, O(1) bypass) so users without registered panels pay zero Clay memory or layout cost, and cache unchanged Clay command arrays across terminal typing frames (`layout_skips`).
+  - Run Lua `on_build` inside `UiBuilder` with the 4 ms hook watchdog, unwinding Clay's open-element depth deterministically on any runtime error or timeout so a faulty script only disables its own panel.
+  - Execute async directory scans (`termica.fs.list_dir_async`) on a bounded background thread ([`fs_worker.c`](src/fs_worker.c); `FS_QUEUE_CAP = 16`, `FS_MAX_ENTRIES = 512`) signaled via `APP_EVENT_FS`, joined deterministically via `SDL_WaitThread` on shutdown (ADR-026).
+- **Consequences:** Workspace folder trees and custom Lua panels (such as [`examples/modules/folder_tree.lua`](examples/modules/folder_tree.lua)) synchronize with the active split pane's CWD (`pane-focus-changed`, `pane-cwd-changed`) without blocking rendering or VT parsing.

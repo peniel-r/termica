@@ -20,6 +20,10 @@
             .url = "https://codeload.github.com/lua/lua/tar.gz/refs/tags/v5.4.7",
             .hash = "N-V-__8AAA2SGQDIowqfBdNuGGJ03b-aevlPIR3TaFV3knJ9",
         },
+        .clay = .{
+            .url = "https://codeload.github.com/nicbarker/clay/tar.gz/refs/tags/v0.14",
+            .hash = "N-V-__8AALPgZwA6y3dHwUPD33q9Qj0CHCmQRw9Fz0eH17DW",
+        },
         .tomlc17 = .{
             .url = "https://codeload.github.com/cktan/tomlc17/tar.gz/refs/tags/R261116",
             .hash = "N-V-__8AAG31BAA28xgQ0ke7bbXLW8gT6IFo17Lijc-uhEup",

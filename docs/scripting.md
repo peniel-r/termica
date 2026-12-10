@@ -135,6 +135,7 @@ showcase the embedded Lua engine. Copy the folder next to `termica.lua` and
 | `copilot_usage.lua` | GitHub Enterprise / Copilot remaining quota HUD pill, progress bar, and low-budget toasts (`docs/agent-integrations.md`) |
 | `custom_bars.lua` | `termica.load_toml()`, `termica.statusbar.merge()`, `config.statusbar`, and `$custom.<name>` Lua bar modules |
 | `weather_bar.lua` | Live `$custom.weather` Nerd Font icon + temperature in `statusbar` or `top_bar` via `wttr.in` + `curl` (`termica.spawn_async` + `bars/weather.toml`) |
+| `folder_tree.lua` | CWD-synchronized workspace folder tree sidebar using `termica.panel`, `termica.fs.list_dir_async`, `pane-focus-changed`, and `pane-cwd-changed` |
 
 `termica.on` stores one callback per event. Overlay modules share the hook
 through `overlay.lua`, so they can be combined with custom layers:
@@ -167,3 +168,34 @@ Full Lua `io` and `os` standard libraries are available, while UI responsiveness
 - **Execution-time watchdogs:** `LUA_MASKCOUNT` checks `SDL_GetTicksNS()` every 10,000 VM instructions, aborting config loads after **100 ms** and per-frame hooks / key callbacks after **4 ms**. Failing or timing-out render/tab hooks are disabled until the next reload and surface a warning toast.
 - **32 MiB memory cap:** A custom `lua_Alloc` enforces a 32 MiB ceiling per VM.
 - **Generational GC:** Uses Lua 5.4 generational GC with small incremental idle steps (`lua_engine_gc_step`) on timer ticks.
+
+## Declarative UI Panels & Async Filesystem (`termica.panel`, `termica.fs`, `termica.workspace`)
+
+Termica embeds [Clay](https://github.com/nicbarker/clay) v0.14 so Lua modules can build docked sidebars, top/bottom drawers, and floating overlays alongside terminal splits without stalling VT rendering or PTY I/O. When zero panels are registered or visible, zero Clay arena memory is allocated.
+
+### `termica.panel.register(spec)`
+
+Registers or updates a UI panel. Fields:
+
+- `id` *(string, required)* — unique panel identifier
+- `title` *(string)* — fallback header title when `on_build` is omitted
+- `dock` *(`"left"` | `"right"` | `"top"` | `"bottom"` | `"floating"`, default `"left"`)*
+- `width`, `height`, `min_width`, `max_width`, `min_height`, `max_height` *(numbers, pixels)*
+- `x`, `y`, `z_index` *(for `"floating"` panels)*
+- `visible`, `focusable`, `resizable`, `glass`, `scrollable` *(booleans)*
+- `on_build(ui, state)` — builds widgets using `UiBuilder` methods (`ui:row`, `ui:column`, `ui:box`, `ui:scroll`, `ui:button`, `ui:text`, `ui:spacer`, `ui:divider`, `ui:begin_box`/`ui:end_box`, `ui:get_scroll`/`ui:set_scroll`) inside the 4 ms hook budget
+- `on_event(ev)` — receives `{ type = "click" | "scroll" | "key" | "focus" | "blur", id, button, clicks, key, mods, wheel_y }`
+
+Helpers: `termica.panel.show(id)`, `hide(id)`, `toggle(id)`, `is_visible(id)`, `set_size(id, w, h)`, `focus(id)`, `focused()`, `mark_dirty([id])`, `get_rect(id)`, `metrics()`, `unregister(id)`.
+
+### `termica.fs.list_dir_async(path, opts, callback)`
+
+Scans a directory asynchronously on a bounded background worker (`FS_MAX_ENTRIES = 512`) and invokes `callback(entries, err, meta)` on the main loop (`opts`: `{ include_hidden, dirs_first, max_entries, generation }`). Returns `req_id` (passable to `termica.fs.cancel(req_id)`).
+
+### Workspace Sync Events & Layout
+
+- `termica.on("pane-focus-changed", function(window, pane) ... end)` — fires when the active pane changes across splits or tabs (read its path with `pane:get_cwd()`).
+- `termica.on("pane-cwd-changed", function(window, pane, cwd) ... end)` — fires when the active pane reports an OSC 7 working-directory update.
+- `termica.workspace.apply_layout({ panels = { ... }, splits = { ... } })` — batch-updates panel visibility/docks/sizes and split actions cleanly.
+
+See [folder_tree.lua](../examples/modules/folder_tree.lua) for a full CWD-synchronized folder tree sidebar implementation (`require("modules.folder_tree").setup(config, { key = "Ctrl+Shift+E", width = 260, visible = false })`).

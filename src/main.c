@@ -35,9 +35,13 @@
 #include "desktop_signal.h"
 #include "diagnostics.h"
 #include "config_watch.h"
+#include "fs_worker.h"
 #include "ipc.h"
 #include "copilot_poll.h"
+#include "lua_engine.h"
+#include "lua_ui.h"
 #include "toast.h"
+#include "ui_layout.h"
 #include "console.h"
 #include "embed.h"
 #include "geometry.h"
@@ -73,18 +77,26 @@ static void fit_grid(App *app)
 
     SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
     int padding = chrome_padding(app), top = chrome_top(app);
-    int width = SDL_max(1, pixel_width - 2 * padding);
-    int height = SDL_max(1, pixel_height - top - padding - chrome_statusbar_bottom_height(app));
+    int bottom_h = chrome_statusbar_bottom_height(app);
     int cw = app->glyphs.cell_width, ch = app->glyphs.cell_height;
+    UiViewport vp = ui_layout_solve(app, app->ui_layout, pixel_width, pixel_height,
+                                    padding, top, bottom_h, cw, ch,
+                                    app->display_scale,
+                                    (float)app->statusbar_glyphs.cell_width,
+                                    (float)app->statusbar_glyphs.cell_height);
+    int vp_x = vp.valid ? vp.x : padding;
+    int vp_y = vp.valid ? vp.y : top;
+    int width = vp.valid ? vp.width : SDL_max(1, pixel_width - 2 * padding);
+    int height = vp.valid ? vp.height : SDL_max(1, pixel_height - top - padding - bottom_h);
     for (int w = 0; w < app->layout.workspace_count; w++) {
         Workspace *ws = app->layout.workspaces[w];
         for (int t = 0; t < ws->tab_count; t++)
-            layout_compute(&app->layout, ws->tabs[t], padding, top, width, height,
+            layout_compute(&app->layout, ws->tabs[t], vp_x, vp_y, width, height,
                            SDL_max(1, (int)(2 * app->display_scale)), cw, ch);
     }
     Pane *active = layout_active_pane(&app->layout);
-    app->grid_left = active && active->visible ? active->grid_left : padding;
-    app->grid_top = active && active->visible ? active->grid_top : top;
+    app->grid_left = active && active->visible ? active->grid_left : vp_x;
+    app->grid_top = active && active->visible ? active->grid_top : vp_y;
     app->columns = active && active->visible ? active->columns : SDL_max(1, width / cw);
     app->rows = active && active->visible ? active->rows : SDL_max(1, height / ch);
     /* The window region, Liquid Glass screen coordinates and clickable tab
@@ -323,6 +335,7 @@ static void focus_changed(App *app)
     invalidate_lua_tab_titles(app);
     app_refit_layout(app);
     refresh_git_for_active(app);
+    lua_engine_emit_pane_focus_changed(app->lua, app, s);
 }
 
 static void poll_mux(App *app);
@@ -1454,9 +1467,12 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                 app->ui_overrides = next_ov;
                 if (ov_changed)
                     (void)ui_overrides_save(&app->ui_overrides);
+                lua_ui_detach(app);
                 lua_engine_destroy(app->lua);
                 app->lua = next_lua;
                 sync_watch_extra_paths(watch, app);
+                lua_ui_sync_after_reload(app);
+                refit = true;
                 if (app->lua_render)
                     lua_render_invalidate(app->lua_render);
                 invalidate_lua_tab_titles(app);
@@ -1665,6 +1681,9 @@ static void dispatch_event(App *app, const SDL_Event *event)
             if (glass_tick(&app->glass, app->window,
                            app->backdrop != WINDOW_BACKDROP_PANEL,
                            app_want_behind_backdrop(app)))
+                app->needs_redraw = true;
+        } else if (event->user.code == APP_EVENT_FS) {
+            if (lua_ui_poll_fs(app))
                 app->needs_redraw = true;
         }
         break;
@@ -1909,6 +1928,8 @@ static bool sync_session_and_git(App *app)
         app->git_refresh_pending = true;
         app->needs_redraw = true;
         lua_engine_mark_statusbar_dirty(app->lua);
+        lua_engine_emit_pane_cwd_changed(app->lua, app, active,
+                                         term_pwd(&active->term));
     }
     if (app->command_was_running && !active->term.command_running) {
         app->git_refresh_pending = true;
@@ -1990,12 +2011,15 @@ int main(int argc, char **argv)
     char startup_lua_err[256] = "";
     memset(&app, 0, sizeof app);
     layout_init(&app.layout);
+    app.ui_layout = ui_layout_create();
+    app.fs_worker = fs_worker_create(APP_EVENT_FS);
     app.layout_ready = true;
     app.running = true;
     app.cursor_lit = true;
     app.last_time_second = -1;
     (void)settings_load_lua(&app.lua_base_settings, &app.lua,
                             startup_lua_err, sizeof startup_lua_err);
+    lua_ui_sync_after_reload(&app);
     ui_overrides_load(&app.ui_overrides);
     app.settings = app.lua_base_settings;
     ui_overrides_apply(&app.ui_overrides, &app.settings);
@@ -2338,8 +2362,13 @@ cleanup:
         SDL_RemoveTimer(app.lua_anim_timer);
     if (app.cursor)
         SDL_DestroyCursor(app.cursor);
+    lua_ui_detach(&app);
+    fs_worker_destroy(app.fs_worker);
+    app.fs_worker = NULL;
     lua_render_free(app.lua_render);
     lua_engine_destroy(app.lua);
+    ui_layout_destroy(app.ui_layout);
+    app.ui_layout = NULL;
     git_close(app.git);
     cava_close(app.statusbar_runtime.cava);
     cava_close(app.top_bar_runtime.cava);

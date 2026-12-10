@@ -23,7 +23,7 @@
 - **Ghostty VT core:** Parsing, screen state, scrollback, reflow, selection semantics, and key/mouse encoding come directly from [libghostty-vt](https://lib.ghostty.org/vt/).
 - **Native transports & tabs:** ConPTY on Windows (with bundled OpenConsole for Kitty graphics) and native POSIX PTYs on Linux and macOS, with multi-tab management.
 - **Sharp rendering & backdrops:** 24-bit color, HarfBuzz-shaped ligatures, five underline styles, Kitty graphics, embedded Lilex & Symbols Nerd Fonts, plus Mica, Acrylic and Liquid Glass on Windows.
-- **Programmable `termica.lua`:** Embedded Lua 5.4 configuration with `require()` module splitting, keybinding callbacks, `format-tab-title`, retained 2D background/overlay drawing, and live reload.
+- **Programmable `termica.lua`:** Embedded Lua 5.4 configuration with `require()` module splitting, keybinding callbacks, `format-tab-title`, retained 2D background/overlay drawing, Clay-backed declarative UI panels (`termica.panel`, `termica.fs.list_dir_async`, `termica.workspace.apply_layout`), and live reload.
 - **Hybrid TOML + Lua status bars:** Starship-style [`statusbar.toml` and `top_bar.toml`](docs/status-bar.md) with git, shell duration/status, local CPU/RAM/disk metrics, live `$copilot` quota, Cava visualizer, SVG/pixmap images, `termica.load_toml()` preset composition, and custom Lua-backed `$custom.<name>` segments.
 - **Agentic LLM harness integrations:** Streaming OSC 1337 `SetUserVar`, opt-in local IPC, `termica ctl` CLI, built-in stdio MCP server (`termica ctl mcp`), `agent_hub.lua` / `copilot_usage.lua` HUDs, and ready-to-use configs for [OpenCode, OMP, Pi, Claude Code, Codex CLI, Antigravity-CLI, and GitHub Copilot](docs/agent-integrations.md).
 ## Quick start (Windows)
@@ -65,7 +65,7 @@ return config
 ```
 
 - See [`examples/termica.lua`](examples/termica.lua) for a full template with custom callbacks and 2D render hooks.
-- [`examples/modules/`](examples/modules/) has small drop-in modules for clocks, overlays, tab titles, pane key helpers, a focus timer, a quick-action launcher, theme presets, SVG watermarks, an agentic LLM hub (`agent_hub.lua`), and a Copilot budget HUD (`copilot_usage.lua`).
+- [`examples/modules/`](examples/modules/) has small drop-in modules for clocks, overlays, tab titles, pane key helpers, a focus timer, a quick-action launcher, theme presets, SVG watermarks, a CWD-synced workspace folder tree sidebar (`folder_tree.lua`), an agentic LLM hub (`agent_hub.lua`), and a Copilot budget HUD (`copilot_usage.lua`).
 - Interactive hotkeys (opacity, backdrop, bar/tab visibility) persist separately in `ui_overrides.toml` without overwriting `termica.lua`.
 - See [docs/scripting.md](docs/scripting.md) for the Lua API, `DrawContext` primitives, and watchdog limits, and [docs/status-bar.md](docs/status-bar.md) for `statusbar.toml` / `top_bar.toml` and shell integration.
 
@@ -90,7 +90,7 @@ See [docs/configuration.md](docs/configuration.md#default-key-bindings) for all 
 | Document | Contents |
 |---|---|
 | [docs/building.md](docs/building.md) | Build prerequisites, Windows/Linux/macOS/WSLg, release zips, CLI, tests |
-| [docs/scripting.md](docs/scripting.md) | `termica.lua` API, `require()` modules, callbacks, 2D `DrawContext`, watchdogs |
+| [docs/scripting.md](docs/scripting.md) | `termica.lua` API, `require()` modules, callbacks, 2D `DrawContext`, Clay UI panels & async filesystem, watchdogs |
 | [docs/multiplexer.md](docs/multiplexer.md) | Split panes, workspaces, named saves, and live daemon sessions |
 | [docs/configuration.md](docs/configuration.md) | Generated reference for `termica.lua`, `statusbar.toml`, `top_bar.toml`, and keys |
 | [docs/status-bar.md](docs/status-bar.md) | Top & bottom status bars, modules, images, and shell integration snippets |
@@ -103,7 +103,7 @@ See [docs/configuration.md](docs/configuration.md#default-key-bindings) for all 
 
 ## Acknowledgements
 
-Built with [libghostty-vt](https://lib.ghostty.org/vt/), [SDL3](https://libsdl.org) & [SDL3_ttf](https://github.com/libsdl-org/SDL_ttf), [Lua 5.4](https://www.lua.org/), [tomlc17](https://github.com/cktan/tomlc17), [PCRE2](https://www.pcre2.org/), [Lilex](https://github.com/mishamyrt/Lilex), and [Symbols Nerd Font Mono](https://www.nerdfonts.com). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full license texts.
+Built with [libghostty-vt](https://lib.ghostty.org/vt/), [SDL3](https://libsdl.org) & [SDL3_ttf](https://github.com/libsdl-org/SDL_ttf), [Lua 5.4](https://www.lua.org/), [Clay](https://github.com/nicbarker/clay) v0.14, [tomlc17](https://github.com/cktan/tomlc17), [PCRE2](https://www.pcre2.org/), [Lilex](https://github.com/mishamyrt/Lilex), and [Symbols Nerd Font Mono](https://www.nerdfonts.com). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full license texts.
 
 ## License
 
