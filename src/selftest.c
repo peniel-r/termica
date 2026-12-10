@@ -2991,6 +2991,19 @@ static void test_layout_ownership(void)
     check(layout_pane_at(&layout, tab, 0, 0) == second &&
           layout_pane_at(&layout, tab, 0, 1) == NULL,
           "a one-pixel split does not place a pane outside its viewport");
+
+    LayoutPaneStyle cards = { true, 10, 6, 10 };
+    layout_compute_ex(&layout, tab, 0, 0, 800, 600, 2, 8, 16, &cards);
+    check(first->visible && first->x == 0 && first->y == 0 &&
+          first->w == 800 && first->h == 295 &&
+          first->grid_left == 6 && first->grid_top == 6 &&
+          first->content_w == 788 && first->content_h == 283 &&
+          first->columns == 98 && first->rows == 17 &&
+          first->card_radius == 10 &&
+          second->y == 305 && second->grid_top == 311 &&
+          tab->root->div_y == 295 && tab->root->div_h == 10 &&
+          tab->root->div_span == 590,
+          "card panes reserve padding and a gutter while snapping cells");
     layout.next_id = UINT32_MAX;
     check(!layout_create_pane(&layout, 0, NULL) && !layout_add_workspace(&layout, "overflow"),
           "exhausted layout IDs cannot wrap or create an invalid pane");

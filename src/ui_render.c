@@ -35,9 +35,9 @@ static SDL_Rect intersect_rects(SDL_Rect a, SDL_Rect b)
     return (SDL_Rect){ x1, y1, x2 - x1, y2 - y1 };
 }
 
-static void draw_filled_rounded_rect(SDL_Renderer *renderer,
-                                     float x, float y, float w, float h,
-                                     float r, SDL_Color c)
+void ui_render_fill_rounded_rect(SDL_Renderer *renderer,
+                                 float x, float y, float w, float h,
+                                 float r, SDL_Color c)
 {
     if (w <= 0.0f || h <= 0.0f || c.a == 0)
         return;
@@ -90,6 +90,95 @@ static void draw_filled_rounded_rect(SDL_Renderer *renderer,
             indices[ii++] = center_idx;
             indices[ii++] = center_idx + 1 + s;
             indices[ii++] = center_idx + 2 + s;
+        }
+    }
+    SDL_RenderGeometry(renderer, NULL, verts, vi, indices, ii);
+}
+
+void ui_render_stroke_rounded_rect(SDL_Renderer *renderer,
+                                   float x, float y, float w, float h,
+                                   float r, float thickness, SDL_Color c)
+{
+    float max_r;
+    float max_t;
+    float inner_r;
+    SDL_FRect edges[4];
+
+    if (w <= 0.0f || h <= 0.0f || thickness <= 0.0f || c.a == 0)
+        return;
+
+    max_r = 0.5f * SDL_min(w, h);
+    if (r > max_r)
+        r = max_r;
+    if (r < 0.0f)
+        r = 0.0f;
+    max_t = 0.5f * SDL_min(w, h);
+    if (thickness > max_t)
+        thickness = max_t;
+
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
+
+    if (r < 1.5f) {
+        SDL_FRect rects[4] = {
+            { x, y, w, thickness },
+            { x, y + h - thickness, w, thickness },
+            { x, y + thickness, thickness, h - 2.0f * thickness },
+            { x + w - thickness, y + thickness, thickness,
+              h - 2.0f * thickness },
+        };
+        SDL_RenderFillRects(renderer, rects, 4);
+        return;
+    }
+    if (thickness > r)
+        thickness = r;
+    inner_r = r - thickness;
+
+    edges[0] = (SDL_FRect){ x + r, y, w - 2.0f * r, thickness };
+    edges[1] = (SDL_FRect){ x + r, y + h - thickness, w - 2.0f * r,
+                            thickness };
+    edges[2] = (SDL_FRect){ x, y + r, thickness, h - 2.0f * r };
+    edges[3] = (SDL_FRect){ x + w - thickness, y + r, thickness,
+                            h - 2.0f * r };
+    SDL_RenderFillRects(renderer, edges, 4);
+
+    enum { SEG = 8 };
+    SDL_FColor fc = { c.r / 255.0f, c.g / 255.0f, c.b / 255.0f,
+                      c.a / 255.0f };
+    SDL_Vertex verts[4 * 2 * (SEG + 1)];
+    int indices[4 * SEG * 6];
+    const float cx[4] = { x + r, x + w - r, x + w - r, x + r };
+    const float cy[4] = { y + r, y + r, y + h - r, y + h - r };
+    const float a0[4] = { 3.14159265f, 4.71238898f, 0.0f, 1.57079633f };
+    int vi = 0;
+    int ii = 0;
+
+    for (int corner = 0; corner < 4; corner++) {
+        int start = vi;
+        for (int s = 0; s <= SEG; s++) {
+            float ang = a0[corner] + (1.57079633f * (float)s) / (float)SEG;
+            float ca = cosf(ang);
+            float sa = sinf(ang);
+
+            verts[vi++] = (SDL_Vertex){
+                .position = { cx[corner] + ca * r, cy[corner] + sa * r },
+                .color = fc,
+            };
+            verts[vi++] = (SDL_Vertex){
+                .position = { cx[corner] + ca * inner_r,
+                              cy[corner] + sa * inner_r },
+                .color = fc,
+            };
+        }
+        for (int s = 0; s < SEG; s++) {
+            int a = start + s * 2;
+
+            indices[ii++] = a;
+            indices[ii++] = a + 1;
+            indices[ii++] = a + 2;
+            indices[ii++] = a + 2;
+            indices[ii++] = a + 1;
+            indices[ii++] = a + 3;
         }
     }
     SDL_RenderGeometry(renderer, NULL, verts, vi, indices, ii);
@@ -203,7 +292,7 @@ void ui_render_frame(App *app, UiLayoutState *state, SDL_Renderer *renderer)
                                    box.x, box.y, box.w, box.h,
                                    rad, fill, light_bg, 0.85f);
             } else {
-                draw_filled_rounded_rect(renderer, box.x, box.y, box.w, box.h, rad, fill);
+                ui_render_fill_rounded_rect(renderer, box.x, box.y, box.w, box.h, rad, fill);
             }
             break;
         }

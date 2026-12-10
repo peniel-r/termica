@@ -1276,6 +1276,27 @@ int config_test(void)
                                         &diff, error, sizeof error) &&
                      cs.corner_radius == 24.0f,
                      "window.corner_radius rejects negative values", &failures);
+
+        Settings ps = {};
+        settings_default(&ps);
+        config_check(ps.pane_cards && ps.pane_gap == 10 && ps.pane_padding == 6 &&
+                     ps.pane_radius == 10,
+                     "settings_default enables card panes with 10/6/10 metrics",
+                     &failures);
+        config_check(reload_lua_string(&ps, &ceng,
+                                       "return { window = { pane_cards = false, pane_gap = 4, "
+                                       "pane_padding = 3, pane_radius = 6 } }\n",
+                                       &diff, error, sizeof error) &&
+                     (diff & SETTINGS_DIFF_WINDOW) != 0 &&
+                     !ps.pane_cards && ps.pane_gap == 4 &&
+                     ps.pane_padding == 3 && ps.pane_radius == 6,
+                     "window pane card settings parse and trigger SETTINGS_DIFF_WINDOW",
+                     &failures);
+        config_check(!reload_lua_string(&ps, &ceng,
+                                        "return { window = { pane_gap = 33 } }\n",
+                                        &diff, error, sizeof error) &&
+                     ps.pane_gap == 4,
+                     "window.pane_gap rejects values > 32", &failures);
         lua_engine_destroy(ceng);
     }
 

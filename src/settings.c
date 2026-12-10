@@ -27,6 +27,10 @@ void settings_default(Settings *settings)
         .decoration       = SETTINGS_DECORATION_NATIVE,
         .title_bar        = true,
         .tab_bar          = true,
+        .pane_cards       = true,
+        .pane_gap         = 10,
+        .pane_padding     = 6,
+        .pane_radius      = 10,
         .statusbar        = true,
         .top_bar          = false,
         .copy_on_select   = false,
@@ -235,6 +239,10 @@ unsigned settings_diff(const Settings *old, const Settings *next)
         old->decoration != next->decoration ||
         old->title_bar != next->title_bar ||
         old->tab_bar != next->tab_bar ||
+        old->pane_cards != next->pane_cards ||
+        old->pane_gap != next->pane_gap ||
+        old->pane_padding != next->pane_padding ||
+        old->pane_radius != next->pane_radius ||
         old->statusbar != next->statusbar ||
         old->top_bar != next->top_bar)
         diff |= SETTINGS_DIFF_WINDOW;

@@ -988,9 +988,61 @@ static void draw_dividers(SDL_Renderer *renderer, const SplitNode *node)
     draw_dividers(renderer, node->second);
 }
 
+static SDL_Color pane_outline_color(const App *app, bool focused)
+{
+    if (focused && app->settings.colors.has_accent) {
+        ColorRgb a = app->settings.colors.accent;
+        return (SDL_Color){ a.r, a.g, a.b, 88 };
+    }
+    ColorRgb f = app->settings.colors.foreground;
+    return (SDL_Color){ f.r, f.g, f.b, focused ? 88 : 20 };
+}
+
+static void draw_pane_card(App *app, const Pane *pane, bool focused)
+{
+    int radius = pane->card_radius;
+    float scale = app->display_scale > 0.0f ? app->display_scale : 1.0f;
+    float border = SDL_max(1.0f, scale * 0.75f);
+
+    if (pane->w <= 0 || pane->h <= 0)
+        return;
+
+    /* Panes have no surface of their own: default terminal cells stay
+     * transparent so the window's backdrop (panel, mica, acrylic, or glass)
+     * shows through exactly as it did before cards. The rounded outline is
+     * the only pane chrome. */
+    ui_render_stroke_rounded_rect(app->renderer, (float)pane->x,
+                                  (float)pane->y, (float)pane->w,
+                                  (float)pane->h, (float)radius, border,
+                                  pane_outline_color(app, focused));
+}
+
+static void draw_pane_cards(App *app, const Tab *tab)
+{
+    Pane *panes[LAYOUT_MAX_PANES];
+    int count;
+
+    if (!app || !tab || !app->settings.pane_cards)
+        return;
+    count = layout_collect_tab_panes(&app->layout, tab, panes,
+                                     LAYOUT_MAX_PANES);
+    for (int i = 0; i < count; i++) {
+        Pane *pane = panes[i];
+        if (!pane || !pane->visible)
+            continue;
+        draw_pane_card(app, pane, pane->id == tab->active_pane_id);
+    }
+}
+
 static bool clip_pane(SDL_Renderer *renderer, const Pane *pane)
 {
-    SDL_Rect clip = { pane->x, pane->y, pane->w, pane->h };
+    SDL_Rect clip;
+
+    if (pane->content_w > 0 && pane->content_h > 0)
+        clip = (SDL_Rect){ pane->grid_left, pane->grid_top,
+                           pane->content_w, pane->content_h };
+    else
+        clip = (SDL_Rect){ pane->x, pane->y, pane->w, pane->h };
     return SDL_SetRenderClipRect(renderer, &clip);
 }
 
@@ -1016,7 +1068,7 @@ void render_frame(App *app)
     const Tab *tab = app->layout_ready ? layout_active_tab(&app->layout) : NULL;
     uint32_t pane_id = tab ? tab->active_pane_id : 0;
     bool split = tab && tab->root && tab->root->kind == SPLIT_NODE_BRANCH;
-    const Pane *focused = split ? layout_find_pane(&app->layout, pane_id) : NULL;
+    const Pane *focused = tab ? layout_find_pane(&app->layout, pane_id) : NULL;
     bool show_focused = !split || (focused && focused->visible);
     GhosttyRenderStateCursor cursor_state =
         GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
@@ -1124,7 +1176,7 @@ void render_frame(App *app)
 
     draw_window_background(app, frame.default_background, pixel_width, pixel_height);
 
-    if (show_focused && (!split || clip_pane(renderer, focused))) {
+    if (show_focused && (!focused || clip_pane(renderer, focused))) {
         grid_painted = draw_grid(&frame, session, cache,
                                  &app->images,
                                  cursor_drawn, cursor_column, cursor_row,
@@ -1159,6 +1211,11 @@ void render_frame(App *app)
         }
     }
 
+    /* The focused grid may have left the card content clip active. Chrome,
+     * Clay panels, the status bar, and overlays all need the full window. */
+    if (!split)
+        SDL_SetRenderClipRect(renderer, NULL);
+
     if (split) {
         if (!tab->zoomed_pane_id) {
             int count = layout_collect_tab_panes(&app->layout, tab, panes,
@@ -1172,8 +1229,11 @@ void render_frame(App *app)
             }
         }
         SDL_SetRenderClipRect(renderer, NULL);
-        draw_dividers(renderer, tab->root);
+        if (!app->settings.pane_cards)
+            draw_dividers(renderer, tab->root);
     }
+
+    draw_pane_cards(app, tab);
 
     if (show_focused)
         chrome_draw_scrollbar(app);

@@ -2231,6 +2231,20 @@ static bool extract_font(lua_State *L, int table_idx, Settings *s,
     return true;
 }
 
+static bool read_window_int(lua_State *L, double min_value, double max_value,
+                            int *out)
+{
+    double n;
+
+    if (!out || lua_type(L, -1) != LUA_TNUMBER)
+        return false;
+    n = lua_tonumber(L, -1);
+    if (!isfinite(n) || n < min_value || n > max_value)
+        return false;
+    *out = (int)(n + 0.5);
+    return true;
+}
+
 static bool extract_window(lua_State *L, int table_idx, Settings *s,
                            char *err, size_t cap)
 {
@@ -2298,6 +2312,31 @@ static bool extract_window(lua_State *L, int table_idx, Settings *s,
                     return false;
                 }
                 s->tab_bar = lua_toboolean(L, -1) != 0;
+            } else if (strcmp(key, "pane_cards") == 0) {
+                if (lua_type(L, -1) != LUA_TBOOLEAN) {
+                    set_error(err, cap, "invalid window.pane_cards");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->pane_cards = lua_toboolean(L, -1) != 0;
+            } else if (strcmp(key, "pane_gap") == 0) {
+                if (!read_window_int(L, 0.0, 32.0, &s->pane_gap)) {
+                    set_error(err, cap, "invalid window.pane_gap");
+                    lua_pop(L, 2);
+                    return false;
+                }
+            } else if (strcmp(key, "pane_padding") == 0) {
+                if (!read_window_int(L, 0.0, 24.0, &s->pane_padding)) {
+                    set_error(err, cap, "invalid window.pane_padding");
+                    lua_pop(L, 2);
+                    return false;
+                }
+            } else if (strcmp(key, "pane_radius") == 0) {
+                if (!read_window_int(L, 0.0, 24.0, &s->pane_radius)) {
+                    set_error(err, cap, "invalid window.pane_radius");
+                    lua_pop(L, 2);
+                    return false;
+                }
             } else if (strcmp(key, "statusbar") == 0) {
                 if (lua_type(L, -1) != LUA_TBOOLEAN) {
                     set_error(err, cap, "invalid window.statusbar");

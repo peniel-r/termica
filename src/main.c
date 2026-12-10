@@ -88,11 +88,27 @@ static void fit_grid(App *app)
     int vp_y = vp.valid ? vp.y : top;
     int width = vp.valid ? vp.width : SDL_max(1, pixel_width - 2 * padding);
     int height = vp.valid ? vp.height : SDL_max(1, pixel_height - top - padding - bottom_h);
+    float scale = app->display_scale > 0.0f ? app->display_scale : 1.0f;
+    LayoutPaneStyle pane_style = {0};
+    const LayoutPaneStyle *pane_style_ptr = NULL;
+    if (app->settings.pane_cards) {
+        pane_style.cards = true;
+        pane_style.gutter_px = (int)((float)app->settings.pane_gap * scale + 0.5f);
+        pane_style.padding_px = (int)((float)app->settings.pane_padding * scale + 0.5f);
+        pane_style.corner_radius = (int)((float)app->settings.pane_radius * scale + 0.5f);
+        /* Keep the terminal content inside the rounded corner arcs. */
+        if (pane_style.padding_px <= 0)
+            pane_style.corner_radius = 0;
+        else if (pane_style.corner_radius > pane_style.padding_px * 2)
+            pane_style.corner_radius = pane_style.padding_px * 2;
+        pane_style_ptr = &pane_style;
+    }
     for (int w = 0; w < app->layout.workspace_count; w++) {
         Workspace *ws = app->layout.workspaces[w];
         for (int t = 0; t < ws->tab_count; t++)
-            layout_compute(&app->layout, ws->tabs[t], vp_x, vp_y, width, height,
-                           SDL_max(1, (int)(2 * app->display_scale)), cw, ch);
+            layout_compute_ex(&app->layout, ws->tabs[t], vp_x, vp_y, width, height,
+                              SDL_max(1, (int)(2 * scale)), cw, ch,
+                              pane_style_ptr);
     }
     Pane *active = layout_active_pane(&app->layout);
     app->grid_left = active && active->visible ? active->grid_left : vp_x;

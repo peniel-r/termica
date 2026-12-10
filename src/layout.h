@@ -43,6 +43,9 @@ typedef struct Pane {
     int             h;
     int             grid_left;
     int             grid_top;
+    int             content_w;  /* terminal content width inside the card */
+    int             content_h;  /* terminal content height inside the card */
+    int             card_radius;/* rounded card corner radius, 0 when flat */
     int             columns;
     int             rows;
     bool            visible;
@@ -96,6 +99,16 @@ typedef struct Layout {
 
 typedef void (*LayoutPaneFreeFn)(Pane *pane, void *ctx);
 
+/* Optional pane presentation metrics. `layout_compute` keeps the legacy flat
+ * split geometry; `layout_compute_ex` uses this to reserve space for rounded
+ * cards and gutters. All values are in pixels. */
+typedef struct LayoutPaneStyle {
+    bool cards;
+    int  gutter_px;
+    int  padding_px;
+    int  corner_radius;
+} LayoutPaneStyle;
+
 void layout_init(Layout *l);
 void layout_free(Layout *l, LayoutPaneFreeFn free_pane_session, void *ctx);
 
@@ -135,6 +148,15 @@ bool layout_close_pane(Layout *l, Tab *tab, uint32_t pane_id,
 void layout_compute(const Layout *l, Tab *tab, int area_x, int area_y,
                     int area_w, int area_h, int divider_px,
                     int cell_w, int cell_h);
+
+/* Card-aware variant of layout_compute. A NULL style or `style->cards ==
+ * false` is identical to layout_compute. With cards enabled, `divider_px` is
+ * ignored in favour of `style->gutter_px`, and each pane reserves inner
+ * padding around its terminal content. */
+void layout_compute_ex(const Layout *l, Tab *tab, int area_x, int area_y,
+                       int area_w, int area_h, int divider_px,
+                       int cell_w, int cell_h,
+                       const LayoutPaneStyle *style);
 
 /* Move focus geometrically to the neighboring pane in `dir`. Returns the new
  * active_pane_id, or 0 if unchanged / zoomed / none in that direction. */

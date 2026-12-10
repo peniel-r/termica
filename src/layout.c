@@ -415,10 +415,17 @@ bool layout_close_pane(Layout *l, Tab *tab, uint32_t pane_id,
 }
 
 static void assign_pane_rect(Pane *p, int x, int y, int w, int h,
-                             int inner_pad, int cell_w, int cell_h)
+                             int pad, int card_radius,
+                             int cell_w, int cell_h)
 {
     int cols;
     int rows;
+    int left;
+    int right;
+    int top;
+    int bottom;
+    int avail_w;
+    int avail_h;
 
     if (!p)
         return;
@@ -429,14 +436,29 @@ static void assign_pane_rect(Pane *p, int x, int y, int w, int h,
     p->w = w;
     p->h = h;
     p->visible = true;
-    int xpad = inner_pad < w / 2 ? inner_pad : w / 2;
-    int ypad = inner_pad < h / 2 ? inner_pad : h / 2;
-    p->grid_left = x + xpad;
-    p->grid_top = y + ypad;
+
+    if (pad < 0)
+        pad = 0;
+
+    left = right = top = bottom = pad;
+    if (left + right >= w)
+        left = right = 0;
+    if (top + bottom >= h)
+        top = bottom = 0;
+    avail_w = w - left - right;
+    avail_h = h - top - bottom;
+    if (avail_w < 1)
+        avail_w = 1;
+    if (avail_h < 1)
+        avail_h = 1;
+
+    p->grid_left = x + left;
+    p->grid_top = y + top;
+    p->content_w = avail_w;
+    p->content_h = avail_h;
+    p->card_radius = card_radius;
 
     if (cell_w > 0 && cell_h > 0) {
-        int avail_w = w - 2 * xpad;
-        int avail_h = h - 2 * ypad;
         cols = avail_w / cell_w;
         rows = avail_h / cell_h;
         if (cols < 1)
@@ -461,6 +483,8 @@ static void hide_tree_panes(const Layout *l, SplitNode *node)
         if (p) {
             p->visible = false;
             p->x = p->y = p->w = p->h = 0;
+            p->content_w = p->content_h = 0;
+            p->card_radius = 0;
         }
         return;
     }
@@ -469,8 +493,9 @@ static void hide_tree_panes(const Layout *l, SplitNode *node)
 }
 
 static void compute_node(const Layout *l, SplitNode *node, int x, int y,
-                         int w, int h, int divider_px, int inner_pad,
-                         int cell_w, int cell_h, uint32_t focus)
+                         int w, int h, int gutter_px, int inner_pad,
+                         int card_radius, int cell_w, int cell_h,
+                         uint32_t focus)
 {
     if (!node)
         return;
@@ -479,23 +504,29 @@ static void compute_node(const Layout *l, SplitNode *node, int x, int y,
     if (node->kind == SPLIT_NODE_LEAF) {
         Pane *p = layout_find_pane(l, node->pane_id);
         node->div_x = node->div_y = node->div_w = node->div_h = 0;
-        assign_pane_rect(p, x, y, w, h, inner_pad, cell_w, cell_h);
+        assign_pane_rect(p, x, y, w, h, inner_pad, card_radius,
+                         cell_w, cell_h);
         return;
     }
 
     int extent = node->dir == SPLIT_LEFT_RIGHT ? w : h;
     if (extent < 2) {
         SplitNode *shown = find_leaf(node->second, focus) ? node->second : node->first;
-        compute_node(l, shown, x, y, w, h, divider_px, inner_pad,
-                     cell_w, cell_h, focus);
+        compute_node(l, shown, x, y, w, h, gutter_px, inner_pad,
+                     card_radius, cell_w, cell_h, focus);
         return;
     }
-    if (divider_px > extent - 2)
-        divider_px = extent - 2;
-    node->div_span = extent - divider_px;
+    if (gutter_px < 0)
+        gutter_px = 0;
+    int max_gutter = extent - 2;
+    if (max_gutter < 0)
+        max_gutter = 0;
+    if (gutter_px > max_gutter)
+        gutter_px = max_gutter;
+    node->div_span = extent - gutter_px;
 
     if (node->dir == SPLIT_LEFT_RIGHT) {
-        int usable = w - divider_px;
+        int usable = w - gutter_px;
         int first_w;
         int second_w;
 
@@ -508,15 +539,16 @@ static void compute_node(const Layout *l, SplitNode *node, int x, int y,
 
         node->div_x = x + first_w;
         node->div_y = y;
-        node->div_w = divider_px;
+        node->div_w = gutter_px;
         node->div_h = h;
 
-        compute_node(l, node->first, x, y, first_w, h, divider_px, inner_pad,
+        compute_node(l, node->first, x, y, first_w, h, gutter_px, inner_pad,
+                     card_radius, cell_w, cell_h, focus);
+        compute_node(l, node->second, x + first_w + gutter_px, y, second_w,
+                     h, gutter_px, inner_pad, card_radius,
                      cell_w, cell_h, focus);
-        compute_node(l, node->second, x + first_w + divider_px, y, second_w, h,
-                     divider_px, inner_pad, cell_w, cell_h, focus);
     } else {
-        int usable = h - divider_px;
+        int usable = h - gutter_px;
         int first_h;
         int second_h;
 
@@ -530,40 +562,64 @@ static void compute_node(const Layout *l, SplitNode *node, int x, int y,
         node->div_x = x;
         node->div_y = y + first_h;
         node->div_w = w;
-        node->div_h = divider_px;
+        node->div_h = gutter_px;
 
-        compute_node(l, node->first, x, y, w, first_h, divider_px, inner_pad,
+        compute_node(l, node->first, x, y, w, first_h, gutter_px, inner_pad,
+                     card_radius, cell_w, cell_h, focus);
+        compute_node(l, node->second, x, y + first_h + gutter_px, w,
+                     second_h, gutter_px, inner_pad, card_radius,
                      cell_w, cell_h, focus);
-        compute_node(l, node->second, x, y + first_h + divider_px, w, second_h,
-                     divider_px, inner_pad, cell_w, cell_h, focus);
     }
 }
 
-void layout_compute(const Layout *l, Tab *tab, int area_x, int area_y,
-                    int area_w, int area_h, int divider_px,
-                    int cell_w, int cell_h)
+void layout_compute_ex(const Layout *l, Tab *tab, int area_x, int area_y,
+                       int area_w, int area_h, int divider_px,
+                       int cell_w, int cell_h,
+                       const LayoutPaneStyle *style)
 {
     int inner_pad;
+    int gutter_px;
+    int card_radius;
+    bool cards;
 
     if (!l || !tab || !tab->root)
         return;
-    if (divider_px < 1)
-        divider_px = 1;
+    cards = style && style->cards;
+    if (cards) {
+        gutter_px = style->gutter_px;
+        inner_pad = style->padding_px;
+        card_radius = style->corner_radius;
+    } else {
+        gutter_px = divider_px;
+        inner_pad = (tab->root->kind == SPLIT_NODE_BRANCH) ? 4 : 0;
+        card_radius = 0;
+    }
+    if (gutter_px < 1 && !cards)
+        gutter_px = 1;
     hide_tree_panes(l, tab->root);
 
     if (tab->zoomed_pane_id != 0) {
         Pane *zoomed = layout_find_pane(l, tab->zoomed_pane_id);
         if (zoomed && find_leaf(tab->root, tab->zoomed_pane_id)) {
             assign_pane_rect(zoomed, area_x, area_y, area_w, area_h,
-                             0, cell_w, cell_h);
+                             cards ? inner_pad : 0, card_radius,
+                             cell_w, cell_h);
             return;
         }
         tab->zoomed_pane_id = 0;
     }
 
-    inner_pad = (tab->root->kind == SPLIT_NODE_BRANCH) ? 4 : 0;
     compute_node(l, tab->root, area_x, area_y, area_w, area_h,
-                 divider_px, inner_pad, cell_w, cell_h, tab->active_pane_id);
+                 gutter_px, inner_pad, card_radius,
+                 cell_w, cell_h, tab->active_pane_id);
+}
+
+void layout_compute(const Layout *l, Tab *tab, int area_x, int area_y,
+                    int area_w, int area_h, int divider_px,
+                    int cell_w, int cell_h)
+{
+    layout_compute_ex(l, tab, area_x, area_y, area_w, area_h, divider_px,
+                      cell_w, cell_h, NULL);
 }
 
 static uint32_t find_neighbor(const Layout *l, const Tab *tab,

@@ -31,6 +31,10 @@ On Windows, files live in `%APPDATA%\termica\`: `termica.lua`, `statusbar.toml`,
 | `decoration` | `"native"` | `rounded`, `square`, `compact`, or `native`. |
 | `title_bar` | `true` | Boolean; ignored for the native frame. |
 | `tab_bar` | `true` | Boolean; show the tab strip when more than one tab is open. |
+| `pane_cards` | `true` | Boolean; draw session panes as rounded outlines with a gutter. Panes have no surface fill, so the window backdrop shows through. Set `false` for the flat edge-to-edge split look. |
+| `pane_gap` | `10` | Integer from 0 to 32 logical px; gutter between card panes (also the divider drag zone). |
+| `pane_padding` | `6` | Integer from 0 to 24 logical px; inset between the card border and terminal content. |
+| `pane_radius` | `10` | Integer from 0 to 24 logical px; card corner radius, clamped so content stays inside the corners. |
 | `statusbar` | `true` | Boolean; show or hide the fixed bottom status bar. |
 | `top_bar` | `false` | Boolean; show or hide the fixed top bar. |
 

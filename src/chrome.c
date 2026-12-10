@@ -201,10 +201,19 @@ void chrome_scrollbar_geometry(App *app, ScrollBar *bar)
     bar->width = 4.0f * app->display_scale;
     if (bar->width < 2.0f)
         bar->width = 2.0f;
-    /* SDL claims the last 8 pixels of the window for the resize border: a
-     * click there moves the window instead of reaching the app, so the bar
-     * is right-aligned just inside it. */
-    bar->x = (float)pixel_width - 9.0f - bar->width;
+    /* Keep the scrollbar inside the active pane's card content. Falling back
+     * to the window edge preserves the flat single-pane layout. */
+    Pane *pane = layout_active_pane(&app->layout);
+    float right = (float)pixel_width - 9.0f;
+    if (pane && pane->visible && pane->content_w > 0) {
+        right = (float)(pane->grid_left + pane->content_w) -
+                2.0f * app->display_scale;
+        if (right > (float)pixel_width - 9.0f)
+            right = (float)pixel_width - 9.0f;
+    }
+    bar->x = right - bar->width;
+    if (bar->x < 0.0f)
+        bar->x = 0.0f;
     bar->track_top = (float)app->grid_top;
     bar->first_row = data.offset;
     bar->page_rows = data.len;
