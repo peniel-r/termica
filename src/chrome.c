@@ -1525,7 +1525,9 @@ static void statusbar_draw_line(App *app, const StatusbarView *view,
         x = (float)(pixel_width - chrome_padding(app)) - (float)width;
         break;
     default:
-        x = (float)app->grid_left;
+        /* Keep left-aligned bar items anchored to the window padding rather
+         * than shifting with the focused split pane's grid_left. */
+        x = (float)chrome_padding(app);
         break;
     }
     if (x < (float)chrome_padding(app))

@@ -2240,6 +2240,102 @@ static void test_dual_bars(void)
           strcmp(app->top_bar.modules[STATUSBAR_USER].symbol, "TOP:") == 0 &&
           strcmp(app->statusbar.modules[STATUSBAR_HOSTNAME].symbol, "BOTTOM:") == 0,
           "invalid top bar reload preserves both live configurations");
+
+    {
+        bool sdl_ok = SDL_Init(0);
+        bool ttf_ok = sdl_ok && TTF_Init();
+        SDL_Surface *frame = ttf_ok ? SDL_CreateSurface(360, 100, SDL_PIXELFORMAT_RGBA32) : NULL;
+        SDL_Renderer *renderer = frame ? SDL_CreateSoftwareRenderer(frame) : NULL;
+        SDL_Surface *snap_left = NULL;
+        SDL_Surface *snap_right = NULL;
+        bool top_drawn = false;
+        bool bottom_drawn = false;
+        bool bars_stable = false;
+
+        memset(&app->top_bar_glyphs, 0, sizeof app->top_bar_glyphs);
+        memset(&app->statusbar_glyphs, 0, sizeof app->statusbar_glyphs);
+        if (renderer &&
+            glyphs_open_statusbar(&app->top_bar_glyphs, renderer, NULL, 11.0f, 1.0f) &&
+            glyphs_open_statusbar(&app->statusbar_glyphs, renderer, NULL, 11.0f, 1.0f)) {
+            SDL_Color fg = { 230, 236, 244, 255 };
+            int x, y;
+
+            app->renderer = renderer;
+            app->display_scale = 1.0f;
+            app->decoration = WINDOW_DECORATION_ROUNDED;
+            app->title_bar = false;
+            app->settings.top_bar = true;
+            app->settings.statusbar = true;
+            app->top_bar.height = 0;
+            app->statusbar.height = 0;
+            app->top_bar.image_count = 0;
+            app->statusbar.image_count = 0;
+            SDL_strlcpy(app->top_bar.format, "TOPBAR", sizeof app->top_bar.format);
+            app->top_bar.center_format[0] = '\0';
+            app->top_bar.right_format[0] = '\0';
+            SDL_strlcpy(app->statusbar.format, "BOTBAR", sizeof app->statusbar.format);
+            app->statusbar.center_format[0] = '\0';
+            app->statusbar.right_format[0] = '\0';
+
+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+
+            app->grid_left = chrome_padding(app);
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+            SDL_RenderClear(renderer);
+            chrome_draw_statusbar(app, 360, 100, fg);
+            SDL_RenderPresent(renderer);
+            snap_left = SDL_DuplicateSurface(frame);
+
+            app->grid_left = 200;
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+            SDL_RenderClear(renderer);
+            chrome_draw_statusbar(app, 360, 100, fg);
+            SDL_RenderPresent(renderer);
+            snap_right = SDL_DuplicateSurface(frame);
+
+            if (snap_left && snap_right &&
+                snap_left->w == snap_right->w &&
+                snap_left->h == snap_right->h) {
+                for (y = 0; y < snap_right->h; y++) {
+                    const Uint8 *row = (const Uint8 *)snap_right->pixels +
+                                       (size_t)y * snap_right->pitch;
+                    for (x = 0; x < 100 && x < snap_right->w; x++) {
+                        if (row[x * 4 + 0] || row[x * 4 + 1] || row[x * 4 + 2]) {
+                            if (y < 30)
+                                top_drawn = true;
+                            if (y >= 70)
+                                bottom_drawn = true;
+                        }
+                    }
+                }
+                bars_stable = true;
+                for (y = 0; y < snap_left->h; y++) {
+                    const Uint8 *arow = (const Uint8 *)snap_left->pixels +
+                                        (size_t)y * snap_left->pitch;
+                    const Uint8 *brow = (const Uint8 *)snap_right->pixels +
+                                        (size_t)y * snap_right->pitch;
+                    if (memcmp(arow, brow, (size_t)snap_left->w * 4) != 0) {
+                        bars_stable = false;
+                        break;
+                    }
+                }
+            }
+        }
+        check(top_drawn && bottom_drawn && bars_stable,
+              "top and status bar left items remain anchored when split focus shifts grid_left");
+        SDL_DestroySurface(snap_left);
+        SDL_DestroySurface(snap_right);
+        glyphs_close(&app->top_bar_glyphs);
+        glyphs_close(&app->statusbar_glyphs);
+        if (renderer)
+            SDL_DestroyRenderer(renderer);
+        if (frame)
+            SDL_DestroySurface(frame);
+        if (ttf_ok)
+            TTF_Quit();
+        if (sdl_ok)
+            SDL_Quit();
+    }
 done:
     layout_free(&app->layout, NULL, NULL);
     free(app);
