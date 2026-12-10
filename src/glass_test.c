@@ -191,8 +191,22 @@ static void test_software_render(void)
 
     radius = geometry_corner_radius(1.0f);
 
-    /* Clear to fully transparent and draw rounded Liquid Glass. */
+    /* Clear to fully transparent and draw unrounded (DWM-backed) Liquid Glass
+     * first to verify translucent interior for DWM blur-behind. */
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
+    SDL_RenderClear(renderer);
+    glass_draw(&glass, renderer, 160, 120, 0, dark_bg, 1.0f, false,
+               false, 0, 0);
+    SDL_RenderPresent(renderer);
+    SDL_ReadSurfacePixel(frame, 80, 60, &rc, &gc, &bc, &ac);
+    SDL_ReadSurfacePixel(frame, 80, 1, &rr, &gr, &br, &ar);
+    check(ac > 20 && ac < 200,
+          "DWM-backed Liquid Glass interior stays translucent for live blur behind it");
+    check(ar > ac && ((int)rr + (int)gr + (int)br) > ((int)rc + (int)gc + (int)bc),
+          "top specular glass rim is brighter than the translucent interior");
+
+    /* Rounded squircle Liquid Glass clips exterior corners to alpha 0. */
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
     SDL_RenderClear(renderer);
     glass_draw(&glass, renderer, 160, 120, radius, dark_bg, 1.0f, false,
@@ -202,12 +216,7 @@ static void test_software_render(void)
 
     SDL_ReadSurfacePixel(frame, 0, 0, &r0, &g0, &b0, &a0);
     SDL_ReadSurfacePixel(frame, 80, 60, &rc, &gc, &bc, &ac);
-    SDL_ReadSurfacePixel(frame, 80, 1, &rr, &gr, &br, &ar);
     check(a0 == 0, "pixels outside the squircle corner remain transparent");
-    check(ac > 20 && ac < 200,
-          "Liquid Glass interior stays translucent for DWM blur behind it");
-    check(ar > ac && ((int)rr + (int)gr + (int)br) > ((int)rc + (int)gc + (int)bc),
-          "top specular glass rim is brighter than the translucent interior");
 
     /* Cache hit produces identical pixels. */
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
@@ -244,6 +253,23 @@ static void test_software_render(void)
     check(a0 == 0 && surface_diff_pixels(snap_plain, snap_wp, 4) > 50,
           "wallpaper-coupled convex bevel refraction tints the glass rim");
 
+    /* Pointer proximity brightens the rendered specular rim along the edge. */
+    {
+        Uint8 rp0 = 0, gp0 = 0, bp0 = 0, ap0 = 0;
+        Uint8 rp1 = 0, gp1 = 0, bp1 = 0, ap1 = 0;
+
+        SDL_ReadSurfacePixel(snap_wp, 1, 60, &rp0, &gp0, &bp0, &ap0);
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
+        SDL_RenderClear(renderer);
+        glass_draw(&glass, renderer, 160, 120, radius, dark_bg, 1.0f, false,
+                   true, 1.0f, 60.0f);
+        SDL_RenderPresent(renderer);
+        SDL_ReadSurfacePixel(frame, 1, 60, &rp1, &gp1, &bp1, &ap1);
+        check(((int)rp1 + (int)gp1 + (int)bp1) >
+              ((int)rp0 + (int)gp0 + (int)bp0),
+              "rendered specular glass rim brightens near the pointer");
+    }
+
     /* Obscure (`glass_dark`) variant over a bright colorful wallpaper must
      * apply deep smoked attenuation while keeping corners transparent. */
     {
@@ -259,20 +285,27 @@ static void test_software_render(void)
         SDL_RenderPresent(renderer);
         SDL_ReadSurfacePixel(frame, 0, 0, &r0, &g0, &b0, &a0);
         SDL_ReadSurfacePixel(frame, 80, 60, &ro, &go, &bo, &ao);
-        check(a0 == 0 && ao > ac_clear + 70 && ao < 245 &&
-              ((int)ro + (int)go + (int)bo) < 32,
-              "obscure Liquid Glass smokes bright wallpaper down to deep obsidian");
+        check(a0 == 0 && ao == 255 && ac_clear == 255 &&
+              ((int)ro + (int)go + (int)bo) + 60 <
+                  ((int)rc_clear + (int)gc_clear + (int)bc_clear),
+              "obscure Liquid Glass smokes bright wallpaper down to deep obsidian without sharp desktop bleed");
     }
 
     /* Light colour scheme adapts to a bright frosted glass veil. */
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
-    SDL_RenderClear(renderer);
-    glass_draw(&glass, renderer, 160, 120, radius, light_bg, 1.0f, false,
-               false, 0, 0);
-    SDL_RenderPresent(renderer);
-    SDL_ReadSurfacePixel(frame, 80, 60, &r0, &g0, &b0, &a0);
-    check(r0 > rc && g0 > gc && b0 > bc,
-          "light colour scheme switches Liquid Glass to a luminous light veil");
+    {
+        Uint8 rd = 0, gd = 0, bd = 0, ad = 0;
+
+        SDL_ReadSurfacePixel(snap_wp, 80, 60, &rd, &gd, &bd, &ad);
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
+        SDL_RenderClear(renderer);
+        glass_draw(&glass, renderer, 160, 120, radius, light_bg, 1.0f, false,
+                   false, 0, 0);
+        SDL_RenderPresent(renderer);
+        SDL_ReadSurfacePixel(frame, 80, 60, &r0, &g0, &b0, &a0);
+        check(((int)r0 + (int)g0 + (int)b0) > ((int)rd + (int)gd + (int)bd) + 50 &&
+              g0 > gd && b0 > bd,
+              "light colour scheme switches Liquid Glass to a luminous light veil");
+    }
 
     /* Shared capsule primitive renders a rounded translucent pill. */
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);

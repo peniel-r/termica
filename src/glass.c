@@ -22,12 +22,12 @@
 /* Resolution cap for the band-limited optical body texture. GPU bilinear
  * filtering upsamples smooth gradients, sheen and bevel refraction cleanly
  * while full-resolution corner & contour masks preserve crisp edges. */
-#define GLASS_BODY_MAX_W 160
-#define GLASS_BODY_MAX_H 104
+#define GLASS_BODY_MAX_W 480
+#define GLASS_BODY_MAX_H 300
 
 /* Target dimensions for the pre-filtered desktop wallpaper buffer. */
-#define GLASS_WP_TARGET_W 320
-#define GLASS_WP_TARGET_H 180
+#define GLASS_WP_TARGET_W 480
+#define GLASS_WP_TARGET_H 270
 
 static float clampf(float v, float lo, float hi)
 {
@@ -53,14 +53,14 @@ void glass_default_optics(GlassOptics *optics)
 {
     if (!optics)
         return;
-    optics->refraction_width   = 38.0f;
-    optics->edge_lens_depth    = 24.0f;
-    optics->magnify_strength   = 0.028f;
-    optics->rgb_drift          = 8.0f;
-    optics->highlight_width    = 8.0f;
-    optics->highlight_strength = 0.065f;
-    optics->saturation         = 1.28f;
-    optics->brightness         = 0.76f;
+    optics->refraction_width   = 52.0f;
+    optics->edge_lens_depth    = 34.0f;
+    optics->magnify_strength   = 0.032f;
+    optics->rgb_drift          = 10.0f;
+    optics->highlight_width    = 10.0f;
+    optics->highlight_strength = 0.085f;
+    optics->saturation         = 1.33f;
+    optics->brightness         = 1.10f;
     optics->gradient_center    = 0.56f;
 }
 
@@ -248,17 +248,46 @@ void glass_color_boost(float *r, float *g, float *b,
     *b = clampf(sb * brightness, 0.0f, 1.0f);
 }
 
+static void sample_px_rgb(const uint8_t *rgb, int w, int h,
+                          float fx, float fy,
+                          float *r, float *g, float *b)
+{
+    float cx = clampf(fx, 0.0f, (float)(w - 1));
+    float cy = clampf(fy, 0.0f, (float)(h - 1));
+    int x0 = (int)cx;
+    int y0 = (int)cy;
+    int x1 = x0 + 1 < w ? x0 + 1 : x0;
+    int y1 = y0 + 1 < h ? y0 + 1 : y0;
+    float tx = cx - (float)x0;
+    float ty = cy - (float)y0;
+    const uint8_t *p00 = rgb + ((size_t)y0 * (size_t)w + (size_t)x0) * 3;
+    const uint8_t *p10 = rgb + ((size_t)y0 * (size_t)w + (size_t)x1) * 3;
+    const uint8_t *p01 = rgb + ((size_t)y1 * (size_t)w + (size_t)x0) * 3;
+    const uint8_t *p11 = rgb + ((size_t)y1 * (size_t)w + (size_t)x1) * 3;
+    float w00 = (1.0f - tx) * (1.0f - ty);
+    float w10 = tx * (1.0f - ty);
+    float w01 = (1.0f - tx) * ty;
+    float w11 = tx * ty;
+
+    *r = (float)p00[0] * w00 + (float)p10[0] * w10 +
+         (float)p01[0] * w01 + (float)p11[0] * w11;
+    *g = (float)p00[1] * w00 + (float)p10[1] * w10 +
+         (float)p01[1] * w01 + (float)p11[1] * w11;
+    *b = (float)p00[2] * w00 + (float)p10[2] * w10 +
+         (float)p01[2] * w01 + (float)p11[2] * w11;
+}
+
 void glass_kawase_blur_rgb(uint8_t *rgb, int w, int h, int passes)
 {
     /* 7-tap hexagonal disc kernel (centre weight 4 + 6 taps at 60 deg steps,
      * total weight 10) from macos-tahoe-liquid-kde's downsample.frag. */
     static const float offsets[6][2] = {
-        {  1.0f,  0.0f   },
-        {  0.5f,  0.866f },
-        { -0.5f,  0.866f },
-        { -1.0f,  0.0f   },
-        { -0.5f, -0.866f },
-        {  0.5f, -0.866f }
+        {  1.0f,  0.0f      },
+        {  0.5f,  0.866025f },
+        { -0.5f,  0.866025f },
+        { -1.0f,  0.0f      },
+        { -0.5f, -0.866025f },
+        {  0.5f, -0.866025f }
     };
     uint8_t *scratch;
     size_t bytes;
@@ -283,27 +312,108 @@ void glass_kawase_blur_rgb(uint8_t *rgb, int w, int h, int passes)
                 uint8_t *dst = scratch + ((size_t)y * (size_t)w + (size_t)x) * 3;
 
                 for (tap = 0; tap < 6; tap++) {
-                    int sx = (int)((float)x + offsets[tap][0] * radius + 0.5f);
-                    int sy = (int)((float)y + offsets[tap][1] * radius + 0.5f);
-                    const uint8_t *p;
+                    float tr, tg, tb;
 
-                    if (sx < 0) sx = 0;
-                    if (sx >= w) sx = w - 1;
-                    if (sy < 0) sy = 0;
-                    if (sy >= h) sy = h - 1;
-                    p = rgb + ((size_t)sy * (size_t)w + (size_t)sx) * 3;
-                    sr += (float)p[0];
-                    sg += (float)p[1];
-                    sb += (float)p[2];
+                    sample_px_rgb(rgb, w, h,
+                                  (float)x + offsets[tap][0] * radius,
+                                  (float)y + offsets[tap][1] * radius,
+                                  &tr, &tg, &tb);
+                    sr += tr;
+                    sg += tg;
+                    sb += tb;
                 }
-                dst[0] = (uint8_t)(sr * 0.1f + 0.5f);
-                dst[1] = (uint8_t)(sg * 0.1f + 0.5f);
-                dst[2] = (uint8_t)(sb * 0.1f + 0.5f);
+                dst[0] = (uint8_t)(clampf(sr * 0.1f, 0.0f, 255.0f) + 0.5f);
+                dst[1] = (uint8_t)(clampf(sg * 0.1f, 0.0f, 255.0f) + 0.5f);
+                dst[2] = (uint8_t)(clampf(sb * 0.1f, 0.0f, 255.0f) + 0.5f);
             }
         }
         memcpy(rgb, scratch, bytes);
     }
     free(scratch);
+}
+
+static void gaussian_blur_rgb(uint8_t *rgb, int w, int h, float sigma)
+{
+    float kernel[33];
+    float sum = 0.0f;
+    float *tmp;
+    int rad;
+    int x, y, d, i;
+
+    if (!rgb || w <= 1 || h <= 1 || sigma <= 0.1f)
+        return;
+
+    rad = (int)ceilf(sigma * 2.5f);
+    if (rad < 1)
+        rad = 1;
+    if (rad > 16)
+        rad = 16;
+
+    for (i = -rad; i <= rad; i++) {
+        float val = expf(-((float)i * (float)i) / (2.0f * sigma * sigma));
+        kernel[i + rad] = val;
+        sum += val;
+    }
+    for (i = 0; i <= 2 * rad; i++)
+        kernel[i] /= sum;
+
+    tmp = (float *)malloc((size_t)w * (size_t)h * 3 * sizeof(float));
+    if (!tmp)
+        return;
+
+    /* Horizontal pass. */
+    for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+            float sr = 0.0f, sg = 0.0f, sb = 0.0f;
+            float *out = tmp + ((size_t)y * (size_t)w + (size_t)x) * 3;
+
+            for (d = -rad; d <= rad; d++) {
+                int sx = x + d;
+                const uint8_t *p;
+                float wt = kernel[d + rad];
+
+                if (sx < 0)
+                    sx = 0;
+                if (sx >= w)
+                    sx = w - 1;
+                p = rgb + ((size_t)y * (size_t)w + (size_t)sx) * 3;
+                sr += (float)p[0] * wt;
+                sg += (float)p[1] * wt;
+                sb += (float)p[2] * wt;
+            }
+            out[0] = sr;
+            out[1] = sg;
+            out[2] = sb;
+        }
+    }
+
+    /* Vertical pass. */
+    for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+            float sr = 0.0f, sg = 0.0f, sb = 0.0f;
+            uint8_t *out = rgb + ((size_t)y * (size_t)w + (size_t)x) * 3;
+
+            for (d = -rad; d <= rad; d++) {
+                int sy = y + d;
+                const float *p;
+                float wt = kernel[d + rad];
+
+                if (sy < 0)
+                    sy = 0;
+                if (sy >= h)
+                    sy = h - 1;
+                p = tmp + ((size_t)sy * (size_t)w + (size_t)x) * 3;
+                sr += p[0] * wt;
+                sg += p[1] * wt;
+                sb += p[2] * wt;
+            }
+            out[0] = (uint8_t)(clampf(sr, 0.0f, 255.0f) + 0.5f);
+            out[1] = (uint8_t)(clampf(sg, 0.0f, 255.0f) + 0.5f);
+            out[2] = (uint8_t)(clampf(sb, 0.0f, 255.0f) + 0.5f);
+        }
+    }
+
+    free(tmp);
 }
 
 SDL_Color glass_rim_color(float x, float y, float width, float height,
@@ -320,13 +430,13 @@ SDL_Color glass_rim_color(float x, float y, float width, float height,
     float gy = safe_h;
     float denom = gx * gx + gy * gy;
     float t = denom > 0.0f ? clampf((x * gx + y * gy) / denom, 0.0f, 1.0f) : 0.0f;
-    float top_a = obscure ? (light_mode ? 0.62f : 0.32f)
+    float top_a = obscure ? (light_mode ? 0.62f : 0.44f)
                           : (light_mode ? 0.82f : 0.62f);
-    float mid_a = obscure ? (light_mode ? 0.18f : 0.14f)
+    float mid_a = obscure ? (light_mode ? 0.22f : 0.20f)
                           : (light_mode ? 0.14f : 0.11f);
-    float low_a = obscure ? (light_mode ? 0.12f : 0.10f)
+    float low_a = obscure ? (light_mode ? 0.16f : 0.16f)
                           : (light_mode ? 0.08f : 0.07f);
-    float bot_a = obscure ? (light_mode ? 0.42f : 0.24f)
+    float bot_a = obscure ? (light_mode ? 0.46f : 0.34f)
                           : (light_mode ? 0.56f : 0.42f);
     float alpha;
     float r = obscure ? 228.0f : 242.0f;
@@ -348,8 +458,8 @@ SDL_Color glass_rim_color(float x, float y, float width, float height,
     /* Overhead light bias: the top horizontal rim catches extra sky light. */
     if (y < safe_h * 0.08f) {
         float sky = 1.0f - y / (safe_h * 0.08f);
-        float sky_boost = obscure ? 0.06f : 0.14f;
-        alpha = clampf(alpha + sky_boost * sky, 0.0f, obscure ? 0.55f : 0.88f);
+        float sky_boost = obscure ? 0.08f : 0.14f;
+        alpha = clampf(alpha + sky_boost * sky, 0.0f, obscure ? 0.62f : 0.88f);
     }
 
     /* Fluid pointer-proximity specular highlight along the glass silhouette. */
@@ -467,7 +577,10 @@ bool glass_set_wallpaper_rgb(Glass *glass, const uint8_t *rgb, int w, int h)
     if (!copy)
         return false;
     memcpy(copy, rgb, bytes);
-    glass_kawase_blur_rgb(copy, w, h, 3);
+    {
+        float sigma = w >= 128 ? 3.8f : (w >= 24 ? 1.5f : 0.8f);
+        gaussian_blur_rgb(copy, w, h, sigma);
+    }
 
     free(glass->wallpaper_rgb);
     glass->wallpaper_rgb = copy;
@@ -555,7 +668,7 @@ static void load_system_wallpaper(Glass *glass)
                     rgb[i * 3 + 1] = rgba[i * 4 + 1];
                     rgb[i * 3 + 2] = rgba[i * 4 + 2];
                 }
-                glass_kawase_blur_rgb(rgb, w, h, 4);
+                gaussian_blur_rgb(rgb, w, h, 3.8f);
                 free(glass->wallpaper_rgb);
                 glass->wallpaper_rgb = rgb;
                 glass->wallpaper_w = w;
@@ -669,12 +782,12 @@ bool glass_init_radius(Glass *glass, SDL_Renderer *renderer,
     glass->display_scale = display_scale;
     glass_default_optics(&glass->optics);
     glass->mask_radius = radius > 0 ? radius : geometry_corner_radius(display_scale);
-    glass->keyline_width = 0.95f * display_scale;
-    if (glass->keyline_width < 0.85f)
-        glass->keyline_width = 0.85f;
-    glass->rim_width = 1.15f * display_scale;
-    if (glass->rim_width < 1.0f)
-        glass->rim_width = 1.0f;
+    glass->keyline_width = 1.0f * display_scale;
+    if (glass->keyline_width < 1.0f)
+        glass->keyline_width = 1.0f;
+    glass->rim_width = 1.2f * display_scale;
+    if (glass->rim_width < 1.1f)
+        glass->rim_width = 1.1f;
 
     glass->pill_radius = (int)(12.0f * display_scale + 0.5f);
     if (glass->pill_radius < 6)
@@ -684,8 +797,8 @@ bool glass_init_radius(Glass *glass, SDL_Renderer *renderer,
     glass->keyline_corner = build_ring_corner(
         renderer, glass->mask_radius, 0.0f, glass->keyline_width);
     glass->rim_corner = build_ring_corner(
-        renderer, glass->mask_radius, glass->keyline_width * 0.5f,
-        glass->keyline_width * 0.5f + glass->rim_width);
+        renderer, glass->mask_radius, glass->keyline_width,
+        glass->keyline_width + glass->rim_width);
     glass->pill_fill = build_ring_corner(
         renderer, glass->pill_radius, 0.0f, (float)glass->pill_radius + 1.0f);
     glass->pill_rim = build_ring_corner(
@@ -749,13 +862,13 @@ static void glass_vertical_veil(float height_frac, float center_pos,
     float a0, a1, seg_start, seg_len, t;
 
     if (obscure) {
-        top_a = light_mode ? 0.52f : 0.54f;
-        mid_a = light_mode ? 0.34f : 0.30f;
-        bot_a = light_mode ? 0.40f : 0.22f;
+        top_a = light_mode ? 0.48f : 0.42f;
+        mid_a = light_mode ? 0.28f : 0.18f;
+        bot_a = light_mode ? 0.34f : 0.12f;
     } else {
-        top_a = light_mode ? 0.36f : 0.26f;
-        mid_a = light_mode ? 0.16f : 0.08f;
-        bot_a = light_mode ? 0.24f : 0.14f;
+        top_a = light_mode ? 0.34f : 0.18f;
+        mid_a = light_mode ? 0.14f : 0.05f;
+        bot_a = light_mode ? 0.22f : 0.09f;
     }
     a0 = upper ? top_a : mid_a;
     a1 = upper ? mid_a : bot_a;
@@ -769,15 +882,15 @@ static void glass_vertical_veil(float height_frac, float center_pos,
         *veil_g = 0.98f;
         *veil_b = 1.00f;
     } else if (obscure) {
-        /* Deep obsidian-midnight smoke matching the macOS Tahoe Clipboard
+        /* Deep obsidian-midnight veil matching the macOS Tahoe Clipboard
          * dark glass card: near-black at the top, rich deep navy below. */
-        *veil_r = 0.010f + 0.012f * height_frac;
-        *veil_g = 0.016f + 0.018f * height_frac;
-        *veil_b = 0.038f + 0.030f * height_frac;
+        *veil_r = 0.014f + 0.010f * height_frac;
+        *veil_g = 0.022f + 0.016f * height_frac;
+        *veil_b = 0.052f + 0.026f * height_frac;
     } else {
-        *veil_r = 0.035f + 0.020f * height_frac;
-        *veil_g = 0.050f + 0.020f * height_frac;
-        *veil_b = 0.085f + 0.030f * (1.0f - height_frac);
+        *veil_r = 0.045f + 0.018f * height_frac;
+        *veil_g = 0.065f + 0.018f * height_frac;
+        *veil_b = 0.105f + 0.025f * (1.0f - height_frac);
     }
 }
 
@@ -815,16 +928,16 @@ static bool rebuild_optical_cache(Glass *glass, SDL_Renderer *renderer,
                                   GlassMaterial material)
 {
     bool obscure = material == GLASS_MATERIAL_GLASS_DARK;
-    int bw = width / 4;
-    int bh = height / 4;
+    int bw = width / 2;
+    int bh = height / 2;
     bool light_mode = ((int)base_bg.r + (int)base_bg.g + (int)base_bg.b) > 384;
     float scale = glass->display_scale > 0.0f ? glass->display_scale : 1.0f;
-    float refr_band = (obscure ? 22.0f : glass->optics.refraction_width) * scale;
-    float lens_depth = (obscure ? 18.0f : glass->optics.edge_lens_depth) * scale;
-    float drift_px = (obscure ? 5.5f : glass->optics.rgb_drift) * scale;
-    float sheen_band = (obscure ? 4.5f : glass->optics.highlight_width) * scale;
+    float refr_band = (obscure ? 36.0f : glass->optics.refraction_width) * scale;
+    float lens_depth = (obscure ? 24.0f : glass->optics.edge_lens_depth) * scale;
+    float drift_px = (obscure ? 7.0f : glass->optics.rgb_drift) * scale;
+    float sheen_band = (obscure ? 6.0f : glass->optics.highlight_width) * scale;
     float sheen_str = obscure
-        ? (light_mode ? 0.06f : 0.028f)
+        ? (light_mode ? 0.07f : 0.040f)
         : (glass->optics.highlight_strength * (light_mode ? 1.25f : 1.0f));
     float half_w = (float)width * 0.5f;
     float half_h = (float)height * 0.5f;
@@ -839,16 +952,16 @@ static bool rebuild_optical_cache(Glass *glass, SDL_Renderer *renderer,
     int x, y;
 
     if (obscure && !light_mode) {
-        /* Deepen base colour toward smoked obsidian-midnight (~78% total body
-         * attenuation with the 3-stop veil, matching clipboard.py). */
-        base_r = base_r * 0.55f + 0.008f;
-        base_g = base_g * 0.55f + 0.014f;
-        base_b = base_b * 0.65f + 0.032f;
-        base_tint = 0.68f;
+        /* Deepen base colour toward clean obsidian-midnight (matching the
+         * macOS Tahoe Clipboard dark glass card). */
+        base_r = base_r * 0.50f + 0.010f;
+        base_g = base_g * 0.55f + 0.018f;
+        base_b = base_b * 0.70f + 0.044f;
+        base_tint = 0.56f;
     } else if (obscure) {
-        base_tint = 0.60f;
+        base_tint = 0.54f;
     } else {
-        base_tint = light_mode ? 0.26f : 0.26f;
+        base_tint = light_mode ? 0.22f : 0.16f;
     }
 
     if (bw < 16) bw = width < 16 ? width : 16;
@@ -885,7 +998,7 @@ static bool rebuild_optical_cache(Glass *glass, SDL_Renderer *renderer,
     }
 
     for (y = 0; y < bh; y++) {
-        float v_win = bw > 1 ? ((float)y + 0.5f) / (float)bh : 0.5f;
+        float v_win = bh > 1 ? ((float)y + 0.5f) / (float)bh : 0.5f;
         float py = v_win * (float)height - half_h;
         float veil_r, veil_g, veil_b, veil_a;
 
@@ -933,8 +1046,15 @@ static bool rebuild_optical_cache(Glass *glass, SDL_Renderer *renderer,
                     wp_w = light_mode ? 0.11f : 0.14f;
                     out_a = opacity;
                 } else {
-                    wp_w = light_mode ? 0.36f : 0.42f;
-                    out_a = clampf(opacity * 0.84f, 0.0f, 1.0f);
+                    if (radius > 0 && glass->wallpaper_rgb) {
+                        wp_w = clampf((light_mode ? 0.36f : 0.42f) +
+                                      (1.0f - opacity) * 0.35f, 0.0f, 0.85f);
+                        out_a = opacity >= 0.15f ? 1.0f
+                                                 : clampf(opacity / 0.15f, 0.0f, 1.0f);
+                    } else {
+                        wp_w = light_mode ? 0.36f : 0.42f;
+                        out_a = clampf(opacity * 0.84f, 0.0f, 1.0f);
+                    }
                 }
                 col_r = base_r * (1.0f - wp_w) + wp_r * wp_w;
                 col_g = base_g * (1.0f - wp_w) + wp_g * wp_w;
@@ -962,35 +1082,20 @@ static bool rebuild_optical_cache(Glass *glass, SDL_Renderer *renderer,
                 /* 2. Convex circular-cap rim refraction + RGB chromatic dispersion
                  * from the pre-filtered desktop backdrop, plus adaptive hotspot
                  * suppression in `obscure` mode so bright yellow/white wallpaper
-                 * patches are smoked down into rich, legible dark tones. */
+                 * patches are smoked down into rich, legible dark tones.
+                 *
+                 * When `radius > 0`, custom-framed rounded windows disable DWM
+                 * blur-behind so Windows 11 cannot bleed square corners outside
+                 * the squircle (see window.c). In that case composite the veil
+                 * directly over the Kawase-blurred, rim-refracted wallpaper so
+                 * Liquid Glass keeps its full frosted/refracted appearance. */
                 if (glass->wallpaper_rgb && glass->wallpaper_w > 0 &&
                     glass->wallpaper_h > 0) {
+                    bool self_backdrop = radius > 0;
                     float bg_u = ((float)glass->win_screen_x + u_win * (float)width) / mon_w;
                     float bg_v = ((float)glass->win_screen_y + v_win * (float)height) / mon_h;
                     float lens_u, lens_v;
                     float wp_r, wp_g, wp_b;
-                    float raw_r, raw_g, raw_b, raw_luma;
-                    float env_share;
-                    float wp_bright = obscure
-                        ? (light_mode ? 0.92f : 0.28f)
-                        : (light_mode ? 1.04f : glass->optics.brightness);
-
-                    sample_bilinear_rgb(glass->wallpaper_rgb, glass->wallpaper_w,
-                                        glass->wallpaper_h, bg_u, bg_v,
-                                        &raw_r, &raw_g, &raw_b);
-                    raw_luma = raw_r * 0.2126f + raw_g * 0.7152f + raw_b * 0.0722f;
-
-                    if (obscure && !light_mode) {
-                        float hotspot = smoothstepf(0.28f, 0.80f, raw_luma);
-                        float damper = 0.44f * hotspot * opacity;
-                        float next_a = col_a + damper * (1.0f - col_a);
-                        if (next_a > 0.0001f) {
-                            col_r = (col_r * col_a * (1.0f - damper) + 0.015f * damper) / next_a;
-                            col_g = (col_g * col_a * (1.0f - damper) + 0.020f * damper) / next_a;
-                            col_b = (col_b * col_a * (1.0f - damper) + 0.040f * damper) / next_a;
-                        }
-                        col_a = next_a;
-                    }
 
                     glass_refract_uv(bg_u, bg_v, nx, ny, clamped_d, refr_band,
                                      lens_depth, glass->optics.magnify_strength,
@@ -1001,20 +1106,103 @@ static bool rebuild_optical_cache(Glass *glass, SDL_Renderer *renderer,
                         lens_u, lens_v, nx, ny,
                         drift_px / mon_w, drift_px / mon_h, edge_q,
                         &wp_r, &wp_g, &wp_b);
-                    glass_color_boost(&wp_r, &wp_g, &wp_b,
-                                      glass->optics.saturation, wp_bright);
 
-                    env_share = obscure ? (0.08f * edge_q)
-                                        : (0.02f + 0.24f * edge_q);
-                    env_share *= (0.35f + 0.65f * opacity);
-                    if (env_share > 0.0005f) {
-                        float next_a = col_a + env_share * (1.0f - col_a);
-                        if (next_a > 0.0001f) {
-                            col_r = (col_r * col_a * (1.0f - env_share) + wp_r * env_share) / next_a;
-                            col_g = (col_g * col_a * (1.0f - env_share) + wp_g * env_share) / next_a;
-                            col_b = (col_b * col_a * (1.0f - env_share) + wp_b * env_share) / next_a;
+                    if (self_backdrop) {
+                        glass_color_boost(&wp_r, &wp_g, &wp_b,
+                                          obscure ? 1.24f : 1.30f, 1.0f);
+                        if (!light_mode) {
+                            float luma = wp_r * 0.2126f + wp_g * 0.7152f +
+                                         wp_b * 0.0722f;
+                            float density = 0.35f + 0.65f * opacity;
+
+                            if (obscure) {
+                                float hi = smoothstepf(0.45f, 0.90f, luma);
+                                float hi_att = 1.0f - 0.42f * hi * density;
+                                float gamma = 1.0f + 0.22f * density;
+                                float tr = (wp_r > 0.0f ? powf(wp_r, gamma) : 0.0f) *
+                                           (1.0f - 0.52f * density) * hi_att;
+                                float tg = (wp_g > 0.0f ? powf(wp_g, gamma) : 0.0f) *
+                                           (1.0f - 0.47f * density) * hi_att;
+                                float tb = (wp_b > 0.0f ? powf(wp_b, gamma) : 0.0f) *
+                                           (1.0f - 0.36f * density) * hi_att;
+                                float gloss = (0.042f * (1.0f - smoothstepf(0.0f, 0.42f, v_win)) +
+                                               0.008f) * density;
+
+                                col_r = clampf(tr + 0.55f * gloss, 0.0f, 1.0f);
+                                col_g = clampf(tg + 0.70f * gloss, 0.0f, 1.0f);
+                                col_b = clampf(tb + 1.00f * gloss, 0.0f, 1.0f);
+                            } else {
+                                float tr = clampf(wp_r * 1.08f, 0.0f, 1.0f);
+                                float tg = clampf(wp_g * 1.08f, 0.0f, 1.0f);
+                                float tb = clampf(wp_b * 1.10f, 0.0f, 1.0f);
+                                float gloss = (0.095f * (1.0f - smoothstepf(0.0f, 0.48f, v_win)) +
+                                               0.020f) * density;
+
+                                col_r = clampf(tr * (1.0f - gloss * 0.5f) + 0.85f * gloss,
+                                               0.0f, 1.0f);
+                                col_g = clampf(tg * (1.0f - gloss * 0.5f) + 0.92f * gloss,
+                                               0.0f, 1.0f);
+                                col_b = clampf(tb * (1.0f - gloss * 0.5f) + 1.00f * gloss,
+                                               0.0f, 1.0f);
+                            }
+                        } else {
+                            float frost = clampf((obscure ? 0.52f : 0.36f) * opacity,
+                                                 0.0f, 0.85f);
+
+                            col_r = clampf(wp_r * 1.06f, 0.0f, 1.0f) * (1.0f - frost) +
+                                    0.96f * frost;
+                            col_g = clampf(wp_g * 1.06f, 0.0f, 1.0f) * (1.0f - frost) +
+                                    0.98f * frost;
+                            col_b = clampf(wp_b * 1.06f, 0.0f, 1.0f) * (1.0f - frost) +
+                                    1.00f * frost;
                         }
-                        col_a = next_a;
+                        col_a = opacity >= 0.15f ? 1.0f
+                                                 : clampf(opacity / 0.15f, 0.0f, 1.0f);
+                    } else {
+                        float wp_bright = obscure ? (light_mode ? 0.92f : 0.28f)
+                                                  : (light_mode ? 1.04f : glass->optics.brightness);
+                        float env_share = obscure ? (0.08f * edge_q)
+                                                  : (0.02f + 0.24f * edge_q);
+
+                        if (obscure && !light_mode) {
+                            float raw_r, raw_g, raw_b, raw_luma;
+                            float hotspot, damper, next_a;
+
+                            sample_bilinear_rgb(glass->wallpaper_rgb,
+                                                glass->wallpaper_w,
+                                                glass->wallpaper_h,
+                                                bg_u, bg_v,
+                                                &raw_r, &raw_g, &raw_b);
+                            raw_luma = raw_r * 0.2126f + raw_g * 0.7152f +
+                                       raw_b * 0.0722f;
+                            hotspot = smoothstepf(0.42f, 0.85f, raw_luma);
+                            damper = 0.48f * hotspot * opacity;
+                            next_a = col_a + damper * (1.0f - col_a);
+                            if (next_a > 0.0001f) {
+                                col_r = (col_r * col_a * (1.0f - damper) +
+                                         0.015f * damper) / next_a;
+                                col_g = (col_g * col_a * (1.0f - damper) +
+                                         0.020f * damper) / next_a;
+                                col_b = (col_b * col_a * (1.0f - damper) +
+                                         0.040f * damper) / next_a;
+                            }
+                            col_a = next_a;
+                        }
+                        glass_color_boost(&wp_r, &wp_g, &wp_b,
+                                          glass->optics.saturation, wp_bright);
+                        env_share *= (0.35f + 0.65f * opacity);
+                        if (env_share > 0.0005f) {
+                            float next_a = col_a + env_share * (1.0f - col_a);
+                            if (next_a > 0.0001f) {
+                                col_r = (col_r * col_a * (1.0f - env_share) +
+                                         wp_r * env_share) / next_a;
+                                col_g = (col_g * col_a * (1.0f - env_share) +
+                                         wp_g * env_share) / next_a;
+                                col_b = (col_b * col_a * (1.0f - env_share) +
+                                         wp_b * env_share) / next_a;
+                            }
+                            col_a = next_a;
+                        }
                     }
                 } else if (edge_q > 0.001f) {
                     float prism_scale = obscure ? 0.35f : 1.0f;
@@ -1272,10 +1460,6 @@ void glass_draw_material(Glass *glass, SDL_Renderer *renderer,
     float fw = (float)width;
     float fh = (float)height;
 
-    (void)pointer_valid;
-    (void)pointer_x;
-    (void)pointer_y;
-
     if (!glass || !renderer || width <= 0 || height <= 0)
         return;
 
@@ -1305,7 +1489,7 @@ void glass_draw_material(Glass *glass, SDL_Renderer *renderer,
             return;
     }
 
-    /* Composite optical body + bevel refraction + vertical glass veil. */
+    /* 1. Composite optical body + bevel refraction + vertical glass veil. */
     if (radius <= 0) {
         SDL_FRect full = { 0.0f, 0.0f, fw, fh };
         SDL_RenderTexture(renderer, glass->body_tex, NULL, &full);
@@ -1335,6 +1519,95 @@ void glass_draw_material(Glass *glass, SDL_Renderer *renderer,
         c_src = (SDL_FRect){ fr, fr, fr, fr };
         c_dst = (SDL_FRect){ fw - fr, fh - fr, fr, fr };
         SDL_RenderTexture(renderer, glass->corner_tex, &c_src, &c_dst);
+    }
+
+    /* 2. Dual-contour silhouette for Liquid Glass (docs/glass-materials.md &
+     * GlassRim.qml): outer neutral keyline + inner opposing-light specular rim
+     * with fluid pointer-proximity catchlight. Mica/Acrylic draw their own
+     * CHROME_PANEL_BORDER in render.c. */
+    if (material == GLASS_MATERIAL_GLASS ||
+        material == GLASS_MATERIAL_GLASS_DARK) {
+        bool obscure = material == GLASS_MATERIAL_GLASS_DARK;
+        bool light_mode = ((int)base_bg.r + (int)base_bg.g + (int)base_bg.b) > 384;
+        float rim_scale = 0.45f + 0.55f * opacity;
+        float fr = (float)radius;
+        float kw = glass->keyline_width;
+        float rw = glass->rim_width;
+        float inset = kw;
+        SDL_Color keyline_col = {
+            0, 0, 0,
+            (Uint8)((obscure ? (light_mode ? 88.0f : 122.0f)
+                             : (light_mode ? 78.0f : 96.0f)) *
+                    rim_scale + 0.5f)
+        };
+        SDL_FColor kfc = to_fcolor(keyline_col, 1.0f);
+
+        /* 2a. Outer keyline. */
+        draw_quad_gradient(renderer, glass->white_tex, fr, 0.0f, fw - fr, kw,
+                           kfc, kfc, kfc, kfc);
+        draw_quad_gradient(renderer, glass->white_tex, fr, fh - kw, fw - fr, fh,
+                           kfc, kfc, kfc, kfc);
+        draw_quad_gradient(renderer, glass->white_tex, 0.0f, fr, kw, fh - fr,
+                           kfc, kfc, kfc, kfc);
+        draw_quad_gradient(renderer, glass->white_tex, fw - kw, fr, fw, fh - fr,
+                           kfc, kfc, kfc, kfc);
+        if (radius > 0) {
+            draw_corner_mask(renderer, glass->keyline_corner, 0.0f, 0.0f, fr,
+                             keyline_col, SDL_FLIP_NONE);
+            draw_corner_mask(renderer, glass->keyline_corner, fw - fr, 0.0f, fr,
+                             keyline_col, SDL_FLIP_HORIZONTAL);
+            draw_corner_mask(renderer, glass->keyline_corner, 0.0f, fh - fr, fr,
+                             keyline_col, SDL_FLIP_VERTICAL);
+            draw_corner_mask(renderer, glass->keyline_corner, fw - fr, fh - fr, fr,
+                             keyline_col, SDL_FLIP_HORIZONTAL | SDL_FLIP_VERTICAL);
+        }
+
+        /* 2b. Inner opposing-light specular contour + pointer catchlight. */
+        draw_rim_run(renderer, glass->white_tex,
+                     fr, inset, fw - fr, inset + rw, true,
+                     0.0f, 0.0f, fw, fh, light_mode, obscure,
+                     pointer_valid, pointer_x, pointer_y, rim_scale);
+        draw_rim_run(renderer, glass->white_tex,
+                     fr, fh - inset - rw, fw - fr, fh - inset, true,
+                     0.0f, 0.0f, fw, fh, light_mode, obscure,
+                     pointer_valid, pointer_x, pointer_y, rim_scale);
+        draw_rim_run(renderer, glass->white_tex,
+                     inset, fr, inset + rw, fh - fr, false,
+                     0.0f, 0.0f, fw, fh, light_mode, obscure,
+                     pointer_valid, pointer_x, pointer_y, rim_scale);
+        draw_rim_run(renderer, glass->white_tex,
+                     fw - inset - rw, fr, fw - inset, fh - fr, false,
+                     0.0f, 0.0f, fw, fh, light_mode, obscure,
+                     pointer_valid, pointer_x, pointer_y, rim_scale);
+
+        if (radius > 0) {
+            SDL_Color c_tl = glass_rim_color(
+                fr * 0.3f, fr * 0.3f, fw, fh, light_mode, obscure,
+                pointer_valid, pointer_x, pointer_y);
+            SDL_Color c_tr = glass_rim_color(
+                fw - fr * 0.3f, fr * 0.3f, fw, fh, light_mode, obscure,
+                pointer_valid, pointer_x, pointer_y);
+            SDL_Color c_bl = glass_rim_color(
+                fr * 0.3f, fh - fr * 0.3f, fw, fh, light_mode, obscure,
+                pointer_valid, pointer_x, pointer_y);
+            SDL_Color c_br = glass_rim_color(
+                fw - fr * 0.3f, fh - fr * 0.3f, fw, fh, light_mode, obscure,
+                pointer_valid, pointer_x, pointer_y);
+
+            c_tl.a = (Uint8)((float)c_tl.a * rim_scale + 0.5f);
+            c_tr.a = (Uint8)((float)c_tr.a * rim_scale + 0.5f);
+            c_bl.a = (Uint8)((float)c_bl.a * rim_scale + 0.5f);
+            c_br.a = (Uint8)((float)c_br.a * rim_scale + 0.5f);
+
+            draw_corner_mask(renderer, glass->rim_corner, 0.0f, 0.0f, fr,
+                             c_tl, SDL_FLIP_NONE);
+            draw_corner_mask(renderer, glass->rim_corner, fw - fr, 0.0f, fr,
+                             c_tr, SDL_FLIP_HORIZONTAL);
+            draw_corner_mask(renderer, glass->rim_corner, 0.0f, fh - fr, fr,
+                             c_bl, SDL_FLIP_VERTICAL);
+            draw_corner_mask(renderer, glass->rim_corner, fw - fr, fh - fr, fr,
+                             c_br, SDL_FLIP_HORIZONTAL | SDL_FLIP_VERTICAL);
+        }
     }
 }
 
