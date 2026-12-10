@@ -128,6 +128,7 @@ if (-not $SkipSelfTest) {
     $process = Start-Process -FilePath (Join-Path $stage 'termica.exe') `
         -ArgumentList '--selftest' -WorkingDirectory $stage -NoNewWindow `
         -RedirectStandardOutput $log -PassThru
+    $null = $process.Handle
     $process.WaitForExit()
     $output = Get-Content -LiteralPath $log -Raw
     Remove-Item -LiteralPath $log -Force
