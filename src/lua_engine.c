@@ -2337,6 +2337,12 @@ static bool extract_window(lua_State *L, int table_idx, Settings *s,
                     lua_pop(L, 2);
                     return false;
                 }
+            } else if (strcmp(key, "panel_radius") == 0) {
+                if (!read_window_int(L, 0.0, 24.0, &s->panel_radius)) {
+                    set_error(err, cap, "invalid window.panel_radius");
+                    lua_pop(L, 2);
+                    return false;
+                }
             } else if (strcmp(key, "statusbar") == 0) {
                 if (lua_type(L, -1) != LUA_TBOOLEAN) {
                     set_error(err, cap, "invalid window.statusbar");

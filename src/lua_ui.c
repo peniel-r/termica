@@ -18,7 +18,6 @@ typedef struct LuaUiPanel {
     int           on_build_ref;
     int           on_event_ref;
     bool          disabled;
-    bool          registered;
 } LuaUiPanel;
 
 typedef struct LuaFsPending {
@@ -45,10 +44,6 @@ LuaUiState *lua_ui_create(void)
     LuaUiState *ui = calloc(1, sizeof *ui);
     if (!ui)
         return NULL;
-    for (int i = 0; i < UI_MAX_PANELS; i++) {
-        ui->panels[i].on_build_ref = LUA_NOREF;
-        ui->panels[i].on_event_ref = LUA_NOREF;
-    }
     for (int i = 0; i < (int)(FS_QUEUE_CAP * 2); i++)
         ui->fs_pending[i].cb_ref = LUA_NOREF;
     return ui;
@@ -83,7 +78,7 @@ static int find_lua_panel(const LuaUiState *ui, const char *id)
     if (!ui || !id || !id[0])
         return -1;
     for (int i = 0; i < ui->panel_count; i++) {
-        if (ui->panels[i].registered && strcmp(ui->panels[i].cfg.id, id) == 0)
+        if (strcmp(ui->panels[i].cfg.id, id) == 0)
             return i;
     }
     return -1;
@@ -519,6 +514,34 @@ static int l_ui_set_scroll(lua_State *L)
 /* termica.panel.*                                                           */
 /* ------------------------------------------------------------------------- */
 
+static bool panel_callback_matches(lua_State *L, int ref, int index)
+{
+    if (ref == LUA_NOREF)
+        return false;
+    index = lua_absindex(L, index);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+    bool matches = lua_rawequal(L, index, -1);
+    lua_pop(L, 1);
+    return matches;
+}
+
+static bool set_panel_callback(lua_State *L, int *ref, int index)
+{
+    if (lua_isfunction(L, index)) {
+        if (panel_callback_matches(L, *ref, index))
+            return false;
+        lua_pushvalue(L, index);
+        luaL_unref(L, LUA_REGISTRYINDEX, *ref);
+        *ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    } else {
+        if (*ref == LUA_NOREF)
+            return false;
+        luaL_unref(L, LUA_REGISTRYINDEX, *ref);
+        *ref = LUA_NOREF;
+    }
+    return true;
+}
+
 static int l_panel_register(lua_State *L)
 {
     LuaEngine *engine = lua_engine_from_state(L);
@@ -532,96 +555,91 @@ static int l_panel_register(lua_State *L)
     if (!id[0])
         return luaL_error(L, "panel.register requires non-empty id");
 
-    int idx = find_lua_panel(ui, id);
+    UiPanelConfig cfg = {0};
+    SDL_strlcpy(cfg.id, id, sizeof cfg.id);
+
+    lua_getfield(L, 1, "title");
+    const char *title = lua_tostring(L, -1);
+    SDL_strlcpy(cfg.title, title ? title : id, sizeof cfg.title);
+    lua_pop(L, 1);
+
+    lua_getfield(L, 1, "dock");
+    cfg.dock = parse_dock(lua_tostring(L, -1));
+    lua_pop(L, 1);
+
+    lua_getfield(L, 1, "width");      cfg.width = (float)luaL_optnumber(L, -1, 260.0);      lua_pop(L, 1);
+    lua_getfield(L, 1, "height");     cfg.height = (float)luaL_optnumber(L, -1, 200.0);     lua_pop(L, 1);
+    lua_getfield(L, 1, "min_width");  cfg.min_width = (float)luaL_optnumber(L, -1, 140.0);  lua_pop(L, 1);
+    lua_getfield(L, 1, "max_width");  cfg.max_width = (float)luaL_optnumber(L, -1, 640.0);  lua_pop(L, 1);
+    lua_getfield(L, 1, "min_height"); cfg.min_height = (float)luaL_optnumber(L, -1, 80.0);  lua_pop(L, 1);
+    lua_getfield(L, 1, "max_height"); cfg.max_height = (float)luaL_optnumber(L, -1, 600.0);  lua_pop(L, 1);
+    lua_getfield(L, 1, "x");          cfg.x = (float)luaL_optnumber(L, -1, 40.0);           lua_pop(L, 1);
+    lua_getfield(L, 1, "y");          cfg.y = (float)luaL_optnumber(L, -1, 40.0);           lua_pop(L, 1);
+    lua_getfield(L, 1, "z_index");    cfg.z_index = (int)luaL_optinteger(L, -1, 0);         lua_pop(L, 1);
+
+    lua_getfield(L, 1, "visible");
+    cfg.visible = lua_isnil(L, -1) ? true : lua_toboolean(L, -1);
+    lua_pop(L, 1);
+
+    lua_getfield(L, 1, "focusable");
+    cfg.focusable = lua_isnil(L, -1) ? true : lua_toboolean(L, -1);
+    lua_pop(L, 1);
+
+    lua_getfield(L, 1, "resizable");
+    cfg.resizable = lua_isnil(L, -1) ? true : lua_toboolean(L, -1);
+    lua_pop(L, 1);
+
+    lua_getfield(L, 1, "glass");
+    cfg.glass = lua_isnil(L, -1) ? true : lua_toboolean(L, -1);
+    lua_pop(L, 1);
+
+    lua_getfield(L, 1, "scrollable");
+    cfg.scrollable = lua_toboolean(L, -1);
+    lua_pop(L, 1);
+
+    lua_getfield(L, 1, "on_build");
+    lua_getfield(L, 1, "on_event");
+
+    int idx = find_lua_panel(ui, cfg.id);
     if (idx < 0) {
         if (ui->panel_count >= UI_MAX_PANELS)
             return luaL_error(L, "too many registered panels (max %d)", UI_MAX_PANELS);
         idx = ui->panel_count++;
-    } else {
-        if (ui->panels[idx].on_build_ref != LUA_NOREF)
-            luaL_unref(L, LUA_REGISTRYINDEX, ui->panels[idx].on_build_ref);
-        if (ui->panels[idx].on_event_ref != LUA_NOREF)
-            luaL_unref(L, LUA_REGISTRYINDEX, ui->panels[idx].on_event_ref);
+        ui->panels[idx] = (LuaUiPanel){ .on_build_ref = LUA_NOREF, .on_event_ref = LUA_NOREF };
     }
-
     LuaUiPanel *p = &ui->panels[idx];
-    memset(p, 0, sizeof *p);
-    p->on_build_ref = LUA_NOREF;
-    p->on_event_ref = LUA_NOREF;
-    p->registered = true;
-    SDL_strlcpy(p->cfg.id, id, sizeof p->cfg.id);
-    lua_pop(L, 1); /* id */
-
-    lua_getfield(L, 1, "title");
-    const char *title = lua_tostring(L, -1);
-    SDL_strlcpy(p->cfg.title, title ? title : id, sizeof p->cfg.title);
-    lua_pop(L, 1);
-
-    lua_getfield(L, 1, "dock");
-    p->cfg.dock = parse_dock(lua_tostring(L, -1));
-    lua_pop(L, 1);
-
-    lua_getfield(L, 1, "width");      p->cfg.width = (float)luaL_optnumber(L, -1, 260.0);      lua_pop(L, 1);
-    lua_getfield(L, 1, "height");     p->cfg.height = (float)luaL_optnumber(L, -1, 200.0);     lua_pop(L, 1);
-    lua_getfield(L, 1, "min_width");  p->cfg.min_width = (float)luaL_optnumber(L, -1, 140.0);  lua_pop(L, 1);
-    lua_getfield(L, 1, "max_width");  p->cfg.max_width = (float)luaL_optnumber(L, -1, 640.0);  lua_pop(L, 1);
-    lua_getfield(L, 1, "min_height"); p->cfg.min_height = (float)luaL_optnumber(L, -1, 80.0);  lua_pop(L, 1);
-    lua_getfield(L, 1, "max_height"); p->cfg.max_height = (float)luaL_optnumber(L, -1, 600.0); lua_pop(L, 1);
-    lua_getfield(L, 1, "x");          p->cfg.x = (float)luaL_optnumber(L, -1, 40.0);           lua_pop(L, 1);
-    lua_getfield(L, 1, "y");          p->cfg.y = (float)luaL_optnumber(L, -1, 40.0);           lua_pop(L, 1);
-    lua_getfield(L, 1, "z_index");    p->cfg.z_index = (int)luaL_optinteger(L, -1, 0);         lua_pop(L, 1);
-
-    lua_getfield(L, 1, "visible");
-    p->cfg.visible = lua_isnil(L, -1) ? true : lua_toboolean(L, -1);
-    lua_pop(L, 1);
-
-    lua_getfield(L, 1, "focusable");
-    p->cfg.focusable = lua_isnil(L, -1) ? true : lua_toboolean(L, -1);
-    lua_pop(L, 1);
-
-    lua_getfield(L, 1, "resizable");
-    p->cfg.resizable = lua_isnil(L, -1) ? true : lua_toboolean(L, -1);
-    lua_pop(L, 1);
-
-    lua_getfield(L, 1, "glass");
-    p->cfg.glass = lua_isnil(L, -1) ? true : lua_toboolean(L, -1);
-    lua_pop(L, 1);
-
-    lua_getfield(L, 1, "scrollable");
-    p->cfg.scrollable = lua_toboolean(L, -1);
-    lua_pop(L, 1);
-
-    lua_getfield(L, 1, "on_build");
-    if (lua_isfunction(L, -1))
-        p->on_build_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    else
-        lua_pop(L, 1);
-
-    lua_getfield(L, 1, "on_event");
-    if (lua_isfunction(L, -1))
-        p->on_event_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    else
-        lua_pop(L, 1);
+    bool build_changed = set_panel_callback(L, &p->on_build_ref, -2) || p->disabled;
+    set_panel_callback(L, &p->on_event_ref, -1);
+    p->disabled = false;
+    p->cfg = cfg;
 
     App *app = lua_engine_app(engine);
     if (app && app->ui_layout) {
-        ui_layout_upsert_panel(app->ui_layout, &p->cfg);
-        app->needs_redraw = true;
+        ui_layout_upsert_panel(app->ui_layout, &cfg);
+        if (build_changed)
+            ui_layout_mark_dirty(app->ui_layout, cfg.id);
     }
     lua_pushboolean(L, true);
     return 1;
+}
+
+static int check_panel_arg(lua_State *L, LuaUiState *ui, const char **id)
+{
+    *id = luaL_checkstring(L, 1);
+    int idx = find_lua_panel(ui, *id);
+    if (idx < 0)
+        lua_pushboolean(L, false);
+    return idx;
 }
 
 static int l_panel_unregister(lua_State *L)
 {
     LuaEngine *engine = lua_engine_from_state(L);
     LuaUiState *ui = ui_from_engine(engine);
-    const char *id = luaL_checkstring(L, 1);
-    int idx = find_lua_panel(ui, id);
-    if (idx < 0) {
-        lua_pushboolean(L, false);
+    const char *id;
+    int idx = check_panel_arg(L, ui, &id);
+    if (idx < 0)
         return 1;
-    }
     if (ui->panels[idx].on_build_ref != LUA_NOREF)
         luaL_unref(L, LUA_REGISTRYINDEX, ui->panels[idx].on_build_ref);
     if (ui->panels[idx].on_event_ref != LUA_NOREF)
@@ -631,12 +649,8 @@ static int l_panel_unregister(lua_State *L)
     ui->panel_count--;
 
     App *app = lua_engine_app(engine);
-    if (app && app->ui_layout) {
+    if (app && app->ui_layout)
         ui_layout_remove_panel(app->ui_layout, id);
-        if (app->window)
-            app_refit_layout(app);
-        app->needs_redraw = true;
-    }
     lua_pushboolean(L, true);
     return 1;
 }
@@ -645,22 +659,16 @@ static int set_panel_visibility(lua_State *L, int mode /* 0=hide, 1=show, 2=togg
 {
     LuaEngine *engine = lua_engine_from_state(L);
     LuaUiState *ui = ui_from_engine(engine);
-    const char *id = luaL_checkstring(L, 1);
-    int idx = find_lua_panel(ui, id);
-    if (idx < 0) {
-        lua_pushboolean(L, false);
+    const char *id;
+    int idx = check_panel_arg(L, ui, &id);
+    if (idx < 0)
         return 1;
-    }
     bool next = (mode == 2) ? !ui->panels[idx].cfg.visible : (mode == 1);
     ui->panels[idx].cfg.visible = next;
 
     App *app = lua_engine_app(engine);
-    if (app && app->ui_layout) {
+    if (app && app->ui_layout)
         ui_layout_set_visible(app->ui_layout, id, next);
-        if (app->window)
-            app_refit_layout(app);
-        app->needs_redraw = true;
-    }
     lua_pushboolean(L, next);
     return 1;
 }
@@ -700,11 +708,6 @@ static int l_panel_set_size(lua_State *L)
     }
     App *app = lua_engine_app(engine);
     bool ok = (app && app->ui_layout) ? ui_layout_set_size(app->ui_layout, id, w, h) : (idx >= 0);
-    if (ok && app) {
-        if (app->window)
-            app_refit_layout(app);
-        app->needs_redraw = true;
-    }
     lua_pushboolean(L, ok);
     return 1;
 }
@@ -715,8 +718,6 @@ static int l_panel_focus(lua_State *L)
     const char *id = lua_isnoneornil(L, 1) ? NULL : luaL_checkstring(L, 1);
     App *app = lua_engine_app(engine);
     bool ok = (app && app->ui_layout) ? ui_layout_focus_panel(app->ui_layout, id) : false;
-    if (app)
-        app->needs_redraw = true;
     lua_pushboolean(L, ok);
     return 1;
 }
@@ -738,10 +739,8 @@ static int l_panel_mark_dirty(lua_State *L)
     LuaEngine *engine = lua_engine_from_state(L);
     const char *id = lua_isnoneornil(L, 1) ? NULL : lua_tostring(L, 1);
     App *app = lua_engine_app(engine);
-    if (app && app->ui_layout) {
+    if (app && app->ui_layout)
         ui_layout_mark_dirty(app->ui_layout, id);
-        app->needs_redraw = true;
-    }
     return 0;
 }
 
@@ -902,50 +901,46 @@ static int l_workspace_apply_layout(lua_State *L)
         return 1;
     }
 
-    bool changed = false;
     lua_getfield(L, 1, "panels");
     if (lua_istable(L, -1)) {
         int n = (int)luaL_len(L, -1);
         for (int i = 1; i <= n; i++) {
             lua_rawgeti(L, -1, i);
             if (lua_istable(L, -1)) {
-                lua_getfield(L, -1, "id");
+                int spec = lua_gettop(L);
+                lua_getfield(L, spec, "id");
                 const char *id = lua_tostring(L, -1);
+                lua_getfield(L, spec, "visible");
+                bool has_visible = !lua_isnil(L, -1);
+                bool visible = lua_toboolean(L, -1);
                 lua_pop(L, 1);
-                if (id && id[0]) {
-                    int idx = find_lua_panel(ui, id);
-                    if (idx >= 0) {
-                        LuaUiPanel *lp = &ui->panels[idx];
-                        lua_getfield(L, -1, "visible");
-                        if (!lua_isnil(L, -1)) {
-                            lp->cfg.visible = lua_toboolean(L, -1);
-                            ui_layout_set_visible(app->ui_layout, id, lp->cfg.visible);
-                            changed = true;
-                        }
-                        lua_pop(L, 1);
+                lua_getfield(L, spec, "dock");
+                const char *dock = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : NULL;
+                lua_getfield(L, spec, "width");
+                float w = lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : 0.0f;
+                lua_pop(L, 1);
+                lua_getfield(L, spec, "height");
+                float h = lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : 0.0f;
+                lua_pop(L, 1);
 
-                        lua_getfield(L, -1, "dock");
-                        if (lua_type(L, -1) == LUA_TSTRING) {
-                            lp->cfg.dock = parse_dock(lua_tostring(L, -1));
-                            ui_layout_upsert_panel(app->ui_layout, &lp->cfg);
-                            changed = true;
-                        }
-                        lua_pop(L, 1);
-
-                        lua_getfield(L, -1, "width");
-                        float w = lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : 0.0f;
-                        lua_pop(L, 1);
-                        lua_getfield(L, -1, "height");
-                        float h = lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : 0.0f;
-                        lua_pop(L, 1);
-                        if (w > 0.0f || h > 0.0f) {
-                            if (w > 0.0f) lp->cfg.width = w;
-                            if (h > 0.0f) lp->cfg.height = h;
-                            ui_layout_set_size(app->ui_layout, id, w, h);
-                            changed = true;
-                        }
+                int idx = find_lua_panel(ui, id);
+                if (idx >= 0) {
+                    UiPanelConfig *cfg = &ui->panels[idx].cfg;
+                    if (has_visible) {
+                        cfg->visible = visible;
+                        ui_layout_set_visible(app->ui_layout, id, visible);
+                    }
+                    if (dock) {
+                        cfg->dock = parse_dock(dock);
+                        ui_layout_upsert_panel(app->ui_layout, cfg);
+                    }
+                    if (w > 0.0f || h > 0.0f) {
+                        if (w > 0.0f) cfg->width = w;
+                        if (h > 0.0f) cfg->height = h;
+                        ui_layout_set_size(app->ui_layout, id, w, h);
                     }
                 }
+                lua_pop(L, 2); /* dock and id */
             }
             lua_pop(L, 1);
         }
@@ -965,19 +960,11 @@ static int l_workspace_apply_layout(lua_State *L)
                     (void)app_split_pane(app, SPLIT_LEFT_RIGHT);
                 else if (dir && (strcmp(dir, "bottom") == 0 || strcmp(dir, "vertical") == 0))
                     (void)app_split_pane(app, SPLIT_TOP_BOTTOM);
-                changed = true;
             }
             lua_pop(L, 1);
         }
     }
     lua_pop(L, 1);
-
-    if (changed) {
-        ui_layout_mark_dirty(app->ui_layout, NULL);
-        if (app->window)
-            app_refit_layout(app);
-        app->needs_redraw = true;
-    }
     lua_pushboolean(L, true);
     return 1;
 }
@@ -985,6 +972,17 @@ static int l_workspace_apply_layout(lua_State *L)
 /* ------------------------------------------------------------------------- */
 /* Build & Event Dispatch                                                    */
 /* ------------------------------------------------------------------------- */
+
+static void disable_panel_callback(LuaUiState *ui, lua_State *L, const char *id,
+                                   int callback, bool build)
+{
+    int idx = find_lua_panel(ui, id);
+    if (idx < 0)
+        return;
+    LuaUiPanel *p = &ui->panels[idx];
+    if (panel_callback_matches(L, build ? p->on_build_ref : p->on_event_ref, callback))
+        p->disabled = true;
+}
 
 static bool on_build_panel(App *app, UiLayoutState *state,
                            const UiPanelConfig *panel, void *user_data)
@@ -1004,6 +1002,9 @@ static bool on_build_panel(App *app, UiLayoutState *state,
         lua_pop(L, 1);
         return false;
     }
+    /* The callback may remove or replace this panel, invalidating idx/ref. */
+    int callback = lua_gettop(L);
+    lua_pushvalue(L, callback);
 
     LuaUiBuilderProxy *proxy = (LuaUiBuilderProxy *)lua_newuserdatauv(L, sizeof *proxy, 0);
     proxy->layout = state;
@@ -1038,11 +1039,10 @@ static bool on_build_panel(App *app, UiLayoutState *state,
         fprintf(stderr, "lua panel '%s' on_build: %s\n",
                 panel->id, err ? err : "error");
         toast_show(TOAST_WARNING, "Lua panel build failed; disabled until reload");
-        lua_pop(L, 1);
-        ui->panels[idx].disabled = true;
-        return false;
+        disable_panel_callback(ui, L, panel->id, callback, true);
     }
-    return true;
+    lua_settop(L, callback - 1);
+    return status == LUA_OK;
 }
 
 static bool on_panel_event(App *app, const UiEvent *ev, void *user_data)
@@ -1063,6 +1063,10 @@ static bool on_panel_event(App *app, const UiEvent *ev, void *user_data)
         lua_pop(L, 1);
         return false;
     }
+    int callback = lua_gettop(L);
+    lua_pushvalue(L, callback);
+    char panel_id[UI_MAX_ID_LEN];
+    SDL_strlcpy(panel_id, ev->panel_id, sizeof panel_id);
 
     lua_createtable(L, 0, 9);
     lua_pushstring(L, ev->type ? ev->type : "");
@@ -1096,14 +1100,12 @@ static bool on_panel_event(App *app, const UiEvent *ev, void *user_data)
     if (status != LUA_OK) {
         const char *err = lua_tostring(L, -1);
         fprintf(stderr, "lua panel '%s' on_event: %s\n",
-                ev->panel_id, err ? err : "error");
+                panel_id, err ? err : "error");
         toast_show(TOAST_WARNING, "Lua panel event failed; disabled until reload");
-        lua_pop(L, 1);
-        ui->panels[idx].disabled = true;
-        return false;
+        disable_panel_callback(ui, L, panel_id, callback, false);
     }
-    bool consumed = lua_toboolean(L, -1);
-    lua_pop(L, 1);
+    bool consumed = status == LUA_OK && lua_toboolean(L, -1);
+    lua_settop(L, callback - 1);
     return consumed;
 }
 
@@ -1213,10 +1215,8 @@ void lua_ui_sync_after_reload(App *app)
     LuaUiState *ui = ui_from_engine(app->lua);
     if (!ui)
         return;
-    for (int i = 0; i < ui->panel_count; i++) {
-        if (ui->panels[i].registered)
-            ui_layout_upsert_panel(app->ui_layout, &ui->panels[i].cfg);
-    }
+    for (int i = 0; i < ui->panel_count; i++)
+        ui_layout_upsert_panel(app->ui_layout, &ui->panels[i].cfg);
     ui_layout_mark_dirty(app->ui_layout, NULL);
 }
 

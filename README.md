@@ -89,7 +89,7 @@ See [docs/configuration.md](docs/configuration.md#default-key-bindings) for all 
 
 | Document | Contents |
 |---|---|
-| [docs/building.md](docs/building.md) | Build prerequisites, Windows/Linux/macOS/WSLg, release zips, CLI, tests |
+| [docs/building.md](docs/building.md) | Build prerequisites, platform guides, releases, CLI, tests, and [code duplication review](docs/building.md#code-duplication-review) |
 | [docs/scripting.md](docs/scripting.md) | `termica.lua` API, `require()` modules, callbacks, 2D `DrawContext`, Clay UI panels & async filesystem, watchdogs |
 | [docs/multiplexer.md](docs/multiplexer.md) | Split panes, workspaces, named saves, and live daemon sessions |
 | [docs/configuration.md](docs/configuration.md) | Generated reference for `termica.lua`, `statusbar.toml`, `top_bar.toml`, and keys |

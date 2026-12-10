@@ -1,5 +1,6 @@
 #define TERMICA_UI_NEEDS_CLAY
 #include "ui_internal.h"
+#include "app.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,17 +13,11 @@ enum {
 };
 
 typedef struct UiInteractiveEntry {
+    /* stringId.chars is arena-backed for the current solve. */
     Clay_ElementId clay_id;
     char           panel_id[UI_MAX_ID_LEN];
-    char           elem_id[UI_MAX_ID_LEN];
     int            z_index;
 } UiInteractiveEntry;
-
-typedef struct UiScrollEntry {
-    Clay_ElementId clay_id;
-    char           panel_id[UI_MAX_ID_LEN];
-    char           elem_id[UI_MAX_ID_LEN];
-} UiScrollEntry;
 
 struct UiLayoutState {
     UiPanelConfig panels[UI_MAX_PANELS];
@@ -52,11 +47,13 @@ struct UiLayoutState {
     int    last_cell_w;
     int    last_cell_h;
     float  last_scale;
+    float  panel_radius_px;
     float  cell_w;
     float  cell_h;
     float  status_w;
     float  status_h;
     bool   needs_resolve;
+    bool   solving;
 
     /* Pointer, scroll & sash drag state. */
     float    pointer_x;
@@ -82,7 +79,7 @@ struct UiLayoutState {
     int                build_panel_z;
     UiInteractiveEntry interactive[UI_MAX_INTERACTIVE];
     int                interactive_count;
-    UiScrollEntry      scroll_ids[UI_MAX_SCROLL_IDS];
+    Clay_ElementId     scroll_ids[UI_MAX_SCROLL_IDS];
     int                scroll_count;
 
     char focused_panel[UI_MAX_ID_LEN];
@@ -280,11 +277,34 @@ static float clamp_panel_dim(float v, float min_v, float max_v, float def_v)
     return v;
 }
 
+static bool panel_displaces_terminal(const UiPanelConfig *p)
+{
+    return p->visible && p->dock != UI_DOCK_FLOATING;
+}
+
+static float panel_dock_size(const UiPanelConfig *p)
+{
+    return p->dock == UI_DOCK_LEFT || p->dock == UI_DOCK_RIGHT ? p->width : p->height;
+}
+
+/* The caller has already matched the panel ID. Compare fields, not padding. */
+static bool panel_config_equal(const UiPanelConfig *a, const UiPanelConfig *b)
+{
+    return a->dock == b->dock && a->width == b->width && a->height == b->height &&
+           a->min_width == b->min_width && a->max_width == b->max_width &&
+           a->min_height == b->min_height && a->max_height == b->max_height &&
+           a->x == b->x && a->y == b->y && a->z_index == b->z_index &&
+           a->visible == b->visible && a->focusable == b->focusable &&
+           a->resizable == b->resizable && a->glass == b->glass &&
+           a->scrollable == b->scrollable && strcmp(a->title, b->title) == 0;
+}
+
 bool ui_layout_upsert_panel(UiLayoutState *state, const UiPanelConfig *cfg)
 {
     if (!state || !cfg || !cfg->id[0])
         return false;
     int idx = find_panel_index(state, cfg->id);
+    const UiPanelConfig *previous = idx >= 0 ? &state->panels[idx] : NULL;
     if (idx < 0) {
         if (state->panel_count >= UI_MAX_PANELS)
             return false;
@@ -293,6 +313,15 @@ bool ui_layout_upsert_panel(UiLayoutState *state, const UiPanelConfig *cfg)
     UiPanelConfig norm = *cfg;
     norm.width = clamp_panel_dim(norm.width, norm.min_width, norm.max_width, 260.0f);
     norm.height = clamp_panel_dim(norm.height, norm.min_height, norm.max_height, 200.0f);
+    if (previous && panel_config_equal(previous, &norm))
+        return true;
+    bool was_docked = previous && panel_displaces_terminal(previous);
+    bool will_dock = panel_displaces_terminal(&norm);
+    if (was_docked != will_dock ||
+        (was_docked && (previous->dock != norm.dock ||
+                        previous->resizable != norm.resizable ||
+                        panel_dock_size(previous) != panel_dock_size(&norm))))
+        state->pending_pty_refit = true;
     state->panels[idx] = norm;
     state->needs_resolve = true;
     return true;
@@ -303,6 +332,8 @@ bool ui_layout_remove_panel(UiLayoutState *state, const char *id)
     int idx = find_panel_index(state, id);
     if (idx < 0)
         return false;
+    if (panel_displaces_terminal(&state->panels[idx]))
+        state->pending_pty_refit = true;
     if (strcmp(state->focused_panel, id) == 0)
         state->focused_panel[0] = '\0';
     if (state->drag_panel_idx == idx)
@@ -313,7 +344,6 @@ bool ui_layout_remove_panel(UiLayoutState *state, const char *id)
         state->panels[i] = state->panels[i + 1];
     state->panel_count--;
     state->needs_resolve = true;
-    state->pending_pty_refit = true;
     return true;
 }
 
@@ -327,7 +357,8 @@ bool ui_layout_set_visible(UiLayoutState *state, const char *id, bool visible)
         if (!visible && strcmp(state->focused_panel, id) == 0)
             state->focused_panel[0] = '\0';
         state->needs_resolve = true;
-        state->pending_pty_refit = true;
+        if (state->panels[idx].dock != UI_DOCK_FLOATING)
+            state->pending_pty_refit = true;
     }
     return true;
 }
@@ -344,12 +375,17 @@ bool ui_layout_set_size(UiLayoutState *state, const char *id, float width, float
     if (idx < 0)
         return false;
     UiPanelConfig *p = &state->panels[idx];
-    if (width > 0.0f)
-        p->width = clamp_panel_dim(width, p->min_width, p->max_width, p->width);
-    if (height > 0.0f)
-        p->height = clamp_panel_dim(height, p->min_height, p->max_height, p->height);
-    state->needs_resolve = true;
-    state->pending_pty_refit = true;
+    float w = width > 0.0f ? clamp_panel_dim(width, p->min_width, p->max_width, p->width) : p->width;
+    float h = height > 0.0f ? clamp_panel_dim(height, p->min_height, p->max_height, p->height) : p->height;
+    if (w != p->width || h != p->height) {
+        float previous_dock_size = panel_dock_size(p);
+        p->width = w;
+        p->height = h;
+        if (p->visible)
+            state->needs_resolve = true;
+        if (panel_displaces_terminal(p) && panel_dock_size(p) != previous_dock_size)
+            state->pending_pty_refit = true;
+    }
     return true;
 }
 
@@ -357,6 +393,12 @@ void ui_layout_clear_panels(UiLayoutState *state)
 {
     if (!state)
         return;
+    for (int i = 0; i < state->panel_count; i++) {
+        if (panel_displaces_terminal(&state->panels[i])) {
+            state->pending_pty_refit = true;
+            break;
+        }
+    }
     state->panel_count = 0;
     state->focused_panel[0] = '\0';
     state->drag_panel_idx = -1;
@@ -412,6 +454,29 @@ bool ui_layout_has_visible_panels(const UiLayoutState *state)
             return true;
     }
     return false;
+}
+
+bool ui_layout_is_solving(const UiLayoutState *state)
+{
+    return state && state->solving;
+}
+
+void ui_layout_request_pty_refit(UiLayoutState *state)
+{
+    if (state)
+        state->pending_pty_refit = true;
+}
+
+bool ui_layout_has_pending_pty_refit(const UiLayoutState *state)
+{
+    return state && state->pending_pty_refit;
+}
+
+bool ui_layout_needs_frame(const UiLayoutState *state)
+{
+    return state && (state->pending_pty_refit ||
+                     (state->needs_resolve &&
+                      (state->last_cmds.length > 0 || ui_layout_has_visible_panels(state))));
 }
 
 void ui_layout_set_build_callback(UiLayoutState *state, UiPanelBuildFn fn, void *user_data)
@@ -537,12 +602,8 @@ bool ui_builder_open(UiLayoutState *state, const UiElementSpec *spec)
             if (sd.found && sd.scrollPosition)
                 decl.clip.childOffset = *sd.scrollPosition;
         }
-        if (spec->id && spec->id[0] && decl.id.id != 0 && state->scroll_count < UI_MAX_SCROLL_IDS) {
-            UiScrollEntry *se = &state->scroll_ids[state->scroll_count++];
-            se->clay_id = decl.id;
-            SDL_strlcpy(se->panel_id, state->build_panel_id, sizeof se->panel_id);
-            SDL_strlcpy(se->elem_id, spec->id, sizeof se->elem_id);
-        }
+        if (decl.id.id != 0 && state->scroll_count < UI_MAX_SCROLL_IDS)
+            state->scroll_ids[state->scroll_count++] = decl.id;
     }
 
     Clay__OpenElement();
@@ -556,7 +617,6 @@ bool ui_builder_open(UiLayoutState *state, const UiElementSpec *spec)
         SDL_strlcpy(ie->panel_id,
                     spec->panel_id && spec->panel_id[0] ? spec->panel_id : state->build_panel_id,
                     sizeof ie->panel_id);
-        SDL_strlcpy(ie->elem_id, spec->id, sizeof ie->elem_id);
         ie->z_index = state->build_panel_z + spec->z_index;
     }
     return true;
@@ -607,11 +667,26 @@ bool ui_builder_text(UiLayoutState *state, const char *utf8, size_t len,
     return true;
 }
 
-static void emit_panel_node(App *app, UiLayoutState *state,
-                            int panel_idx, float dock_w, float dock_h,
-                            int sash_px)
+static void emit_panel_sash(UiLayoutState *state, const char *panel_id,
+                            bool active, int width)
 {
-    const UiPanelConfig *p = &state->panels[panel_idx];
+    char sash_id[80];
+    SDL_snprintf(sash_id, sizeof sash_id, "__sash_%s", panel_id);
+    Clay_ElementDeclaration sash = {0};
+    sash.id = make_element_id(state, sash_id);
+    sash.layout.sizing.width = to_clay_axis((UiAxisSpec){ .kind = UI_SIZE_FIXED, .value = (float)width });
+    sash.layout.sizing.height = to_clay_axis((UiAxisSpec){ .kind = UI_SIZE_GROW });
+    if (active)
+        sash.backgroundColor = (Clay_Color){ 130, 180, 255, 110 };
+    Clay__OpenElement();
+    Clay__ConfigureOpenElementPtr(&sash);
+    Clay__CloseElement();
+}
+
+static void emit_panel_node(App *app, UiLayoutState *state,
+                            const UiPanelConfig *p, UiSurfaceTag *tag, bool sash_active,
+                            float dock_w, float dock_h, int sash_px)
+{
     bool is_floating = (p->dock == UI_DOCK_FLOATING);
     bool is_vertical_dock = (p->dock == UI_DOCK_LEFT || p->dock == UI_DOCK_RIGHT);
     bool focused = strcmp(state->focused_panel, p->id) == 0;
@@ -632,7 +707,8 @@ static void emit_panel_node(App *app, UiLayoutState *state,
     container.backgroundColor = p->glass
                                     ? (Clay_Color){ 20, 24, 34, 155 }
                                     : (Clay_Color){ 22, 24, 32, 232 };
-    container.cornerRadius = (Clay_CornerRadius){ 10.0f, 10.0f, 10.0f, 10.0f };
+    float radius = state->panel_radius_px;
+    container.cornerRadius = (Clay_CornerRadius){ radius, radius, radius, radius };
     container.border.color = focused
                                  ? (Clay_Color){ 120, 175, 255, 210 }
                                  : (Clay_Color){ 255, 255, 255, 36 };
@@ -645,11 +721,11 @@ static void emit_panel_node(App *app, UiLayoutState *state,
             container.clip.childOffset = *sd.scrollPosition;
     }
 
-    state->surface_tags[panel_idx] = (UiSurfaceTag){
+    *tag = (UiSurfaceTag){
         .magic = UI_SURFACE_MAGIC,
         .glass = p->glass,
     };
-    container.userData = &state->surface_tags[panel_idx];
+    container.userData = tag;
 
     if (is_floating) {
         container.floating.attachTo = CLAY_ATTACH_TO_ROOT;
@@ -658,19 +734,8 @@ static void emit_panel_node(App *app, UiLayoutState *state,
         container.floating.pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_CAPTURE;
     }
 
-    if (p->dock == UI_DOCK_RIGHT && p->resizable && sash_px > 0) {
-        char sash_id[80];
-        SDL_snprintf(sash_id, sizeof sash_id, "__sash_%s", p->id);
-        Clay_ElementDeclaration sash = {0};
-        sash.id = make_element_id(state, sash_id);
-        sash.layout.sizing.width = to_clay_axis((UiAxisSpec){ .kind = UI_SIZE_FIXED, .value = (float)sash_px });
-        sash.layout.sizing.height = to_clay_axis((UiAxisSpec){ .kind = UI_SIZE_GROW });
-        if (state->hover_sash_idx == panel_idx || state->drag_panel_idx == panel_idx)
-            sash.backgroundColor = (Clay_Color){ 130, 180, 255, 110 };
-        Clay__OpenElement();
-        Clay__ConfigureOpenElementPtr(&sash);
-        Clay__CloseElement();
-    }
+    if (p->dock == UI_DOCK_RIGHT && p->resizable && sash_px > 0)
+        emit_panel_sash(state, p->id, sash_active, sash_px);
 
     Clay__OpenElement();
     Clay__ConfigureOpenElementPtr(&container);
@@ -706,24 +771,13 @@ static void emit_panel_node(App *app, UiLayoutState *state,
     state->build_panel_seed = 0;
     state->build_panel_id[0] = '\0';
 
-    if (p->dock == UI_DOCK_LEFT && p->resizable && sash_px > 0) {
-        char sash_id[80];
-        SDL_snprintf(sash_id, sizeof sash_id, "__sash_%s", p->id);
-        Clay_ElementDeclaration sash = {0};
-        sash.id = make_element_id(state, sash_id);
-        sash.layout.sizing.width = to_clay_axis((UiAxisSpec){ .kind = UI_SIZE_FIXED, .value = (float)sash_px });
-        sash.layout.sizing.height = to_clay_axis((UiAxisSpec){ .kind = UI_SIZE_GROW });
-        if (state->hover_sash_idx == panel_idx || state->drag_panel_idx == panel_idx)
-            sash.backgroundColor = (Clay_Color){ 130, 180, 255, 110 };
-        Clay__OpenElement();
-        Clay__ConfigureOpenElementPtr(&sash);
-        Clay__CloseElement();
-    }
+    if (p->dock == UI_DOCK_LEFT && p->resizable && sash_px > 0)
+        emit_panel_sash(state, p->id, sash_active, sash_px);
 }
 
-static void emit_horizontal_sash(UiLayoutState *state, int panel_idx, int sash_px)
+static void emit_horizontal_sash(UiLayoutState *state, const UiPanelConfig *p,
+                                 bool sash_active, int sash_px)
 {
-    const UiPanelConfig *p = &state->panels[panel_idx];
     if (!p->resizable || sash_px <= 0)
         return;
     char sash_id[80];
@@ -733,7 +787,7 @@ static void emit_horizontal_sash(UiLayoutState *state, int panel_idx, int sash_p
     sash.id = make_element_id(state, sash_id);
     sash.layout.sizing.width = to_clay_axis((UiAxisSpec){ .kind = UI_SIZE_GROW });
     sash.layout.sizing.height = to_clay_axis((UiAxisSpec){ .kind = UI_SIZE_FIXED, .value = (float)sash_px });
-    if (state->hover_sash_idx == panel_idx || state->drag_panel_idx == panel_idx)
+    if (sash_active)
         sash.backgroundColor = (Clay_Color){ 130, 180, 255, 110 };
     Clay__OpenElement();
     Clay__ConfigureOpenElementPtr(&sash);
@@ -754,6 +808,8 @@ UiViewport ui_layout_solve(App *app, UiLayoutState *state,
 
     if (!state)
         return full;
+    if (state->solving)
+        return state->viewport;
 
     int vis = 0;
     for (int i = 0; i < state->panel_count; i++) {
@@ -763,6 +819,7 @@ UiViewport ui_layout_solve(App *app, UiLayoutState *state,
     if (vis == 0) {
         state->last_cmds.length = 0;
         state->last_cmds.internalArray = NULL;
+        state->needs_resolve = false;
         state->viewport = full;
         return full;
     }
@@ -778,10 +835,13 @@ UiViewport ui_layout_solve(App *app, UiLayoutState *state,
     state->status_w = status_cell_w > 0.0f ? status_cell_w : state->cell_w;
     state->status_h = status_cell_h > 0.0f ? status_cell_h : state->cell_h;
 
+    float panel_radius_px = (app ? app->settings.panel_radius : 10) *
+                            (display_scale > 0.0f ? display_scale : 1.0f);
     if (pixel_width != state->last_win_w || pixel_height != state->last_win_h ||
         padding != state->last_padding || top != state->last_top ||
         bottom_h != state->last_bottom_h || cell_w != state->last_cell_w ||
-        cell_h != state->last_cell_h || display_scale != state->last_scale) {
+        cell_h != state->last_cell_h || display_scale != state->last_scale ||
+        panel_radius_px != state->panel_radius_px) {
         state->needs_resolve = true;
     }
 
@@ -799,8 +859,10 @@ UiViewport ui_layout_solve(App *app, UiLayoutState *state,
     state->last_cell_w = cell_w;
     state->last_cell_h = cell_h;
     state->last_scale = display_scale;
+    state->panel_radius_px = panel_radius_px;
     state->needs_resolve = false;
     state->layout_solves++;
+    state->solving = true;
 
     state->string_used = 0;
     state->interactive_count = 0;
@@ -824,6 +886,14 @@ UiViewport ui_layout_solve(App *app, UiLayoutState *state,
     }
     Clay_UpdateScrollContainers(false, wheel, 1.0f / 60.0f);
 
+    /* Callbacks may change the registry, but this solve must keep its dock
+     * budget and emission order based on one set of panel configurations. */
+    int panel_count = state->panel_count;
+    UiPanelConfig panels[UI_MAX_PANELS];
+    memcpy(panels, state->panels, (size_t)panel_count * sizeof panels[0]);
+    int hover_sash_idx = state->hover_sash_idx;
+    int drag_panel_idx = state->drag_panel_idx;
+
     /* Compute dock budget so terminal viewport never shrinks below minimum. */
     int sash_px = SDL_max(4, (int)(6.0f * (display_scale > 0.0f ? display_scale : 1.0f)));
     float min_vp_w = SDL_max(64.0f, (float)SDL_max(1, cell_w) * 4.0f);
@@ -834,8 +904,8 @@ UiViewport ui_layout_solve(App *app, UiLayoutState *state,
     float used_x = 0.0f, used_y = 0.0f;
     float max_dock_w = SDL_max(48.0f, (float)full_w - min_vp_w);
     float max_dock_h = SDL_max(48.0f, (float)full_h - min_vp_h);
-    for (int i = 0; i < state->panel_count; i++) {
-        const UiPanelConfig *p = &state->panels[i];
+    for (int i = 0; i < panel_count; i++) {
+        const UiPanelConfig *p = &panels[i];
         eff_w[i] = p->width;
         eff_h[i] = p->height;
         if (!p->visible || p->dock == UI_DOCK_FLOATING)
@@ -872,10 +942,12 @@ UiViewport ui_layout_solve(App *app, UiLayoutState *state,
     state->open_depth++;
 
     /* Top docks */
-    for (int i = 0; i < state->panel_count; i++) {
-        if (state->panels[i].visible && state->panels[i].dock == UI_DOCK_TOP) {
-            emit_panel_node(app, state, i, eff_w[i], eff_h[i], sash_px);
-            emit_horizontal_sash(state, i, sash_px);
+    for (int i = 0; i < panel_count; i++) {
+        const UiPanelConfig *p = &panels[i];
+        if (p->visible && p->dock == UI_DOCK_TOP) {
+            bool active = i == hover_sash_idx || i == drag_panel_idx;
+            emit_panel_node(app, state, p, &state->surface_tags[i], active, eff_w[i], eff_h[i], sash_px);
+            emit_horizontal_sash(state, p, active, sash_px);
         }
     }
 
@@ -889,9 +961,11 @@ UiViewport ui_layout_solve(App *app, UiLayoutState *state,
     Clay__ConfigureOpenElementPtr(&mid);
     state->open_depth++;
 
-    for (int i = 0; i < state->panel_count; i++) {
-        if (state->panels[i].visible && state->panels[i].dock == UI_DOCK_LEFT)
-            emit_panel_node(app, state, i, eff_w[i], eff_h[i], sash_px);
+    for (int i = 0; i < panel_count; i++) {
+        const UiPanelConfig *p = &panels[i];
+        if (p->visible && p->dock == UI_DOCK_LEFT)
+            emit_panel_node(app, state, p, &state->surface_tags[i], i == hover_sash_idx || i == drag_panel_idx,
+                            eff_w[i], eff_h[i], sash_px);
     }
 
     Clay_ElementId vp_id = Clay__HashString(
@@ -910,32 +984,42 @@ UiViewport ui_layout_solve(App *app, UiLayoutState *state,
     Clay__ConfigureOpenElementPtr(&vp);
     Clay__CloseElement();
 
-    for (int i = 0; i < state->panel_count; i++) {
-        if (state->panels[i].visible && state->panels[i].dock == UI_DOCK_RIGHT)
-            emit_panel_node(app, state, i, eff_w[i], eff_h[i], sash_px);
+    for (int i = 0; i < panel_count; i++) {
+        const UiPanelConfig *p = &panels[i];
+        if (p->visible && p->dock == UI_DOCK_RIGHT)
+            emit_panel_node(app, state, p, &state->surface_tags[i], i == hover_sash_idx || i == drag_panel_idx,
+                            eff_w[i], eff_h[i], sash_px);
     }
 
     Clay__CloseElement(); /* __ui_middle */
     state->open_depth--;
 
     /* Bottom docks */
-    for (int i = 0; i < state->panel_count; i++) {
-        if (state->panels[i].visible && state->panels[i].dock == UI_DOCK_BOTTOM) {
-            emit_horizontal_sash(state, i, sash_px);
-            emit_panel_node(app, state, i, eff_w[i], eff_h[i], sash_px);
+    for (int i = 0; i < panel_count; i++) {
+        const UiPanelConfig *p = &panels[i];
+        if (p->visible && p->dock == UI_DOCK_BOTTOM) {
+            bool active = i == hover_sash_idx || i == drag_panel_idx;
+            emit_horizontal_sash(state, p, active, sash_px);
+            emit_panel_node(app, state, p, &state->surface_tags[i], active, eff_w[i], eff_h[i], sash_px);
         }
     }
 
     /* Floating overlays attached to root (non-layout-displacing) */
-    for (int i = 0; i < state->panel_count; i++) {
-        if (state->panels[i].visible && state->panels[i].dock == UI_DOCK_FLOATING)
-            emit_panel_node(app, state, i, eff_w[i], eff_h[i], 0);
+    for (int i = 0; i < panel_count; i++) {
+        const UiPanelConfig *p = &panels[i];
+        if (p->visible && p->dock == UI_DOCK_FLOATING)
+            emit_panel_node(app, state, p, &state->surface_tags[i], false, eff_w[i], eff_h[i], 0);
     }
 
     Clay__CloseElement(); /* __ui_root */
     state->open_depth--;
 
+    /* Clay 0.14 culls offscreen scissor starts but still emits their ends.
+     * Keep both commands; ui_render_frame culls the offscreen draws instead. */
+    Clay_SetCullingEnabled(false);
     state->last_cmds = Clay_EndLayout();
+    Clay_SetCullingEnabled(true);
+    state->solving = false;
 
     Clay_ElementData vp_data = Clay_GetElementData(vp_id);
     if (vp_data.found && vp_data.boundingBox.width > 0.0f && vp_data.boundingBox.height > 0.0f) {
@@ -971,26 +1055,30 @@ bool ui_layout_get_rect(const UiLayoutState *state, const char *id, SDL_FRect *o
     return true;
 }
 
+static Clay_ScrollContainerData find_scroll_container(const UiLayoutState *state,
+                                                      const char *element_id)
+{
+    if (!state || !state->clay_initialized || !element_id || !element_id[0])
+        return (Clay_ScrollContainerData){0};
+    Clay_SetCurrentContext(state->clay_ctx);
+    for (int i = 0; i < state->scroll_count; i++) {
+        Clay_ElementId cid = state->scroll_ids[i];
+        if (strcmp(cid.stringId.chars, element_id) == 0) {
+            if (cid.id != 0)
+                return Clay_GetScrollContainerData(cid);
+            break;
+        }
+    }
+    Clay_String key = { .isStaticallyAllocated = false, .length = (int32_t)strlen(element_id), .chars = element_id };
+    return Clay_GetScrollContainerData(Clay__HashString(key, 0, 0));
+}
+
 bool ui_layout_get_scroll(const UiLayoutState *state, const char *element_id,
                           float *out_x, float *out_y,
                           float *out_content_w, float *out_content_h,
                           float *out_view_w, float *out_view_h)
 {
-    if (!state || !state->clay_initialized || !element_id || !element_id[0])
-        return false;
-    Clay_SetCurrentContext(state->clay_ctx);
-    Clay_ElementId cid = {0};
-    for (int i = 0; i < state->scroll_count; i++) {
-        if (strcmp(state->scroll_ids[i].elem_id, element_id) == 0) {
-            cid = state->scroll_ids[i].clay_id;
-            break;
-        }
-    }
-    if (cid.id == 0) {
-        Clay_String key = { .isStaticallyAllocated = false, .length = (int32_t)strlen(element_id), .chars = element_id };
-        cid = Clay__HashString(key, 0, 0);
-    }
-    Clay_ScrollContainerData sd = Clay_GetScrollContainerData(cid);
+    Clay_ScrollContainerData sd = find_scroll_container(state, element_id);
     if (!sd.found)
         return false;
     if (out_x && sd.scrollPosition)
@@ -1010,26 +1098,17 @@ bool ui_layout_get_scroll(const UiLayoutState *state, const char *element_id,
 
 bool ui_layout_set_scroll(UiLayoutState *state, const char *element_id, float x, float y)
 {
-    if (!state || !state->clay_initialized || !element_id || !element_id[0])
-        return false;
-    Clay_SetCurrentContext(state->clay_ctx);
-    Clay_ElementId cid = {0};
-    for (int i = 0; i < state->scroll_count; i++) {
-        if (strcmp(state->scroll_ids[i].elem_id, element_id) == 0) {
-            cid = state->scroll_ids[i].clay_id;
-            break;
-        }
-    }
-    if (cid.id == 0) {
-        Clay_String key = { .isStaticallyAllocated = false, .length = (int32_t)strlen(element_id), .chars = element_id };
-        cid = Clay__HashString(key, 0, 0);
-    }
-    Clay_ScrollContainerData sd = Clay_GetScrollContainerData(cid);
+    Clay_ScrollContainerData sd = find_scroll_container(state, element_id);
     if (!sd.found || !sd.scrollPosition)
         return false;
-    sd.scrollPosition->x = x;
-    sd.scrollPosition->y = y;
-    state->needs_resolve = true;
+    /* Match Clay's bounds so requesting an offset beyond an edge doesn't
+     * continuously dirty a layout already at that edge. */
+    x = SDL_clamp(x, -SDL_max(0.0f, sd.contentDimensions.width - sd.scrollContainerDimensions.width), 0.0f);
+    y = SDL_clamp(y, -SDL_max(0.0f, sd.contentDimensions.height - sd.scrollContainerDimensions.height), 0.0f);
+    if (x != sd.scrollPosition->x || y != sd.scrollPosition->y) {
+        *sd.scrollPosition = (Clay_Vector2){ x, y };
+        state->needs_resolve = true;
+    }
     return true;
 }
 
@@ -1175,7 +1254,7 @@ bool ui_layout_handle_mouse_button(App *app, UiLayoutState *state,
     if (state->event_fn) {
         UiEvent ev = {
             .panel_id = p->id,
-            .element_id = ie ? ie->elem_id : "",
+            .element_id = ie ? ie->clay_id.stringId.chars : "",
             .type = "click",
             .button = button,
             .clicks = clicks,

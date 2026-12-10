@@ -478,6 +478,7 @@ static void hide_tree_panes(const Layout *l, SplitNode *node)
     if (!node)
         return;
     node->div_x = node->div_y = node->div_w = node->div_h = 0;
+    node->div_span = 0;
     if (node->kind == SPLIT_NODE_LEAF) {
         Pane *p = layout_find_pane(l, node->pane_id);
         if (p) {
@@ -580,18 +581,20 @@ void layout_compute_ex(const Layout *l, Tab *tab, int area_x, int area_y,
     int inner_pad;
     int gutter_px;
     int card_radius;
+    bool split;
     bool cards;
 
     if (!l || !tab || !tab->root)
         return;
-    cards = style && style->cards;
+    split = tab->root->kind == SPLIT_NODE_BRANCH;
+    cards = split && style && style->cards;
     if (cards) {
         gutter_px = style->gutter_px;
         inner_pad = style->padding_px;
         card_radius = style->corner_radius;
     } else {
         gutter_px = divider_px;
-        inner_pad = (tab->root->kind == SPLIT_NODE_BRANCH) ? 4 : 0;
+        inner_pad = split ? 4 : 0;
         card_radius = 0;
     }
     if (gutter_px < 1 && !cards)
@@ -878,7 +881,8 @@ static SplitNode *divider_at_node(SplitNode *node, int px, int py, int slop_px)
 
     if (!node || node->kind == SPLIT_NODE_LEAF)
         return NULL;
-    if (node->div_w > 0 && node->div_h > 0) {
+    /* A live divider can have zero thickness, but still has a drag span. */
+    if (node->div_span > 0) {
         int x0 = node->div_x - (node->dir == SPLIT_LEFT_RIGHT ? slop_px : 0);
         int x1 = node->div_x + node->div_w +
                  (node->dir == SPLIT_LEFT_RIGHT ? slop_px : 0);

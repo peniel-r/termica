@@ -5,7 +5,8 @@
  * - Zero shared state with Lua VM or VT parsers;
  * - Single dedicated worker thread signaled via SDL_Condition;
  * - Deterministic join on fs_worker_destroy();
- * - Bounded request queue (FS_QUEUE_CAP) and result cap (FS_MAX_ENTRIES).
+ * - Bounded pending and completed queues (FS_QUEUE_CAP each), with at most
+ *   FS_MAX_ENTRIES entries per result.
  */
 
 #include <SDL3/SDL.h>
@@ -43,9 +44,9 @@ typedef struct FsWorker FsWorker;
 FsWorker *fs_worker_create(Sint32 user_event_code);
 void      fs_worker_destroy(FsWorker *worker);
 
-/* Enqueue an async directory scan. Returns request ID (>0), or 0 on error.
- * If the pending queue is full, the oldest queued unstarted request is
- * cancelled and dropped so rapid CWD navigation always serves the latest. */
+/* Returns a request ID (>0) on acceptance, or 0 on error or a full pending
+ * queue. Every accepted request is pollable once completed, unless the
+ * worker is destroyed. Polling frees space for more scans to complete. */
 uint64_t fs_worker_list_dir_async(FsWorker *worker, const char *path,
                                   bool include_hidden, bool dirs_first,
                                   size_t max_entries, uint32_t gen);

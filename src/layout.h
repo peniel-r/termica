@@ -149,10 +149,9 @@ void layout_compute(const Layout *l, Tab *tab, int area_x, int area_y,
                     int area_w, int area_h, int divider_px,
                     int cell_w, int cell_h);
 
-/* Card-aware variant of layout_compute. A NULL style or `style->cards ==
- * false` is identical to layout_compute. With cards enabled, `divider_px` is
- * ignored in favour of `style->gutter_px`, and each pane reserves inner
- * padding around its terminal content. */
+/* Card-aware variant of layout_compute. Unsplit tabs and disabled card styles
+ * use the flat layout. With cards enabled in a split tab, `style->gutter_px`
+ * replaces `divider_px` and each pane reserves padding around its content. */
 void layout_compute_ex(const Layout *l, Tab *tab, int area_x, int area_y,
                        int area_w, int area_h, int divider_px,
                        int cell_w, int cell_h,

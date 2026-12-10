@@ -141,3 +141,16 @@ Zig supplies UBSan but not the AddressSanitizer runtime. `-Dsanitize=true` instr
 ```sh
 python tools/generate-reference.py --check
 ```
+
+### Code duplication review
+
+Run the duplication check before opening or updating a pull request. It uses Git and Python 3.8+ with no third-party packages; neither is needed for a normal build.
+
+```sh
+python tools/check-duplication.py --base origin/main  # compare with the PR target's merge base
+python tools/check-duplication.py                     # review all candidates in the project
+```
+
+Use the actual target ref for a PR against another branch. The checker scans tracked and non-ignored new source files across the project, including tests, tools, examples, and integrations. It looks for identical blocks of at least eight lines and 130 non-whitespace characters after trimming line edges and ignoring blank and common standalone comment lines. It doesn't detect renamed or structurally similar code. With `--base`, it reports blocks only when they have more copies than at the merge base.
+
+GitHub Actions posts the same report on each pull request. Findings are advisory: review each new candidate and share an implementation when the copies must stay in sync. Leave intentional repetition separate when combining it would obscure behavior, and note the reason in review. Tool errors fail the check.

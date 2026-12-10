@@ -90,6 +90,12 @@ typedef struct UiTextSpec {
     UiAlignX  align;
 } UiTextSpec;
 
+/* Coordinate frame/refit scheduling with an active layout solve. */
+bool ui_layout_is_solving(const UiLayoutState *state);
+void ui_layout_request_pty_refit(UiLayoutState *state);
+bool ui_layout_has_pending_pty_refit(const UiLayoutState *state);
+bool ui_layout_needs_frame(const UiLayoutState *state);
+
 /* Safe Clay element stack operations used by lua_ui.c during on_build.
  * Strings passed in are copied into UiLayoutState's bump arena so Lua strings
  * are never retained as raw pointers past pcall/layout (ADR-026). */

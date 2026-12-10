@@ -30,6 +30,7 @@
 #include "settings.h"
 #include "statusbar.h"
 #include "style.h"
+#include "ui_layout.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -2974,6 +2975,12 @@ static void test_layout_ownership(void)
         layout_free(&layout, NULL, NULL);
         return;
     }
+    LayoutPaneStyle cards = { true, 10, 6, 10 };
+    layout_compute_ex(&layout, tab, 12, 24, 800, 600, 2, 8, 16, &cards);
+    check(first->visible && first->grid_left == 12 && first->grid_top == 24 &&
+          first->columns == 100 && first->rows == 37,
+          "an unsplit pane uses the full viewport with cards enabled");
+
     uint32_t discarded = second->id;
     check(!layout_split_pane(&layout, tab, 0, SPLIT_LEFT_RIGHT, 0.5f, second) &&
           layout_discard_unattached_pane(&layout, discarded, NULL, NULL) &&
@@ -2987,12 +2994,6 @@ static void test_layout_ownership(void)
           !layout_discard_unattached_pane(&layout, second->id, NULL, NULL) &&
           layout_tab_pane_count(tab) == 2,
           "an attached pane cannot be registered in a second tree or discarded");
-    layout_compute(&layout, tab, 0, 0, 1, 1, 6, 8, 16);
-    check(layout_pane_at(&layout, tab, 0, 0) == second &&
-          layout_pane_at(&layout, tab, 0, 1) == NULL,
-          "a one-pixel split does not place a pane outside its viewport");
-
-    LayoutPaneStyle cards = { true, 10, 6, 10 };
     layout_compute_ex(&layout, tab, 0, 0, 800, 600, 2, 8, 16, &cards);
     check(first->visible && first->x == 0 && first->y == 0 &&
           first->w == 800 && first->h == 295 &&
@@ -3004,10 +3005,138 @@ static void test_layout_ownership(void)
           tab->root->div_y == 295 && tab->root->div_h == 10 &&
           tab->root->div_span == 590,
           "card panes reserve padding and a gutter while snapping cells");
+
+    cards.gutter_px = 0;
+    layout_compute_ex(&layout, tab, 0, 0, 800, 600, 2, 8, 16, &cards);
+    check(layout_divider_at(tab, 20, 300, 2) == tab->root &&
+          layout_divider_at(tab, 20, 302, 2) == NULL,
+          "adjacent cards can be resized from their shared edge");
+    cards.gutter_px = 10;
+
+    layout_compute(&layout, tab, 0, 0, 1, 1, 6, 8, 16);
+    check(layout_pane_at(&layout, tab, 0, 0) == second &&
+          layout_pane_at(&layout, tab, 0, 1) == NULL,
+          "a one-pixel split does not place a pane outside its viewport");
+    check(layout_divider_at(tab, 0, 0, 2) == NULL,
+          "a collapsed split has no draggable divider");
+
+    if (second && layout_close_pane(&layout, tab, second->id, NULL, NULL)) {
+        layout_compute_ex(&layout, tab, 12, 24, 800, 600, 2, 8, 16, &cards);
+        check(first->visible && first->grid_left == 12 && first->grid_top == 24 &&
+              first->columns == 100 && first->rows == 37,
+              "closing the last split restores the full viewport");
+    } else {
+        check(false, "close the second pane to restore the unsplit layout");
+    }
     layout.next_id = UINT32_MAX;
     check(!layout_create_pane(&layout, 0, NULL) && !layout_add_workspace(&layout, "overflow"),
           "exhausted layout IDs cannot wrap or create an invalid pane");
     layout_free(&layout, NULL, NULL);
+}
+
+typedef struct MouseReports {
+    char bytes[64];
+    size_t length;
+} MouseReports;
+
+static bool capture_mouse_report(void *ctx, uint32_t pane_id,
+                                 const void *data, size_t length)
+{
+    MouseReports *reports = ctx;
+    (void)pane_id;
+    if (length > sizeof reports->bytes - reports->length) {
+        reports->length = sizeof reports->bytes;
+        return false;
+    }
+    memcpy(reports->bytes + reports->length, data, length);
+    reports->length += length;
+    return true;
+}
+
+static void test_mouse_release_over_panel(void)
+{
+    static const char expected[] = "\x1b[<0;2;2M\x1b[<4;1;2m";
+    App *app = calloc(1, sizeof *app);
+    Session session;
+    MouseReports reports = {0};
+    UiPanelConfig panel = {
+        .id = "dock",
+        .dock = UI_DOCK_LEFT,
+        .width = 128.0f,
+        .visible = true,
+    };
+    SDL_FRect rect;
+
+    if (!app || !session_init(&session, 50, 10, NULL, NULL)) {
+        check(false, "create panel release test terminal");
+        free(app);
+        return;
+    }
+    app->display_scale = 1.0f;
+    app->glyphs.cell_width = 8;
+    app->glyphs.cell_height = 16;
+    app->ui_layout = ui_layout_create();
+    layout_init(&app->layout);
+    Workspace *ws = layout_add_workspace(&app->layout, NULL);
+    if (!ws || !add_test_tab(&app->layout, ws, &session) ||
+        !ui_layout_upsert_panel(app->ui_layout, &panel)) {
+        check(false, "create dock and pane for release test");
+        goto done;
+    }
+    UiViewport vp = ui_layout_solve(app, app->ui_layout, 400, 160, 0, 0, 0,
+                                    8, 16, 1.0f, 8.0f, 16.0f);
+    if (!vp.valid || !ui_layout_get_rect(app->ui_layout, panel.id, &rect)) {
+        check(false, "solve dock and terminal geometry for release test");
+        goto done;
+    }
+    ui_layout_consume_pending_pty_refit(app->ui_layout);
+    app->grid_left = vp.x;
+    app->grid_top = vp.y;
+    app->columns = vp.width / 8;
+    app->rows = vp.height / 16;
+    term_resize(&session.term, app->columns, app->rows, 8, 16);
+    session_update_geometry(&session, 400, 160, vp.x, vp.y,
+                            vp.x + app->columns * 8, vp.y + app->rows * 16);
+    session.remote_ctx = &reports;
+    session.remote_send = capture_mouse_report;
+
+    SDL_MouseButtonEvent terminal = {
+        .button = SDL_BUTTON_LEFT, .down = true, .clicks = 1,
+        .x = vp.x + 8.5f, .y = vp.y + 16.5f,
+    };
+    SDL_MouseButtonEvent dock = terminal;
+    dock.x = rect.x + rect.w * 0.5f;
+    dock.down = false;
+
+    SDL_Keymod saved_mods = SDL_GetModState();
+    SDL_SetModState(SDL_KMOD_NONE);
+    input_handle_mouse_button(app, &terminal);
+    check(session.select.dragging, "a terminal press starts selection");
+    input_handle_mouse_button(app, &dock);
+    check(!session.select.dragging, "releasing over the dock ends terminal selection");
+
+    write_string(session.term.handle, "\x1b[?1000h\x1b[?1006h");
+    input_handle_mouse_button(app, &terminal);
+    SDL_MouseButtonEvent other = dock;
+    other.button = SDL_BUTTON_RIGHT;
+    other.down = true;
+    input_handle_mouse_button(app, &other);
+    other.down = false;
+    other.x = terminal.x;
+    input_handle_mouse_button(app, &other);
+
+    SDL_SetModState(SDL_KMOD_LSHIFT);
+    input_handle_mouse_button(app, &dock);
+    SDL_SetModState(saved_mods);
+    check(reports.length == sizeof expected - 1 &&
+          memcmp(reports.bytes, expected, sizeof expected - 1) == 0,
+          "the shell receives its release over the dock, not the panel button's release");
+
+done:
+    layout_free(&app->layout, NULL, NULL);
+    ui_layout_destroy(app->ui_layout);
+    session_free(&session);
+    free(app);
 }
 
 static void test_tabs(void)
@@ -3272,6 +3401,7 @@ int term_selftest(void)
     test_scrollback();
     test_selection();
     test_mouse_and_focus();
+    test_mouse_release_over_panel();
     test_underline_styles();
     test_settings();
     test_shell_profiles();

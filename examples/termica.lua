@@ -19,6 +19,11 @@ config.window.backdrop = "mica"
 config.window.decoration = "native"
 config.window.title_bar = true
 config.window.tab_bar = true
+config.window.pane_cards = true      -- rounded cards only in split tabs
+config.window.pane_gap = 10
+config.window.pane_padding = 6
+config.window.pane_radius = 10       -- split pane corners
+config.window.panel_radius = 10      -- Lua docked/floating panel corners; 0 = square
 config.window.statusbar = true
 config.window.top_bar = false
 

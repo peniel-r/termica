@@ -10,7 +10,6 @@
 #include "lua_render.h"
 #include "style.h"
 #include "toast.h"
-#include "ui_layout.h"
 #include "ui_render.h"
 
 #include <limits.h>
@@ -1229,24 +1228,15 @@ void render_frame(App *app)
             }
         }
         SDL_SetRenderClipRect(renderer, NULL);
-        if (!app->settings.pane_cards)
+        if (app->settings.pane_cards)
+            draw_pane_cards(app, tab);
+        else
             draw_dividers(renderer, tab->root);
     }
 
-    draw_pane_cards(app, tab);
-
     if (show_focused)
         chrome_draw_scrollbar(app);
-    if (app->ui_layout && ui_layout_has_visible_panels(app->ui_layout)) {
-        ui_layout_solve(app, app->ui_layout, pixel_width, pixel_height,
-                        chrome_padding(app), chrome_top(app),
-                        chrome_statusbar_bottom_height(app),
-                        app->glyphs.cell_width, app->glyphs.cell_height,
-                        app->display_scale,
-                        (float)app->statusbar_glyphs.cell_width,
-                        (float)app->statusbar_glyphs.cell_height);
-        ui_render_frame(app, app->ui_layout, renderer);
-    }
+    ui_render_frame(app, app->ui_layout, renderer);
     chrome_draw_statusbar(app, pixel_width, pixel_height, frame.default_foreground);
 
     /* Visual bell flash overlay, when active. */

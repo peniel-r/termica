@@ -22,7 +22,7 @@
         },
         .clay = .{
             .url = "https://codeload.github.com/nicbarker/clay/tar.gz/refs/tags/v0.14",
-            .hash = "N-V-__8AALPgZwA6y3dHwUPD33q9Qj0CHCmQRw9Fz0eH17DW",
+            .hash = "N-V-__8AALPgZwA7tLqRlkCCL7OrkEhj4xZ3y_0FxgR42t0W",
         },
         .tomlc17 = .{
             .url = "https://codeload.github.com/cktan/tomlc17/tar.gz/refs/tags/R261116",

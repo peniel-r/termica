@@ -2,6 +2,8 @@
 
 A tab can contain multiple panes, each with its own shell. Workspaces group tabs. Pane selection and scrollback navigation are independent; click a pane to focus it, or bind the directional focus actions. Drag a divider to resize adjacent panes. The usual keyboard bindings are unchanged; in particular, `Ctrl+B` still reaches the shell.
 
+Split panes use rounded cards by default. An unsplit tab has no pane outline or card padding. Set `config.window.pane_cards = false` in `termica.lua` for flat splits, or tune the gutter, padding, and radius in the [window settings](configuration.md#configwindow).
+
 Add bindings to `config.keys` in `termica.lua`, for example:
 
 ```lua

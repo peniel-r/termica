@@ -41,7 +41,7 @@
 #include "lua_engine.h"
 #include "lua_ui.h"
 #include "toast.h"
-#include "ui_layout.h"
+#include "ui_internal.h"
 #include "console.h"
 #include "embed.h"
 #include "geometry.h"
@@ -69,10 +69,17 @@
 /* Grid layout and pty/timer wake callbacks                                   */
 /* ------------------------------------------------------------------------- */
 
-/* Fit the grid to the window: below the drag strip, above the status line,
- * inside the side padding. Resizes the terminal when the grid changed. */
-static void fit_grid(App *app)
+/* Solve panel layout before rendering. A dock change or explicit refit also
+ * updates the pane grids and PTYs, using the viewport from the same solve. */
+static void prepare_grid(App *app, bool force_refit)
 {
+    if (!force_refit && !ui_layout_needs_frame(app->ui_layout))
+        return;
+    if (ui_layout_is_solving(app->ui_layout)) {
+        ui_layout_request_pty_refit(app->ui_layout);
+        return;
+    }
+    bool dock_refit = ui_layout_consume_pending_pty_refit(app->ui_layout);
     int pixel_width, pixel_height;
 
     SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
@@ -84,6 +91,10 @@ static void fit_grid(App *app)
                                     app->display_scale,
                                     (float)app->statusbar_glyphs.cell_width,
                                     (float)app->statusbar_glyphs.cell_height);
+    if (!force_refit && (!dock_refit || ui_layout_has_pending_pty_refit(app->ui_layout)))
+        return;
+    if (dock_refit)
+        render_invalidate(app);
     int vp_x = vp.valid ? vp.x : padding;
     int vp_y = vp.valid ? vp.y : top;
     int width = vp.valid ? vp.width : SDL_max(1, pixel_width - 2 * padding);
@@ -145,6 +156,11 @@ static void fit_grid(App *app)
                                 (uint32_t)(p->grid_left + p->columns * cw),
                                 (uint32_t)(p->grid_top + p->rows * ch));
     }
+}
+
+static void fit_grid(App *app)
+{
+    prepare_grid(app, true);
     app->needs_redraw = true;
 }
 
@@ -2274,6 +2290,8 @@ int main(int argc, char **argv)
                                       &app.statusbar, !app.zen_mode && app.settings.statusbar,
                                       &app.top_bar, !app.zen_mode && app.settings.top_bar))
             app.needs_redraw = true;
+        if (ui_layout_needs_frame(app.ui_layout))
+            app.needs_redraw = true;
 
         /* Coalesce micro-bursts (e.g. ConPTY passthrough splitting a single
          * keystroke into DECTCEM hide -> move -> text -> DECTCEM show) and
@@ -2318,10 +2336,23 @@ int main(int argc, char **argv)
                 if (wait_ms < 0 || frame_wait < wait_ms)
                     wait_ms = frame_wait;
             } else {
+                app.needs_redraw = false;
+                prepare_grid(&app, false);
+                if (!app.running)
+                    break;
+                /* A build callback can request another grid change. Don't
+                 * paint until the panel viewport and terminal fit agree. */
+                if (ui_layout_has_pending_pty_refit(app.ui_layout)) {
+                    if (wait_ms < 0 || min_frame_ms < (uint64_t)wait_ms)
+                        wait_ms = (int)min_frame_ms;
+                    continue;
+                }
                 render_frame(&app);
                 app.last_render_ms = SDL_GetTicks();
-                app.needs_redraw = false;
                 redraw_since_ms = 0;
+                if ((app.needs_redraw || ui_layout_needs_frame(app.ui_layout)) &&
+                    (wait_ms < 0 || min_frame_ms < (uint64_t)wait_ms))
+                    wait_ms = (int)min_frame_ms;
 
                 /* Arm one redraw for the next animation frame, if any. */
                 if (app.image_timer) {

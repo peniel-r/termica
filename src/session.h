@@ -54,7 +54,7 @@ typedef struct Session {
 
     SelectionDrag select;
     Search        search;          /* independent find bar and results     */
-    bool          mouse_held;       /* a button is down over the grid       */
+    SDL_MouseButtonFlags mouse_held; /* buttons whose press went to the program */
     bool          bar_drag;         /* the scrollbar thumb is being dragged */
     int           autoscroll;       /* -1 up, 0 off, +1 down while dragging */
 

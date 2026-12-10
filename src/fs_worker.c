@@ -230,7 +230,8 @@ static int SDLCALL fs_thread_main(void *data)
     for (;;) {
         FsRequest req = {0};
         SDL_LockMutex(w->lock);
-        while (!w->stop && w->pending_count == 0)
+        /* Reserve a completion slot before taking the next request. */
+        while (!w->stop && (w->pending_count == 0 || w->done_count == FS_QUEUE_CAP))
             SDL_WaitCondition(w->cond, w->lock);
         if (w->stop) {
             SDL_UnlockMutex(w->lock);
@@ -259,11 +260,6 @@ static int SDLCALL fs_thread_main(void *data)
         w->active_id = 0;
         w->active_cancelled = false;
         if (push_done) {
-            if (w->done_count >= FS_QUEUE_CAP) {
-                fs_list_result_free(&w->done[0]);
-                memmove(&w->done[0], &w->done[1], (FS_QUEUE_CAP - 1) * sizeof w->done[0]);
-                w->done_count = FS_QUEUE_CAP - 1;
-            }
             w->done[w->done_count++] = res;
         } else {
             fs_list_result_free(&res);
@@ -336,13 +332,9 @@ uint64_t fs_worker_list_dir_async(FsWorker *w, const char *path,
         return 0;
 
     SDL_LockMutex(w->lock);
-    if (w->stop) {
+    if (w->stop || w->pending_count == FS_QUEUE_CAP) {
         SDL_UnlockMutex(w->lock);
         return 0;
-    }
-    if (w->pending_count >= FS_QUEUE_CAP) {
-        memmove(&w->pending[0], &w->pending[1], (FS_QUEUE_CAP - 1) * sizeof w->pending[0]);
-        w->pending_count = FS_QUEUE_CAP - 1;
     }
     FsRequest *r = &w->pending[w->pending_count++];
     memset(r, 0, sizeof *r);
@@ -387,10 +379,13 @@ bool fs_worker_poll_result(FsWorker *w, FsListResult *out)
         SDL_UnlockMutex(w->lock);
         return false;
     }
+    bool was_full = w->done_count == FS_QUEUE_CAP;
     *out = w->done[0];
     if (w->done_count > 1)
         memmove(&w->done[0], &w->done[1], (w->done_count - 1) * sizeof w->done[0]);
     w->done_count--;
+    if (was_full)
+        SDL_SignalCondition(w->cond);
     SDL_UnlockMutex(w->lock);
     return true;
 }

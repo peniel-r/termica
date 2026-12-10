@@ -100,6 +100,7 @@ typedef struct Settings {
     int            pane_gap;         /* gap between pane cards in logical px     */
     int            pane_padding;     /* pane card inner padding in logical px    */
     int            pane_radius;      /* pane card corner radius in logical px    */
+    int            panel_radius;     /* Lua panel corner radius in logical px    */
     bool           statusbar;        /* show the bottom status bar, default true */
     bool           top_bar;          /* show the top bar, default false          */
     bool           copy_on_select;   /* default false                            */

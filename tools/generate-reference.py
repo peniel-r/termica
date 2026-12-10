@@ -56,7 +56,8 @@ def write_table(lines, columns, rows):
 def settings_reference(settings, lua_engine, header):
     tables = {
         'font': ['face', 'size', 'ligatures', 'fallback'],
-        'window': ['opacity', 'corner_radius', 'backdrop', 'decoration', 'title_bar', 'tab_bar', 'statusbar', 'top_bar'],
+        'window': ['opacity', 'corner_radius', 'backdrop', 'decoration', 'title_bar', 'tab_bar',
+                   'pane_cards', 'pane_gap', 'pane_padding', 'pane_radius', 'panel_radius', 'statusbar', 'top_bar'],
         'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines', 'ipc', 'ipc_path', 'copilot_host', 'copilot_poll_seconds'],
         'colors': ['scheme', 'palette', 'foreground', 'background', 'cursor', 'accent', 'selection_foreground', 'selection_fg', 'selection_background', 'selection_bg'],
     }
@@ -89,6 +90,11 @@ def settings_reference(settings, lua_engine, header):
         'window.decoration': ('decoration', '`rounded`, `square`, `compact`, or `native`.'),
         'window.title_bar': ('title_bar', 'Boolean; ignored for the native frame.'),
         'window.tab_bar': ('tab_bar', 'Boolean; show the tab strip when more than one tab is open.'),
+        'window.pane_cards': ('pane_cards', 'Boolean; draw split panes as rounded outlines with a gutter. Unsplit tabs have no pane outline or card padding. Panes have no surface fill, so the window backdrop shows through. Set `false` for the flat edge-to-edge split look.'),
+        'window.pane_gap': ('pane_gap', 'Number from 0 to 32 logical px, rounded to the nearest integer. Split-card gutter; the divider is draggable even at zero.'),
+        'window.pane_padding': ('pane_padding', 'Number from 0 to 24 logical px, rounded to the nearest integer. Inset between the card border and terminal content.'),
+        'window.pane_radius': ('pane_radius', 'Number from 0 to 24 logical px, rounded to the nearest integer. Card corner radius, clamped so content stays inside the corners.'),
+        'window.panel_radius': ('panel_radius', 'Number from 0 to 24 logical px, rounded to the nearest integer. Corner radius for docked and floating Lua panels; `0` makes them square.'),
         'window.statusbar': ('statusbar', 'Boolean; show or hide the fixed bottom status bar.'),
         'window.top_bar': ('top_bar', 'Boolean; show or hide the fixed top bar.'),
         'terminal.copy_on_select': ('copy_on_select', 'Boolean; copy selected text automatically.'),

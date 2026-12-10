@@ -30,6 +30,88 @@ static void check_ui(bool cond, const char *desc)
     }
 }
 
+static const char long_row_id[] =
+    "row:/workspace/a-directory-with-a-long-name/another-long-directory/the-row";
+
+static bool build_scrolled_rows(App *app, UiLayoutState *state,
+                               const UiPanelConfig *panel, void *user_data)
+{
+    (void)app;
+    (void)panel;
+    (void)user_data;
+    UiElementSpec row = {
+        .id = "outer_scroll",
+        .dir = UI_DIR_COLUMN,
+        .width = { .kind = UI_SIZE_GROW },
+        .height = { .kind = UI_SIZE_FIXED, .value = 40 },
+        .clip_y = true,
+    };
+    if (!ui_builder_open(state, &row))
+        return false;
+    row.id = "inner_scroll";
+    row.height.value = 20;
+    if (ui_builder_open(state, &row))
+        ui_builder_close(state);
+
+    row.id = long_row_id;
+    row.height.value = 180;
+    row.clip_y = false;
+    row.interactive = true;
+    row.has_bg = true;
+    row.bg = (SDL_Color){ 255, 0, 0, 255 };
+    if (ui_builder_open(state, &row))
+        ui_builder_close(state);
+    ui_builder_close(state);
+    return true;
+}
+
+static bool capture_scrolled_row_click(App *app, const UiEvent *event, void *user_data)
+{
+    (void)app;
+    bool *clicked = user_data;
+    if (strcmp(event->type, "click") == 0 && event->element_id)
+        *clicked = strcmp(event->element_id, long_row_id) == 0;
+    return true;
+}
+
+static void test_nested_scissor_and_long_row(void)
+{
+    App app = {0};
+    UiLayoutState *state = ui_layout_create();
+    SDL_Surface *surface = SDL_CreateSurface(256, 128, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer *renderer = surface ? SDL_CreateSoftwareRenderer(surface) : NULL;
+    check_ui(state && renderer, "create nested scissor fixture");
+    if (state && renderer) {
+        UiPanelConfig panel = { .id = "scroll_test", .width = 100, .visible = true };
+        ui_layout_set_build_callback(state, build_scrolled_rows, NULL);
+        ui_layout_upsert_panel(state, &panel);
+        ui_layout_solve(&app, state, 256, 128, 0, 0, 0, 8, 16, 1.0f, 8.0f, 16.0f);
+
+        /* The inner scissor is now entirely above the window, while its next
+         * sibling spans both the inside and outside of the outer scissor. */
+        check_ui(ui_layout_set_scroll(state, "outer_scroll", 0, -80), "scroll the outer clip");
+        ui_layout_solve(&app, state, 256, 128, 0, 0, 0, 8, 16, 1.0f, 8.0f, 16.0f);
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+        ui_render_frame(&app, state, renderer);
+        SDL_RenderPresent(renderer);
+        Uint8 in_red, outside_red;
+        check_ui(SDL_ReadSurfacePixel(surface, 30, 20, &in_red, NULL, NULL, NULL) && in_red == 255 &&
+                 SDL_ReadSurfacePixel(surface, 30, 60, &outside_red, NULL, NULL, NULL) && outside_red != 255,
+                 "offscreen inner scissor does not unclip its sibling");
+
+        bool clicked = false;
+        ui_layout_set_event_callback(state, capture_scrolled_row_click, &clicked);
+        ui_layout_handle_mouse_button(&app, state, 30, 20, true, SDL_BUTTON_LEFT, 1, 0);
+        check_ui(clicked, "click event carries the complete long row ID");
+    }
+    if (renderer)
+        SDL_DestroyRenderer(renderer);
+    if (surface)
+        SDL_DestroySurface(surface);
+    ui_layout_destroy(state);
+}
+
 static bool sample_panel_build(App *app, UiLayoutState *state,
                                const UiPanelConfig *panel, void *user_data)
 {
@@ -141,14 +223,41 @@ static void test_dock_floating_and_retained_skip(void)
     check_ui(vp2.width == vp.width && m2.layout_skips == 1 && m2.layout_solves == 1,
              "retained mode skips identical solve without re-running Clay");
 
-    /* Software renderer verification (non-crashing draw execution). */
-    SDL_Surface *surf = SDL_CreateSurface(640, 480, SDL_PIXELFORMAT_RGBA32);
+    /* Exercise both rounded surfaces on a known black background. */
+    SDL_Surface *surf = SDL_CreateSurface(1280, 720, SDL_PIXELFORMAT_RGBA32);
     SDL_Renderer *sw = surf ? SDL_CreateSoftwareRenderer(surf) : NULL;
     if (sw) {
         App dummy = {0};
         dummy.ui_layout = st;
+        SDL_SetRenderDrawColor(sw, 0, 0, 0, 255);
+        SDL_RenderClear(sw);
         ui_render_frame(&dummy, st, sw);
         SDL_RenderPresent(sw);
+        const char *ids[] = { "sidebar", "overlay" };
+        for (size_t i = 0; i < sizeof ids / sizeof *ids; i++) {
+            SDL_FRect rect;
+            Uint8 corner = 255, edge = 0;
+            check_ui(ui_layout_get_rect(st, ids[i], &rect) &&
+                     SDL_ReadSurfacePixel(surf, (int)rect.x, (int)rect.y,
+                                          &corner, NULL, NULL, NULL) && corner == 0 &&
+                     SDL_ReadSurfacePixel(surf, (int)(rect.x + rect.w / 2), (int)rect.y,
+                                          &edge, NULL, NULL, NULL) && edge > 0,
+                     "panel outline rounds the corner but preserves the top edge");
+        }
+        dummy.settings.panel_radius = 0;
+        ui_layout_solve(&dummy, st, 1280, 720, 8, 36, 28, 8, 16, 1.0f, 8.0f, 16.0f);
+        SDL_SetRenderDrawColor(sw, 0, 0, 0, 255);
+        SDL_RenderClear(sw);
+        ui_render_frame(&dummy, st, sw);
+        SDL_RenderPresent(sw);
+        for (size_t i = 0; i < sizeof ids / sizeof *ids; i++) {
+            SDL_FRect rect;
+            Uint8 corner = 0;
+            check_ui(ui_layout_get_rect(st, ids[i], &rect) &&
+                     SDL_ReadSurfacePixel(surf, (int)rect.x, (int)rect.y,
+                                          &corner, NULL, NULL, NULL) && corner > 0,
+                     "radius zero makes existing panel corners square");
+        }
         SDL_DestroyRenderer(sw);
     }
     if (surf)
@@ -281,6 +390,54 @@ static void test_lua_builder_unwind_and_folder_tree(void)
     ui_layout_destroy(dummy.ui_layout);
 }
 
+static void test_lua_deferred_dock_refit(void)
+{
+    char err[256] = "";
+    App app = {0};
+    app.ui_layout = ui_layout_create();
+    app.lua = lua_engine_create(NULL, err, sizeof err);
+    check_ui(app.lua != NULL, "create LuaEngine for runtime dock test");
+    if (!app.lua) {
+        ui_layout_destroy(app.ui_layout);
+        return;
+    }
+    lua_ui_attach(&app);
+
+    lua_State *L = lua_engine_state(app.lua);
+    const char *script =
+        "local t = require('termica')\n"
+        "local added = { id = 'added', dock = 'right', width = 180, resizable = false }\n"
+        "assert(t.panel.register({ id = 'runtime', dock = 'left', width = 160,\n"
+        "  resizable = false, on_build = function(ui)\n"
+        "    assert(t.panel.set_size('runtime', 240))\n"
+        "    assert(t.panel.register(added))\n"
+        "    assert(t.workspace.apply_layout({ panels = { added } }))\n"
+        "    ui:text('Runtime dock')\n"
+        "  end }))\n";
+    bool registered = luaL_dostring(L, script) == LUA_OK;
+    check_ui(registered, "register a Lua dock after attaching the UI");
+    if (registered) {
+        check_ui(ui_layout_consume_pending_pty_refit(app.ui_layout),
+                 "runtime registration schedules a grid refit before painting");
+        UiViewport before = ui_layout_solve(&app, app.ui_layout,
+                                            1280, 720, 8, 36, 28, 8, 16, 1.0f, 8.0f, 16.0f);
+        check_ui(before.valid && before.x == 168 && before.width == 1104,
+                 "build-time mutations do not change the viewport mid-solve");
+        check_ui(ui_layout_consume_pending_pty_refit(app.ui_layout),
+                 "the current build queues a subsequent grid refit");
+        UiViewport after = ui_layout_solve(&app, app.ui_layout,
+                                           1280, 720, 8, 36, 28, 8, 16, 1.0f, 8.0f, 16.0f);
+        check_ui(after.valid && after.x == 248 && after.width == 844,
+                 "the next viewport uses the resized and newly registered docks");
+        check_ui(!ui_layout_needs_frame(app.ui_layout),
+                 "repeating identical build-time mutations does not schedule another frame");
+    }
+
+    lua_ui_detach(&app);
+    lua_engine_destroy(app.lua);
+    ui_layout_destroy(app.ui_layout);
+}
+
 static bool create_temp_tree(char *out_dir, size_t cap)
 {
 #ifdef _WIN32
@@ -408,6 +565,30 @@ static void test_fs_worker_async(void)
     if (got)
         fs_list_result_free(&res);
 
+    /* Don't drain completions while submitting: exercise the worker's total
+     * outstanding capacity regardless of how quickly the thread scans. */
+    uint64_t accepted[FS_QUEUE_CAP * 3];
+    size_t count = 0;
+    for (size_t i = 0; i < sizeof accepted / sizeof *accepted; i++) {
+        uint64_t id = fs_worker_list_dir_async(fw, dir, false, true, 1, 44);
+        if (id)
+            accepted[count++] = id;
+    }
+    check_ui(count > 0 && count < sizeof accepted / sizeof *accepted,
+             "a saturated worker rejects new requests explicitly");
+    size_t received = 0;
+    for (int i = 0; i < 250 && received < count; i++) {
+        if (fs_worker_poll_result(fw, &res)) {
+            check_ui(res.req_id == accepted[received] && res.gen == 44,
+                     "each accepted scan completes in submission order");
+            received++;
+            fs_list_result_free(&res);
+        } else {
+            SDL_Delay(4);
+        }
+    }
+    check_ui(received == count, "queue pressure never drops an accepted scan");
+
     /* Cancel queued/active scan check + clean thread join. */
     uint64_t r3 = fs_worker_list_dir_async(fw, dir, true, true, 16, 44);
     fs_worker_cancel(fw, r3);
@@ -420,7 +601,9 @@ int ui_selftest(void)
     ui_failures = 0;
     test_zero_panel_fast_path();
     test_dock_floating_and_retained_skip();
+    test_nested_scissor_and_long_row();
     test_lua_builder_unwind_and_folder_tree();
+    test_lua_deferred_dock_refit();
     test_fs_worker_async();
     return ui_failures;
 }

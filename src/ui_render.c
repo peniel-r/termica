@@ -10,7 +10,7 @@
 #include <stddef.h>
 
 enum {
-    UI_CLIP_STACK_MAX = 16,
+    UI_CLIP_STACK_INLINE = 16,
     UI_SURFACE_MAGIC  = 0x54554953u, /* 'TUIS' */
 };
 
@@ -191,6 +191,17 @@ static void draw_border_command(SDL_Renderer *renderer,
     SDL_Color c = from_clay_color(b->color);
     if (c.a == 0)
         return;
+
+    float radius = b->cornerRadius.topLeft;
+    if (radius > 0.0f && radius == b->cornerRadius.topRight &&
+        radius == b->cornerRadius.bottomLeft && radius == b->cornerRadius.bottomRight &&
+        b->width.top > 0 && b->width.top == b->width.bottom &&
+        b->width.top == b->width.left && b->width.top == b->width.right) {
+        ui_render_stroke_rounded_rect(renderer, box.x, box.y, box.w, box.h,
+                                      radius, (float)b->width.top, c);
+        return;
+    }
+
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
 
@@ -262,8 +273,12 @@ void ui_render_frame(App *app, UiLayoutState *state, SDL_Renderer *renderer)
     if (cmds.length <= 0 || !cmds.internalArray)
         return;
 
-    SDL_Rect clip_stack[UI_CLIP_STACK_MAX];
+    SDL_Rect inline_clips[UI_CLIP_STACK_INLINE];
+    SDL_Rect *clip_stack = inline_clips;
+    int clip_capacity = UI_CLIP_STACK_INLINE;
     int clip_depth = 0;
+    SDL_Rect viewport;
+    bool have_viewport = SDL_GetRenderViewport(renderer, &viewport);
 
     bool light_bg = ((int)app->settings.colors.background.r +
                      (int)app->settings.colors.background.g +
@@ -281,6 +296,16 @@ void ui_render_frame(App *app, UiLayoutState *state, SDL_Renderer *renderer)
             cmd->boundingBox.width,
             cmd->boundingBox.height,
         };
+
+        if (cmd->commandType != CLAY_RENDER_COMMAND_TYPE_SCISSOR_START &&
+            cmd->commandType != CLAY_RENDER_COMMAND_TYPE_SCISSOR_END) {
+            if (clip_depth > clip_capacity ||
+                (clip_depth > 0 && SDL_RectEmpty(&clip_stack[clip_depth - 1])))
+                continue;
+            if (have_viewport && (box.x > (float)viewport.w || box.y > (float)viewport.h ||
+                                  box.x + box.w < 0 || box.y + box.h < 0))
+                continue;
+        }
 
         switch (cmd->commandType) {
         case CLAY_RENDER_COMMAND_TYPE_RECTANGLE: {
@@ -305,6 +330,19 @@ void ui_render_frame(App *app, UiLayoutState *state, SDL_Renderer *renderer)
             break;
 
         case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START: {
+            if (clip_depth == clip_capacity) {
+                SDL_Rect *deep_clips = SDL_malloc((size_t)cmds.length * sizeof *deep_clips);
+                if (deep_clips) {
+                    SDL_memcpy(deep_clips, inline_clips, sizeof inline_clips);
+                    clip_stack = deep_clips;
+                    clip_capacity = cmds.length;
+                }
+            }
+            /* If growing failed, keep counting but hide the deeper subtree. */
+            if (clip_depth >= clip_capacity) {
+                clip_depth++;
+                break;
+            }
             SDL_Rect r = {
                 (int)box.x,
                 (int)box.y,
@@ -313,15 +351,15 @@ void ui_render_frame(App *app, UiLayoutState *state, SDL_Renderer *renderer)
             };
             if (clip_depth > 0)
                 r = intersect_rects(clip_stack[clip_depth - 1], r);
-            if (clip_depth < UI_CLIP_STACK_MAX)
-                clip_stack[clip_depth++] = r;
+            clip_stack[clip_depth++] = r;
             SDL_SetRenderClipRect(renderer, &r);
             break;
         }
         case CLAY_RENDER_COMMAND_TYPE_SCISSOR_END:
             if (clip_depth > 0)
                 clip_depth--;
-            SDL_SetRenderClipRect(renderer, clip_depth > 0 ? &clip_stack[clip_depth - 1] : NULL);
+            if (clip_depth < clip_capacity)
+                SDL_SetRenderClipRect(renderer, clip_depth > 0 ? &clip_stack[clip_depth - 1] : NULL);
             break;
 
         case CLAY_RENDER_COMMAND_TYPE_NONE:
@@ -334,4 +372,6 @@ void ui_render_frame(App *app, UiLayoutState *state, SDL_Renderer *renderer)
 
     if (clip_depth > 0)
         SDL_SetRenderClipRect(renderer, NULL);
+    if (clip_stack != inline_clips)
+        SDL_free(clip_stack);
 }

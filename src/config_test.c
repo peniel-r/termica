@@ -1297,6 +1297,16 @@ int config_test(void)
                                         &diff, error, sizeof error) &&
                      ps.pane_gap == 4,
                      "window.pane_gap rejects values > 32", &failures);
+        config_check(ps.panel_radius == 10 &&
+                     reload_lua_string(&ps, &ceng,
+                                       "return { window = { panel_radius = 0 } }\n",
+                                       &diff, error, sizeof error) &&
+                     (diff & SETTINGS_DIFF_WINDOW) != 0 && ps.panel_radius == 0,
+                     "window.panel_radius defaults to 10 and accepts square corners", &failures);
+        config_check(!reload_lua_string(&ps, &ceng,
+                                        "return { window = { panel_radius = 25 } }\n",
+                                        &diff, error, sizeof error) && ps.panel_radius == 0,
+                     "window.panel_radius rejects values above 24", &failures);
         lua_engine_destroy(ceng);
     }
 

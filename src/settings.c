@@ -31,6 +31,7 @@ void settings_default(Settings *settings)
         .pane_gap         = 10,
         .pane_padding     = 6,
         .pane_radius      = 10,
+        .panel_radius     = 10,
         .statusbar        = true,
         .top_bar          = false,
         .copy_on_select   = false,
@@ -243,6 +244,7 @@ unsigned settings_diff(const Settings *old, const Settings *next)
         old->pane_gap != next->pane_gap ||
         old->pane_padding != next->pane_padding ||
         old->pane_radius != next->pane_radius ||
+        old->panel_radius != next->panel_radius ||
         old->statusbar != next->statusbar ||
         old->top_bar != next->top_bar)
         diff |= SETTINGS_DIFF_WINDOW;

@@ -36,7 +36,6 @@ local state = {
     loading = {},        -- path -> generation
     lru_order = {},      -- array of root paths, oldest first
     generation = 0,
-    pending_reqs = {},   -- req_id -> true
     rows = {},           -- flattened visible tree rows for navigation/rendering
     active_pane = nil,   -- captured only via explicit cd helper? Wait: proxy expires after hook!
 }
@@ -149,7 +148,8 @@ local function request_dir(dir, force)
     if not norm then
         return
     end
-    if not force and state.dir_cache[norm] then
+    local cached = state.dir_cache[norm]
+    if not force and cached and not cached.err then
         touch_lru(norm)
         rebuild_flat_rows()
         termica.panel.mark_dirty(PANEL_ID)
@@ -158,14 +158,13 @@ local function request_dir(dir, force)
 
     state.generation = state.generation + 1
     local my_gen = state.generation
-    state.loading[norm] = my_gen
 
-    local req_id = termica.fs.list_dir_async(norm, {
+    local req_id, submit_err = termica.fs.list_dir_async(norm, {
         include_hidden = state.show_hidden,
         dirs_first = true,
         generation = my_gen,
     }, function(entries, err, meta)
-        if state.loading[norm] and meta and meta.generation < state.loading[norm] then
+        if state.loading[norm] ~= my_gen then
             return
         end
         state.loading[norm] = nil
@@ -188,7 +187,12 @@ local function request_dir(dir, force)
     end)
 
     if req_id then
-        state.pending_reqs[req_id] = true
+        state.loading[norm] = my_gen
+    elseif not state.loading[norm] and not cached then
+        state.dir_cache[norm] = { err = submit_err or "scan queue is full" }
+        touch_lru(norm)
+        rebuild_flat_rows()
+        termica.panel.mark_dirty(PANEL_ID)
     end
 end
 

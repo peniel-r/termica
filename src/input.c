@@ -879,10 +879,81 @@ void input_autoscroll_tick(App *app)
     app->needs_redraw = true;
 }
 
+static bool ui_mouse_button(App *app, const SDL_MouseButtonEvent *event,
+                            SDL_Keymod modifiers)
+{
+    if (!app->ui_layout ||
+        !ui_layout_handle_mouse_button(app, app->ui_layout,
+                                       event->x * app->display_scale,
+                                       event->y * app->display_scale,
+                                       event->down, event->button, event->clicks,
+                                       (uint16_t)modifiers))
+        return false;
+    if (ui_layout_consume_pending_pty_refit(app->ui_layout))
+        app_refit_layout(app);
+    app->needs_redraw = true;
+    return true;
+}
+
+static void selection_button_up(App *app, Session *s)
+{
+    input_autoscroll_start(app, 0);
+    if (!s->select.dragging)
+        return;
+    term_selection_drag_end(&s->term);
+    s->select.dragging = false;
+    /* A click that never moved selects nothing: it only clears. */
+    if (!s->select.moved && s->select.mode == SELECT_CELLS) {
+        term_selection_clear(&s->term);
+        app->needs_redraw = true;
+    } else if (s->select.moved && app->settings.copy_on_select) {
+        session_copy_selection(s);
+    }
+}
+
+static void mouse_button_up(App *app, Session *s,
+                            const SDL_MouseButtonEvent *event,
+                            SDL_Keymod modifiers)
+{
+    bool left = event->button == SDL_BUTTON_LEFT;
+    GhosttyMouseButton button = mouse_button_for(event->button);
+    SDL_MouseButtonFlags mask = button == GHOSTTY_MOUSE_BUTTON_UNKNOWN
+                              ? 0 : SDL_BUTTON_MASK(event->button);
+
+    if (left && app->drag_divider) {
+        app_finish_divider_drag(app);
+        return;
+    }
+    if (left && app->link_click_consumed) {
+        app->link_click_consumed = false;
+        return;
+    }
+
+    /* Finish the terminal gesture before any panel hit test can consume
+     * the release. A change of modifiers does not change its owner. */
+    if (s->mouse_held & mask) {
+        report_mouse(s, GHOSTTY_MOUSE_ACTION_RELEASE, button, modifiers,
+                     event->x, event->y);
+        s->mouse_held &= ~mask;
+        term_set_mouse_button(&s->term, s->mouse_held != 0);
+    } else if (left && s->bar_drag) {
+        s->bar_drag = false;
+    } else if (left && (s->select.dragging || s->autoscroll != 0)) {
+        selection_button_up(app, s);
+    } else if (s->search.mouse_down) {
+        s->search.mouse_down = false;
+        return;
+    }
+
+    /* Clay also observes the left button's state. When the panel owns that
+     * button, this finishes the sash drag even outside the panel. */
+    if (left)
+        ui_mouse_button(app, event, modifiers);
+}
+
 void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
 {
     Session *s = app_active_session(app);
-    bool pressed = event->down;
     SDL_Keymod modifiers = mouse_modifiers();
     ScrollBar bar;
     int pixel_width = 0;
@@ -897,25 +968,15 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
 
     if (!s)
         return;
-    if (!pressed && event->button == SDL_BUTTON_LEFT && app->drag_divider) {
-        app_finish_divider_drag(app);
-        return;
-    }
-    if (!pressed && event->button == SDL_BUTTON_LEFT &&
-        app->link_click_consumed) {
-        app->link_click_consumed = false;
-        return;
-    }
-    if (!pressed && s->search.mouse_down) {
-        s->search.mouse_down = false;
+    if (!event->down) {
+        mouse_button_up(app, s, event, modifiers);
         return;
     }
 
     /* The title bar is above the grid and owns its own clicks. */
     if (event->button == SDL_BUTTON_LEFT &&
         chrome_title_button_at(app, event->x, event->y, &title_button)) {
-        if (pressed)
-            chrome_title_button_action(app, title_button);
+        chrome_title_button_action(app, title_button);
         return;
     }
 
@@ -924,19 +985,17 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
          event->button == SDL_BUTTON_MIDDLE) &&
         chrome_tab_hit(app, event->x, event->y, &tab_index, &tab_close,
                        &tab_new)) {
-        if (pressed) {
-            if (tab_new && event->button == SDL_BUTTON_LEFT)
-                app_new_tab(app);
-            else if (tab_index >= 0) {
-                if (tab_close || event->button == SDL_BUTTON_MIDDLE)
-                    app_close_tab(app, tab_index);
-                else
-                    app_switch_tab(app, tab_index);
-            }
+        if (tab_new && event->button == SDL_BUTTON_LEFT)
+            app_new_tab(app);
+        else if (tab_index >= 0) {
+            if (tab_close || event->button == SDL_BUTTON_MIDDLE)
+                app_close_tab(app, tab_index);
+            else
+                app_switch_tab(app, tab_index);
         }
         return;
     }
-    if (pressed && !s->mouse_held && !s->select.dragging && !s->bar_drag) {
+    if (!s->mouse_held && !s->select.dragging && !s->bar_drag) {
         int hit = chrome_search_hit(app, event->x, event->y);
         if (hit != CHROME_SEARCH_NONE) {
             s->search.mouse_down = true;
@@ -970,18 +1029,9 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
             return;
         }
     }
-    if (app->ui_layout &&
-        ui_layout_handle_mouse_button(app, app->ui_layout,
-                                      event->x * app->display_scale,
-                                      event->y * app->display_scale,
-                                      pressed, event->button, event->clicks,
-                                      (uint16_t)modifiers)) {
-        if (ui_layout_consume_pending_pty_refit(app->ui_layout))
-            app_refit_layout(app);
-        app->needs_redraw = true;
+    if (ui_mouse_button(app, event, modifiers))
         return;
-    }
-    if (pressed && !s->mouse_held && !s->select.dragging && !s->bar_drag) {
+    if (!s->mouse_held && !s->select.dragging && !s->bar_drag) {
         Tab *tab = layout_active_tab(&app->layout);
         int px = (int)(event->x * app->display_scale);
         int py = (int)(event->y * app->display_scale);
@@ -1008,19 +1058,12 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
     chrome_scrollbar_geometry(app, &bar);
     if (event->button == SDL_BUTTON_LEFT && !s->select.dragging &&
         chrome_scrollbar_hit(&bar, event->x, event->y, (float)pixel_width)) {
-        if (pressed)
-            chrome_scrollbar_press(app, &bar, event->y);
-        else
-            s->bar_drag = false;
-        return;
-    }
-    if (s->bar_drag && !pressed) {
-        s->bar_drag = false;
+        chrome_scrollbar_press(app, &bar, event->y);
         return;
     }
 
     inside = cell_at(app, event->x, event->y, &cx, &cy);
-    if (inside && pressed && event->button == SDL_BUTTON_LEFT &&
+    if (inside && event->button == SDL_BUTTON_LEFT &&
         (modifiers & SDL_KMOD_CTRL) && !s->select.dragging &&
         !s->mouse_held && !pointer_belongs_to_shell(s, modifiers)) {
         Hyperlink link;
@@ -1031,69 +1074,44 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
         }
     }
 
-
     if (pointer_belongs_to_shell(s, modifiers)) {
-        /* Coordinates outside the grid are still worth sending while a
-         * button is down, so the program sees the release. */
-        if (!inside && !s->mouse_held && pressed)
+        GhosttyMouseButton button = mouse_button_for(event->button);
+        if (button == GHOSTTY_MOUSE_BUTTON_UNKNOWN || (!inside && !s->mouse_held))
             return;
-        s->mouse_held = pressed;
-        term_set_mouse_button(&s->term, pressed);
-        report_mouse(s, pressed ? GHOSTTY_MOUSE_ACTION_PRESS
-                                : GHOSTTY_MOUSE_ACTION_RELEASE,
-                     mouse_button_for(event->button), modifiers,
+        s->mouse_held |= SDL_BUTTON_MASK(event->button);
+        term_set_mouse_button(&s->term, true);
+        report_mouse(s, GHOSTTY_MOUSE_ACTION_PRESS, button, modifiers,
                      event->x, event->y);
         return;
     }
 
-    if (event->button != SDL_BUTTON_LEFT)
+    if (event->button != SDL_BUTTON_LEFT || !inside)
         return;
 
-    if (pressed) {
-        if (!inside)
-            return;
-        s->select.dragging = true;
-        s->select.moved = false;
-        s->select.rectangle = (modifiers & SDL_KMOD_ALT) != 0;
-        s->select.anchor_x = cx;
-        s->select.anchor_y = cy;
-        s->select.focus_x = cx;
-        s->select.focus_y = cy;
-        /* Click count decides the gesture: one click selects cells, two a
-         * word, three a line. */
-        if (event->clicks >= 3)
-            s->select.mode = SELECT_LINES;
-        else if (event->clicks == 2)
-            s->select.mode = SELECT_WORDS;
-        else
-            s->select.mode = SELECT_CELLS;
+    s->select.dragging = true;
+    s->select.moved = false;
+    s->select.rectangle = (modifiers & SDL_KMOD_ALT) != 0;
+    s->select.anchor_x = cx;
+    s->select.anchor_y = cy;
+    s->select.focus_x = cx;
+    s->select.focus_y = cy;
+    /* Click count decides the gesture: one click selects cells, two a
+     * word, three a line. */
+    if (event->clicks >= 3)
+        s->select.mode = SELECT_LINES;
+    else if (event->clicks == 2)
+        s->select.mode = SELECT_WORDS;
+    else
+        s->select.mode = SELECT_CELLS;
 
-        /* The anchor is tracked from here on: output arriving while the
-         * button is held moves it with the text it named. */
-        term_selection_drag_start(&s->term, cx, cy);
-        if (s->select.mode == SELECT_CELLS)
-            term_selection_clear(&s->term);
-        else
-            session_selection_update(s);
-        app->needs_redraw = true;
-        return;
-    }
-
-    term_selection_drag_end(&s->term);
-    input_autoscroll_start(app, 0);
-    if (!s->select.dragging)
-        return;
-    s->select.dragging = false;
-    /* A click that never moved selects nothing: it only clears. */
-    if (!s->select.moved && s->select.mode == SELECT_CELLS) {
+    /* The anchor is tracked from here on: output arriving while the
+     * button is held moves it with the text it named. */
+    term_selection_drag_start(&s->term, cx, cy);
+    if (s->select.mode == SELECT_CELLS)
         term_selection_clear(&s->term);
-        app->needs_redraw = true;
-        return;
-    }
-    /* copy_on_select puts the gesture's text on the clipboard as soon as
-     * the button comes up, the way most Windows terminals do it. */
-    if (s->select.moved && app->settings.copy_on_select)
-        session_copy_selection(s);
+    else
+        session_selection_update(s);
+    app->needs_redraw = true;
 }
 
 void input_handle_mouse_motion(App *app, const SDL_MouseMotionEvent *event)

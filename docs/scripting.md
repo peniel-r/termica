@@ -171,7 +171,8 @@ Full Lua `io` and `os` standard libraries are available, while UI responsiveness
 
 ## Declarative UI Panels & Async Filesystem (`termica.panel`, `termica.fs`, `termica.workspace`)
 
-Termica embeds [Clay](https://github.com/nicbarker/clay) v0.14 so Lua modules can build docked sidebars, top/bottom drawers, and floating overlays alongside terminal splits without stalling VT rendering or PTY I/O. When zero panels are registered or visible, zero Clay arena memory is allocated.
+Termica embeds [Clay](https://github.com/nicbarker/clay) v0.14 so Lua modules can build docked sidebars, top/bottom drawers, and floating overlays alongside terminal splits. Docked and floating panels have rounded backgrounds and outlines, independent of whether terminal split panes use cards.
+Set `config.window.panel_radius` in `termica.lua` to change their corner radius (default `10` logical pixels; `0` for square corners).
 
 ### `termica.panel.register(spec)`
 
@@ -188,9 +189,11 @@ Registers or updates a UI panel. Fields:
 
 Helpers: `termica.panel.show(id)`, `hide(id)`, `toggle(id)`, `is_visible(id)`, `set_size(id, w, h)`, `focus(id)`, `focused()`, `mark_dirty([id])`, `get_rect(id)`, `metrics()`, `unregister(id)`.
 
+Size changes requested from `on_build` take effect after the current layout pass; they do not start a second build inside the callback.
+
 ### `termica.fs.list_dir_async(path, opts, callback)`
 
-Scans a directory asynchronously on a bounded background worker (`FS_MAX_ENTRIES = 512`) and invokes `callback(entries, err, meta)` on the main loop (`opts`: `{ include_hidden, dirs_first, max_entries, generation }`). Returns `req_id` (passable to `termica.fs.cancel(req_id)`).
+Scans a directory asynchronously on a bounded background worker (up to 512 entries) and invokes `callback(entries, err, meta)` on the main loop (`opts`: `{ include_hidden, dirs_first, max_entries, generation }`). Returns `req_id` (passable to `termica.fs.cancel(req_id)`). If the queue is full or the worker is unavailable, returns `nil, err` without scheduling a callback. Clear any loading indicator and let the caller retry.
 
 ### Workspace Sync Events & Layout
 
