@@ -35,6 +35,8 @@ typedef struct GlassOptics {
     float gradient_center;    /* vertical stop position (0..1)              */
 } GlassOptics;
 
+typedef struct GlassCapture GlassCapture;
+
 typedef struct Glass {
     float        display_scale;
     int          mask_radius;
@@ -74,20 +76,26 @@ typedef struct Glass {
     uint32_t     cached_wp_gen;
 
     /* Pre-filtered desktop wallpaper (RGB24) for screen-space convex rim
-     * refraction and chromatic dispersion, plus monitor bounds. */
-    uint8_t     *wallpaper_rgb;
-    int          wallpaper_w;
-    int          wallpaper_h;
-    uint32_t     wallpaper_gen;
-    bool         wallpaper_loaded;
-    int          win_screen_x;
-    int          win_screen_y;
-    int          mon_x;
-    int          mon_y;
-    int          mon_w;
-    int          mon_h;
+     * refraction and chromatic dispersion, plus optional live behind-window
+     * composite backdrop and monitor bounds. */
+    uint8_t      *wallpaper_rgb;
+    int           wallpaper_w;
+    int           wallpaper_h;
+    uint8_t      *backdrop_rgb;
+    int           backdrop_w;
+    int           backdrop_h;
+    uint32_t      wallpaper_gen;
+    bool          wallpaper_loaded;
+    Sint32        wake_event_code;
+    int           win_screen_x;
+    int           win_screen_y;
+    int           mon_x;
+    int           mon_y;
+    int           mon_w;
+    int           mon_h;
 
-    GlassOptics  optics;
+    GlassCapture *capture;
+    GlassOptics   optics;
 } Glass;
 
 /* Populate default Tahoe Liquid Glass optical parameters. */
@@ -159,6 +167,18 @@ bool glass_set_wallpaper_rgb(Glass *glass, const uint8_t *rgb, int w, int h);
 /* Refresh window and monitor screen coordinates for live rim refraction.
  * Returns true when the quantized screen position changed. */
 bool glass_sync_window_rect(Glass *glass, SDL_Window *window);
+
+/* Register SDL_EVENT_USER code pushed when background capture completes. */
+void glass_set_wake_event(Glass *glass, Sint32 user_event_code);
+
+/* Request an asynchronous wallpaper check + behind-window composite update. */
+void glass_request_capture(Glass *glass, SDL_Window *window,
+                           bool want_behind_windows);
+
+/* Poll for completed background captures and lightweight wallpaper/Z-order
+ * changes. Returns true when the cached backdrop changed and needs redraw. */
+bool glass_tick(Glass *glass, SDL_Window *window, bool want_wallpaper,
+                bool want_behind_windows);
 
 typedef enum GlassMaterial {
     GLASS_MATERIAL_GLASS = 0,

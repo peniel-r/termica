@@ -339,6 +339,38 @@ static void test_software_render(void)
         check(all_clean,
               "Mica, Mica Alt, and Acrylic materials clip exterior squircle corners cleanly");
     }
+
+    /* Headless live-update APIs are safe no-ops without a native window,
+     * and swapping in a new wallpaper updates generation & rendered output. */
+    {
+        uint8_t alt_wp[8 * 8 * 3];
+        SDL_Surface *snap_alt = NULL;
+        uint32_t prev_gen = glass.wallpaper_gen;
+
+        glass_request_capture(&glass, NULL, true);
+        check(!glass_tick(&glass, NULL, true, true),
+              "glass_tick returns false safely when no native window is attached");
+
+        for (x = 0; x < 8 * 8; x++) {
+            alt_wp[x * 3 + 0] = 30;
+            alt_wp[x * 3 + 1] = 225;
+            alt_wp[x * 3 + 2] = 95;
+        }
+        check(glass_set_wallpaper_rgb(&glass, alt_wp, 8, 8) &&
+              glass.wallpaper_gen > prev_gen,
+              "replacing backdrop wallpaper bumps wallpaper generation and invalidates cache");
+
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
+        SDL_RenderClear(renderer);
+        glass_draw(&glass, renderer, 160, 120, radius, dark_bg, 1.0f, false,
+                   false, 0, 0);
+        SDL_RenderPresent(renderer);
+        snap_alt = SDL_DuplicateSurface(frame);
+        check(snap_alt != NULL && surface_diff_pixels(snap_wp, snap_alt, 4) > 50,
+              "replacing backdrop wallpaper updates rendered Liquid Glass pixels");
+        SDL_DestroySurface(snap_alt);
+    }
+
     /* Re-init after device reset / DPI scale change succeeds cleanly. */
     glass_free(&glass);
     check(glass_init(&glass, renderer, 1.5f),

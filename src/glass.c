@@ -12,8 +12,16 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <dwmapi.h>
 #include <objbase.h>
 #include <wincodec.h>
+
+enum {
+    GLASS_DWMWA_EXTENDED_FRAME_BOUNDS = 9,
+    GLASS_DWMWA_CLOAKED               = 14
+};
+#define GLASS_PW_RENDERFULLCONTENT 2u
+#define GLASS_MAX_BEHIND_WINDOWS   6
 #endif
 
 /* Supersampling factor per axis for antialiased squircle contour masks. */
@@ -583,9 +591,13 @@ bool glass_set_wallpaper_rgb(Glass *glass, const uint8_t *rgb, int w, int h)
     }
 
     free(glass->wallpaper_rgb);
+    free(glass->backdrop_rgb);
     glass->wallpaper_rgb = copy;
     glass->wallpaper_w = w;
     glass->wallpaper_h = h;
+    glass->backdrop_rgb = NULL;
+    glass->backdrop_w = 0;
+    glass->backdrop_h = 0;
     glass->wallpaper_loaded = true;
     glass->wallpaper_gen++;
     glass->cache_valid = false;
@@ -603,15 +615,815 @@ static const GUID glass_wic_rgba32 = {
     0xf5c7ad2d, 0x6a8d, 0x43dd, {0xa7, 0xa8, 0xa2, 0x99, 0x35, 0x26, 0x1a, 0xe9}
 };
 
-static void load_system_wallpaper(Glass *glass)
+struct GlassCapture {
+    CRITICAL_SECTION lock;
+    HANDLE           wake_event;
+    HANDLE           thread;
+    bool             stop;
+
+    /* Shared UI -> worker request state (guarded by lock). */
+    HWND             req_hwnd;
+    RECT             req_mon;
+    bool             req_want_behind;
+    bool             req_force_wp;
+    uint32_t         req_seq;
+    Sint32           wake_code;
+
+    /* Shared worker -> UI published buffers (guarded by lock). */
+    bool             pending_ready;
+    bool             pending_wp_changed;
+    uint8_t         *pending_wp_rgb;
+    int              pending_wp_w;
+    int              pending_wp_h;
+    bool             pending_has_backdrop;
+    uint8_t         *pending_backdrop_rgb;
+    int              pending_backdrop_w;
+    int              pending_backdrop_h;
+
+    /* Worker-private cached unblurred wallpaper buffer and metadata. */
+    uint8_t         *worker_wp_raw;
+    WCHAR            worker_wp_path[MAX_PATH];
+    FILETIME         worker_wp_mtime;
+    DWORD            worker_wp_size;
+    DWORD            worker_desk_color;
+
+    /* UI-thread-only lightweight change detection state. */
+    uint64_t         ui_last_check_ms;
+    uint64_t         ui_last_live_ms;
+    uint64_t         ui_last_sig;
+    int              ui_last_count;
+    WCHAR            ui_wp_path[MAX_PATH];
+    FILETIME         ui_wp_mtime;
+    DWORD            ui_wp_size;
+    DWORD            ui_desk_color;
+    bool             ui_wp_seeded;
+};
+
+static bool decode_wallpaper_raw(const WCHAR *path, uint8_t **out_rgb,
+                                 int w, int h)
 {
-    WCHAR path[MAX_PATH];
     IWICImagingFactory *factory = NULL;
     IWICBitmapDecoder *decoder = NULL;
     IWICBitmapFrameDecode *frame = NULL;
     IWICBitmapScaler *scaler = NULL;
     IWICFormatConverter *converter = NULL;
     uint8_t *rgba = NULL;
+    uint8_t *rgb = NULL;
+    HRESULT hr;
+    bool ok = false;
+    int i;
+
+    *out_rgb = NULL;
+    if (!path || path[0] == L'\0' || w <= 0 || h <= 0)
+        return false;
+
+    hr = CoCreateInstance(&glass_clsid_wic_factory, NULL,
+                          CLSCTX_INPROC_SERVER, &glass_iid_wic_factory,
+                          (void **)&factory);
+    if (SUCCEEDED(hr) && factory) {
+        hr = factory->lpVtbl->CreateDecoderFromFilename(
+            factory, path, NULL, GENERIC_READ,
+            WICDecodeMetadataCacheOnDemand, &decoder);
+    }
+    if (SUCCEEDED(hr) && decoder)
+        hr = decoder->lpVtbl->GetFrame(decoder, 0, &frame);
+    if (SUCCEEDED(hr) && factory && frame)
+        hr = factory->lpVtbl->CreateBitmapScaler(factory, &scaler);
+    if (SUCCEEDED(hr) && scaler) {
+        hr = scaler->lpVtbl->Initialize(
+            scaler, (IWICBitmapSource *)frame, (UINT)w, (UINT)h,
+            WICBitmapInterpolationModeFant);
+    }
+    if (SUCCEEDED(hr) && factory && scaler)
+        hr = factory->lpVtbl->CreateFormatConverter(factory, &converter);
+    if (SUCCEEDED(hr) && converter) {
+        hr = converter->lpVtbl->Initialize(
+            converter, (IWICBitmapSource *)scaler, &glass_wic_rgba32,
+            WICBitmapDitherTypeNone, NULL, 0.0,
+            WICBitmapPaletteTypeCustom);
+    }
+    if (SUCCEEDED(hr) && converter) {
+        rgba = (uint8_t *)malloc((size_t)w * (size_t)h * 4);
+        rgb  = (uint8_t *)malloc((size_t)w * (size_t)h * 3);
+        if (rgba && rgb &&
+            SUCCEEDED(converter->lpVtbl->CopyPixels(
+                converter, NULL, (UINT)(w * 4),
+                (UINT)(w * h * 4), rgba))) {
+            for (i = 0; i < w * h; i++) {
+                rgb[i * 3 + 0] = rgba[i * 4 + 0];
+                rgb[i * 3 + 1] = rgba[i * 4 + 1];
+                rgb[i * 3 + 2] = rgba[i * 4 + 2];
+            }
+            *out_rgb = rgb;
+            rgb = NULL;
+            ok = true;
+        }
+    }
+    free(rgba);
+    free(rgb);
+    if (converter) converter->lpVtbl->Release(converter);
+    if (scaler)    scaler->lpVtbl->Release(scaler);
+    if (frame)     frame->lpVtbl->Release(frame);
+    if (decoder)   decoder->lpVtbl->Release(decoder);
+    if (factory)   factory->lpVtbl->Release(factory);
+    return ok;
+}
+
+static uint8_t *alloc_solid_desktop_rgb(int w, int h, DWORD desk)
+{
+    uint8_t *rgb = (uint8_t *)malloc((size_t)w * (size_t)h * 3);
+    Uint8 r = GetRValue(desk);
+    Uint8 g = GetGValue(desk);
+    Uint8 b = GetBValue(desk);
+    int i;
+
+    if (!rgb)
+        return NULL;
+    for (i = 0; i < w * h; i++) {
+        rgb[i * 3 + 0] = r;
+        rgb[i * 3 + 1] = g;
+        rgb[i * 3 + 2] = b;
+    }
+    return rgb;
+}
+
+static void read_wp_metadata(WCHAR *path, FILETIME *mtime, DWORD *size,
+                             DWORD *desk_color)
+{
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+
+    path[0] = L'\0';
+    memset(mtime, 0, sizeof *mtime);
+    *size = 0;
+    *desk_color = GetSysColor(COLOR_DESKTOP);
+    if (SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, path, 0) &&
+        path[0] != L'\0') {
+        if (GetFileAttributesExW(path, GetFileExInfoStandard, &fad)) {
+            *mtime = fad.ftLastWriteTime;
+            *size = fad.nFileSizeLow;
+        }
+    }
+}
+
+static bool wp_metadata_differs(const WCHAR *a_path, const FILETIME *a_mtime,
+                                DWORD a_size, DWORD a_desk,
+                                const WCHAR *b_path, const FILETIME *b_mtime,
+                                DWORD b_size, DWORD b_desk)
+{
+    if (wcscmp(a_path, b_path) != 0)
+        return true;
+    if (a_path[0] == L'\0')
+        return a_desk != b_desk;
+    return a_mtime->dwLowDateTime != b_mtime->dwLowDateTime ||
+           a_mtime->dwHighDateTime != b_mtime->dwHighDateTime ||
+           a_size != b_size;
+}
+
+static void copy_wp_metadata(WCHAR *dst_path, FILETIME *dst_mtime,
+                             DWORD *dst_size, DWORD *dst_desk,
+                             const WCHAR *src_path, const FILETIME *src_mtime,
+                             DWORD src_size, DWORD src_desk)
+{
+    memcpy(dst_path, src_path, sizeof(WCHAR) * MAX_PATH);
+    *dst_mtime = *src_mtime;
+    *dst_size = src_size;
+    *dst_desk = src_desk;
+}
+
+static bool get_window_monitor_rect(SDL_Window *window, HWND *out_hwnd,
+                                    RECT *out_mon)
+{
+    HWND hwnd = window ? (HWND)SDL_GetPointerProperty(
+        SDL_GetWindowProperties(window),
+        SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL) : NULL;
+    HMONITOR mon;
+    MONITORINFO mi;
+
+    *out_hwnd = hwnd;
+    if (!hwnd)
+        return false;
+    mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    if (mon && GetMonitorInfoW(mon, &mi)) {
+        *out_mon = mi.rcMonitor;
+    } else {
+        out_mon->left = 0;
+        out_mon->top = 0;
+        out_mon->right = 1920;
+        out_mon->bottom = 1080;
+    }
+    return true;
+}
+
+static bool is_capturable_behind_window(HWND w, const RECT *mon_r,
+                                        RECT *out_ext, bool *out_opaque_full)
+{
+    LONG_PTR ex;
+    int cloaked = 0;
+    WCHAR cls[64];
+    RECT ext_r;
+
+    *out_opaque_full = false;
+    if (!w || !IsWindowVisible(w) || IsIconic(w) || IsHungAppWindow(w))
+        return false;
+
+    ex = GetWindowLongPtrW(w, GWL_EXSTYLE);
+    if (ex & WS_EX_TOOLWINDOW)
+        return false;
+    if ((ex & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) ==
+        (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE))
+        return false;
+    if (ex & WS_EX_LAYERED) {
+        BYTE alpha = 255;
+        DWORD flags = 0;
+        if (GetLayeredWindowAttributes(w, NULL, &alpha, &flags) &&
+            (flags & LWA_ALPHA) && alpha == 0)
+            return false;
+    }
+
+    if (SUCCEEDED(DwmGetWindowAttribute(w, GLASS_DWMWA_CLOAKED, &cloaked,
+                                        sizeof cloaked)) &&
+        cloaked != 0)
+        return false;
+
+    cls[0] = L'\0';
+    if (GetClassNameW(w, cls, (int)(sizeof cls / sizeof cls[0])) > 0) {
+        if (lstrcmpiW(cls, L"Progman") == 0 ||
+            lstrcmpiW(cls, L"WorkerW") == 0 ||
+            lstrcmpiW(cls, L"Shell_TrayWnd") == 0 ||
+            lstrcmpiW(cls, L"Shell_SecondaryTrayWnd") == 0)
+            return false;
+    }
+
+    if (FAILED(DwmGetWindowAttribute(w, GLASS_DWMWA_EXTENDED_FRAME_BOUNDS,
+                                     &ext_r, sizeof ext_r))) {
+        if (!GetWindowRect(w, &ext_r))
+            return false;
+    }
+    if (ext_r.right - ext_r.left < 16 || ext_r.bottom - ext_r.top < 16)
+        return false;
+    if (ext_r.right <= mon_r->left || ext_r.left >= mon_r->right ||
+        ext_r.bottom <= mon_r->top || ext_r.top >= mon_r->bottom)
+        return false;
+
+    *out_ext = ext_r;
+    if (!(ex & WS_EX_LAYERED) &&
+        ext_r.left <= mon_r->left && ext_r.top <= mon_r->top &&
+        ext_r.right >= mon_r->right && ext_r.bottom >= mon_r->bottom)
+        *out_opaque_full = true;
+    return true;
+}
+
+static uint64_t fnv_mix64(uint64_t h, uint64_t val)
+{
+    int b;
+
+    for (b = 0; b < 8; b++) {
+        h ^= (val >> (b * 8)) & 0xffu;
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static int collect_behind_windows(HWND self, const RECT *mon_r,
+                                  HWND out_hwnds[], RECT out_rects[],
+                                  int max_count, uint64_t *out_sig)
+{
+    uint64_t sig = 14695981039346656037ULL;
+    HWND cur;
+    int count = 0;
+
+    if (!self || !IsWindow(self)) {
+        *out_sig = 0;
+        return 0;
+    }
+    sig = fnv_mix64(sig, (uint64_t)(uint32_t)mon_r->left);
+    sig = fnv_mix64(sig, (uint64_t)(uint32_t)mon_r->top);
+    sig = fnv_mix64(sig, (uint64_t)(uint32_t)mon_r->right);
+    sig = fnv_mix64(sig, (uint64_t)(uint32_t)mon_r->bottom);
+
+    for (cur = GetWindow(self, GW_HWNDNEXT);
+         cur != NULL && count < max_count;
+         cur = GetWindow(cur, GW_HWNDNEXT)) {
+        RECT ext_r;
+        bool opaque_full = false;
+
+        if (!is_capturable_behind_window(cur, mon_r, &ext_r, &opaque_full))
+            continue;
+        out_hwnds[count] = cur;
+        out_rects[count] = ext_r;
+        count++;
+        sig = fnv_mix64(sig, (uint64_t)(uintptr_t)cur);
+        sig = fnv_mix64(sig, (uint64_t)(uint32_t)ext_r.left);
+        sig = fnv_mix64(sig, (uint64_t)(uint32_t)ext_r.top);
+        sig = fnv_mix64(sig, (uint64_t)(uint32_t)ext_r.right);
+        sig = fnv_mix64(sig, (uint64_t)(uint32_t)ext_r.bottom);
+        if (opaque_full)
+            break;
+    }
+    *out_sig = count > 0 ? sig : 0ULL;
+    return count;
+}
+
+static uint8_t *composite_behind_windows(const uint8_t *wp_raw,
+                                         const HWND hwnds[],
+                                         const RECT ext_rects[], int count,
+                                         const RECT *mon_r)
+{
+    int cw = GLASS_WP_TARGET_W;
+    int ch = GLASS_WP_TARGET_H;
+    int mon_w = mon_r->right - mon_r->left;
+    int mon_h = mon_r->bottom - mon_r->top;
+    BITMAPINFO bmi;
+    HDC screen_dc = NULL;
+    HDC canvas_dc = NULL;
+    HBITMAP canvas_bmp = NULL;
+    HGDIOBJ old_canvas = NULL;
+    uint8_t *dib_bits = NULL;
+    uint8_t *comp_rgb = NULL;
+    int i;
+
+    if (!wp_raw || count <= 0 || mon_w < 1 || mon_h < 1)
+        return NULL;
+
+    comp_rgb = (uint8_t *)malloc((size_t)cw * (size_t)ch * 3);
+    if (!comp_rgb)
+        return NULL;
+
+    screen_dc = GetDC(NULL);
+    canvas_dc = CreateCompatibleDC(screen_dc);
+    memset(&bmi, 0, sizeof bmi);
+    bmi.bmiHeader.biSize = sizeof bmi.bmiHeader;
+    bmi.bmiHeader.biWidth = cw;
+    bmi.bmiHeader.biHeight = -ch; /* top-down 32bpp BGRX */
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    if (canvas_dc)
+        canvas_bmp = CreateDIBSection(canvas_dc, &bmi, DIB_RGB_COLORS,
+                                      (void **)&dib_bits, NULL, 0);
+    if (!canvas_dc || !canvas_bmp || !dib_bits) {
+        if (canvas_bmp) DeleteObject(canvas_bmp);
+        if (canvas_dc)  DeleteDC(canvas_dc);
+        if (screen_dc)  ReleaseDC(NULL, screen_dc);
+        free(comp_rgb);
+        return NULL;
+    }
+
+    old_canvas = SelectObject(canvas_dc, canvas_bmp);
+    for (i = 0; i < cw * ch; i++) {
+        dib_bits[i * 4 + 0] = wp_raw[i * 3 + 2];
+        dib_bits[i * 4 + 1] = wp_raw[i * 3 + 1];
+        dib_bits[i * 4 + 2] = wp_raw[i * 3 + 0];
+        dib_bits[i * 4 + 3] = 255;
+    }
+    SetStretchBltMode(canvas_dc, HALFTONE);
+    SetBrushOrgEx(canvas_dc, 0, 0, NULL);
+
+    /* Composite back-to-front so frontmost windows sit cleanly above rear ones. */
+    for (i = count - 1; i >= 0; i--) {
+        RECT raw_r;
+        RECT ext_r = ext_rects[i];
+        RECT vis;
+        int raw_w, raw_h, src_x, src_y, src_w, src_h;
+        int dst_x0, dst_y0, dst_x1, dst_y1, dst_w, dst_h;
+        HDC win_dc;
+        HBITMAP win_bmp;
+        HGDIOBJ old_win;
+
+        if (!GetWindowRect(hwnds[i], &raw_r))
+            continue;
+        raw_w = raw_r.right - raw_r.left;
+        raw_h = raw_r.bottom - raw_r.top;
+        if (raw_w <= 0 || raw_h <= 0 || raw_w > 8192 || raw_h > 8192)
+            continue;
+
+        vis.left   = ext_r.left   > mon_r->left   ? ext_r.left   : mon_r->left;
+        vis.top    = ext_r.top    > mon_r->top    ? ext_r.top    : mon_r->top;
+        vis.right  = ext_r.right  < mon_r->right  ? ext_r.right  : mon_r->right;
+        vis.bottom = ext_r.bottom < mon_r->bottom ? ext_r.bottom : mon_r->bottom;
+        if (vis.left   < raw_r.left)   vis.left   = raw_r.left;
+        if (vis.top    < raw_r.top)    vis.top    = raw_r.top;
+        if (vis.right  > raw_r.right)  vis.right  = raw_r.right;
+        if (vis.bottom > raw_r.bottom) vis.bottom = raw_r.bottom;
+        if (vis.right <= vis.left || vis.bottom <= vis.top)
+            continue;
+
+        src_x = vis.left - raw_r.left;
+        src_y = vis.top  - raw_r.top;
+        src_w = vis.right - vis.left;
+        src_h = vis.bottom - vis.top;
+
+        dst_x0 = (int)floorf(((float)(vis.left   - mon_r->left) / (float)mon_w) * (float)cw);
+        dst_y0 = (int)floorf(((float)(vis.top    - mon_r->top)  / (float)mon_h) * (float)ch);
+        dst_x1 = (int)ceilf (((float)(vis.right  - mon_r->left) / (float)mon_w) * (float)cw);
+        dst_y1 = (int)ceilf (((float)(vis.bottom - mon_r->top)  / (float)mon_h) * (float)ch);
+        if (dst_x0 < 0) dst_x0 = 0;
+        if (dst_y0 < 0) dst_y0 = 0;
+        if (dst_x1 > cw) dst_x1 = cw;
+        if (dst_y1 > ch) dst_y1 = ch;
+        dst_w = dst_x1 - dst_x0;
+        dst_h = dst_y1 - dst_y0;
+        if (dst_w <= 0 || dst_h <= 0)
+            continue;
+
+        win_dc = CreateCompatibleDC(screen_dc);
+        win_bmp = win_dc ? CreateCompatibleBitmap(screen_dc, raw_w, raw_h) : NULL;
+        if (win_dc && win_bmp) {
+            old_win = SelectObject(win_dc, win_bmp);
+            if (PrintWindow(hwnds[i], win_dc, GLASS_PW_RENDERFULLCONTENT)) {
+                StretchBlt(canvas_dc, dst_x0, dst_y0, dst_w, dst_h,
+                           win_dc, src_x, src_y, src_w, src_h, SRCCOPY);
+            }
+            SelectObject(win_dc, old_win);
+        }
+        if (win_bmp) DeleteObject(win_bmp);
+        if (win_dc)  DeleteDC(win_dc);
+    }
+
+    GdiFlush();
+    for (i = 0; i < cw * ch; i++) {
+        comp_rgb[i * 3 + 0] = dib_bits[i * 4 + 2];
+        comp_rgb[i * 3 + 1] = dib_bits[i * 4 + 1];
+        comp_rgb[i * 3 + 2] = dib_bits[i * 4 + 0];
+    }
+
+    SelectObject(canvas_dc, old_canvas);
+    DeleteObject(canvas_bmp);
+    DeleteDC(canvas_dc);
+    if (screen_dc)
+        ReleaseDC(NULL, screen_dc);
+
+    gaussian_blur_rgb(comp_rgb, cw, ch, 3.8f);
+    return comp_rgb;
+}
+
+static DWORD WINAPI glass_capture_thread(LPVOID param)
+{
+    GlassCapture *cap = (GlassCapture *)param;
+    HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    bool com_inited = SUCCEEDED(hr);
+    uint32_t last_seq = 0;
+
+    for (;;) {
+        HWND req_hwnd;
+        RECT req_mon;
+        bool want_behind;
+        bool force_wp;
+        uint32_t seq;
+        WCHAR wp_path[MAX_PATH];
+        FILETIME wp_mtime;
+        DWORD wp_size;
+        DWORD desk_color;
+        bool wp_changed;
+        uint8_t *new_blur = NULL;
+        uint8_t *comp_rgb = NULL;
+        bool has_backdrop = false;
+        Sint32 wake_code = 0;
+
+        WaitForSingleObject(cap->wake_event, INFINITE);
+
+        EnterCriticalSection(&cap->lock);
+        if (cap->stop) {
+            LeaveCriticalSection(&cap->lock);
+            break;
+        }
+        seq = cap->req_seq;
+        if (seq == last_seq) {
+            LeaveCriticalSection(&cap->lock);
+            continue;
+        }
+        last_seq = seq;
+        req_hwnd = cap->req_hwnd;
+        req_mon = cap->req_mon;
+        want_behind = cap->req_want_behind;
+        force_wp = cap->req_force_wp;
+        cap->req_force_wp = false;
+        LeaveCriticalSection(&cap->lock);
+
+        read_wp_metadata(wp_path, &wp_mtime, &wp_size, &desk_color);
+        wp_changed = !cap->worker_wp_raw || force_wp ||
+                     wp_metadata_differs(wp_path, &wp_mtime, wp_size, desk_color,
+                                         cap->worker_wp_path,
+                                         &cap->worker_wp_mtime,
+                                         cap->worker_wp_size,
+                                         cap->worker_desk_color);
+
+        if (wp_changed) {
+            uint8_t *new_raw = NULL;
+            size_t bytes = (size_t)GLASS_WP_TARGET_W * (size_t)GLASS_WP_TARGET_H * 3;
+
+            if (!decode_wallpaper_raw(wp_path, &new_raw,
+                                      GLASS_WP_TARGET_W, GLASS_WP_TARGET_H))
+                new_raw = alloc_solid_desktop_rgb(GLASS_WP_TARGET_W,
+                                                  GLASS_WP_TARGET_H,
+                                                  desk_color);
+            if (new_raw) {
+                new_blur = (uint8_t *)malloc(bytes);
+                if (new_blur) {
+                    memcpy(new_blur, new_raw, bytes);
+                    gaussian_blur_rgb(new_blur, GLASS_WP_TARGET_W,
+                                      GLASS_WP_TARGET_H, 3.8f);
+                    free(cap->worker_wp_raw);
+                    cap->worker_wp_raw = new_raw;
+                    copy_wp_metadata(cap->worker_wp_path,
+                                     &cap->worker_wp_mtime,
+                                     &cap->worker_wp_size,
+                                     &cap->worker_desk_color,
+                                     wp_path, &wp_mtime, wp_size, desk_color);
+                } else {
+                    free(new_raw);
+                    wp_changed = false;
+                }
+            } else {
+                wp_changed = false;
+            }
+        }
+
+        if (want_behind && req_hwnd && cap->worker_wp_raw) {
+            HWND hwnds[GLASS_MAX_BEHIND_WINDOWS];
+            RECT rects[GLASS_MAX_BEHIND_WINDOWS];
+            uint64_t sig = 0;
+            int count = collect_behind_windows(req_hwnd, &req_mon,
+                                               hwnds, rects,
+                                               GLASS_MAX_BEHIND_WINDOWS, &sig);
+            (void)sig;
+            if (count > 0) {
+                comp_rgb = composite_behind_windows(cap->worker_wp_raw,
+                                                    hwnds, rects, count,
+                                                    &req_mon);
+                has_backdrop = comp_rgb != NULL;
+            }
+        }
+
+        EnterCriticalSection(&cap->lock);
+        if (!cap->stop) {
+            if (wp_changed && new_blur) {
+                free(cap->pending_wp_rgb);
+                cap->pending_wp_rgb = new_blur;
+                cap->pending_wp_w = GLASS_WP_TARGET_W;
+                cap->pending_wp_h = GLASS_WP_TARGET_H;
+                cap->pending_wp_changed = true;
+                new_blur = NULL;
+            }
+            free(cap->pending_backdrop_rgb);
+            cap->pending_backdrop_rgb = comp_rgb;
+            cap->pending_backdrop_w = has_backdrop ? GLASS_WP_TARGET_W : 0;
+            cap->pending_backdrop_h = has_backdrop ? GLASS_WP_TARGET_H : 0;
+            cap->pending_has_backdrop = has_backdrop;
+            cap->pending_ready = true;
+            wake_code = cap->wake_code;
+            comp_rgb = NULL;
+        }
+        LeaveCriticalSection(&cap->lock);
+
+        free(new_blur);
+        free(comp_rgb);
+
+        if (wake_code > 0) {
+            SDL_Event ev;
+            SDL_zero(ev);
+            ev.type = SDL_EVENT_USER;
+            ev.user.code = wake_code;
+            SDL_PushEvent(&ev);
+        }
+    }
+
+    if (com_inited)
+        CoUninitialize();
+    return 0;
+}
+
+static GlassCapture *glass_capture_ensure(Glass *glass)
+{
+    GlassCapture *cap;
+
+    if (!glass)
+        return NULL;
+    if (glass->capture)
+        return glass->capture;
+
+    cap = (GlassCapture *)calloc(1, sizeof *cap);
+    if (!cap)
+        return NULL;
+    InitializeCriticalSection(&cap->lock);
+    cap->wake_code = glass->wake_event_code;
+    cap->wake_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!cap->wake_event) {
+        DeleteCriticalSection(&cap->lock);
+        free(cap);
+        return NULL;
+    }
+    cap->thread = CreateThread(NULL, 0, glass_capture_thread, cap, 0, NULL);
+    if (!cap->thread) {
+        CloseHandle(cap->wake_event);
+        DeleteCriticalSection(&cap->lock);
+        free(cap);
+        return NULL;
+    }
+    glass->capture = cap;
+    return cap;
+}
+
+static void glass_capture_destroy(Glass *glass)
+{
+    GlassCapture *cap;
+
+    if (!glass || !glass->capture)
+        return;
+    cap = glass->capture;
+    glass->capture = NULL;
+
+    EnterCriticalSection(&cap->lock);
+    cap->stop = true;
+    LeaveCriticalSection(&cap->lock);
+
+    if (cap->wake_event)
+        SetEvent(cap->wake_event);
+    if (cap->thread) {
+        WaitForSingleObject(cap->thread, 2000);
+        CloseHandle(cap->thread);
+    }
+    if (cap->wake_event)
+        CloseHandle(cap->wake_event);
+    DeleteCriticalSection(&cap->lock);
+    free(cap->pending_wp_rgb);
+    free(cap->pending_backdrop_rgb);
+    free(cap->worker_wp_raw);
+    free(cap);
+}
+
+static void dispatch_capture_request(GlassCapture *cap, HWND hwnd,
+                                     const RECT *mon_r, bool want_behind,
+                                     bool force_wp)
+{
+    EnterCriticalSection(&cap->lock);
+    cap->req_hwnd = hwnd;
+    cap->req_mon = *mon_r;
+    cap->req_want_behind = want_behind;
+    if (force_wp)
+        cap->req_force_wp = true;
+    cap->req_seq++;
+    LeaveCriticalSection(&cap->lock);
+    SetEvent(cap->wake_event);
+}
+
+void glass_request_capture(Glass *glass, SDL_Window *window,
+                           bool want_behind_windows)
+{
+    HWND hwnd = NULL;
+    RECT mon_r;
+    GlassCapture *cap;
+
+    if (!glass || !get_window_monitor_rect(window, &hwnd, &mon_r))
+        return;
+    cap = glass_capture_ensure(glass);
+    if (!cap)
+        return;
+    cap->ui_last_live_ms = SDL_GetTicks();
+    dispatch_capture_request(cap, hwnd, &mon_r, want_behind_windows, false);
+}
+
+bool glass_tick(Glass *glass, SDL_Window *window, bool want_wallpaper,
+                bool want_behind_windows)
+{
+    GlassCapture *cap;
+    bool consumed = false;
+    uint64_t now;
+    HWND hwnd = NULL;
+    RECT mon_r;
+
+    if (!glass)
+        return false;
+
+    cap = glass->capture;
+    if (cap) {
+        bool ready = false;
+        bool wp_changed = false;
+        uint8_t *new_wp = NULL;
+        int wp_w = 0, wp_h = 0;
+        bool has_backdrop = false;
+        uint8_t *new_backdrop = NULL;
+        int bd_w = 0, bd_h = 0;
+
+        EnterCriticalSection(&cap->lock);
+        if (cap->pending_ready) {
+            ready = true;
+            wp_changed = cap->pending_wp_changed;
+            new_wp = cap->pending_wp_rgb;
+            wp_w = cap->pending_wp_w;
+            wp_h = cap->pending_wp_h;
+            cap->pending_wp_rgb = NULL;
+            cap->pending_wp_changed = false;
+
+            has_backdrop = cap->pending_has_backdrop;
+            new_backdrop = cap->pending_backdrop_rgb;
+            bd_w = cap->pending_backdrop_w;
+            bd_h = cap->pending_backdrop_h;
+            cap->pending_backdrop_rgb = NULL;
+            cap->pending_has_backdrop = false;
+            cap->pending_ready = false;
+        }
+        LeaveCriticalSection(&cap->lock);
+
+        if (ready) {
+            if (wp_changed && new_wp) {
+                free(glass->wallpaper_rgb);
+                glass->wallpaper_rgb = new_wp;
+                glass->wallpaper_w = wp_w;
+                glass->wallpaper_h = wp_h;
+                glass->wallpaper_loaded = true;
+            } else {
+                free(new_wp);
+            }
+            free(glass->backdrop_rgb);
+            if (has_backdrop && new_backdrop) {
+                glass->backdrop_rgb = new_backdrop;
+                glass->backdrop_w = bd_w;
+                glass->backdrop_h = bd_h;
+            } else {
+                free(new_backdrop);
+                glass->backdrop_rgb = NULL;
+                glass->backdrop_w = 0;
+                glass->backdrop_h = 0;
+            }
+            glass->wallpaper_gen++;
+            glass->cache_valid = false;
+            consumed = true;
+        }
+    }
+
+    if (!want_wallpaper || !get_window_monitor_rect(window, &hwnd, &mon_r))
+        return consumed;
+
+    if (!cap) {
+        cap = glass_capture_ensure(glass);
+        if (!cap)
+            return consumed;
+    }
+
+    now = SDL_GetTicks();
+    if (now - cap->ui_last_check_ms >= 400) {
+        WCHAR wp_path[MAX_PATH];
+        FILETIME wp_mtime;
+        DWORD wp_size;
+        DWORD desk_color;
+        bool wp_dirty;
+        bool behind_changed = false;
+        bool periodic_refresh = false;
+        bool clear_behind = false;
+        uint64_t sig = 0;
+        int count = 0;
+
+        cap->ui_last_check_ms = now;
+        read_wp_metadata(wp_path, &wp_mtime, &wp_size, &desk_color);
+        if (!cap->ui_wp_seeded) {
+            copy_wp_metadata(cap->ui_wp_path, &cap->ui_wp_mtime,
+                             &cap->ui_wp_size, &cap->ui_desk_color,
+                             wp_path, &wp_mtime, wp_size, desk_color);
+            cap->ui_wp_seeded = true;
+            wp_dirty = !glass->wallpaper_loaded;
+        } else {
+            wp_dirty = wp_metadata_differs(wp_path, &wp_mtime, wp_size,
+                                           desk_color, cap->ui_wp_path,
+                                           &cap->ui_wp_mtime,
+                                           cap->ui_wp_size,
+                                           cap->ui_desk_color);
+            if (wp_dirty)
+                copy_wp_metadata(cap->ui_wp_path, &cap->ui_wp_mtime,
+                                 &cap->ui_wp_size, &cap->ui_desk_color,
+                                 wp_path, &wp_mtime, wp_size, desk_color);
+        }
+
+        if (want_behind_windows) {
+            HWND hwnds[GLASS_MAX_BEHIND_WINDOWS];
+            RECT rects[GLASS_MAX_BEHIND_WINDOWS];
+            count = collect_behind_windows(hwnd, &mon_r, hwnds, rects,
+                                           GLASS_MAX_BEHIND_WINDOWS, &sig);
+            behind_changed = (sig != cap->ui_last_sig ||
+                              count != cap->ui_last_count);
+            if (count > 0 && now - cap->ui_last_live_ms >= 1000)
+                periodic_refresh = true;
+        } else if (cap->ui_last_count > 0 || glass->backdrop_rgb != NULL) {
+            clear_behind = true;
+        }
+
+        if (wp_dirty || behind_changed || periodic_refresh || clear_behind) {
+            cap->ui_last_sig = sig;
+            cap->ui_last_count = count;
+            cap->ui_last_live_ms = now;
+            dispatch_capture_request(cap, hwnd, &mon_r,
+                                     want_behind_windows, wp_dirty);
+        }
+    }
+    return consumed;
+}
+
+static void load_system_wallpaper(Glass *glass)
+{
+    WCHAR path[MAX_PATH];
     uint8_t *rgb = NULL;
     HRESULT hr;
     bool com_inited = false;
@@ -631,59 +1443,16 @@ static void load_system_wallpaper(Glass *glass)
             hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
         com_inited = SUCCEEDED(hr);
 
-        hr = CoCreateInstance(&glass_clsid_wic_factory, NULL,
-                              CLSCTX_INPROC_SERVER, &glass_iid_wic_factory,
-                              (void **)&factory);
-        if (SUCCEEDED(hr) && factory) {
-            hr = factory->lpVtbl->CreateDecoderFromFilename(
-                factory, path, NULL, GENERIC_READ,
-                WICDecodeMetadataCacheOnDemand, &decoder);
+        if (decode_wallpaper_raw(path, &rgb, w, h)) {
+            gaussian_blur_rgb(rgb, w, h, 3.8f);
+            free(glass->wallpaper_rgb);
+            glass->wallpaper_rgb = rgb;
+            glass->wallpaper_w = w;
+            glass->wallpaper_h = h;
+            glass->wallpaper_gen++;
+            rgb = NULL;
         }
-        if (SUCCEEDED(hr) && decoder)
-            hr = decoder->lpVtbl->GetFrame(decoder, 0, &frame);
-        if (SUCCEEDED(hr) && factory && frame)
-            hr = factory->lpVtbl->CreateBitmapScaler(factory, &scaler);
-        if (SUCCEEDED(hr) && scaler) {
-            hr = scaler->lpVtbl->Initialize(
-                scaler, (IWICBitmapSource *)frame, (UINT)w, (UINT)h,
-                WICBitmapInterpolationModeFant);
-        }
-        if (SUCCEEDED(hr) && factory && scaler)
-            hr = factory->lpVtbl->CreateFormatConverter(factory, &converter);
-        if (SUCCEEDED(hr) && converter) {
-            hr = converter->lpVtbl->Initialize(
-                converter, (IWICBitmapSource *)scaler, &glass_wic_rgba32,
-                WICBitmapDitherTypeNone, NULL, 0.0,
-                WICBitmapPaletteTypeCustom);
-        }
-        if (SUCCEEDED(hr) && converter) {
-            rgba = (uint8_t *)malloc((size_t)w * (size_t)h * 4);
-            rgb  = (uint8_t *)malloc((size_t)w * (size_t)h * 3);
-            if (rgba && rgb &&
-                SUCCEEDED(converter->lpVtbl->CopyPixels(
-                    converter, NULL, (UINT)(w * 4),
-                    (UINT)(w * h * 4), rgba))) {
-                for (i = 0; i < w * h; i++) {
-                    rgb[i * 3 + 0] = rgba[i * 4 + 0];
-                    rgb[i * 3 + 1] = rgba[i * 4 + 1];
-                    rgb[i * 3 + 2] = rgba[i * 4 + 2];
-                }
-                gaussian_blur_rgb(rgb, w, h, 3.8f);
-                free(glass->wallpaper_rgb);
-                glass->wallpaper_rgb = rgb;
-                glass->wallpaper_w = w;
-                glass->wallpaper_h = h;
-                glass->wallpaper_gen++;
-                rgb = NULL;
-            }
-        }
-        free(rgba);
         free(rgb);
-        if (converter) converter->lpVtbl->Release(converter);
-        if (scaler)    scaler->lpVtbl->Release(scaler);
-        if (frame)     frame->lpVtbl->Release(frame);
-        if (decoder)   decoder->lpVtbl->Release(decoder);
-        if (factory)   factory->lpVtbl->Release(factory);
         if (com_inited)
             CoUninitialize();
         if (glass->wallpaper_rgb)
@@ -704,11 +1473,48 @@ static void load_system_wallpaper(Glass *glass)
     }
 }
 #else
+static void glass_capture_destroy(Glass *glass)
+{
+    (void)glass;
+}
+
+void glass_request_capture(Glass *glass, SDL_Window *window,
+                           bool want_behind_windows)
+{
+    (void)glass;
+    (void)window;
+    (void)want_behind_windows;
+}
+
+bool glass_tick(Glass *glass, SDL_Window *window, bool want_wallpaper,
+                bool want_behind_windows)
+{
+    (void)glass;
+    (void)window;
+    (void)want_wallpaper;
+    (void)want_behind_windows;
+    return false;
+}
+
 static void load_system_wallpaper(Glass *glass)
 {
     glass->wallpaper_loaded = true;
 }
 #endif
+
+void glass_set_wake_event(Glass *glass, Sint32 user_event_code)
+{
+    if (!glass)
+        return;
+    glass->wake_event_code = user_event_code;
+#ifdef _WIN32
+    if (glass->capture) {
+        EnterCriticalSection(&glass->capture->lock);
+        glass->capture->wake_code = user_event_code;
+        LeaveCriticalSection(&glass->capture->lock);
+    }
+#endif
+}
 
 bool glass_sync_window_rect(Glass *glass, SDL_Window *window)
 {
@@ -825,6 +1631,7 @@ void glass_free(Glass *glass)
 {
     if (!glass)
         return;
+    glass_capture_destroy(glass);
     if (glass->white_tex)      SDL_DestroyTexture(glass->white_tex);
     if (glass->keyline_corner) SDL_DestroyTexture(glass->keyline_corner);
     if (glass->rim_corner)     SDL_DestroyTexture(glass->rim_corner);
@@ -835,6 +1642,7 @@ void glass_free(Glass *glass)
     free(glass->body_rgba);
     free(glass->corner_rgba);
     free(glass->wallpaper_rgb);
+    free(glass->backdrop_rgb);
     memset(glass, 0, sizeof *glass);
 }
 
@@ -1033,23 +1841,43 @@ static bool rebuild_optical_cache(Glass *glass, SDL_Renderer *renderer,
                 float wp_b = base_b;
                 float wp_w;
                 float out_a;
+                const uint8_t *mat_rgb = (radius > 0 && glass->backdrop_rgb &&
+                                          glass->backdrop_w > 0 &&
+                                          glass->backdrop_h > 0)
+                    ? glass->backdrop_rgb : glass->wallpaper_rgb;
+                int mat_w = (mat_rgb == glass->backdrop_rgb)
+                    ? glass->backdrop_w : glass->wallpaper_w;
+                int mat_h = (mat_rgb == glass->backdrop_rgb)
+                    ? glass->backdrop_h : glass->wallpaper_h;
 
-                if (glass->wallpaper_rgb && glass->wallpaper_w > 0 &&
-                    glass->wallpaper_h > 0) {
+                if (mat_rgb && mat_w > 0 && mat_h > 0) {
                     float bg_u = ((float)glass->win_screen_x + u_win * (float)width) / mon_w;
                     float bg_v = ((float)glass->win_screen_y + v_win * (float)height) / mon_h;
-                    sample_bilinear_rgb(glass->wallpaper_rgb, glass->wallpaper_w,
-                                        glass->wallpaper_h, bg_u, bg_v,
-                                        &wp_r, &wp_g, &wp_b);
+                    sample_bilinear_rgb(mat_rgb, mat_w, mat_h,
+                                        bg_u, bg_v, &wp_r, &wp_g, &wp_b);
                 }
                 if (material == GLASS_MATERIAL_MICA) {
-                    wp_w = light_mode ? 0.16f : 0.22f;
-                    out_a = opacity;
+                    if (radius > 0 && mat_rgb) {
+                        wp_w = clampf((light_mode ? 0.16f : 0.22f) +
+                                      (1.0f - opacity) * 0.35f, 0.0f, 0.75f);
+                        out_a = opacity >= 0.15f ? 1.0f
+                                                 : clampf(opacity / 0.15f, 0.0f, 1.0f);
+                    } else {
+                        wp_w = light_mode ? 0.16f : 0.22f;
+                        out_a = opacity;
+                    }
                 } else if (material == GLASS_MATERIAL_MICA_ALT) {
-                    wp_w = light_mode ? 0.11f : 0.14f;
-                    out_a = opacity;
+                    if (radius > 0 && mat_rgb) {
+                        wp_w = clampf((light_mode ? 0.11f : 0.14f) +
+                                      (1.0f - opacity) * 0.30f, 0.0f, 0.70f);
+                        out_a = opacity >= 0.15f ? 1.0f
+                                                 : clampf(opacity / 0.15f, 0.0f, 1.0f);
+                    } else {
+                        wp_w = light_mode ? 0.11f : 0.14f;
+                        out_a = opacity;
+                    }
                 } else {
-                    if (radius > 0 && glass->wallpaper_rgb) {
+                    if (radius > 0 && mat_rgb) {
                         wp_w = clampf((light_mode ? 0.36f : 0.42f) +
                                       (1.0f - opacity) * 0.35f, 0.0f, 0.85f);
                         out_a = opacity >= 0.15f ? 1.0f
@@ -1092,8 +1920,17 @@ static bool rebuild_optical_cache(Glass *glass, SDL_Renderer *renderer,
                  * the squircle (see window.c). In that case composite the veil
                  * directly over the Kawase-blurred, rim-refracted wallpaper so
                  * Liquid Glass keeps its full frosted/refracted appearance. */
-                if (glass->wallpaper_rgb && glass->wallpaper_w > 0 &&
-                    glass->wallpaper_h > 0) {
+                {
+                    const uint8_t *bg_rgb = (radius > 0 && glass->backdrop_rgb &&
+                                             glass->backdrop_w > 0 &&
+                                             glass->backdrop_h > 0)
+                        ? glass->backdrop_rgb : glass->wallpaper_rgb;
+                    int bg_w = (bg_rgb == glass->backdrop_rgb)
+                        ? glass->backdrop_w : glass->wallpaper_w;
+                    int bg_h = (bg_rgb == glass->backdrop_rgb)
+                        ? glass->backdrop_h : glass->wallpaper_h;
+
+                    if (bg_rgb && bg_w > 0 && bg_h > 0) {
                     bool self_backdrop = radius > 0;
                     float bg_u = ((float)glass->win_screen_x + u_win * (float)width) / mon_w;
                     float bg_v = ((float)glass->win_screen_y + v_win * (float)height) / mon_h;
@@ -1105,7 +1942,7 @@ static bool rebuild_optical_cache(Glass *glass, SDL_Renderer *renderer,
                                      center_u, center_v, mon_w, mon_h,
                                      &lens_u, &lens_v);
                     glass_sample_rgb_drift(
-                        glass->wallpaper_rgb, glass->wallpaper_w, glass->wallpaper_h,
+                        bg_rgb, bg_w, bg_h,
                         lens_u, lens_v, nx, ny,
                         drift_px / mon_w, drift_px / mon_h, edge_q,
                         &wp_r, &wp_g, &wp_b);
@@ -1171,9 +2008,7 @@ static bool rebuild_optical_cache(Glass *glass, SDL_Renderer *renderer,
                             float raw_r, raw_g, raw_b, raw_luma;
                             float hotspot, damper, next_a;
 
-                            sample_bilinear_rgb(glass->wallpaper_rgb,
-                                                glass->wallpaper_w,
-                                                glass->wallpaper_h,
+                            sample_bilinear_rgb(bg_rgb, bg_w, bg_h,
                                                 bg_u, bg_v,
                                                 &raw_r, &raw_g, &raw_b);
                             raw_luma = raw_r * 0.2126f + raw_g * 0.7152f +
@@ -1222,6 +2057,7 @@ static bool rebuild_optical_cache(Glass *glass, SDL_Renderer *renderer,
                         col_b = (col_b * col_a * (1.0f - prism_a) + prism_b * prism_a) / next_a;
                     }
                     col_a = next_a;
+                }
                 }
 
                 /* 3. Inward exponential specular sheen. */

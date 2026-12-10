@@ -65,7 +65,8 @@ enum {
     APP_EVENT_IMAGE      = 6,
     APP_EVENT_CAVA       = 7,
     APP_EVENT_LUA_ANIM   = 8,
-    APP_EVENT_IPC        = 9
+    APP_EVENT_IPC        = 9,
+    APP_EVENT_GLASS      = 10
 };
 
 /* Each visible bar owns its sampling, audio and renderer resources. */

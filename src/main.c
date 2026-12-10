@@ -1621,6 +1621,12 @@ static uint64_t display_frame_interval_ms(SDL_Window *window)
 /* Event dispatch and per-tick state sync                                     */
 /* ------------------------------------------------------------------------- */
 
+static bool app_want_behind_backdrop(const App *app)
+{
+    return app && chrome_corner_radius(app) > 0 &&
+           app->backdrop != WINDOW_BACKDROP_PANEL;
+}
+
 static void dispatch_event(App *app, const SDL_Event *event)
 {
     switch (event->type) {
@@ -1636,6 +1642,10 @@ static void dispatch_event(App *app, const SDL_Event *event)
             input_autoscroll_tick(app);
         } else if (event->user.code == APP_EVENT_STATUSBAR) {
             chrome_statusbar_tick(app);
+            if (glass_tick(&app->glass, app->window,
+                           app->backdrop != WINDOW_BACKDROP_PANEL,
+                           app_want_behind_backdrop(app)))
+                app->needs_redraw = true;
             lua_engine_gc_step(app->lua);
         } else if (event->user.code == APP_EVENT_SEARCH) {
             Session *s = app_active_session(app);
@@ -1651,6 +1661,11 @@ static void dispatch_event(App *app, const SDL_Event *event)
             app->needs_redraw = true;
         } else if (event->user.code == APP_EVENT_IPC) {
             ipc_pump(app->ipc, app);
+        } else if (event->user.code == APP_EVENT_GLASS) {
+            if (glass_tick(&app->glass, app->window,
+                           app->backdrop != WINDOW_BACKDROP_PANEL,
+                           app_want_behind_backdrop(app)))
+                app->needs_redraw = true;
         }
         break;
     case SDL_EVENT_KEY_DOWN:
@@ -1682,9 +1697,15 @@ static void dispatch_event(App *app, const SDL_Event *event)
         break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
         input_handle_focus(app, true);
+        if (app->backdrop != WINDOW_BACKDROP_PANEL)
+            glass_request_capture(&app->glass, app->window,
+                                  app_want_behind_backdrop(app));
         break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         input_handle_focus(app, false);
+        if (app->backdrop != WINDOW_BACKDROP_PANEL)
+            glass_request_capture(&app->glass, app->window,
+                                  app_want_behind_backdrop(app));
         break;
     case SDL_EVENT_WINDOW_EXPOSED:
     case SDL_EVENT_WINDOW_SHOWN:
@@ -1694,8 +1715,11 @@ static void dispatch_event(App *app, const SDL_Event *event)
     case SDL_EVENT_WINDOW_MAXIMIZED:
         window_sync_chrome(app->window, app->backdrop, app->decoration,
                            chrome_corner_radius(app));
-        if (app->backdrop != WINDOW_BACKDROP_PANEL)
+        if (app->backdrop != WINDOW_BACKDROP_PANEL) {
             glass_sync_window_rect(&app->glass, app->window);
+            glass_request_capture(&app->glass, app->window,
+                                  app_want_behind_backdrop(app));
+        }
         app->needs_redraw = true;
         break;
     case SDL_EVENT_WINDOW_MOVED:
@@ -1735,8 +1759,13 @@ static void dispatch_event(App *app, const SDL_Event *event)
             if (!glass_init_radius(&app->glass, app->renderer,
                                    app->display_scale, corner_px))
                 fprintf(stderr, "glass reset: %s\n", SDL_GetError());
-            else
+            else {
+                glass_set_wake_event(&app->glass, APP_EVENT_GLASS);
                 glass_sync_window_rect(&app->glass, app->window);
+                if (app->backdrop != WINDOW_BACKDROP_PANEL)
+                    glass_request_capture(&app->glass, app->window,
+                                          app_want_behind_backdrop(app));
+            }
         }
         app->needs_redraw = true;
         break;
@@ -2103,6 +2132,10 @@ int main(int argc, char **argv)
     app.backdrop = window_sync_chrome(app.window, app.backdrop,
                                       app.decoration,
                                       chrome_corner_radius(&app));
+    glass_set_wake_event(&app.glass, APP_EVENT_GLASS);
+    if (app.backdrop != WINDOW_BACKDROP_PANEL)
+        glass_request_capture(&app.glass, app.window,
+                              app_want_behind_backdrop(&app));
 
     /* The status bar's git status comes from a background worker. */
     git_init(&app.git);

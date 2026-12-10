@@ -525,8 +525,11 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
                     break;
                 }
             }
-            if (app->backdrop != WINDOW_BACKDROP_PANEL)
+            if (app->backdrop != WINDOW_BACKDROP_PANEL) {
                 glass_sync_window_rect(&app->glass, app->window);
+                glass_request_capture(&app->glass, app->window,
+                                      chrome_corner_radius(app) > 0);
+            }
             app->settings.backdrop = (int)app->backdrop;
             if (app->backdrop != old) {
                 char msg[64];
