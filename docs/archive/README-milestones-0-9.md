@@ -137,7 +137,7 @@ Bold.ttf`), and fakes bold by drawing the glyph twice when there is no bold face
 built-in family has all four real faces.
 
 The TTFs live in `assets/fonts/` with their `LICENSE.txt`; CMake embeds them through
-`src/fonts.rc.in`. That is where roughly 9.5 MB of the executable's size goes.
+`src/app/fonts.rc.in`. That is where roughly 9.5 MB of the executable's size goes.
 
 ## 3. Build and run
 
@@ -677,22 +677,22 @@ The app itself only does the parts the library leaves to the embedder:
 
 | file | what it does |
 |---|---|
-| `src/main.c` | the app: event loop, keyboard and paste, spawning and draining the shell, one frame |
-| `src/term.{h,c}` | the libghostty-vt wrapper: screen, render state, key encoder, replies, paste |
-| `src/pty.{h,c}` | ConPTY: pipes, the child process, the reader thread, resize, teardown |
-| `src/embed.{h,c}` | the Maple Mono NF bytes linked into the executable |
-| `src/console.{h,c}` | reclaiming the launching console, since the exe is GUI-subsystem |
-| `src/settings.{h,c}` | the `termica.toml` settings file (TOML via tomlc17): read at startup, written on exit when untouched |
-| `src/statusbar.{h,c}` | `statusbar.toml`, the style/format grammar, module helpers and the line renderer |
-| `src/git.{h,c}` | the background `git status --porcelain=v2` runner and its parser |
-| `src/font_lookup.{h,c}` | a font path or installed family name -> the font file to open |
-| `src/fonts.rc.in` | the Windows resource script that carries those bytes |
-| `src/glyph.{h,c}` | fonts, the glyph cache, drawing a cell's text (bold/italic faces) |
-| `src/style.{h,c}` | a terminal cell style -> colors and decorations for the renderer |
-| `src/panel.{h,c}` | the translucent panel, round or square, and its antialiased corner masks |
-| `src/geometry.{h,c}` | the squircle curve: pure math, shared by the panel and the region |
-| `src/window.{h,c}` | the SDL window, the decoration presets, the drag/resize hit test, the Windows 11 chrome |
-| `src/selftest.c` | `--selftest`, including the ConPTY round trip |
+| `src/app/main.c` | the app: event loop, keyboard and paste, spawning and draining the shell, one frame |
+| `src/term/term.{h,c}` | the libghostty-vt wrapper: screen, render state, key encoder, replies, paste |
+| `src/term/pty.{h,c}` | ConPTY: pipes, the child process, the reader thread, resize, teardown |
+| `src/app/embed.{h,c}` | the Maple Mono NF bytes linked into the executable |
+| `src/platform/console.{h,c}` | reclaiming the launching console, since the exe is GUI-subsystem |
+| `src/config/settings.{h,c}` | the `termica.toml` settings file (TOML via tomlc17): read at startup, written on exit when untouched |
+| `src/ui/statusbar.{h,c}` | `statusbar.toml`, the style/format grammar, module helpers and the line renderer |
+| `src/term/git.{h,c}` | the background `git status --porcelain=v2` runner and its parser |
+| `src/platform/font_lookup.{h,c}` | a font path or installed family name -> the font file to open |
+| `src/app/fonts.rc.in` | the Windows resource script that carries those bytes |
+| `src/ui/glyph.{h,c}` | fonts, the glyph cache, drawing a cell's text (bold/italic faces) |
+| `src/ui/style.{h,c}` | a terminal cell style -> colors and decorations for the renderer |
+| `src/ui/panel.{h,c}` | the translucent panel, round or square, and its antialiased corner masks |
+| `src/ui/geometry.{h,c}` | the squircle curve: pure math, shared by the panel and the region |
+| `src/ui/window.{h,c}` | the SDL window, the decoration presets, the drag/resize hit test, the Windows 11 chrome |
+| `src/app/selftest.c` | `--selftest`, including the ConPTY round trip |
 
 `geometry.c` and `style.c` have no SDL state and no Windows calls, which is what makes them
 easy to reason about on their own.
@@ -758,7 +758,7 @@ easy to reason about on their own.
   received them; see PLAN's "Harness notes". The selection-to-text path underneath them
   *is* tested headlessly: `--selftest` formats the library's selection and checks the
   copied characters, cell / word / line / block.
-- The executable is GUI-subsystem, so it has no console of its own: `src/console.c` reattaches
+- The executable is GUI-subsystem, so it has no console of its own: `src/platform/console.c` reattaches
   to the launching console for diagnostics and leaves a redirected stdout alone.
 - SDL3 enables C++ on Windows for its own sources, which is why the presets also set a C++
   compiler. Your own code stays C99.

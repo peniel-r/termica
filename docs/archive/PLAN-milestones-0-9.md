@@ -44,17 +44,17 @@ SDL key/text events -> ghostty key/paste encoder -> WriteFile
 term_write replies (DA, DSR, DECRQM, XTWINOPS) -> write_pty callback -> input pipe
 ```
 
-- **`src/pty.{h,c}`.** Owns ConPTY: two anonymous pipes,
+- **`src/term/pty.{h,c}`.** Owns ConPTY: two anonymous pipes,
   `CreatePseudoConsole`, `CreateProcessW` with
   `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`, a kill-on-close job object, a reader
   thread, a bounded ring buffer with backpressure, `ResizePseudoConsole`, and
   an ordered close. No SDL dependency: the reader signals through a callback,
   so the module stays testable without a window.
-- **`src/term.{h,c}`.** `GHOSTTY_TERMINAL_OPT_WRITE_PTY` lets the library's
+- **`src/term/term.{h,c}`.** `GHOSTTY_TERMINAL_OPT_WRITE_PTY` lets the library's
   replies reach the child. `term_paste()` sits on `ghostty_terminal_paste`,
   which frames bracketed paste and flags unsafe text instead of hand-rolling
   `\x1b[200~`.
-- **`src/main.c`.** Spawn after the first grid fit (so the initial COORD is
+- **`src/app/main.c`.** Spawn after the first grid fit (so the initial COORD is
   real), drain the ring on every wake, send key and IME text to the pty,
   resize the pty in `fit_grid`, report the exit status, close the pty before
   the terminal.
@@ -136,7 +136,7 @@ Two entries, in order, because the second replaced the first.
 ## Google Sans Code NF Mono (milestone 2 follow-up)
 
 The executable carries its own Nerd Font as four RCDATA resources
-(`assets/fonts/`, `src/fonts.rc.in`, `src/embed.c`) so the grid works with
+(`assets/fonts/`, `src/app/fonts.rc.in`, `src/app/embed.c`) so the grid works with
 icons and box drawing with nothing installed. A path on the command line still
 wins; a path that cannot be opened falls back to the built-in family, and its
 regular face also fills in codepoints a disk font lacks.
@@ -322,7 +322,7 @@ the README rather than worked around.
 ## No console window on double-click
 
 `WIN32_EXECUTABLE` is set, so starting `termica.exe` from Explorer no longer
-flashes a console. `src/console.c` reclaims the launching console for the
+flashes a console. `src/platform/console.c` reclaims the launching console for the
 diagnostics when the process was given no standard handles, and leaves anything
 the launcher already wired up - a console, a pipe, a redirected file - alone, so
 `--selftest` output is still capturable. `run.ps1` waits for the process
@@ -418,7 +418,7 @@ pointer shape honest, and show uncommitted IME text instead of nothing.
 
 | Item | Library / SDL surface | Where it lands |
 |---|---|---|
-| settings file | none - plain `key = value` | `src/settings.{h,c}`: read at startup, written on exit, command line wins |
+| settings file | none - plain `key = value` | `src/config/settings.{h,c}`: read at startup, written on exit, command line wins |
 | copy-on-select | existing `term_selection_text` | end of the release branch in `handle_mouse_button`, gated by the setting |
 | OSC 52 clipboard write | `GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE`, `GhosttyClipboardWrite`, `GhosttyClipboardWriteReply` | `on_clipboard_write` in `term.c` (decode, choose a representation, answer), `handle_clipboard_write` in `main.c` (policy) |
 | pointer shape | `GHOSTTY_TERMINAL_DATA_MOUSE_SHAPE` (OSC 22), `SDL_CreateSystemCursor` | `apply_mouse_shape` on motion, `reset_mouse_shape` on window mouse-leave |
@@ -523,7 +523,7 @@ struct or the `settings_load` / `settings_save` API that `main.c` uses.
   a failed write cannot truncate the settings. The output is canonical TOML;
   comments and unknown keys are not preserved on exit.
 - `font.face` accepts either a file or an installed family name. The family
-  is resolved by `src/font_lookup.c` from
+  is resolved by `src/platform/font_lookup.c` from
   `HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts` and then the
   `HKLM` equivalent: the `(TrueType)` / `(OpenType)` suffix is removed, the
   name must be the whole family or the family followed by a known style word,
@@ -730,7 +730,7 @@ status and duration, a busy spinner and the clock, in its own smaller font
 
 ## Design
 
-- **`src/statusbar.{h,c}`** mirrors `settings.c`: tomlc17, folded keys, typed
+- **`src/ui/statusbar.{h,c}`** mirrors `settings.c`: tomlc17, folded keys, typed
   and bounded values, canonical rewrite on exit guarded by the same FNV-1a
   hand-edit fingerprint. `format` / `right_format` carry `$module` tokens and
   literals; each module has `format = "[$symbol$value]($style)"`, a `symbol`,
@@ -753,7 +753,7 @@ status and duration, a busy spinner and the clock, in its own smaller font
   that tracks a pwsh prompt. Without the snippet the bar still renders: the
   directory stays at the spawn folder and the command modules stay hidden.
 - **Git** runs `git status --porcelain=v2 --branch` in the reported directory
-  on a background thread (`src/git.c`); the main loop polls the result.
+  on a background thread (`src/term/git.c`); the main loop polls the result.
   Requests are throttled and fired on pwd change and command end.
   The subprocess read closes its own write handle before draining the pipe
   and is bounded by a deadline, so a `git` run always terminates and `git_close`

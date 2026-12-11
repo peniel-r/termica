@@ -34,7 +34,7 @@
 #include <string.h>
 
 static const unsigned char TERMICA_INIT_LUA[] = {
-#embed "../assets/lua/termica_init.lua"
+#embed "../../assets/lua/termica_init.lua"
 };
 
 #define LUA_WINDOW_MT "termica.Window"

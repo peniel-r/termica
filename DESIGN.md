@@ -876,20 +876,20 @@ otherwise.
   allocations or copies are useful only if ownership and invalidation remain
   explicit. An arena does not prevent out-of-bounds access or stale pointers.
 - **Decision:**
-  - Scope arenas to data with one release point. [POSIX PTY launch scratch](src/pty_posix.c)
+  - Scope arenas to data with one release point. [POSIX PTY launch scratch](src/term/pty_posix.c)
     owns argument vectors, environment entries, and PATH candidates only for
-    launch. [Lua draw lists](src/lua_render.c) own copied strings until the
+    launch. [Lua draw lists](src/scripting/lua_render.c) own copied strings until the
     list is reset; reset the metadata, not the backing bytes, and initialize
-    each entry before publishing it. Keep the [Lua allocator cap](src/lua_engine.c)
+    each entry before publishing it. Keep the [Lua allocator cap](src/scripting/lua_engine.c)
     for independently lived VM objects. Do not introduce a global allocator
     for objects with unrelated lifetimes.
   - Borrow only for synchronous consumption within the owner's validity
-    window. [Kitty RGBA uploads](src/image.c) validate dimensions, pitch, and
+    window. [Kitty RGBA uploads](src/term/image.c) validate dimensions, pitch, and
     byte length before passing Ghostty-owned pixels to SDL. Cache the texture,
     not the pixels: terminal mutation invalidates the borrow. Keep conversion
     for other formats and keep owned copies across deferred or asynchronous
     boundaries unless the API explicitly transfers ownership.
-  - [Windows PTY shutdown](src/pty.c) stops the writer and keeps the reader
+  - [Windows PTY shutdown](src/term/pty.c) stops the writer and keeps the reader
     draining without publishing output while ConPTY closes. Cancel pending
     synchronous I/O as needed and confirm worker termination before closing
     its pipe handle or freeing its buffers and locks. A timeout is not a join.
@@ -926,11 +926,11 @@ For commands and Lua key bindings, see [Multiplexer](docs/multiplexer.md).
 
 ### ADR-028: Clay-Backed Declarative Panel Layout & Async Filesystem Worker
 
-- **Context:** Split panes and chrome bars already have a dedicated grid and bar layout ([`layout.c`](src/layout.c), [`chrome.c`](src/chrome.c)), while Lua scripts needed rich composable UI sidebars, drawers, and floating panels without bloating the core terminal path or coupling scripting directly to Clay internals.
+- **Context:** Split panes and chrome bars already have a dedicated grid and bar layout ([`layout.c`](src/mux/layout.c), [`chrome.c`](src/ui/chrome.c)), while Lua scripts needed rich composable UI sidebars, drawers, and floating panels without bloating the core terminal path or coupling scripting directly to Clay internals.
 - **Decision:**
-  - Isolate [`clay.h`](build-support/core.zig) (v0.14) to a C99 wrapper translation unit ([`clay_impl.c`](src/clay_impl.c)) and three internal C23 files ([`ui_layout.c`](src/ui_layout.c), [`ui_render.c`](src/ui_render.c), [`ui_internal.h`](src/ui_internal.h)). Public Termica headers (`app.h`, `ui_layout.h`, `lua_engine.h`, `lua_ui.h`) never include `clay.h`.
+  - Isolate [`clay.h`](build-support/core.zig) (v0.14) to a C99 wrapper translation unit ([`clay_impl.c`](src/ui/clay_impl.c)) and three internal C23 files ([`ui_layout.c`](src/ui/ui_layout.c), [`ui_render.c`](src/ui/ui_render.c), [`ui_internal.h`](src/ui/ui_internal.h)). Public Termica headers (`app.h`, `ui_layout.h`, `lua_engine.h`, `lua_ui.h`) never include `clay.h`.
   - Use a **two-stage layout**: Clay resolves outer docked panels and computes the central `"terminal-viewport"` rectangle (excluding floating overlays), then `fit_grid` runs `layout_compute_ex` inside that viewport. Unsplit tabs use flat geometry; split tabs reserve card gutters and padding when `window.pane_cards` is enabled (the default). Resize PTYs only when their grid dimensions change; sash drags throttle refits to 16 ms.
   - Keep a **zero-panel fast path** (`clay_arena_bytes == 0`, O(1) bypass) so users without registered panels pay zero Clay memory or layout cost, and cache unchanged Clay command arrays across terminal typing frames (`layout_skips`).
   - Run Lua `on_build` inside `UiBuilder` with the 4 ms hook watchdog, unwinding Clay's open-element depth deterministically on any runtime error or timeout so a faulty script only disables its own panel.
-  - Execute async directory scans (`termica.fs.list_dir_async`) on a bounded background thread ([`fs_worker.c`](src/fs_worker.c); `FS_QUEUE_CAP = 16`, `FS_MAX_ENTRIES = 512`) signaled via `APP_EVENT_FS`, joined deterministically via `SDL_WaitThread` on shutdown (ADR-026).
+  - Execute async directory scans (`termica.fs.list_dir_async`) on a bounded background thread ([`fs_worker.c`](src/platform/fs_worker.c); `FS_QUEUE_CAP = 16`, `FS_MAX_ENTRIES = 512`) signaled via `APP_EVENT_FS`, joined deterministically via `SDL_WaitThread` on shutdown (ADR-026).
 - **Consequences:** Workspace folder trees and custom Lua panels (such as [`examples/modules/folder_tree.lua`](examples/modules/folder_tree.lua)) synchronize with the active split pane's CWD (`pane-focus-changed`, `pane-cwd-changed`) without blocking rendering or VT parsing.

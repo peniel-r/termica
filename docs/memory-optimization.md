@@ -43,19 +43,19 @@ longer-term growth.
 
 | Contributor | Known size or behavior | Interpretation |
 |---|---|---|
-| Direct glyph caches | 8 MiB each on Windows x64 (4 styles × 65,536 entries × 32 bytes). Startup [opens both the grid and status-bar fonts](../src/main.c#L900), even without a status-bar config. | Requested heap allocation, not measured commit. |
-| Glyph atlas | Up to eight 1024×1024 RGBA pages per instance, 4 MiB nominal per page, allocated [on demand](../src/glyph.c#L129). | Count live pages; the maximum is not the idle cost. |
-| Row cache | Two RGBA [targets per row](../src/render.c#L698), each the client width and two cell heights. Nominal bytes = `16 × client_width × cell_height × cached_rows`. | Total texture payload, not the amount recoverable by trimming margins or the amount charged to process commit. |
-| Fonts | [Optional faces open eagerly](../src/glyph.c#L602). [Embedded font bytes](../src/embed.c#L34) are read from the EXE image, not copied into a termica heap buffer. | Measure parsed faces, font state, and raster caches separately. The built-in/GeistMono delta does not isolate them. |
-| PTY and scrollback | [256 KiB output ring per Windows tab](../src/pty.c#L776). The [primary-screen line limit](../src/term.c#L419) accounts for history after output; termica sets no separate byte limit. | The ring is small; scrollback retention is not a fresh-idle target. |
+| Direct glyph caches | 8 MiB each on Windows x64 (4 styles × 65,536 entries × 32 bytes). Startup [opens both the grid and status-bar fonts](../src/app/main.c#L900), even without a status-bar config. | Requested heap allocation, not measured commit. |
+| Glyph atlas | Up to eight 1024×1024 RGBA pages per instance, 4 MiB nominal per page, allocated [on demand](../src/ui/glyph.c#L129). | Count live pages; the maximum is not the idle cost. |
+| Row cache | Two RGBA [targets per row](../src/ui/render.c#L698), each the client width and two cell heights. Nominal bytes = `16 × client_width × cell_height × cached_rows`. | Total texture payload, not the amount recoverable by trimming margins or the amount charged to process commit. |
+| Fonts | [Optional faces open eagerly](../src/ui/glyph.c#L602). [Embedded font bytes](../src/app/embed.c#L34) are read from the EXE image, not copied into a termica heap buffer. | Measure parsed faces, font state, and raster caches separately. The built-in/GeistMono delta does not isolate them. |
+| PTY and scrollback | [256 KiB output ring per Windows tab](../src/term/pty.c#L776). The [primary-screen line limit](../src/term/term.c#L419) accounts for history after output; termica sets no separate byte limit. | The ring is small; scrollback retention is not a fresh-idle target. |
 
 The ~33 MiB committed private region is **unattributed**. In the pinned
 Ghostty VT 1.0.1 source, the
 [Kitty storage maps start empty](https://github.com/ghostty-org/ghostty/blob/vt-1.0.1/src/terminal/kitty/graphics_storage.zig#L149-L172),
 and [`setLimit()`](https://github.com/ghostty-org/ghostty/blob/vt-1.0.1/src/terminal/kitty/graphics_storage.zig#L335-L364)
 records the limit and can evict existing images; it does not allocate an arena
-of that size. Keep termica's [32 MiB Kitty storage limit](../src/term.h#L62)
-and its separate [64 MiB image texture-cache budget](../src/image.c#L17)
+of that size. Keep termica's [32 MiB Kitty storage limit](../src/term/term.h#L62)
+and its separate [64 MiB image texture-cache budget](../src/term/image.c#L17)
 unchanged. Lowering the Kitty limit would change retention without addressing
 the idle allocation.
 
@@ -99,11 +99,11 @@ Use a 4,096-codepoint direct cache for the status bar and keep the grid at
 65,536. The requested allocation falls by **7.5 MiB** on Windows x64;
 the actual private-bytes delta is for Phase 0 measurements to determine.
 
-- Use one per-instance limit for [allocation](../src/glyph.c#L623),
-  [lookup bounds and style stride](../src/glyph.c#L367), and
-  [device-reset clearing](../src/glyph.c#L794). The free logic does not need
+- Use one per-instance limit for [allocation](../src/ui/glyph.c#L623),
+  [lookup bounds and style stride](../src/ui/glyph.c#L367), and
+  [device-reset clearing](../src/ui/glyph.c#L794). The free logic does not need
   to know the size. Pass the smaller limit in both
-  [status-bar font open paths](../src/main.c#L428).
+  [status-bar font open paths](../src/app/main.c#L428).
 - Route codepoints outside the direct range to the existing hash cache.
   Coverage must not change: the default bar uses BMP private-use Nerd icons,
   and paths, branch names, and user literals can contain arbitrary Unicode.
@@ -122,7 +122,7 @@ large enough to justify the change.
 ### Status-bar atlas: if live pages are material
 
 Try a smaller status-bar page using the existing
-[`atlas_size`](../src/glyph.h#L138) and keep the renderer size clamp. A single
+[`atlas_size`](../src/ui/glyph.h#L138) and keep the renderer size clamp. A single
 1024×1024 page replaced by a single 256×256 page saves **3.75 MiB nominal**;
 if there is no page, there is nothing to save. Choose the size and page count
 from usage rather than prescribing a two-page cap. Measure page occupancy,
@@ -135,11 +135,11 @@ path does not log.
 ### Font faces: if the trace shows unused eager face state dominates
 
 Defer the measured group first rather than changing all font startup at once.
-Preserve [fallback order](../src/glyph.c#L284), even when a higher-priority face
+Preserve [fallback order](../src/ui/glyph.c#L284), even when a higher-priority face
 is unopened and a lower-priority one is ready. Own deferred path and face-index
 data across reload and scale changes; remember failed opens rather than retrying
 on every glyph miss. If deferring styles, resolve faces before selecting a
-style cache slot or [deciding ligature-run eligibility](../src/glyph.c#L1080).
+style cache slot or [deciding ligature-run eligibility](../src/ui/glyph.c#L1080).
 Measure startup and the first frame that needs a style or fallback. Verify
 face selection and rendering with overlapping fallbacks, synthesized styles,
 ligatures, CJK, and emoji.
@@ -152,7 +152,7 @@ saves **at most 1.15 MiB nominal** in that case, before allowances for ink
 overhang and with fewer cached rows once chrome is accounted for. The roughly
 30 MiB figure is the total payload, not the width-trimming opportunity.
 
-Evaluate reducing only the [background target](../src/render.c#L202) to one
+Evaluate reducing only the [background target](../src/ui/render.c#L202) to one
 cell height before cropping both layers. The text target deliberately holds
 ink that can overlap the next row. Preserve Kitty layer ordering, text and
 decoration overhang, underline phase, and the direct-render fallback. Check

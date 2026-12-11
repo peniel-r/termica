@@ -73,7 +73,7 @@ pub fn link(b: *std.Build, exe: *std.Build.Step.Compile, target: std.Build.Resol
     clay_lib.root_module.sanitize_c = exe.root_module.sanitize_c;
     clay_lib.root_module.addIncludePath(clay.path(""));
     clay_lib.root_module.addCSourceFile(.{
-        .file = b.path("src/clay_impl.c"),
+        .file = b.path("src/ui/clay_impl.c"),
         .flags = if (sanitize)
             &.{ "-std=c99", "-fsanitize=address", "-fno-omit-frame-pointer", "-g" }
         else

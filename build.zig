@@ -35,24 +35,25 @@ pub fn build(b: *std.Build) !void {
         .link_libc = true,
         .sanitize_c = if (sanitize) .full else .off,
     }) });
+    addSourceIncludes(b, exe.root_module);
     const c_flags: []const []const u8 = if (sanitize)
         &.{ "-std=c23", "-Wall", "-Wextra", "-pedantic", "-fsanitize=address", "-fno-omit-frame-pointer", "-g" }
     else
         &.{ "-std=c23", "-Wall", "-Wextra", "-pedantic" };
     exe.root_module.addCSourceFiles(.{ .files = &.{
-        "src/main.c", "src/session.c", "src/input.c", "src/render.c", "src/image.c",
-        "src/layout.c", "src/session_store.c", "src/mux_client.c", "src/mux_ipc.c",
-        "src/mux_server.c", "src/mux_view.c", "src/mux_test.c",
-        "src/chrome.c", "src/colors.c", "src/theme.c", "src/theme_gogh.c", "src/keys.c", "src/term.c", "src/pty.c",
-        "src/embed.c", "src/console.c", "src/settings.c", "src/lua_engine.c", "src/lua_render.c",
-        "src/lua_ui.c", "src/ui_layout.c", "src/ui_render.c", "src/ui_test.c", "src/fs_worker.c",
-        "src/ipc.c", "src/copilot_poll.c", "src/statusbar.c", "src/resources.c", "src/resources_test.c", "src/font_lookup.c",
-        "src/selftest.c", "src/clipboard.c", "src/config_watch.c", "src/config_test.c",
-        "src/desktop_signal.c", "src/desktop_signal_test.c", "src/diagnostics.c", "src/diagnostics_test.c",
-        "src/hyperlink.c", "src/hyperlink_test.c", "src/search.c", "src/search_test.c",
-        "src/toast.c", "src/ui_settings.c", "src/glyph.c", "src/glyph_atlas_test.c", "src/git.c",
-        "src/cava.c", "src/style.c", "src/glass.c", "src/glass_test.c", "src/panel.c",
-        "src/geometry.c", "src/window.c",
+        "src/app/main.c", "src/mux/session.c", "src/app/input.c", "src/ui/render.c", "src/term/image.c",
+        "src/mux/layout.c", "src/mux/session_store.c", "src/mux/mux_client.c", "src/mux/mux_ipc.c",
+        "src/mux/mux_server.c", "src/mux/mux_view.c", "src/mux/mux_test.c",
+        "src/ui/chrome.c", "src/ui/colors.c", "src/config/theme.c", "src/config/theme_gogh.c", "src/config/keys.c", "src/term/term.c", "src/term/pty.c",
+        "src/app/embed.c", "src/platform/console.c", "src/config/settings.c", "src/scripting/lua_engine.c", "src/scripting/lua_render.c",
+        "src/scripting/lua_ui.c", "src/ui/ui_layout.c", "src/ui/ui_render.c", "src/ui/ui_test.c", "src/platform/fs_worker.c",
+        "src/platform/ipc.c", "src/platform/copilot_poll.c", "src/ui/statusbar.c", "src/app/resources.c", "src/app/resources_test.c", "src/platform/font_lookup.c",
+        "src/app/selftest.c", "src/platform/clipboard.c", "src/config/config_watch.c", "src/config/config_test.c",
+        "src/platform/desktop_signal.c", "src/platform/desktop_signal_test.c", "src/platform/diagnostics.c", "src/platform/diagnostics_test.c",
+        "src/term/hyperlink.c", "src/term/hyperlink_test.c", "src/term/search.c", "src/term/search_test.c",
+        "src/ui/toast.c", "src/ui/ui_settings.c", "src/ui/glyph.c", "src/ui/glyph_atlas_test.c", "src/term/git.c",
+        "src/ui/cava.c", "src/ui/style.c", "src/ui/glass.c", "src/ui/glass_test.c", "src/ui/panel.c",
+        "src/ui/geometry.c", "src/ui/window.c",
     }, .flags = c_flags });
     exe.root_module.addCMacro("TERMICA_VERSION", b.fmt("\"{s}\"", .{version}));
     exe.root_module.addCMacro("TERMICA_GENERATED_REVISION", "1");
@@ -90,7 +91,7 @@ pub fn build(b: *std.Build) !void {
         for ([_][]const u8{ "dwmapi", "comctl32", "shell32", "ole32", "dbghelp", "api-ms-win-core-winrt-l1-1-0", "api-ms-win-core-winrt-string-l1-1-0" }) |name|
             exe.root_module.linkSystemLibrary(name, .{});
         addWindowTest(b, graphics, target, optimize);
-        const fonts = b.addConfigHeader(.{ .style = .{ .autoconf_at = b.path("src/fonts.rc.in") }, .include_path = "termica_fonts.rc" }, .{
+        const fonts = b.addConfigHeader(.{ .style = .{ .autoconf_at = b.path("src/app/fonts.rc.in") }, .include_path = "termica_fonts.rc" }, .{
             .TERMICA_FONT_DIR = normalized(b, b.root.joinString(b.allocator, "assets/fonts") catch @panic("OOM")),
         });
         addWindowsResource(b, exe, fonts.getOutputFile(), "termica_fonts.obj", &.{
@@ -100,7 +101,7 @@ pub fn build(b: *std.Build) !void {
             "assets/fonts/LilexNerdFont-BoldItalic.ttf",
             "assets/fonts/SymbolsNerdFontMono-Regular.ttf",
         });
-        const icon = b.addConfigHeader(.{ .style = .{ .autoconf_at = b.path("src/app.rc.in") }, .include_path = "termica_app.rc" }, .{
+        const icon = b.addConfigHeader(.{ .style = .{ .autoconf_at = b.path("src/app/app.rc.in") }, .include_path = "termica_app.rc" }, .{
             .TERMICA_ICON_DIR = normalized(b, b.root.joinString(b.allocator, "assets/icons") catch @panic("OOM")),
         });
         addWindowsResource(b, exe, icon.getOutputFile(), "termica_app.obj", &.{"assets/icons/termica.ico"});
@@ -117,8 +118,8 @@ pub fn build(b: *std.Build) !void {
         if (bundle_conpty) bundleConpty(b, target.result.cpu.arch);
     } else {
         exe.root_module.addCSourceFiles(.{ .files = &.{
-            "src/pty_posix.c", "src/pty_posix_test.c", "src/git_posix_test.c",
-            "src/font_posix_test.c", "src/config_watch_posix_test.c", "src/hyperlink_posix_test.c",
+            "src/term/pty_posix.c", "src/term/pty_posix_test.c", "src/term/git_posix_test.c",
+            "src/platform/font_posix_test.c", "src/config/config_watch_posix_test.c", "src/term/hyperlink_posix_test.c",
         }, .flags = c_flags });
         const ghostty = b.lazyDependency("ghostty", .{
             .target = target,
@@ -139,7 +140,7 @@ pub fn build(b: *std.Build) !void {
             exe.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/include" }) });
             exe.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
             exe.root_module.addFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
-            exe.root_module.addCSourceFile(.{ .file = b.path("src/desktop_signal_mac.m"), .flags = &.{"-fblocks"} });
+            exe.root_module.addCSourceFile(.{ .file = b.path("src/platform/desktop_signal_mac.m"), .flags = &.{"-fblocks"} });
             for ([_][]const u8{ "Cocoa", "UserNotifications", "CoreText", "CoreFoundation" }) |name|
                 exe.root_module.linkFramework(name, .{});
             const info = b.addWriteFiles().add("Info.plist", b.fmt(
@@ -223,7 +224,7 @@ fn bundleConpty(b: *std.Build, arch: std.Target.Cpu.Arch) void {
 }
 
 fn addFontsAssembly(b: *std.Build, exe: *std.Build.Step.Compile, target: std.Build.ResolvedTarget) void {
-    const fonts = b.addConfigHeader(.{ .style = .{ .autoconf_at = b.path("src/fonts.S.in") }, .include_path = "termica_fonts.S" }, .{
+    const fonts = b.addConfigHeader(.{ .style = .{ .autoconf_at = b.path("src/app/fonts.S.in") }, .include_path = "termica_fonts.S" }, .{
         .TERMICA_FONT_DIR = normalized(b, b.root.joinString(b.allocator, "assets/fonts") catch @panic("OOM")),
     });
     const assemble = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-c", "-target", target.query.zigTriple(b.allocator) catch @panic("OOM"), "-x", "assembler-with-cpp" });
@@ -240,7 +241,8 @@ fn addWindowTest(b: *std.Build, graphics: *std.Build.Dependency, target: std.Bui
         .optimize = optimize,
         .link_libc = true,
     }) });
-    test_exe.root_module.addCSourceFiles(.{ .files = &.{ "src/window_test.c", "src/window.c", "src/geometry.c", "src/panel.c" }, .flags = &.{ "-std=c23", "-Wall", "-Wextra", "-pedantic" } });
+    addSourceIncludes(b, test_exe.root_module);
+    test_exe.root_module.addCSourceFiles(.{ .files = &.{ "src/ui/window_test.c", "src/ui/window.c", "src/ui/geometry.c", "src/ui/panel.c" }, .flags = &.{ "-std=c23", "-Wall", "-Wextra", "-pedantic" } });
     test_exe.root_module.linkLibrary(graphics.artifact("SDL3"));
     test_exe.root_module.linkSystemLibrary("dwmapi", .{});
     test_exe.root_module.linkSystemLibrary("comctl32", .{});
@@ -257,4 +259,11 @@ fn addWindowsResource(b: *std.Build, exe: *std.Build.Step.Compile, source: std.B
     resource.addFileArg(source);
     for (assets) |path| resource.addFileInput(b.path(path));
     exe.root_module.addObjectFile(object);
+}
+
+/// Each folder under src/ is a module; headers are included by bare name, so
+/// every module directory is on the include path.
+fn addSourceIncludes(b: *std.Build, module: *std.Build.Module) void {
+    const dirs = [_][]const u8{ "app", "config", "mux", "platform", "scripting", "term", "ui" };
+    inline for (dirs) |dir| module.addIncludePath(b.path("src/" ++ dir));
 }
