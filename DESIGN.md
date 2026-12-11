@@ -613,10 +613,15 @@ otherwise.
   window shaped by `SetWindowRgn`. Frames come as presets (`rounded`,
   `square`, `compact`, `native`) rather than separate knobs. `native` is the
   escape hatch back to the real Windows frame. The drawn title bar's buttons
-  are `SDL_HITTEST_NORMAL`.
+  are `SDL_HITTEST_NORMAL`. DWM's minimize/maximize/restore transitions stay
+  enabled (`DWMWA_TRANSITIONS_FORCEDISABLED = FALSE`), so the custom frame
+  fades and scales like Explorer or Teams; because it covers the whole client
+  area there is no system frame to flash mid-transition.
 - **Consequences:** The look is distinctive. With a backdrop on, the region's
   corners are aliased and clicks outside the shape pass through. Windows 10
-  falls back to the panel. A rebuild on DPI change is needed (PLAN 1.4).
+  falls back to the panel. A rebuild on DPI change is needed (PLAN 1.4). The
+  window animations follow the user's "Animate windows when minimizing and
+  maximizing" system setting rather than being hard-coded.
 
 ### ADR-014: GUI subsystem with console reclaim
 

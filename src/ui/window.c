@@ -219,9 +219,10 @@ static bool install_custom_frame(SDL_Window *window)
                          SWP_NOZORDER | SWP_NOACTIVATE) != 0;
 }
 
-/* Match the DWM border corners to the selected panel decoration, and disable
- * DWM's minimize/restore transition snapshot on custom borderless windows so
- * Windows never flashes an unstyled white frame over the discarded swapchain. */
+/* Match the DWM border corners to the selected panel decoration, and leave
+ * DWM's minimize/maximize/restore transitions enabled so the window fades and
+ * scales like Explorer or Teams. The custom frame draws the whole client
+ * area, so the animation has no system frame to fall back to. */
 static void apply_dark_frame(SDL_Window *window, WindowDecoration decoration)
 {
     HWND handle = window_handle(window);
@@ -230,8 +231,7 @@ static void apply_dark_frame(SDL_Window *window, WindowDecoration decoration)
     COLORREF border_color = decoration == WINDOW_DECORATION_NATIVE
                                 ? TT_DWMWA_COLOR_DEFAULT : TT_DWMWA_COLOR_NONE;
     BOOL dark = TRUE;
-    BOOL disable_transitions = decoration != WINDOW_DECORATION_NATIVE
-                                   ? TRUE : FALSE;
+    BOOL disable_transitions = FALSE;
 
     if (!handle)
         return;

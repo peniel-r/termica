@@ -109,6 +109,15 @@ int main(int argc, char **argv)
         check((style & snap_bits) == snap_bits,
               "Custom-framed window keeps Win32 snap/FancyZones style bits");
     }
+    {
+        /* DWMWA_TRANSITIONS_FORCEDISABLED (3). FALSE leaves the system
+         * minimize/maximize/restore animation running. */
+        BOOL transitions_disabled = TRUE;
+        HRESULT result = DwmGetWindowAttribute(handle, 3, &transitions_disabled,
+                                               sizeof transitions_disabled);
+        check(FAILED(result) || !transitions_disabled,
+              "Custom frame allows DWM minimize/maximize transitions");
+    }
 
     window_sync_chrome(window, WINDOW_BACKDROP_MICA, WINDOW_DECORATION_ROUNDED, radius);
     SDL_SetWindowSize(window, 520, 280);
