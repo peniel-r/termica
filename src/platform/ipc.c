@@ -683,6 +683,11 @@ static char *execute_ipc_request(IpcServer *server, App *app,
             jbuf_append_cstr(&res, pwd ? pwd : "");
             jbuf_append(&res, ",\"command_running\":");
             jbuf_append(&res, s->term.command_running ? "true" : "false");
+            jbuf_append(&res, ",\"attention\":");
+            if (attention_name(app_tab_attention(app, i)))
+                jbuf_append_cstr(&res, attention_name(app_tab_attention(app, i)));
+            else
+                jbuf_append(&res, "null");
             jbuf_append(&res, ",\"columns\":");
             jbuf_append_int(&res, s->term.columns);
             jbuf_append(&res, ",\"rows\":");

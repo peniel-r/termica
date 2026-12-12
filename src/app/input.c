@@ -389,7 +389,7 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
     if (s->search.open && action != KEY_ACTION_QUIT &&
         action != KEY_ACTION_NEW_TAB && action != KEY_ACTION_CLOSE_TAB &&
         action != KEY_ACTION_REOPEN_TAB && action != KEY_ACTION_DUPLICATE_TAB &&
-        action != KEY_ACTION_NEW_TAB_HERE &&
+        action != KEY_ACTION_NEW_TAB_HERE && action != KEY_ACTION_NEXT_ATTENTION &&
         action != KEY_ACTION_NEXT_TAB && action != KEY_ACTION_PREV_TAB &&
         action != KEY_ACTION_TOGGLE_TAB_BAR && action != KEY_ACTION_TOGGLE_ZEN_MODE) {
         search_key(app, s, event, action);
@@ -420,6 +420,14 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
     case KEY_ACTION_NEW_TAB_HERE:
         if (!event->repeat && app_new_tab_here(app))
             toast_active_tab(app);
+        return;
+    case KEY_ACTION_NEXT_ATTENTION:
+        if (!event->repeat) {
+            if (app_next_attention(app))
+                toast_active_tab(app);
+            else
+                toast_show(TOAST_INFO, "No tab needs attention");
+        }
         return;
     case KEY_ACTION_CLOSE_TAB:
         if (!event->repeat) {

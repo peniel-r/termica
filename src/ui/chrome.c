@@ -4,6 +4,7 @@
  */
 #include "chrome.h"
 #include "lua_engine.h"
+#include "ui_render.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -556,6 +557,7 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
         if (app->lua && lua_engine_has_hook(app->lua, LUA_HOOK_FORMAT_TAB_TITLE)) {
             if (!s_item->lua_tab_title_valid) {
                 if (!lua_engine_format_tab_title(app->lua, s_item, i, active,
+                                                 app_tab_attention(app, i),
                                                  s_item->lua_tab_title,
                                                  sizeof s_item->lua_tab_title)) {
                     chrome_tab_label(s_item, i, s_item->lua_tab_title,
@@ -569,9 +571,24 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
         }
         if (text_y < 0)
             text_y = 0;
-        clip.x = tx + pad_x;
+        /* IP-006: a dot before the title for the tab's highest attention
+         * reason. */
+        int badge_w = 0;
+        uint8_t badge = attention_top(app_tab_attention(app, i));
+        if (badge) {
+            SDL_Color dot = badge == ATTENTION_FAILED ? (SDL_Color){ 247, 118, 142, 255 }
+                          : badge == ATTENTION_DONE   ? (SDL_Color){ 158, 206, 106, 255 }
+                          : (SDL_Color){ accent.r, accent.g, accent.b, 255 };
+            float d = 7.0f * s;
+
+            ui_render_fill_rounded_rect(renderer, (float)(tx + pad_x),
+                                        (float)strip_h * 0.5f - d * 0.5f, d, d,
+                                        d * 0.5f, dot);
+            badge_w = (int)(d + 5.0f * s + 0.5f);
+        }
+        clip.x = tx + pad_x + badge_w;
         clip.y = 0;
-        clip.w = tab_w - pad_x - close_w;
+        clip.w = tab_w - pad_x - badge_w - close_w;
         clip.h = strip_h;
         if (clip.w > 0) {
             SDL_SetRenderClipRect(renderer, &clip);
@@ -593,6 +610,34 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
             SDL_SetRenderClipRect(renderer, NULL);
         }
 
+        /* IP-006: OSC 9;4 progress as a thin bar along the tab's bottom. */
+        {
+            GhosttyTerminalProgressState state;
+            int8_t value;
+
+            if (app_tab_progress(app, i, &state, &value)) {
+                float bx = (float)tx + 6.0f * s;
+                float bw = (float)tab_w - 12.0f * s;
+                float bh = 2.0f * s;
+                float by = (float)strip_h - 6.0f * s;
+                SDL_Color color = state == GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR
+                    ? (SDL_Color){ 247, 118, 142, 230 }
+                    : (SDL_Color){ accent.r, accent.g, accent.b, 230 };
+                bool partial = (state == GHOSTTY_TERMINAL_PROGRESS_STATE_SET ||
+                                state == GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR ||
+                                state == GHOSTTY_TERMINAL_PROGRESS_STATE_PAUSE) &&
+                               value >= 0;
+
+                if (state == GHOSTTY_TERMINAL_PROGRESS_STATE_PAUSE ||
+                    state == GHOSTTY_TERMINAL_PROGRESS_STATE_INDETERMINATE)
+                    color.a = 110;
+                chrome_fill_rect(renderer, bx, by, bw, bh,
+                                 (SDL_Color){ fg.r, fg.g, fg.b, 40 });
+                chrome_fill_rect(renderer, bx, by,
+                                 partial ? bw * (float)SDL_min(value, 100) / 100.0f : bw,
+                                 bh, color);
+            }
+        }
         /* Small 'x' close icon on the right side of each tab. */
         {
             float cx = (float)(tx + tab_w - close_w / 2);

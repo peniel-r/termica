@@ -108,6 +108,7 @@ typedef struct App {
     Layout           layout;
     ClosedTabs       closed_tabs;   /* reopen stack (IP-002)              */
     DropState        drop;          /* files being dropped (IP-004)       */
+    uint64_t         attention_clock; /* orders attention raises (IP-006) */
     bool             layout_ready;
     const char      *session_name;  /* borrowed from argv, or "default" */
     MuxClient       *mux;
@@ -261,6 +262,13 @@ bool app_new_tab_ex(App *app, const SessionSpawnOptions *opts, bool activate,
  * its folder; a tab at the end running the configured shell in that folder. */
 bool app_duplicate_tab(App *app);
 bool app_new_tab_here(App *app);
+/* IP-006: the attention reasons of every pane in tab index of the active
+ * workspace; the OSC 9;4 progress one of them reports (false when none);
+ * and a jump to the pane that has waited longest (false when none waits). */
+uint8_t app_tab_attention(const App *app, int index);
+bool app_tab_progress(const App *app, int index, GhosttyTerminalProgressState *state,
+                      int8_t *progress);
+bool app_next_attention(App *app);
 Session *app_session_by_tab_id(const App *app, uint64_t id, int *index);
 bool app_focus_tab_id(App *app, uint64_t id);
 bool app_close_tab_id(App *app, uint64_t id);

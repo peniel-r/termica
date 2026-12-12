@@ -2139,6 +2139,86 @@ static bool notification_allowed(App *app, const TermNotification *item)
     return SDL_ShowMessageBox(&box, &pressed) && pressed == 0;
 }
 
+/* IP-006: a pane is watched while the window has focus and the pane shows in
+ * the active tab. Watched panes drop their attention; others collect it. */
+static void update_attention(App *app, Pane *pane, uint8_t reasons,
+                             bool window_focused)
+{
+    Session *s = pane->session;
+    Tab *tab = layout_active_tab(&app->layout);
+    bool watched = window_focused && pane->visible && tab && s->tab_id == tab->id;
+    uint8_t before = s->attention.reasons;
+
+    if (watched)
+        attention_clear(&s->attention);
+    else
+        attention_raise(&s->attention, reasons, &app->attention_clock);
+    if (s->attention.reasons != before) {
+        /* The tab's title shows its panes' combined attention. */
+        invalidate_lua_tab_titles(app);
+        if (chrome_tab_strip_visible(app))
+            app->needs_redraw = true;
+    }
+}
+
+uint8_t app_tab_attention(const App *app, int index)
+{
+    const Workspace *ws = layout_active_workspace(&app->layout);
+    Pane *members[LAYOUT_MAX_PANES];
+    uint8_t reasons = 0;
+
+    if (!ws || index < 0 || index >= ws->tab_count)
+        return 0;
+    int count = layout_collect_tab_panes(&app->layout, ws->tabs[index], members,
+                                         LAYOUT_MAX_PANES);
+    for (int i = 0; i < count; i++)
+        if (members[i]->session)
+            reasons |= members[i]->session->attention.reasons;
+    return reasons;
+}
+
+bool app_tab_progress(const App *app, int index, GhosttyTerminalProgressState *state,
+                      int8_t *progress)
+{
+    const Workspace *ws = layout_active_workspace(&app->layout);
+    Pane *members[LAYOUT_MAX_PANES];
+
+    if (!ws || index < 0 || index >= ws->tab_count)
+        return false;
+    int count = layout_collect_tab_panes(&app->layout, ws->tabs[index], members,
+                                         LAYOUT_MAX_PANES);
+    for (int i = 0; i < count; i++) {
+        const Session *s = members[i]->session;
+        if (s && s->term.progress.state != GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE) {
+            *state = s->term.progress.state;
+            *progress = s->term.progress.progress;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool app_next_attention(App *app)
+{
+    const Attention *items[LAYOUT_MAX_PANES];
+    int count = app->layout.pane_count;
+
+    for (int i = 0; i < count; i++)
+        items[i] = app->layout.panes[i]->session
+                 ? &app->layout.panes[i]->session->attention : NULL;
+    int best = attention_oldest(items, count);
+    if (best < 0)
+        return false;
+    Pane *pane = app->layout.panes[best];
+    Session *s = pane->session;
+    if (!app_focus_tab_id(app, s->tab_id))
+        return false;
+    app_focus_pane(app, pane->id);
+    attention_clear(&s->attention);
+    s->lua_tab_title_valid = false;
+    app->needs_redraw = true;
+    return true;
+}
 static bool sync_session_and_git(App *app)
 {
     Session *active;
@@ -2148,6 +2228,8 @@ static bool sync_session_and_git(App *app)
     int count = app->layout.pane_count;
     for (int i = 0; i < count; i++)
         ids[i] = app->layout.panes[i]->id;
+    bool window_focused = (SDL_GetWindowFlags(app->window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    Session *active_before = app_active_session(app);
     for (int i = 0; i < count; i++) {
         Pane *pane = layout_find_pane(&app->layout, ids[i]);
         if (!pane)
@@ -2156,6 +2238,7 @@ static bool sync_session_and_git(App *app)
         bool exited_now = false;
         bool more = false;
         bool prev_running = s->term.command_running;
+        uint8_t reasons = 0;
 
         Tab *tab = layout_active_tab(&app->layout);
         if (session_pump(s, &exited_now, &more) && tab && s->tab_id == tab->id && pane->visible)
@@ -2171,6 +2254,7 @@ static bool sync_session_and_git(App *app)
         {
             TermNotification notification;
             while (term_take_notification(&s->term, &notification)) {
+                reasons |= ATTENTION_NOTIFICATION;
                 bool allowed = (!app->mux || app->mux_controller) && notification_allowed(app, &notification);
                 if (allowed && !desktop_signal_notify(true, notification.title,
                         strlen(notification.title), notification.body,
@@ -2195,6 +2279,31 @@ static bool sync_session_and_git(App *app)
 
         if (!layout_find_pane(&app->layout, ids[i]))
             continue;
+        if (prev_running && !s->term.command_running)
+            reasons |= attention_for_command_end(s->term.last_command_known,
+                                                 s->term.last_exit_code);
+        if (s->term.bell_rang) {
+            if (s != active_before) {
+                /* Consumed now: flashing later, when the pane is next
+                 * focused, would point at nothing. */
+                s->term.bell_rang = false;
+                reasons |= ATTENTION_BELL;
+            } else if (!window_focused) {
+                reasons |= ATTENTION_BELL;
+            }
+        }
+        if (s->term.progress.state != s->shown_progress_state ||
+            s->term.progress.progress != s->shown_progress) {
+            if (s->term.progress.state == GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR &&
+                s->shown_progress_state != GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR)
+                reasons |= ATTENTION_FAILED;
+            s->shown_progress_state = s->term.progress.state;
+            s->shown_progress = s->term.progress.progress;
+            if (chrome_tab_strip_visible(app))
+                app->needs_redraw = true;
+        }
+        update_attention(app, layout_find_pane(&app->layout, ids[i]), reasons,
+                         window_focused);
         if (s->term.title_changed) {
             s->term.title_changed = false;
             if (chrome_tab_strip_visible(app))

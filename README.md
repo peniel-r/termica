@@ -77,6 +77,7 @@ return config
 | `Ctrl+Shift+T` / `Ctrl+Shift+W` | New tab / Close tab (asks first if something is still running) |
 | `Ctrl+Shift+Alt+T` | Reopen the last closed tab (same splits and directories, new shells) |
 | `Ctrl+Shift+D` | Duplicate the tab: same program and folder, next to it |
+| `Ctrl+Shift+A` | Jump to the tab that needs attention (failed or finished command, bell, notification) |
 | `Ctrl+Shift+→` / `Ctrl+Shift+↓` | Split the pane right / down |
 | `Alt+Shift+Arrow` | Move focus to the pane in that direction |
 | `Ctrl+Alt+Shift+Arrow` | Resize the pane |

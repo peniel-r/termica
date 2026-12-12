@@ -19,6 +19,7 @@
 #include "search.h"
 #include "shell_path.h"
 #include "spawn_profile.h"
+#include "attention.h"
 
 /* Room for uncommitted IME text. SDL3 hands the string over for the
  * duration of the event, so the session keeps its own copy; 128 bytes is
@@ -77,6 +78,11 @@ typedef struct Session {
      * duplicate or reopened tab starts the same thing (IP-005). Empty for
      * the configured shell and for mux replicas. */
     SpawnProfile  profile;
+    /* Reasons to look at this pane, raised while it is not watched
+     * (IP-006), and the OSC 9;4 progress last shown on its tab. */
+    Attention     attention;
+    GhosttyTerminalProgressState shown_progress_state;
+    int8_t        shown_progress;
 } Session;
 
 typedef struct SessionSpawnOptions {

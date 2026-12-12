@@ -31,6 +31,7 @@
 #include "doctor.h"
 #include "shell_path.h"
 #include "spawn_profile.h"
+#include "attention.h"
 #include "copilot_poll.h"
 #include "settings.h"
 #include "statusbar.h"
@@ -3214,6 +3215,9 @@ static void test_tabs(void)
     check(keys_lookup(&map, SDL_SCANCODE_D,
                       SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) == KEY_ACTION_DUPLICATE_TAB,
           "Ctrl+Shift+D duplicates the tab by default");
+    check(keys_lookup(&map, SDL_SCANCODE_A,
+                      SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) == KEY_ACTION_NEXT_ATTENTION,
+          "Ctrl+Shift+A jumps to the next attention by default");
     check(keys_lookup(&map, SDL_SCANCODE_RIGHT, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) ==
                   KEY_ACTION_SPLIT_RIGHT &&
               keys_lookup(&map, SDL_SCANCODE_DOWN, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) ==
@@ -3522,6 +3526,7 @@ int term_selftest(void)
     failure_count += doctor_selftest();
     failure_count += shell_path_selftest();
     failure_count += spawn_profile_selftest();
+    failure_count += attention_selftest();
     failure_count += diagnostics_selftest();
     failure_count += glyph_atlas_selftest();
     failure_count += resources_selftest();

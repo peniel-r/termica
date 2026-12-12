@@ -219,6 +219,43 @@ Acceptance:
   opens in the folder it started in; reopen of a closed Lua-spawned tab
   restarts its program.
 
+### IP-006 — Tab attention badges
+
+Design:
+
+- Each pane keeps an attention record: a set of reasons and the order it was
+  first raised. Reasons, highest first: **failed** (a command finished with a
+  non-zero exit status, or OSC 9;4 reported an error), **notification**
+  (OSC 9 / OSC 777, whether or not the desktop notification is allowed),
+  **bell** (BEL), **done** (a command finished, OSC 133).
+- A reason is raised only while the pane is not watched. A pane is watched
+  when the window has input focus and the pane is visible in the active tab
+  of the active workspace. Attention clears as soon as the pane is watched.
+- A tab shows the highest reason among its panes as a coloured dot before
+  its title: red for failed, accent for notification and bell, green for
+  done. A tab whose pane reports OSC 9;4 progress shows a thin bar along its
+  bottom edge (red for error; dimmed for paused, and full width for
+  indeterminate).
+- BEL in a background pane no longer flashes late when the pane is next
+  focused: it is consumed at once and only raises attention.
+- **`next_attention`** (default `Ctrl+Shift+A`) switches to the pane that
+  has waited longest, across tabs and workspaces; a toast says when nothing
+  needs attention.
+- Lua: `pane:attention()` and the `attention` field of `format-tab-title`
+  and `window:get_tabs()` give the highest reason as a string, or `nil`. IPC
+  `list_tabs` reports it as well. This is the model IP-101, IP-108 and
+  IP-203 extend.
+
+Acceptance:
+
+- Self tests: reason priority, raising and clearing, oldest-first choice
+  for `next_attention`, and command-end classification by exit status.
+- Manual check on Windows 11: `sleep 3; exit 1` style commands in a
+  background tab give a red dot, a successful one a green dot; `printf
+  '\a'` and an OSC 9 notification from a background tab give an accent dot;
+  `Ctrl+Shift+A` jumps there and the dot clears; an OSC 9;4 progress
+  sequence draws the bar.
+
 ### v0.3.x exit criteria
 
 - IP-001 and IP-002 are P0 and must be in the first patch release after this
