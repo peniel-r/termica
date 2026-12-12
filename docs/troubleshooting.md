@@ -2,6 +2,20 @@
 
 On Windows, Termica requires Windows 10 version 1809 or later; Mica and Acrylic require Windows 11 22H2 or later. Linux needs an X11 or Wayland session, Fontconfig and GIO; macOS uses the app bundle. See the [configuration reference](configuration.md) and [Lua scripting guide](scripting.md) for all settings.
 
+## Start with `termica doctor`
+
+Run `termica doctor` (`termica.exe doctor` on Windows) from any terminal. It checks, without opening a window or starting a shell:
+
+- **Configuration:** whether `termica.lua`, `ui_overrides.toml`, `statusbar.toml` and `top_bar.toml` exist and parse, with the error message when they do not.
+- **PTY:** on Windows, whether the bundled `conpty.dll` + `OpenConsole.exe` (needed for Kitty graphics) or the inbox ConPTY is used; on Linux and macOS, whether a pseudo-terminal can be opened.
+- **Shell:** which program `terminal.shell` or `terminal.command` starts, whether it is on `PATH`, and whether `terminal.cwd` exists.
+- **Shell integration:** whether your PowerShell profile, `~/.bashrc`/`~/.bash_profile`/`~/.profile` or `~/.zshrc` loads the matching script from [`shell/`](../shell/). `cmd.exe` has none; inside WSL it is not checked.
+- **Fonts:** whether the configured face and each fallback resolve to a file.
+- **Backdrop:** whether the configured material is supported on this OS build, or falls back to the drawn panel.
+- **Policies:** OSC 52 clipboard reads, notifications, bell, IPC, and crash diagnostics.
+
+Each line is tagged `[ok]`, `[info]`, `[warn]` or `[FAIL]`; the exit status is `1` when any check fails. The report replaces your home directory with `~` and your user and host names with `<user>` and `<host>`, and prints neither `terminal.env` values nor the Copilot host, so it can be pasted into an issue. Read it before posting anyway.
+
 ## Startup and shells
 
 - If the executable cannot find `ghostty-vt.dll`, keep the DLL from the same build next to `termica.exe`.
@@ -51,4 +65,4 @@ On Windows, Termica requires Windows 10 version 1809 or later; Mica and Acrylic 
 
 Diagnostics are enabled by default. On Windows, logs and unhandled-exception minidumps are written under `%LOCALAPPDATA%\termica\logs` when possible. To opt out before launching from PowerShell, set `$env:TERMICA_DIAGNOSTICS = '0'`; remove the variable to restore the default.
 
-To report a crash, record the OS version, exact steps, and the output of `termica --version`. **Minidumps can contain private terminal and process memory, secrets, and paths.** Inspect logs and config before sharing and never upload a dump to a public issue; use the [bug report template](../.github/ISSUE_TEMPLATE/bug_report.yml).
+To report a crash, record the OS version, exact steps, and the output of `termica --version` and `termica doctor`. **Minidumps can contain private terminal and process memory, secrets, and paths.** Inspect logs and config before sharing and never upload a dump to a public issue; use the [bug report template](../.github/ISSUE_TEMPLATE/bug_report.yml).

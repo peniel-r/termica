@@ -28,6 +28,7 @@
 #include "ipc.h"
 #include "paste_guard.h"
 #include "close_guard.h"
+#include "doctor.h"
 #include "copilot_poll.h"
 #include "settings.h"
 #include "statusbar.h"
@@ -3475,6 +3476,7 @@ int term_selftest(void)
     failure_count += search_selftest();
     failure_count += paste_guard_selftest();
     failure_count += close_guard_selftest();
+    failure_count += doctor_selftest();
     failure_count += diagnostics_selftest();
     failure_count += glyph_atlas_selftest();
     failure_count += resources_selftest();

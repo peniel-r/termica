@@ -41,7 +41,7 @@ pwsh -File ./run.ps1
 pwsh -File ./run.ps1 -SelfTest
 ```
 
-See [docs/building.md](docs/building.md) for **Linux**, **macOS**, **WSLg**, **release zips** (`install.ps1`), **CLI flags**, and **ASan/UBSan** builds.
+See [docs/building.md](docs/building.md) for **Linux**, **macOS**, **WSLg**, **release zips** (`install.ps1`), **CLI flags**, and **ASan/UBSan** builds. If something looks wrong, run `termica.exe doctor`: it checks your configuration, shell and shell integration, PTY, fonts, backdrop and policies, and its output is safe to paste into an issue ([troubleshooting](docs/troubleshooting.md#start-with-termica-doctor)).
 
 ## Configuration
 

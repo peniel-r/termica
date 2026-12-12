@@ -12,6 +12,7 @@
 #define TERMICA_UI_SETTINGS_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include "colors.h"
 
 typedef struct App App;
@@ -32,6 +33,8 @@ typedef struct UiOverrides {
     char  theme[COLOR_SCHEME_NAME_MAX];
 } UiOverrides;
 
+/* Path of ui_overrides.toml in the configuration directory. */
+bool ui_overrides_path(char *out, size_t capacity);
 void ui_overrides_load(UiOverrides *out);
 bool ui_overrides_load_path(const char *path, UiOverrides *out);
 bool ui_overrides_save(const UiOverrides *ov);
