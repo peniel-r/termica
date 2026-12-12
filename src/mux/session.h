@@ -138,8 +138,10 @@ void session_send_text(Session *s, const char *text);
 void session_set_composing(Session *s, const char *text);
 void session_clear_composing(Session *s);
 
-/* Paste from the system clipboard through libghostty's bracketed/unsafe
- * paste path, prompting with a modal dialog over `window` if unsafe. */
+/* Paste from the system clipboard through libghostty's bracketed paste
+ * path. Text the paste guard flags (line breaks without bracketed paste,
+ * control or bidi characters, an end-of-paste marker) is previewed in a
+ * modal Paste / Paste and run / Cancel dialog over `window` first. */
 bool session_paste(Session *s, SDL_Window *window);
 
 #endif /* TERMICA_SESSION_H */

@@ -4,6 +4,7 @@
  */
 #include "session.h"
 
+#include "paste_guard.h"
 #include "settings.h"
 
 #include <stdio.h>
@@ -429,29 +430,61 @@ void session_clear_composing(Session *s)
     s->composing[0] = '\0';
 }
 
-/* Ask before pasting text that could run commands: line breaks outside
- * bracketed paste, or an embedded end-of-paste marker. */
-static bool confirm_unsafe_paste(SDL_Window *window)
-{
-    static const SDL_MessageBoxButtonData buttons[] = {
-        { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 1, "Cancel" },
-        { SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Paste" }
-    };
-    const SDL_MessageBoxData box = {
-        SDL_MESSAGEBOX_WARNING,
-        window,
-        "Paste anyway?",
-        "The clipboard contains line breaks or an end-of-paste marker that a "
-        "shell can run as commands.",
-        SDL_arraysize(buttons),
-        buttons,
-        NULL
-    };
-    int pressed = 1;
+typedef enum PasteChoice {
+    PASTE_CHOICE_CANCEL = 0,
+    PASTE_CHOICE_INSERT = 1,
+    PASTE_CHOICE_RUN    = 2
+} PasteChoice;
 
+/* IP-001: show what is about to be pasted and why it was stopped, then let
+ * the user choose. "Paste" inserts the text with trailing line breaks
+ * trimmed, so nothing runs; it is only offered when that is true. "Paste
+ * and run" presses Enter afterwards. Escape always cancels, and Return
+ * picks the choice that runs nothing. */
+static PasteChoice confirm_paste(SDL_Window *window, const char *text,
+                                 size_t length, const PasteGuardInfo *info,
+                                 bool bracketed)
+{
+    bool can_insert = paste_guard_can_insert_without_running(info, bracketed);
+    SDL_MessageBoxButtonData buttons[3];
+    char detail[4096];
+    int count = 0;
+    int pressed = PASTE_CHOICE_CANCEL;
+
+    buttons[count++] = (SDL_MessageBoxButtonData){
+        SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT |
+            (can_insert ? 0 : SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT),
+        PASTE_CHOICE_CANCEL, "Cancel"
+    };
+    buttons[count++] = (SDL_MessageBoxButtonData){
+        0, PASTE_CHOICE_RUN, "Paste and run"
+    };
+    if (can_insert)
+        buttons[count++] = (SDL_MessageBoxButtonData){
+            SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, PASTE_CHOICE_INSERT, "Paste"
+        };
+
+    paste_guard_describe(text, length, info, bracketed, detail, sizeof detail);
+    const SDL_MessageBoxData box = {
+        SDL_MESSAGEBOX_WARNING, window, "Review paste", detail,
+        count, buttons, NULL
+    };
     if (!SDL_ShowMessageBox(&box, &pressed))
-        return false;
-    return pressed == 0;
+        return PASTE_CHOICE_CANCEL;
+    return (PasteChoice)pressed;
+}
+
+/* Press Enter the way the program's keyboard mode encodes it. */
+static void send_enter(Session *s)
+{
+    uint8_t encoded[32];
+    size_t length = term_encode_key(&s->term, GHOSTTY_KEY_ACTION_PRESS,
+                                    GHOSTTY_KEY_ENTER, 0, 0, encoded,
+                                    sizeof encoded);
+    if (length)
+        session_send(s, encoded, length);
+    else
+        session_send(s, "\r", 1);
 }
 
 static void write_remote_paste(void *userdata, const void *data, size_t length)
@@ -477,22 +510,44 @@ static bool paste_text(Session *s, const char *text, size_t length,
     return pasted;
 }
 
-/* Paste the clipboard the way the program asked for it. The library frames
- * bracketed paste and rejects unsafe text; the rejection is confirmed with
- * the user and then retried. */
+/* Paste the clipboard the way the program asked for it. Safe text goes
+ * straight through libghostty, which frames bracketed paste. Text that could
+ * run a command or hide from the user (paste_guard_needs_confirm), or that
+ * the library itself rejects, is shown to the user first. */
 bool session_paste(Session *s, SDL_Window *window)
 {
     char *clipboard = SDL_GetClipboardText();
+    PasteGuardInfo info;
     size_t length;
+    bool bracketed;
     bool rejected = false;
 
     if (!clipboard)
         return false;
     length = strlen(clipboard);
     session_jump_to_bottom(s);
-    if (!paste_text(s, clipboard, length, false, &rejected) &&
-        rejected && confirm_unsafe_paste(window))
-        paste_text(s, clipboard, length, true, NULL);
+    paste_guard_inspect(clipboard, length, &info);
+    bracketed = term_bracketed_paste(&s->term);
+
+    if (!paste_guard_needs_confirm(&info, bracketed) &&
+        (paste_text(s, clipboard, length, false, &rejected) || !rejected)) {
+        SDL_free(clipboard);
+        return true;
+    }
+
+    switch (confirm_paste(window, clipboard, length, &info, bracketed)) {
+    case PASTE_CHOICE_RUN:
+        if (info.trimmed_bytes)
+            paste_text(s, clipboard, info.trimmed_bytes, true, NULL);
+        send_enter(s);
+        break;
+    case PASTE_CHOICE_INSERT:
+        if (info.trimmed_bytes)
+            paste_text(s, clipboard, info.trimmed_bytes, true, NULL);
+        break;
+    case PASTE_CHOICE_CANCEL:
+        break;
+    }
     SDL_free(clipboard);
     return true;
 }

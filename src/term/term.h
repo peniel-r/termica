@@ -238,6 +238,10 @@ size_t term_encode_key(Term *term, GhosttyKeyAction action, GhosttyKey key,
 bool term_paste(Term *term, const char *text, size_t length,
                 bool allow_unsafe, bool *rejected);
 
+/* True when the program turned on bracketed paste (mode 2004). Inside a
+ * bracketed paste, line breaks do not run commands. */
+bool term_bracketed_paste(const Term *term);
+
 /* Run the self test from the docs. Returns the number of failures. */
 int term_selftest(void);
 
