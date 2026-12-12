@@ -98,7 +98,9 @@ static void prepare_grid(App *app, bool force_refit)
     int vp_x = vp.valid ? vp.x : padding;
     int vp_y = vp.valid ? vp.y : top;
     int width = vp.valid ? vp.width : SDL_max(1, pixel_width - 2 * padding);
-    int height = vp.valid ? vp.height : SDL_max(1, pixel_height - top - padding - bottom_h);
+    int height = vp.valid ? vp.height
+                          : SDL_max(1, pixel_height - top -
+                                           (bottom_h > 0 ? bottom_h : padding));
     float scale = app->display_scale > 0.0f ? app->display_scale : 1.0f;
     LayoutPaneStyle pane_style = {0};
     const LayoutPaneStyle *pane_style_ptr = NULL;

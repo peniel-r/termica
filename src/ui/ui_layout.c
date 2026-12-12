@@ -803,7 +803,11 @@ UiViewport ui_layout_solve(App *app, UiLayoutState *state,
     int full_x = padding;
     int full_y = top;
     int full_w = SDL_max(1, pixel_width - 2 * padding);
-    int full_h = SDL_max(1, pixel_height - top - padding - bottom_h);
+    /* A visible status bar sits flush against the terminal grid; the window
+     * padding only separates the grid from the bottom edge when no bar is
+     * shown. */
+    int bottom = bottom_h > 0 ? bottom_h : padding;
+    int full_h = SDL_max(1, pixel_height - top - bottom);
     UiViewport full = { full_x, full_y, full_w, full_h, true };
 
     if (!state)
@@ -925,7 +929,7 @@ UiViewport ui_layout_solve(App *app, UiLayoutState *state,
 
     Clay_BeginLayout();
 
-    /* Root container covering [padding..w-padding] x [top..h-padding-bottom_h]. */
+    /* Root container covering [padding..w-padding] x [top..h-bottom]. */
     Clay_ElementDeclaration root = {0};
     root.id = Clay__HashString(clay_str_arena(state, "__ui_root", 9), 0, 0);
     root.layout.layoutDirection = CLAY_TOP_TO_BOTTOM;
@@ -935,7 +939,7 @@ UiViewport ui_layout_solve(App *app, UiLayoutState *state,
         .left = (uint16_t)SDL_max(0, padding),
         .right = (uint16_t)SDL_max(0, padding),
         .top = (uint16_t)SDL_max(0, top),
-        .bottom = (uint16_t)SDL_max(0, padding + bottom_h),
+        .bottom = (uint16_t)SDL_max(0, bottom),
     };
     Clay__OpenElement();
     Clay__ConfigureOpenElementPtr(&root);

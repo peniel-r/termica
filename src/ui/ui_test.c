@@ -170,7 +170,7 @@ static void test_zero_panel_fast_path(void)
     check_ui(m0.clay_arena_bytes == 0, "zero-panel create allocates 0 Clay arena bytes");
 
     UiViewport vp = ui_layout_solve(NULL, st, 1280, 720, 8, 36, 28, 8, 16, 1.0f, 8.0f, 16.0f);
-    check_ui(vp.valid && vp.x == 8 && vp.y == 36 && vp.width == 1264 && vp.height == 648,
+    check_ui(vp.valid && vp.x == 8 && vp.y == 36 && vp.width == 1264 && vp.height == 656,
              "zero-panel solve returns exact unreduced viewport");
 
     UiMetrics m1 = ui_layout_metrics(st);
@@ -210,7 +210,7 @@ static void test_dock_floating_and_retained_skip(void)
 
     UiViewport vp = ui_layout_solve(NULL, st, 1280, 720, 8, 36, 28, 8, 16, 1.0f, 8.0f, 16.0f);
     /* Left dock (240px) + 6px sash should shrink viewport width by 246px. */
-    check_ui(vp.valid && vp.width == 1264 - 246 && vp.height == 648,
+    check_ui(vp.valid && vp.width == 1264 - 246 && vp.height == 656,
              "dock shrinks terminal viewport cleanly while floating overlay does not");
 
     UiMetrics m1 = ui_layout_metrics(st);

@@ -118,8 +118,10 @@ typedef bool (*UiEventFn)(App *app, const UiEvent *ev, void *user_data);
 void ui_layout_set_event_callback(UiLayoutState *state, UiEventFn fn, void *user_data);
 
 /* Solve Stage-1 layout inside [padding..pixel_width-padding] x
- * [top..pixel_height-padding-bottom_h]. Outputs the remaining terminal viewport.
- * When zero panels are visible, returns the full area without allocating Clay. */
+ * [top..pixel_height-bottom_h] when a status bar is visible, or
+ * [top..pixel_height-padding] otherwise. Outputs the remaining terminal
+ * viewport. When zero panels are visible, returns the full area without
+ * allocating Clay. */
 UiViewport ui_layout_solve(App *app, UiLayoutState *state,
                            int pixel_width, int pixel_height,
                            int padding, int top, int bottom_h,
