@@ -118,6 +118,7 @@ termica.exe 18                       # point-size override for this run
 termica.exe C:\path\to\Font.ttf 16   # font face/path and size override for this run
 termica.exe --selftest               # run headless self-test suite; exit code = failures
 termica.exe --version                # print build revision and libghostty-vt version
+termica.exe doctor                   # check config, shell, PTY, fonts, backdrop and policies; exit 1 on failure
 ```
 
 ## Development & verification

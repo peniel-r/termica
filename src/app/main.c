@@ -33,6 +33,7 @@
 #include "chrome.h"
 #include "clipboard.h"
 #include "close_guard.h"
+#include "doctor.h"
 #include "desktop_signal.h"
 #include "diagnostics.h"
 #include "config_watch.h"
@@ -2260,6 +2261,8 @@ int main(int argc, char **argv)
 
     if (argc > 1 && strcmp(argv[1], "themes") == 0)
         return theme_cli_main(argc, argv);
+    if (argc > 1 && strcmp(argv[1], "doctor") == 0)
+        return doctor_cli_main(argc, argv);
     if (argc > 1 && strcmp(argv[1], "mux") == 0) {
         const char *command = argc > 2 ? argv[2] : "";
         const char *name = argc > 3 ? argv[3] : "default";
