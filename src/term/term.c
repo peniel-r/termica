@@ -1324,6 +1324,20 @@ bool term_synchronized_output(const Term *term)
     return config.value;
 }
 
+bool term_bracketed_paste(const Term *term)
+{
+    GhosttyTerminalModeConfig config;
+
+    if (!term || !term->handle)
+        return false;
+    config.mode = GHOSTTY_MODE_BRACKETED_PASTE;
+    config.value = false;
+    if (ghostty_terminal_get(term->handle, GHOSTTY_TERMINAL_DATA_MODE,
+                             &config) != GHOSTTY_SUCCESS)
+        return false;
+    return config.value;
+}
+
 size_t term_encode_focus(Term *term, bool gained, uint8_t *buffer,
                          size_t capacity)
 {
