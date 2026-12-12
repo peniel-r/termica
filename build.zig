@@ -19,7 +19,9 @@ pub fn build(b: *std.Build) !void {
     if (os != .windows and os != .linux and os != .macos) return error.UnsupportedOperatingSystem;
     if (os == .windows and target.result.cpu.arch != .x86_64 and target.result.cpu.arch != .aarch64)
         return error.UnsupportedWindowsArchitecture;
-    const version: []const u8 = if (release) "0.3.1" else "0.3.1-dev";
+    // build.zig.zon is the single source of the version; a release bumps it.
+    const base_version = @import("build.zig.zon").version;
+    const version: []const u8 = if (release) base_version else base_version ++ "-dev";
 
     const graphics = b.dependency("graphics", .{
         .target = target,
