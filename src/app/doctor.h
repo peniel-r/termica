@@ -86,20 +86,7 @@ void doctor_report_summary(DoctorReport *report);
 /* Exit status for the CLI: 1 when any check failed, else 0. */
 int doctor_report_exit_code(const DoctorReport *report);
 
-typedef enum DoctorShellKind : uint8_t {
-    DOCTOR_SHELL_UNKNOWN = 0,
-    DOCTOR_SHELL_PWSH,
-    DOCTOR_SHELL_WINDOWS_POWERSHELL,
-    DOCTOR_SHELL_CMD,
-    DOCTOR_SHELL_BASH,
-    DOCTOR_SHELL_ZSH,
-    DOCTOR_SHELL_FISH,
-    DOCTOR_SHELL_WSL
-} DoctorShellKind;
-
-/* Classify a program path or Windows command line by its executable's base
- * name: `"C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo` is pwsh. */
-DoctorShellKind doctor_shell_kind(const char *program);
+/* Shells are classified with shell_kind_of (shell_path.h). */
 
 /* Does a shell profile load Termica's shell integration? True when it names
  * one of the shell/ scripts or emits OSC 133 itself. */

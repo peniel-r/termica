@@ -94,34 +94,6 @@ static void test_report(void)
     doctor_report_free(&report);
 }
 
-static void test_shell_kind(void)
-{
-    check_doctor(doctor_shell_kind("\"C:\\Program Files\\PowerShell\\7\\"
-                                   "pwsh.exe\" -NoLogo") == DOCTOR_SHELL_PWSH,
-                 "doctor: a quoted pwsh command line is pwsh");
-    check_doctor(doctor_shell_kind("C:\\Program Files\\PowerShell\\7\\"
-                                   "pwsh.exe -NoLogo") == DOCTOR_SHELL_PWSH,
-                 "doctor: an unquoted path with spaces is cut after .exe");
-    check_doctor(doctor_shell_kind("C:\\WINDOWS\\System32\\WindowsPowerShell"
-                                   "\\v1.0\\PowerShell.EXE") ==
-                     DOCTOR_SHELL_WINDOWS_POWERSHELL,
-                 "doctor: Windows PowerShell matches regardless of case");
-    check_doctor(doctor_shell_kind("C:\\Windows\\system32\\cmd.exe") ==
-                     DOCTOR_SHELL_CMD,
-                 "doctor: cmd.exe is cmd");
-    check_doctor(doctor_shell_kind("/bin/bash") == DOCTOR_SHELL_BASH &&
-                     doctor_shell_kind("/usr/bin/zsh") == DOCTOR_SHELL_ZSH &&
-                     doctor_shell_kind("fish") == DOCTOR_SHELL_FISH,
-                 "doctor: POSIX shells are classified by base name");
-    check_doctor(doctor_shell_kind("wsl.exe -d Ubuntu") == DOCTOR_SHELL_WSL,
-                 "doctor: wsl.exe with arguments is WSL");
-    check_doctor(doctor_shell_kind("/usr/bin/bashful") ==
-                         DOCTOR_SHELL_UNKNOWN &&
-                     doctor_shell_kind("") == DOCTOR_SHELL_UNKNOWN &&
-                     doctor_shell_kind(nullptr) == DOCTOR_SHELL_UNKNOWN,
-                 "doctor: other programs are unknown");
-}
-
 static void test_profile(void)
 {
     static const char PWSH[] =
@@ -179,7 +151,6 @@ int doctor_selftest(void)
     failures = 0;
     test_redact();
     test_report();
-    test_shell_kind();
     test_profile();
     test_backdrop();
     return failures;

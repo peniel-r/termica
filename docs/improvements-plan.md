@@ -136,14 +136,55 @@ and no user has to change their configuration.
 | IP-001 | P0 | **Paste safety gate** | Multi-line and control-character pastes show a preview and require an explicit Paste / Paste and run / Cancel choice. | S–M | — | **Done** (`8b1d88e`) |
 | IP-002 | P0 | **Close confirmation and reopen closed tab** | Closing a tab/pane with a running command asks first; a bounded reopen stack restores the last closed tab. | S | — | **Done** (`984aa22`) |
 | IP-003 | P1 | **`termica doctor`** | One command reports config parse status, shell integration, ConPTY/PTY, font resolution, backdrop support, and clipboard/notification policy. | S | — | **Done** (`0d1e589`) |
-| IP-004 | P1 | **Drag-and-drop path insertion** | Dropping files inserts shell-quoted absolute paths at the prompt; modifier chooses new tab. | S | — | Next |
-| IP-005 | P1 | **Duplicate tab and "new tab here"** | New/duplicate tab preserves the active pane's CWD and shell profile. Owns "duplicate" for IP-202 too. | S | — | Planned |
+| IP-004 | P1 | **Drag-and-drop path insertion** | Dropping files inserts shell-quoted absolute paths at the prompt; modifier chooses new tab. | S | — | **Done** (`7c96619`; Explorer drop check pending) |
+| IP-005 | P1 | **Duplicate tab and "new tab here"** | New/duplicate tab preserves the active pane's CWD and shell profile. Owns "duplicate" for IP-202 too. | S | — | Next |
 | IP-006 | P1 | **Tab attention badges** | Bell, OSC 9 notification, OSC 9;4 progress, and "command finished while unfocused" show a per-tab badge; next-attention chord jumps there. Defines the per-tab attention model that IP-101, IP-108 and IP-203 extend. | S–M | — | Planned |
 | IP-007 | P2 | **System appearance and theme picker** | Follow OS light/dark automatically; a picker shows theme swatches and applies live. | S | — | Planned |
 | IP-008 | P1 | **Scrollback save/copy** | Save the active pane's scrollback as text or styled HTML; copy uses the same options. Its exporter is reused by IP-205. | S–M | — | Planned |
 
 Status values: **Planned**, **Next**, **In progress**, **Done** (with the
 item's commit). Items in later releases are Planned unless marked otherwise.
+
+### IP-004 — Drag-and-drop path insertion
+
+Design:
+
+- Collect every `SDL_EVENT_DROP_FILE` between `DROP_BEGIN` and
+  `DROP_COMPLETE` (at most 64 paths; SDL's strings are copied at once). The
+  pane under the drop point is the target and takes focus.
+- **Plain drop:** insert the paths, quoted for the pane's shell, separated by
+  spaces and followed by one space, through the same bracketed-paste path as
+  a clipboard paste. Nothing is ever followed by Enter.
+- **Ctrl+drop:** open a new tab in the dropped folder (for a file, its
+  parent folder; for several items, the first one's).
+- The shell is recorded when the pane's program is spawned, from its
+  executable name. Quoting:
+
+  | Shell | Form |
+  |---|---|
+  | PowerShell (pwsh, Windows PowerShell) | `'C:\a b\it''s.txt'`; `'` and the typographic single quotes PowerShell also accepts are doubled |
+  | cmd and unknown programs on Windows | `"C:\a b\x.txt"` |
+  | bash, zsh, sh and unknown programs on POSIX | `'/a b/it'\''s'` |
+  | fish | `'/a b/it\'s'` (backslash and quote escaped) |
+  | Git Bash / MSYS (bash or zsh on Windows, not WSL) | `'C:/a b/x.txt'` |
+  | WSL (`wsl.exe`, `System32\bash.exe`) | `C:\x` becomes `'/mnt/c/x'`; `\\wsl$\<distro>\…` and `\\wsl.localhost\<distro>\…` become the Linux path |
+
+- A path holding a control character, DEL or a bidi control is never
+  inserted, and neither is a network path in a WSL pane: it is skipped and a
+  toast says how many were skipped and why. Mux replicas use the configured
+  shell to choose the quoting.
+- Text drops (`DROP_TEXT`) are ignored in this item.
+
+Acceptance:
+
+- Self tests cover each quoting form, including quotes, spaces, `$`,
+  non-ASCII names, WSL drive and UNC mapping, refused control and bidi
+  characters, and the 64-path / output-size limits.
+- Dropping one or several files from Explorer onto a pwsh, cmd and WSL pane
+  inserts paths that the shell reads back unchanged (`Get-Item`, `dir`,
+  `ls -d`). Manual check on Windows 11.
+- Dropping onto an unfocused split pane targets and focuses that pane.
+- Ctrl+drop of a folder opens a new tab whose shell starts in it.
 
 ### v0.3.x exit criteria
 

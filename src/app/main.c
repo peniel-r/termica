@@ -1971,6 +1971,13 @@ static void dispatch_event(App *app, const SDL_Event *event)
     case SDL_EVENT_MOUSE_WHEEL:
         input_handle_mouse_wheel(app, &event->wheel);
         break;
+    case SDL_EVENT_DROP_BEGIN:
+    case SDL_EVENT_DROP_FILE:
+    case SDL_EVENT_DROP_TEXT:
+    case SDL_EVENT_DROP_POSITION:
+    case SDL_EVENT_DROP_COMPLETE:
+        drop_handle_event(app, &event->drop);
+        break;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
         input_reset_mouse_shape(app);
         app->title_hover = -1;
@@ -2659,6 +2666,7 @@ cleanup:
     SDL_free(app.resource_startup_directory);
     layout_free(&app.layout, release_pane, NULL);
     closed_tabs_clear(&app.closed_tabs);
+    drop_reset(&app.drop);
     chrome_statusbar_images_invalidate(&app);
     render_free(&app);
     images_free(&app.images);
