@@ -13,6 +13,7 @@
 #include "lua_engine.h"
 #include "pty.h"
 #include "settings.h"
+#include "shell_path.h"
 #include "statusbar.h"
 #include "ui_settings.h"
 #include "window.h"
@@ -313,84 +314,6 @@ int doctor_report_exit_code(const DoctorReport *report)
 /* ------------------------------------------------------------------------- */
 /* Classification                                                             */
 /* ------------------------------------------------------------------------- */
-
-static bool ends_with_exe(const char *start, const char *end)
-{
-    return end - start >= 4 && ascii_lower(end[-4]) == '.' &&
-           ascii_lower(end[-3]) == 'e' && ascii_lower(end[-2]) == 'x' &&
-           ascii_lower(end[-1]) == 'e';
-}
-
-DoctorShellKind doctor_shell_kind(const char *program)
-{
-    static const struct {
-        const char     *name;
-        DoctorShellKind kind;
-    } NAMES[] = {
-        { "pwsh", DOCTOR_SHELL_PWSH },
-        { "powershell", DOCTOR_SHELL_WINDOWS_POWERSHELL },
-        { "cmd", DOCTOR_SHELL_CMD },
-        { "bash", DOCTOR_SHELL_BASH },
-        { "zsh", DOCTOR_SHELL_ZSH },
-        { "fish", DOCTOR_SHELL_FISH },
-        { "wsl", DOCTOR_SHELL_WSL },
-    };
-    const char *start;
-    const char *end;
-    const char *base;
-    char name[64];
-    size_t length;
-
-    if (!program)
-        return DOCTOR_SHELL_UNKNOWN;
-    while (*program == ' ')
-        program++;
-    if (*program == '"') {
-        start = program + 1;
-        end = strchr(start, '"');
-        if (!end)
-            end = start + strlen(start);
-    } else {
-        /* An unquoted Windows path may hold spaces: stop after ".exe" when
-         * there is one, else at the first space. */
-        const char *p;
-
-        start = program;
-        end = nullptr;
-        for (p = start; *p; p++) {
-            if (ends_with_exe(start, p + 1) &&
-                (p[1] == '\0' || p[1] == ' ')) {
-                end = p + 1;
-                break;
-            }
-        }
-        if (!end) {
-            end = strchr(start, ' ');
-            if (!end)
-                end = start + strlen(start);
-        }
-    }
-
-    base = start;
-    for (const char *p = start; p < end; p++) {
-        if (*p == '/' || *p == '\\')
-            base = p + 1;
-    }
-    if (ends_with_exe(base, end))
-        end -= 4;
-    length = (size_t)(end - base);
-    if (length == 0 || length >= sizeof name)
-        return DOCTOR_SHELL_UNKNOWN;
-    for (size_t i = 0; i < length; i++)
-        name[i] = ascii_lower(base[i]);
-    name[length] = '\0';
-
-    for (size_t i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++) {
-        if (strcmp(name, NAMES[i].name) == 0)
-            return NAMES[i].kind;
-    }
-    return DOCTOR_SHELL_UNKNOWN;
-}
 
 static bool contains_ascii_nocase(const char *text, size_t length,
                                   const char *needle)
@@ -838,18 +761,18 @@ static void check_pty(DoctorReport *report, uint32_t windows_build)
  * shell/. Writes at most DOCTOR_PROFILES_MAX paths; returns the count. */
 constexpr int DOCTOR_PROFILES_MAX = 3;
 
-static int profile_paths(DoctorShellKind kind,
+static int profile_paths(ShellKind kind,
                          char paths[DOCTOR_PROFILES_MAX][512])
 {
     const char *home = home_directory();
     int count = 0;
 
     switch (kind) {
-    case DOCTOR_SHELL_PWSH:
-    case DOCTOR_SHELL_WINDOWS_POWERSHELL: {
+    case SHELL_KIND_PWSH:
+    case SHELL_KIND_WINDOWS_POWERSHELL: {
 #ifdef _WIN32
         char documents[512];
-        const char *folder = kind == DOCTOR_SHELL_PWSH ? "PowerShell"
+        const char *folder = kind == SHELL_KIND_PWSH ? "PowerShell"
                                                        : "WindowsPowerShell";
 
         if (!documents_directory(documents, sizeof documents))
@@ -874,14 +797,14 @@ static int profile_paths(DoctorShellKind kind,
 #endif
         break;
     }
-    case DOCTOR_SHELL_BASH:
+    case SHELL_KIND_BASH:
         if (home) {
             snprintf(paths[count++], 512, "%s/.bashrc", home);
             snprintf(paths[count++], 512, "%s/.bash_profile", home);
             snprintf(paths[count++], 512, "%s/.profile", home);
         }
         break;
-    case DOCTOR_SHELL_ZSH: {
+    case SHELL_KIND_ZSH: {
         const char *zdotdir = getenv("ZDOTDIR");
 
         if (zdotdir && zdotdir[0])
@@ -917,30 +840,31 @@ static bool profile_loads_integration(const char *path)
 static void check_integration(DoctorReport *report, const char *program)
 {
     static const char *const SCRIPTS[] = {
-        [DOCTOR_SHELL_PWSH] = "termica-pwsh.ps1",
-        [DOCTOR_SHELL_WINDOWS_POWERSHELL] = "termica-pwsh.ps1",
-        [DOCTOR_SHELL_BASH] = "termica-bash.sh",
-        [DOCTOR_SHELL_ZSH] = "termica-zsh.sh",
+        [SHELL_KIND_PWSH] = "termica-pwsh.ps1",
+        [SHELL_KIND_WINDOWS_POWERSHELL] = "termica-pwsh.ps1",
+        [SHELL_KIND_BASH] = "termica-bash.sh",
+        [SHELL_KIND_ZSH] = "termica-zsh.sh",
     };
-    DoctorShellKind kind = doctor_shell_kind(program);
+    ShellKind kind = shell_kind_of(program);
     char paths[DOCTOR_PROFILES_MAX][512];
     char checked[DOCTOR_PROFILES_MAX * 520] = "";
     int count;
 
     switch (kind) {
-    case DOCTOR_SHELL_CMD:
+    case SHELL_KIND_CMD:
         doctor_report_add(report, DOCTOR_INFO, "integration",
                           "cmd.exe has no shell integration; the status bar "
                           "directory, git and command modules stay empty");
         return;
-    case DOCTOR_SHELL_WSL:
+    case SHELL_KIND_WSL:
         doctor_report_add(report, DOCTOR_INFO, "integration",
                           "WSL: source shell/termica-bash.sh or "
                           "termica-zsh.sh inside the distribution; not "
                           "checked from here");
         return;
-    case DOCTOR_SHELL_FISH:
-    case DOCTOR_SHELL_UNKNOWN:
+    case SHELL_KIND_FISH:
+    case SHELL_KIND_SH:
+    case SHELL_KIND_UNKNOWN:
         doctor_report_add(report, DOCTOR_INFO, "integration",
                           "no Termica script for this shell; emit OSC 7 and "
                           "OSC 133 from its prompt to enable the status bar "

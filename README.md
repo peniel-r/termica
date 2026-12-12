@@ -21,7 +21,7 @@
 ## Highlights
 
 - **Ghostty VT core:** Parsing, screen state, scrollback, reflow, selection semantics, and key/mouse encoding come directly from [libghostty-vt](https://lib.ghostty.org/vt/).
-- **Native transports & tabs:** ConPTY on Windows (with bundled OpenConsole for Kitty graphics) and native POSIX PTYs on Linux and macOS, with multi-tab management.
+- **Native transports & tabs:** ConPTY on Windows (with bundled OpenConsole for Kitty graphics) and native POSIX PTYs on Linux and macOS, with multi-tab management. Drop files onto a pane to insert their paths quoted for its shell (PowerShell, cmd, bash/zsh/fish, Git Bash, WSL), or `Ctrl`+drop to open a tab there.
 - **Sharp rendering & backdrops:** 24-bit color, HarfBuzz-shaped ligatures, five underline styles, Kitty graphics, embedded Lilex & Symbols Nerd Fonts, plus Mica, Acrylic and Liquid Glass on Windows.
 - **Programmable `termica.lua`:** Embedded Lua 5.4 configuration with `require()` module splitting, keybinding callbacks, `format-tab-title`, retained 2D background/overlay drawing, Clay-backed declarative UI panels (`termica.panel`, `termica.fs.list_dir_async`, `termica.workspace.apply_layout`), and live reload.
 - **Hybrid TOML + Lua status bars:** Starship-style [`statusbar.toml` and `top_bar.toml`](docs/status-bar.md) with git, shell duration/status, local CPU/RAM/disk metrics, live `$copilot` quota, Cava visualizer, SVG/pixmap images, `termica.load_toml()` preset composition, and custom Lua-backed `$custom.<name>` segments.

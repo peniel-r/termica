@@ -17,6 +17,7 @@
 #include "settings.h"
 #include "term.h"
 #include "search.h"
+#include "shell_path.h"
 
 /* Room for uncommitted IME text. SDL3 hands the string over for the
  * duration of the event, so the session keeps its own copy; 128 bytes is
@@ -68,6 +69,9 @@ typedef struct Session {
     bool          lua_tab_title_valid;
 
     bool          shell_exited;
+    /* The program spawned in this session, classified when it starts; used
+     * to quote dropped paths (IP-004). Unknown for mux replicas. */
+    ShellKind     shell_kind;
 } Session;
 
 typedef struct SessionSpawnOptions {
@@ -149,5 +153,11 @@ void session_clear_composing(Session *s);
  * control or bidi characters, an end-of-paste marker) is previewed in a
  * modal Paste / Paste and run / Cancel dialog over `window` first. */
 bool session_paste(Session *s, SDL_Window *window);
+
+/* Paste text the app built itself (dropped paths) through the same
+ * bracketed-paste path, without the paste guard dialog. The caller must
+ * have refused control and bidi characters already; libghostty's own
+ * unsafe-paste check still applies. Never presses Enter. */
+bool session_paste_text(Session *s, const char *text, size_t length);
 
 #endif /* TERMICA_SESSION_H */

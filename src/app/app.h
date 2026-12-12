@@ -14,6 +14,7 @@
 
 #include "cava.h"
 #include "closed_tabs.h"
+#include "drop.h"
 #include "git.h"
 #include "glass.h"
 #include "glyph.h"
@@ -106,6 +107,7 @@ typedef struct App {
 
     Layout           layout;
     ClosedTabs       closed_tabs;   /* reopen stack (IP-002)              */
+    DropState        drop;          /* files being dropped (IP-004)       */
     bool             layout_ready;
     const char      *session_name;  /* borrowed from argv, or "default" */
     MuxClient       *mux;

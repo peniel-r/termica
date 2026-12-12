@@ -222,12 +222,21 @@ void session_spawn_shell_ex(Session *s, const Settings *settings,
             env_count++;
         }
 #ifdef _WIN32
+        {
+            char *utf8 = SDL_iconv_string("UTF-8", "WCHAR_T",
+                                          (const char *)command,
+                                          (wcslen(command) + 1) *
+                                              sizeof(wchar_t));
+            s->shell_kind = shell_kind_of(utf8);
+            SDL_free(utf8);
+        }
         s->pty = pty_spawn_ex(command, cwd_opt,
                               env_count > 0 ? env_entries : NULL, env_count,
                               columns, rows, on_output, output_userdata,
                               error, sizeof error);
         free(command);
 #else
+        s->shell_kind = shell_kind_of(arguments[0]);
         s->pty = pty_spawn_posix(arguments, argc, cwd_opt,
                                  env_count > 0 ? env_entries : NULL, env_count,
                                  columns, rows, on_output, output_userdata,
@@ -564,4 +573,14 @@ bool session_paste(Session *s, SDL_Window *window)
     }
     SDL_free(clipboard);
     return true;
+}
+
+bool session_paste_text(Session *s, const char *text, size_t length)
+{
+    bool rejected = false;
+
+    if (!s || !text || length == 0)
+        return false;
+    session_jump_to_bottom(s);
+    return paste_text(s, text, length, false, &rejected) && !rejected;
 }
