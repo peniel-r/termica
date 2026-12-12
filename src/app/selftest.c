@@ -3195,6 +3195,25 @@ static void test_tabs(void)
     check(keys_lookup(&map, SDL_SCANCODE_D,
                       SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) == KEY_ACTION_DUPLICATE_TAB,
           "Ctrl+Shift+D duplicates the tab by default");
+    check(keys_lookup(&map, SDL_SCANCODE_RIGHT, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) ==
+                  KEY_ACTION_SPLIT_RIGHT &&
+              keys_lookup(&map, SDL_SCANCODE_DOWN, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) ==
+                  KEY_ACTION_SPLIT_DOWN,
+          "Ctrl+Shift+Right/Down split the pane by default");
+    check(keys_lookup(&map, SDL_SCANCODE_LEFT, SDL_KMOD_LALT | SDL_KMOD_LSHIFT) ==
+                  KEY_ACTION_PANE_FOCUS_LEFT &&
+              keys_lookup(&map, SDL_SCANCODE_UP, SDL_KMOD_RALT | SDL_KMOD_RSHIFT) ==
+                  KEY_ACTION_PANE_FOCUS_UP,
+          "Alt+Shift+Arrow moves pane focus by default");
+    check(keys_lookup(&map, SDL_SCANCODE_DOWN,
+                      SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT | SDL_KMOD_LALT) ==
+                  KEY_ACTION_PANE_RESIZE_DOWN,
+          "Ctrl+Alt+Shift+Arrow resizes the pane by default");
+    check(keys_lookup(&map, SDL_SCANCODE_PAGEUP, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) ==
+                  KEY_ACTION_SCROLL_UP &&
+              keys_lookup(&map, SDL_SCANCODE_UP, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) ==
+                  KEY_ACTION_NONE,
+          "line scrolling moved to Ctrl+Shift+PageUp/PageDown");
     check(keys_lookup(&map, SDL_SCANCODE_W,
                       SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) == KEY_ACTION_CLOSE_TAB,
           "Ctrl+Shift+W closes the active tab by default");

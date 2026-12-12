@@ -361,7 +361,7 @@ def key_reference(keys):
     bindings = re.findall(r'keys_set\(map,\s*SDL_SCANCODE_(\w+),\s*(\w+),\s*KEY_ACTION_(\w+)\s*\);', defaults)
     if not bindings or len(bindings) != len(re.findall(r'\bkeys_set\s*\(', defaults)):
         raise ValueError('unrecognised default binding syntax')
-    mods = {'cs': 'Ctrl+Shift+', 'csa': 'Ctrl+Shift+Alt+', 'KEY_MOD_CTRL': 'Ctrl+', 'KEY_MOD_SHIFT': 'Shift+'}
+    mods = {'cs': 'Ctrl+Shift+', 'csa': 'Ctrl+Shift+Alt+', 'as': 'Alt+Shift+', 'KEY_MOD_CTRL': 'Ctrl+', 'KEY_MOD_SHIFT': 'Shift+'}
     rows = []
     for scancode, mod, action in bindings:
         if scancode not in reverse or action not in action_by_id or mod not in mods:

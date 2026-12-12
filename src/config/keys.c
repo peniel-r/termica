@@ -453,8 +453,9 @@ void keys_default(KeyMap *map)
     keys_set(map, SDL_SCANCODE_C,        cs,            KEY_ACTION_COPY);
     /* Default paste is Ctrl+Shift+V only so Ctrl+V reaches vim and readline. */
     keys_set(map, SDL_SCANCODE_V,        cs,            KEY_ACTION_PASTE);
-    keys_set(map, SDL_SCANCODE_UP,       cs,            KEY_ACTION_SCROLL_UP);
-    keys_set(map, SDL_SCANCODE_DOWN,     cs,            KEY_ACTION_SCROLL_DOWN);
+    /* Ctrl+Shift+Arrow splits panes, so line scrolling uses PageUp/Down. */
+    keys_set(map, SDL_SCANCODE_PAGEUP,   cs,            KEY_ACTION_SCROLL_UP);
+    keys_set(map, SDL_SCANCODE_PAGEDOWN, cs,            KEY_ACTION_SCROLL_DOWN);
     keys_set(map, SDL_SCANCODE_HOME,     cs,            KEY_ACTION_SCROLL_TOP);
     keys_set(map, SDL_SCANCODE_END,      cs,            KEY_ACTION_SCROLL_BOTTOM);
     keys_set(map, SDL_SCANCODE_PAGEUP,   KEY_MOD_SHIFT, KEY_ACTION_SCROLL_PAGE_UP);
@@ -479,4 +480,18 @@ void keys_default(KeyMap *map)
     keys_set(map, SDL_SCANCODE_H,        cs,            KEY_ACTION_TOGGLE_TAB_BAR);
     keys_set(map, SDL_SCANCODE_Z, cs, KEY_ACTION_TOGGLE_ZEN_MODE);
     keys_set(map, SDL_SCANCODE_F,        cs,            KEY_ACTION_SEARCH);
+
+    /* Panes: Ctrl+Shift+Arrow splits, Alt+Shift+Arrow moves focus,
+     * Ctrl+Alt+Shift+Arrow resizes. */
+    const uint8_t as = KEY_MOD_ALT | KEY_MOD_SHIFT;
+    keys_set(map, SDL_SCANCODE_RIGHT,    cs,            KEY_ACTION_SPLIT_RIGHT);
+    keys_set(map, SDL_SCANCODE_DOWN,     cs,            KEY_ACTION_SPLIT_DOWN);
+    keys_set(map, SDL_SCANCODE_LEFT,     as,            KEY_ACTION_PANE_FOCUS_LEFT);
+    keys_set(map, SDL_SCANCODE_RIGHT,    as,            KEY_ACTION_PANE_FOCUS_RIGHT);
+    keys_set(map, SDL_SCANCODE_UP,       as,            KEY_ACTION_PANE_FOCUS_UP);
+    keys_set(map, SDL_SCANCODE_DOWN,     as,            KEY_ACTION_PANE_FOCUS_DOWN);
+    keys_set(map, SDL_SCANCODE_LEFT,     csa,           KEY_ACTION_PANE_RESIZE_LEFT);
+    keys_set(map, SDL_SCANCODE_RIGHT,    csa,           KEY_ACTION_PANE_RESIZE_RIGHT);
+    keys_set(map, SDL_SCANCODE_UP,       csa,           KEY_ACTION_PANE_RESIZE_UP);
+    keys_set(map, SDL_SCANCODE_DOWN,     csa,           KEY_ACTION_PANE_RESIZE_DOWN);
 }
