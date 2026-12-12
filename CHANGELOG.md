@@ -1,0 +1,53 @@
+# Changelog
+
+Release packages for Windows 11 (x64 and arm64) are attached to each
+[GitHub release](https://github.com/peniel-r/termica/releases). The version
+comes from `.version` in `build.zig.zon`.
+
+## 0.3.2 — 2026-12-12
+
+First published release. Items refer to `docs/improvements-plan.md`.
+
+### Added
+
+- **Paste safety gate (IP-001):** pastes with line breaks (without bracketed
+  paste), control or text-direction characters, or an end-of-paste marker
+  show a preview with Paste / Paste and run / Cancel.
+- **Close confirmation and reopen closed tab (IP-002):** closing a tab, pane
+  or window with a running command asks first. `Ctrl+Shift+Alt+T` reopens
+  the last 10 closed tabs with their splits, titles, folders and programs.
+- **`termica doctor` (IP-003):** one command reports configuration, shell,
+  shell integration, ConPTY, fonts, backdrop and policy status, with user
+  details redacted so the output can go into a bug report.
+- **Drag and drop (IP-004):** dropped files and folders are inserted as
+  paths quoted for the pane's shell (PowerShell, cmd, bash/zsh/fish, Git
+  Bash, WSL). `Ctrl`+drop opens a tab in the folder.
+- **Duplicate tab and new tab here (IP-005):** `Ctrl+Shift+D` opens a tab
+  next to the current one running the same program in the same folder;
+  `new_tab_here` (unbound) opens the configured shell there.
+- **Attention badges (IP-006):** background tabs show a dot for a failed or
+  finished command, a bell or a notification, and a bar for OSC 9;4
+  progress. `Ctrl+Shift+A` jumps to the pane that has waited longest.
+- **Pane shortcuts:** `Ctrl+Shift+→`/`↓` split, `Alt+Shift+Arrow` moves
+  focus, `Ctrl+Alt+Shift+Arrow` resizes.
+- Lua: `act.DuplicateTab`, `act.NewTabHere`, `act.NextAttention`,
+  `pane:attention()`, and an `attention` field for tab titles and tab lists.
+
+### Changed
+
+- Line scrolling moved from `Ctrl+Shift+↑`/`↓` to `Ctrl+Shift+PgUp`/`PgDn`.
+  If your config binds `Ctrl+Shift+D` or the new pane chords to something
+  else, your binding still wins.
+- A bell in a background tab no longer flashes later when that tab is
+  focused; it marks the tab instead.
+
+### Fixed
+
+- A selection no longer stays highlighted over different text when a
+  mouse-tracking program (for example Claude Code) scrolls with the wheel.
+
+### Build and release
+
+- GitHub Actions builds, self-tests and packages x64 and arm64 zips on every
+  push and pull request, and publishes a release when `main` gets a new
+  version.

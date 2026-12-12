@@ -33,7 +33,7 @@
 #    Extract it and add its directory to PATH (Git is optional).
 zig version  # must print 0.17.1
 
-# 2. Native build (ReleaseFast, 0.3.1-dev; output: zig-out/bin)
+# 2. Native build (ReleaseFast, 0.3.2-dev; output: zig-out/bin)
 pwsh -File ./build.ps1
 
 # 3. Build and run (add -NoBuild to launch the existing build)
