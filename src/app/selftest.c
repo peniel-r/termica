@@ -30,6 +30,7 @@
 #include "close_guard.h"
 #include "doctor.h"
 #include "shell_path.h"
+#include "spawn_profile.h"
 #include "copilot_poll.h"
 #include "settings.h"
 #include "statusbar.h"
@@ -3191,6 +3192,9 @@ static void test_tabs(void)
     check(keys_lookup(&map, SDL_SCANCODE_T,
                       SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) == KEY_ACTION_NEW_TAB,
           "Ctrl+Shift+T opens a new tab by default");
+    check(keys_lookup(&map, SDL_SCANCODE_D,
+                      SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) == KEY_ACTION_DUPLICATE_TAB,
+          "Ctrl+Shift+D duplicates the tab by default");
     check(keys_lookup(&map, SDL_SCANCODE_W,
                       SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) == KEY_ACTION_CLOSE_TAB,
           "Ctrl+Shift+W closes the active tab by default");
@@ -3479,6 +3483,7 @@ int term_selftest(void)
     failure_count += close_guard_selftest();
     failure_count += doctor_selftest();
     failure_count += shell_path_selftest();
+    failure_count += spawn_profile_selftest();
     failure_count += diagnostics_selftest();
     failure_count += glyph_atlas_selftest();
     failure_count += resources_selftest();

@@ -18,6 +18,7 @@
 #include "term.h"
 #include "search.h"
 #include "shell_path.h"
+#include "spawn_profile.h"
 
 /* Room for uncommitted IME text. SDL3 hands the string over for the
  * duration of the event, so the session keeps its own copy; 128 bytes is
@@ -72,6 +73,10 @@ typedef struct Session {
     /* The program spawned in this session, classified when it starts; used
      * to quote dropped paths (IP-004). Unknown for mux replicas. */
     ShellKind     shell_kind;
+    /* The program and extra environment Lua or IPC asked for, so a
+     * duplicate or reopened tab starts the same thing (IP-005). Empty for
+     * the configured shell and for mux replicas. */
+    SpawnProfile  profile;
 } Session;
 
 typedef struct SessionSpawnOptions {

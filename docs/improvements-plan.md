@@ -137,8 +137,8 @@ and no user has to change their configuration.
 | IP-002 | P0 | **Close confirmation and reopen closed tab** | Closing a tab/pane with a running command asks first; a bounded reopen stack restores the last closed tab. | S | — | **Done** (`984aa22`) |
 | IP-003 | P1 | **`termica doctor`** | One command reports config parse status, shell integration, ConPTY/PTY, font resolution, backdrop support, and clipboard/notification policy. | S | — | **Done** (`0d1e589`) |
 | IP-004 | P1 | **Drag-and-drop path insertion** | Dropping files inserts shell-quoted absolute paths at the prompt; modifier chooses new tab. | S | — | **Done** (`7c96619`; Explorer drop verified on Windows 11) |
-| IP-005 | P1 | **Duplicate tab and "new tab here"** | New/duplicate tab preserves the active pane's CWD and shell profile. Owns "duplicate" for IP-202 too. | S | — | Next |
-| IP-006 | P1 | **Tab attention badges** | Bell, OSC 9 notification, OSC 9;4 progress, and "command finished while unfocused" show a per-tab badge; next-attention chord jumps there. Defines the per-tab attention model that IP-101, IP-108 and IP-203 extend. | S–M | — | Planned |
+| IP-005 | P1 | **Duplicate tab and "new tab here"** | New/duplicate tab preserves the active pane's CWD and shell profile. Owns "duplicate" for IP-202 too. | S | — | **Done** (`2e15b11`; manual check pending) |
+| IP-006 | P1 | **Tab attention badges** | Bell, OSC 9 notification, OSC 9;4 progress, and "command finished while unfocused" show a per-tab badge; next-attention chord jumps there. Defines the per-tab attention model that IP-101, IP-108 and IP-203 extend. | S–M | — | Next |
 | IP-007 | P2 | **System appearance and theme picker** | Follow OS light/dark automatically; a picker shows theme swatches and applies live. | S | — | Planned |
 | IP-008 | P1 | **Scrollback save/copy** | Save the active pane's scrollback as text or styled HTML; copy uses the same options. Its exporter is reused by IP-205. | S–M | — | Planned |
 
@@ -185,6 +185,39 @@ Acceptance:
   `ls -d`). Manual check on Windows 11.
 - Dropping onto an unfocused split pane targets and focuses that pane.
 - Ctrl+drop of a folder opens a new tab whose shell starts in it.
+
+### IP-005 — Duplicate tab and "new tab here"
+
+Design:
+
+- A session remembers what it was started with beyond the configured shell:
+  the program and arguments and extra environment variables (both only when
+  Lua or IPC asked for them).
+- **`duplicate_tab`** (default `Ctrl+Shift+D`): a new tab right after the
+  current one, with one pane running the active pane's program and
+  environment, in the active pane's folder. The folder is the one the shell
+  last reported (OSC 7 / OSC 9;9); without shell integration it is the
+  folder the pane started in. Pane titles set by the user are not copied.
+- **`new_tab_here`** (unbound by default): a new tab at the end running the
+  configured shell in the active pane's folder.
+- `new_tab` keeps its behaviour: the configured shell in the configured
+  `cwd`.
+- **Reopen closed tab** also restores each pane's program and environment.
+- Splits keep their behaviour (active pane's folder, configured shell).
+- Mux sessions: the daemon owns the programs, so a duplicate starts the
+  configured shell in the active pane's folder, at the end of the tab bar.
+- Lua: `act.DuplicateTab` and `act.NewTabHere`.
+
+Acceptance:
+
+- Self tests: copying, replacing and freeing a spawn profile (argument and
+  environment limits, allocation failure leaves it empty); a closed tab
+  keeps each pane's profile.
+- Manual check on Windows 11: duplicating a pwsh tab opens pwsh in the same
+  folder next to it; duplicating a tab opened with `wsl -d <distro>` from
+  Lua starts that distro; duplicating a cmd tab after `cd` (no integration)
+  opens in the folder it started in; reopen of a closed Lua-spawned tab
+  restarts its program.
 
 ### v0.3.x exit criteria
 

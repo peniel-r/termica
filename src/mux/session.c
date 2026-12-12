@@ -41,6 +41,7 @@ void session_free(Session *s)
     pty_close(s->pty);
     s->pty = NULL;
     search_free(&s->search);
+    spawn_profile_free(&s->profile);
     term_free(&s->term);
 }
 
@@ -172,6 +173,16 @@ void session_spawn_shell_ex(Session *s, const Settings *settings,
         }
     }
 #endif
+
+    /* Remember what was asked for beyond the configured shell. */
+    if (!spawn_profile_set(&s->profile, has_opt_cmd ? opts->command : NULL,
+                           has_opt_cmd ? SDL_min(opts->command_argc,
+                                                 SETTINGS_MAX_ARGS) : 0,
+                           opts ? opts->env : NULL,
+                           opts && opts->env
+                               ? SDL_clamp(opts->env_count, 0, SETTINGS_MAX_ENV)
+                               : 0))
+        SDL_Log("termica: could not remember how a pane was started");
 
     if (opts && opts->cwd && opts->cwd[0])
         cwd_opt = opts->cwd;

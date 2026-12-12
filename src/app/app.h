@@ -257,6 +257,10 @@ void app_set_font_size(App *app, float point_size);
 bool app_new_tab(App *app);
 bool app_new_tab_ex(App *app, const SessionSpawnOptions *opts, bool activate,
                     uint64_t *out_tab_id);
+/* IP-005: a tab next to the current one running the active pane's program in
+ * its folder; a tab at the end running the configured shell in that folder. */
+bool app_duplicate_tab(App *app);
+bool app_new_tab_here(App *app);
 Session *app_session_by_tab_id(const App *app, uint64_t id, int *index);
 bool app_focus_tab_id(App *app, uint64_t id);
 bool app_close_tab_id(App *app, uint64_t id);

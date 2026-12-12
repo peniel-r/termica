@@ -89,6 +89,22 @@ static const char *test_cwd(const Pane *pane, void *ctx)
     return buffer;
 }
 
+/* Pane "logs" was started from Lua as wsl -d Ubuntu with one variable. */
+static uint32_t profiled_pane;
+static SpawnProfile profile;
+
+static const SpawnProfile *test_profile(const Pane *pane, void *ctx)
+{
+    static const char *const argv[] = { "wsl", "-d", "Ubuntu" };
+    static const SettingsEnv env[] = { { "AGENT", "1" } };
+    (void)ctx;
+    if (pane->id != profiled_pane)
+        return NULL;
+    if (profile.argc == 0)
+        spawn_profile_set(&profile, argv, 3, env, 1);
+    return &profile;
+}
+
 static Tab *add_tab(Layout *layout, Workspace *ws)
 {
     Pane *pane = layout_create_pane(layout, 0, NULL);
@@ -124,8 +140,9 @@ static void test_closed_tabs(void)
     tab->zoomed_pane_id = c->id;
     strcpy(tab->title, "build");
     strcpy(b->title_override, "logs");
+    profiled_pane = b->id;
 
-    check_close(closed_tabs_push(&stack, &layout, ws, 1, test_cwd, NULL) &&
+    check_close(closed_tabs_push(&stack, &layout, ws, 1, test_cwd, test_profile, NULL) &&
                 stack.count == 1,
                 "closed tabs: a closing tab is remembered");
     closed = closed_tabs_pop(&stack);
@@ -154,11 +171,19 @@ static void test_closed_tabs(void)
                     "closed tabs: focus, zoom and pane titles are kept");
         check_close(closed->panes[0].cwd && strncmp(closed->panes[0].cwd, "/work/", 6) == 0,
                     "closed tabs: each pane's working directory is kept");
+        check_close(closed->panes[active].profile.argc == 3 &&
+                    strcmp(closed->panes[active].profile.argv[2], "Ubuntu") == 0 &&
+                    closed->panes[active].profile.env_count == 1 &&
+                    strcmp(closed->panes[active].profile.env[0].key, "AGENT") == 0 &&
+                    closed->panes[zoomed].profile.argc == 0 &&
+                    closed->panes[zoomed].profile.env_count == 0,
+                    "closed tabs: each pane's program and environment are kept");
+        spawn_profile_free(&profile);
         closed_tab_free(closed);
     }
 
     for (int i = 0; i < CLOSED_TABS_MAX + 3; i++)
-        closed_tabs_push(&stack, &layout, ws, i % 2, NULL, NULL);
+        closed_tabs_push(&stack, &layout, ws, i % 2, NULL, NULL, NULL);
     check_close(stack.count == CLOSED_TABS_MAX,
                 "closed tabs: the stack is bounded and drops the oldest");
     closed = closed_tabs_pop(&stack);
@@ -169,7 +194,7 @@ static void test_closed_tabs(void)
     check_close(stack.count == CLOSED_TABS_MAX &&
                 stack.items[CLOSED_TABS_MAX - 1] == closed,
                 "closed tabs: a failed reopen goes back on top");
-    check_close(!closed_tabs_push(&stack, &layout, ws, 7, NULL, NULL),
+    check_close(!closed_tabs_push(&stack, &layout, ws, 7, NULL, NULL, NULL),
                 "closed tabs: an out-of-range tab is refused");
     closed_tabs_clear(&stack);
     check_close(stack.count == 0 && closed_tabs_pop(&stack) == NULL,

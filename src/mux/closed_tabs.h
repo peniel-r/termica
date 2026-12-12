@@ -2,7 +2,7 @@
  * termica - bounded stack of recently closed tabs (IP-002).
  *
  * Pure layout model: a closed tab is remembered as its split tree, ratios,
- * focus, titles and each pane's working directory, so "reopen closed tab"
+ * focus, titles and each pane's working directory and spawn profile, so "reopen closed tab"
  * can rebuild the same layout with fresh shells. Processes and scrollback
  * are not kept; that is the live mux daemon's job.
  */
@@ -10,12 +10,14 @@
 #define TERMICA_CLOSED_TABS_H
 
 #include "layout.h"
+#include "spawn_profile.h"
 
 #define CLOSED_TABS_MAX 10
 
 typedef struct ClosedPane {
     char *cwd;                   /* owned; NULL when the shell never said */
     char  title_override[128];
+    SpawnProfile profile;        /* owned; empty for the configured shell */
 } ClosedPane;
 
 typedef struct ClosedTab {
@@ -37,11 +39,15 @@ typedef struct ClosedTabs {
 /* The working directory a pane reported, or NULL. */
 typedef const char *(*ClosedTabsCwdFn)(const Pane *pane, void *ctx);
 
+/* What the pane was started with, or NULL for the configured shell. */
+typedef const SpawnProfile *(*ClosedTabsProfileFn)(const Pane *pane, void *ctx);
+
 /* Remember ws->tabs[tab_index] before it is closed. When the stack is full
  * the oldest entry is dropped. False on bad input or allocation failure. */
 bool closed_tabs_push(ClosedTabs *stack, const Layout *layout,
                       const Workspace *ws, int tab_index,
-                      ClosedTabsCwdFn cwd_of, void *ctx);
+                      ClosedTabsCwdFn cwd_of, ClosedTabsProfileFn profile_of,
+                      void *ctx);
 
 /* Take the most recent entry; the caller frees it with closed_tab_free.
  * NULL when the stack is empty. */

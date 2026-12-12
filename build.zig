@@ -45,7 +45,7 @@ pub fn build(b: *std.Build) !void {
     exe.root_module.addCSourceFiles(.{ .files = &.{
         "src/app/main.c", "src/mux/session.c", "src/app/input.c", "src/ui/render.c", "src/term/image.c",
         "src/mux/layout.c", "src/mux/session_store.c", "src/mux/mux_client.c", "src/mux/mux_ipc.c",
-        "src/mux/mux_server.c", "src/mux/mux_view.c", "src/mux/mux_test.c", "src/mux/closed_tabs.c",
+        "src/mux/mux_server.c", "src/mux/mux_view.c", "src/mux/mux_test.c", "src/mux/closed_tabs.c", "src/mux/spawn_profile.c", "src/mux/spawn_profile_test.c",
         "src/app/close_guard.c", "src/app/close_guard_test.c", "src/app/doctor.c", "src/app/doctor_test.c", "src/app/drop.c",
         "src/ui/chrome.c", "src/ui/colors.c", "src/config/theme.c", "src/config/theme_gogh.c", "src/config/keys.c", "src/term/term.c", "src/term/pty.c",
         "src/app/embed.c", "src/platform/console.c", "src/config/settings.c", "src/scripting/lua_engine.c", "src/scripting/lua_render.c",
