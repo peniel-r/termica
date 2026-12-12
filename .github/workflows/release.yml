@@ -49,14 +49,14 @@ jobs:
     env:
       ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}\..\zig-global-cache
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # git describe needs history and tags for the build revision.
           fetch-depth: 0
           persist-credentials: false
 
       - name: Cache Zig packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             zig-pkg
@@ -91,7 +91,7 @@ jobs:
           -ZigPath '${{ steps.zig.outputs.path }}'
           -OutputDir dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: termica-windows-${{ matrix.arch }}
           path: |
@@ -107,11 +107,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
