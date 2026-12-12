@@ -96,6 +96,7 @@ See [docs/configuration.md](docs/configuration.md#default-key-bindings) for all 
 | [docs/status-bar.md](docs/status-bar.md) | Top & bottom status bars, modules, images, and shell integration snippets |
 | [docs/agent-integrations.md](docs/agent-integrations.md) | Agentic LLM harness integrations (OpenCode, OMP, Pi, Claude, Codex, Antigravity-CLI, Copilot), `termica ctl`, and built-in MCP server |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Troubleshooting, known limitations, crash logs, and privacy |
+| [docs/improvements-plan.md](docs/improvements-plan.md) | Versioned improvement plan, priorities, release gates, and risks |
 | [DESIGN.md](DESIGN.md) | Architecture, threading invariants, rendering pipeline, and ADRs |
 | [PLAN.md](PLAN.md) | Roadmap from v0.0 to v1.0 |
 | [docs/perf.md](docs/perf.md) | Throughput and scrolling frame-time measurements |

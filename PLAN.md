@@ -3,7 +3,9 @@
 This file describes where termica is going and how each stage is judged
 finished. For how the code is built, see [DESIGN.md](DESIGN.md). For what
 happened in each milestone so far, see the
-[archive](docs/archive/PLAN-milestones-0-9.md).
+[archive](docs/archive/PLAN-milestones-0-9.md). The concrete improvement
+backlog, priorities, and release gates are in the
+[Improvements Plan](docs/improvements-plan.md).
 
 ```mermaid
 flowchart LR
