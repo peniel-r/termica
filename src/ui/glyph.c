@@ -5,6 +5,7 @@
 #include "glyph.h"
 
 #include <SDL3_ttf/SDL_textengine.h>
+#include <ghostty/vt/unicode.h>
 
 #include "embed.h"
 #include "font_lookup.h"
@@ -87,20 +88,25 @@ static bool shaping_create(Glyphs *glyphs)
 /* A one-pixel extruded gutter preserves texture-edge sampling when scaled
  * and prevents linear filtering from sampling a neighbouring glyph. Eviction
  * reuses a whole page; stale entries are rasterised again. */
-static bool atlas_store(Glyphs *glyphs, SDL_Surface *surface, Glyph *glyph)
+static bool atlas_store(Glyphs *glyphs, SDL_Surface *surface,
+                        const SDL_Rect *crop, Glyph *glyph)
 {
     SDL_Surface *padded;
-    SDL_Rect destination, upload;
+    SDL_Rect src_rect, destination, upload;
     GlyphAtlasPage *page = NULL;
     int width, height, x = 0, y = 0, row_height = 0;
     int i, chosen = -1;
 
-    if (surface->w <= 0 || surface->h <= 0 || glyphs->atlas_size <= 2 ||
-        surface->w > glyphs->atlas_size - 2 ||
-        surface->h > glyphs->atlas_size - 2)
+    src_rect.x = crop ? crop->x : 0;
+    src_rect.y = crop ? crop->y : 0;
+    src_rect.w = crop ? crop->w : surface->w;
+    src_rect.h = crop ? crop->h : surface->h;
+    if (src_rect.w <= 0 || src_rect.h <= 0 || glyphs->atlas_size <= 2 ||
+        src_rect.w > glyphs->atlas_size - 2 ||
+        src_rect.h > glyphs->atlas_size - 2)
         return false;
-    width = surface->w + 2;
-    height = surface->h + 2;
+    width = src_rect.w + 2;
+    height = src_rect.h + 2;
     padded = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_RGBA32);
     if (!padded)
         return false;
@@ -108,13 +114,13 @@ static bool atlas_store(Glyphs *glyphs, SDL_Surface *surface, Glyph *glyph)
     SDL_SetSurfaceBlendMode(surface, SDL_BLENDMODE_NONE);
     destination.x = 1;
     destination.y = 1;
-    destination.w = surface->w;
-    destination.h = surface->h;
-    if (!SDL_BlitSurface(surface, NULL, padded, &destination)) {
+    destination.w = src_rect.w;
+    destination.h = src_rect.h;
+    if (!SDL_BlitSurface(surface, &src_rect, padded, &destination)) {
         SDL_DestroySurface(padded);
         return false;
     }
-    for (i = 1; i <= surface->h; i++) {
+    for (i = 1; i <= src_rect.h; i++) {
         Uint8 *row = (Uint8 *)padded->pixels + (size_t)i * padded->pitch;
         memcpy(row, row + 4, 4);
         memcpy(row + (size_t)(width - 1) * 4,
@@ -186,8 +192,8 @@ static bool atlas_store(Glyphs *glyphs, SDL_Surface *surface, Glyph *glyph)
     page->last_used = ++glyphs->atlas_clock;
     glyph->source.x = (float)(x + 1);
     glyph->source.y = (float)(y + 1);
-    glyph->source.w = (float)surface->w;
-    glyph->source.h = (float)surface->h;
+    glyph->source.w = (float)src_rect.w;
+    glyph->source.h = (float)src_rect.h;
     glyph->page = (uint8_t)(chosen + 1);
     glyph->generation = page->generation;
     glyph->tried = true;
@@ -281,15 +287,64 @@ int glyphs_resolve_fallback_paths(const char *const *user_fallbacks,
 static TTF_Font *open_indexed_font(const char *path, int index, float point_size);
 #endif
 
-/* Preserve the fixed fallback order before asking the OS for another face. */
+static bool is_pua_codepoint(Uint32 cp)
+{
+    return (cp >= 0xE000u && cp <= 0xF8FFu) || cp >= 0xF0000u;
+}
+
+/* Measure how many terminal columns a grapheme cluster occupies (1 or 2) and
+ * whether OS fallback selection should try colour-emoji faces before text
+ * symbol faces (default emoji presentation or explicit VS16, unless VS15
+ * requests text presentation). */
+static uint8_t cluster_cell_span(const char *text, size_t length,
+                                 bool *out_prefer_emoji)
+{
+    uint32_t cps[32];
+    size_t count = 0;
+    const char *cursor = text;
+    size_t remaining = length;
+    uint8_t width = 1;
+    bool has_vs15 = false;
+    bool has_vs16 = false;
+
+    while (remaining > 0 && count < SDL_arraysize(cps)) {
+        Uint32 cp = SDL_StepUTF8(&cursor, &remaining);
+        if (!cp)
+            break;
+        if (cp == 0xFE0Eu)
+            has_vs15 = true;
+        else if (cp == 0xFE0Fu)
+            has_vs16 = true;
+        cps[count++] = (uint32_t)cp;
+    }
+    if (count == 1)
+        width = ghostty_unicode_codepoint_width(cps[0]);
+    else if (count > 1)
+        (void)ghostty_unicode_grapheme_width(cps, count, &width);
+    if (width < 1)
+        width = 1;
+    if (width > 2)
+        width = 2;
+    if (out_prefer_emoji)
+        *out_prefer_emoji = !has_vs15 && (has_vs16 || width >= 2);
+    return width;
+}
+
+/* Preserve the fixed fallback order before asking the OS for another face.
+ * Among automatic OS fallbacks, text-presentation (1-cell) characters try
+ * monochrome symbol faces before colour-emoji faces so geometric shapes and
+ * TUI icons keep their foreground tint and cell proportions. */
 static TTF_Font *font_with_glyph(Glyphs *glyphs, int slot,
-                                 Uint32 codepoint, bool *out_color)
+                                 Uint32 codepoint, bool prefer_emoji,
+                                 bool *out_color_hint, bool *out_fit_cell)
 {
     TTF_Font *font = font_for_slot(glyphs, slot);
-    int i;
+    int i, pass;
 
-    if (out_color)
-        *out_color = false;
+    if (out_color_hint)
+        *out_color_hint = false;
+    if (out_fit_cell)
+        *out_fit_cell = false;
     if (font && TTF_FontHasGlyph(font, codepoint))
         return font;
     if (glyphs->fallback && TTF_FontHasGlyph(glyphs->fallback, codepoint))
@@ -297,28 +352,42 @@ static TTF_Font *font_with_glyph(Glyphs *glyphs, int slot,
     for (i = 0; i < glyphs->user_fallback_count; i++) {
         if (glyphs->user_fallbacks[i] &&
             TTF_FontHasGlyph(glyphs->user_fallbacks[i], codepoint)) {
-            if (out_color)
-                *out_color = glyphs->user_fallback_color[i];
+            if (out_color_hint)
+                *out_color_hint = glyphs->user_fallback_color[i];
+            if (out_fit_cell)
+                *out_fit_cell = !is_pua_codepoint(codepoint);
             return glyphs->user_fallbacks[i];
         }
     }
-    for (i = 0; i < glyphs->sys_fallback_count; i++) {
-        if (glyphs->sys_fallbacks[i] &&
-            TTF_FontHasGlyph(glyphs->sys_fallbacks[i], codepoint)) {
-            if (out_color)
-                *out_color = glyphs->sys_fallback_color[i];
-            return glyphs->sys_fallbacks[i];
+    for (pass = 0; pass < 2; pass++) {
+        bool want_color = pass == 0 ? prefer_emoji : !prefer_emoji;
+        for (i = 0; i < glyphs->sys_fallback_count; i++) {
+            if (glyphs->sys_fallbacks[i] &&
+                glyphs->sys_fallback_color[i] == want_color &&
+                TTF_FontHasGlyph(glyphs->sys_fallbacks[i], codepoint)) {
+                if (out_color_hint)
+                    *out_color_hint = glyphs->sys_fallback_color[i];
+                if (out_fit_cell)
+                    *out_fit_cell = !is_pua_codepoint(codepoint);
+                return glyphs->sys_fallbacks[i];
+            }
         }
     }
     if (glyphs->symbol_fallback &&
         TTF_FontHasGlyph(glyphs->symbol_fallback, codepoint))
         return glyphs->symbol_fallback;
 #if defined(__linux__) || defined(__APPLE__)
-    for (i = 0; i < glyphs->native_fallback_count; i++) {
-        if (TTF_FontHasGlyph(glyphs->native_fallbacks[i], codepoint)) {
-            if (out_color)
-                *out_color = glyphs->native_fallback_color[i];
-            return glyphs->native_fallbacks[i];
+    for (pass = 0; pass < 2; pass++) {
+        bool want_color = pass == 0 ? prefer_emoji : !prefer_emoji;
+        for (i = 0; i < glyphs->native_fallback_count; i++) {
+            if (glyphs->native_fallback_color[i] == want_color &&
+                TTF_FontHasGlyph(glyphs->native_fallbacks[i], codepoint)) {
+                if (out_color_hint)
+                    *out_color_hint = glyphs->native_fallback_color[i];
+                if (out_fit_cell)
+                    *out_fit_cell = !is_pua_codepoint(codepoint);
+                return glyphs->native_fallbacks[i];
+            }
         }
     }
     if (glyphs->native_fallback_count < GLYPH_MAX_NATIVE_FALLBACKS) {
@@ -330,8 +399,10 @@ static TTF_Font *font_with_glyph(Glyphs *glyphs, int slot,
                 int native_slot = glyphs->native_fallback_count++;
                 glyphs->native_fallbacks[native_slot] = font;
                 glyphs->native_fallback_color[native_slot] = path_is_color_emoji(path);
-                if (out_color)
-                    *out_color = glyphs->native_fallback_color[native_slot];
+                if (out_color_hint)
+                    *out_color_hint = glyphs->native_fallback_color[native_slot];
+                if (out_fit_cell)
+                    *out_fit_cell = !is_pua_codepoint(codepoint);
                 return font;
             }
             if (font) TTF_CloseFont(font);
@@ -339,6 +410,53 @@ static TTF_Font *font_with_glyph(Glyphs *glyphs, int slot,
     }
 #endif
     return NULL;
+}
+
+static void measure_surface_ink(const SDL_Surface *surface,
+                                int *out_min_x, int *out_max_x,
+                                int *out_min_y, int *out_max_y,
+                                bool *out_has_color)
+{
+    const SDL_PixelFormatDetails *details;
+    int min_x, max_x = -1, min_y, max_y = -1;
+    bool has_color = false;
+    int x, y;
+
+    if (!surface || surface->w <= 0 || surface->h <= 0) {
+        *out_min_x = 0;
+        *out_max_x = -1;
+        *out_min_y = 0;
+        *out_max_y = -1;
+        *out_has_color = false;
+        return;
+    }
+    min_x = surface->w;
+    min_y = surface->h;
+    details = SDL_GetPixelFormatDetails(surface->format);
+    if (details && details->bytes_per_pixel == 4) {
+        for (y = 0; y < surface->h; y++) {
+            const Uint32 *row =
+                (const Uint32 *)((const Uint8 *)surface->pixels +
+                                 (size_t)y * (size_t)surface->pitch);
+            for (x = 0; x < surface->w; x++) {
+                Uint8 r = 255, g = 255, b = 255, a = 0;
+                SDL_GetRGBA(row[x], details, NULL, &r, &g, &b, &a);
+                if (a == 0)
+                    continue;
+                if (x < min_x) min_x = x;
+                if (x > max_x) max_x = x;
+                if (y < min_y) min_y = y;
+                if (y > max_y) max_y = y;
+                if (r != 255 || g != 255 || b != 255)
+                    has_color = true;
+            }
+        }
+    }
+    *out_min_x = min_x;
+    *out_max_x = max_x;
+    *out_min_y = min_y;
+    *out_max_y = max_y;
+    *out_has_color = has_color;
 }
 
 /* A color face is not necessarily named "emoji", and a single face can
@@ -417,29 +535,59 @@ static Glyph *cluster_lookup(Glyphs *glyphs, int slot, const char *text,
 static void draw_texture(Glyphs *glyphs, SDL_Texture *texture,
                          const SDL_FRect *source, float x, float y,
                          float width, float height, SDL_Color color,
-                         float scale, bool is_color)
+                         float scale, bool is_color, bool fit_cell,
+                         uint8_t cell_span, float ink_center_y)
 {
     SDL_FRect destination;
     float fit = 1.0f;
     float drawn_width;
     float drawn_height;
+    bool tall = glyphs->cell_height > 0 &&
+                height > (float)glyphs->cell_height * 1.15f;
 
     /* If a fallback font's glyph is taller than the grid cell (common with
      * CJK or emoji faces), scale it down to fit the row height cleanly. */
-    if (glyphs->cell_height > 0 && height > (float)glyphs->cell_height * 1.15f)
+    if (tall)
         fit = (float)glyphs->cell_height / height;
 
-    drawn_width = width * fit * scale;
-    drawn_height = height * fit * scale;
+    if (fit_cell && glyphs->cell_width > 0) {
+        int span = cell_span >= 2 ? 2 : 1;
+        float slot_width = (float)(glyphs->cell_width * span);
 
-    /* Scaling happens about the texture's centre: the glyph stays on the
-     * baseline and inside its cell's optical middle while the advance is
-     * unchanged. */
-    destination.x = x - (drawn_width - width * fit) / 2.0f;
-    destination.y = y + ((float)glyphs->cell_height - drawn_height) / 2.0f;
-    if (scale == 1.0f && fit == 1.0f) {
-        destination.x = x;
-        destination.y = y;
+        if (width > slot_width) {
+            float margin = (span == 1 && slot_width >= 8.0f) ? 2.0f :
+                           ((span == 1 && slot_width >= 4.0f) ? 1.0f : 0.0f);
+            float max_w = slot_width - margin;
+            float fit_w = max_w / width;
+
+            if (fit_w < fit)
+                fit = fit_w;
+        }
+        drawn_width = width * fit * scale;
+        drawn_height = height * fit * scale;
+        destination.x = x + (slot_width - drawn_width) / 2.0f;
+        if (scale == 1.0f && fit == 1.0f) {
+            destination.y = y;
+        } else if (tall || (glyphs->cell_height > 0 &&
+                            drawn_height > (float)glyphs->cell_height)) {
+            destination.y = y + ((float)glyphs->cell_height - drawn_height) / 2.0f;
+        } else {
+            float cy = ink_center_y > 0.0f ? ink_center_y : height * 0.5f;
+            destination.y = y + cy * (1.0f - fit * scale);
+        }
+    } else {
+        drawn_width = width * fit * scale;
+        drawn_height = height * fit * scale;
+
+        /* Scaling happens about the texture's centre: the glyph stays on the
+         * baseline and inside its cell's optical middle while the advance is
+         * unchanged. */
+        destination.x = x - (drawn_width - width * fit) / 2.0f;
+        destination.y = y + ((float)glyphs->cell_height - drawn_height) / 2.0f;
+        if (scale == 1.0f && fit == 1.0f) {
+            destination.x = x;
+            destination.y = y;
+        }
     }
     destination.w = drawn_width;
     destination.h = drawn_height;
@@ -1481,7 +1629,12 @@ void glyphs_draw_text_scaled(Glyphs *glyphs, const char *text, size_t length,
     size_t remaining = length;
     Uint32 first_codepoint;
     int slot;
-    bool single, is_color = false;
+    bool single, is_color = false, color_hint = false, fit_cell = false;
+    bool prefer_emoji = false;
+    uint8_t cell_span = 1;
+    float ink_center_y = 0.0f;
+    SDL_Rect crop;
+    const SDL_Rect *crop_ptr = NULL;
     Glyph temporary = {0};
     Glyph *glyph;
     GlyphAtlasPage *page;
@@ -1516,7 +1669,9 @@ void glyphs_draw_text_scaled(Glyphs *glyphs, const char *text, size_t length,
     }
     glyph->page = 0;
     glyph->tried = false;
-    font = font_with_glyph(glyphs, slot, first_codepoint, &is_color);
+    cell_span = cluster_cell_span(text, length, &prefer_emoji);
+    font = font_with_glyph(glyphs, slot, first_codepoint, prefer_emoji,
+                           &color_hint, &fit_cell);
     if (!font) {
         glyph->tried = true;
         return;
@@ -1524,10 +1679,52 @@ void glyphs_draw_text_scaled(Glyphs *glyphs, const char *text, size_t length,
     surface = TTF_RenderText_Blended(font, text, length, white);
     if (!surface)
         return;
-    if (!is_color)
-        is_color = text_has_color_glyph(font, text, length);
+    /* Always inspect the actual glyph image rather than trusting the font's
+     * filename alone: hybrid faces such as Segoe UI Emoji contain monochrome
+     * geometric shapes alongside COLR glyphs, and forcing white modulation on
+     * monochrome glyphs discards foreground colours. */
+    is_color = text_has_color_glyph(font, text, length);
+    crop.x = 0;
+    crop.y = 0;
+    crop.w = surface->w;
+    crop.h = surface->h;
+    ink_center_y = (float)surface->h * 0.5f;
+    if (fit_cell || (!is_color && !single && color_hint)) {
+        int min_x, max_x, min_y, max_y;
+        bool has_color_pixels = false;
+        int slot_width = glyphs->cell_width * (cell_span >= 2 ? 2 : 1);
+
+        measure_surface_ink(surface, &min_x, &max_x, &min_y, &max_y,
+                            &has_color_pixels);
+        if (!is_color && !single && color_hint && has_color_pixels)
+            is_color = true;
+        if (min_y <= max_y)
+            ink_center_y = (float)(min_y + max_y + 1) * 0.5f;
+        if (fit_cell && slot_width > 0 && surface->w > slot_width &&
+            min_x <= max_x) {
+            int left_pad = min_x;
+            int right_pad = surface->w - 1 - max_x;
+            int trim = left_pad < right_pad ? left_pad : right_pad;
+
+            if (trim > 0 && surface->w - 2 * trim > 0) {
+                crop.x = trim;
+                crop.w = surface->w - 2 * trim;
+                crop_ptr = &crop;
+            }
+        }
+    }
     glyph->is_color = is_color;
-    if (atlas_store(glyphs, surface, glyph)) {
+    glyph->fit_cell = fit_cell;
+    glyph->cell_span = cell_span;
+    {
+        float q2 = ink_center_y * 4.0f + 0.5f;
+        if (q2 < 0.0f)
+            q2 = 0.0f;
+        if (q2 > 65535.0f)
+            q2 = 65535.0f;
+        glyph->ink_center_y_q2 = (uint16_t)q2;
+    }
+    if (atlas_store(glyphs, surface, crop_ptr, glyph)) {
         SDL_DestroySurface(surface);
         page = &glyphs->atlas[glyph->page - 1];
         goto draw_atlas;
@@ -1538,13 +1735,18 @@ void glyphs_draw_text_scaled(Glyphs *glyphs, const char *text, size_t length,
      * it or retaining an unbounded dedicated texture. */
     texture = SDL_CreateTextureFromSurface(glyphs->renderer, surface);
     if (texture) {
+        SDL_FRect transient_src = {
+            (float)crop.x, (float)crop.y, (float)crop.w, (float)crop.h
+        };
+        const SDL_FRect *src_arg = crop_ptr ? &transient_src : NULL;
         SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
-        draw_texture(glyphs, texture, NULL, x, y, (float)surface->w,
-                     (float)surface->h, color, scale, is_color);
+        draw_texture(glyphs, texture, src_arg, x, y, (float)crop.w,
+                     (float)crop.h, color, scale, is_color, fit_cell,
+                     cell_span, ink_center_y);
         if (single && bold && !glyphs->bold && !is_color)
-            draw_texture(glyphs, texture, NULL, x + 1.0f, y,
-                         (float)surface->w, (float)surface->h, color, scale,
-                         false);
+            draw_texture(glyphs, texture, src_arg, x + 1.0f, y,
+                         (float)crop.w, (float)crop.h, color, scale, false,
+                         fit_cell, cell_span, ink_center_y);
         SDL_DestroyTexture(texture);
     }
     SDL_DestroySurface(surface);
@@ -1552,12 +1754,15 @@ void glyphs_draw_text_scaled(Glyphs *glyphs, const char *text, size_t length,
 
 draw_atlas:
     page->last_used = ++glyphs->atlas_clock;
+    ink_center_y = (float)glyph->ink_center_y_q2 * 0.25f;
     draw_texture(glyphs, page->texture, &glyph->source, x, y,
                  glyph->source.w, glyph->source.h, color, scale,
-                 glyph->is_color);
+                 glyph->is_color, glyph->fit_cell, glyph->cell_span,
+                 ink_center_y);
     if (single && bold && !glyphs->bold && !glyph->is_color)
         draw_texture(glyphs, page->texture, &glyph->source, x + 1.0f, y,
-                     glyph->source.w, glyph->source.h, color, scale, false);
+                     glyph->source.w, glyph->source.h, color, scale, false,
+                     glyph->fit_cell, glyph->cell_span, ink_center_y);
 }
 
 void glyphs_draw_text(Glyphs *glyphs, const char *text, size_t length,
@@ -1678,7 +1883,7 @@ static void draw_shaped_glyph(Glyphs *glyphs, TTF_Font *font,
     source.w = width;
     source.h = height;
 
-    if (atlas_store(glyphs, surface, glyph)) {
+    if (atlas_store(glyphs, surface, NULL, glyph)) {
         SDL_DestroySurface(surface);
         page = &glyphs->atlas[glyph->page - 1];
         page->last_used = ++glyphs->atlas_clock;

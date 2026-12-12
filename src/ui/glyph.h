@@ -59,9 +59,12 @@
 typedef struct Glyph {
     SDL_FRect source;
     uint64_t generation;
-    uint8_t page;           /* one-based; 0 means no atlas entry */
+    uint16_t ink_center_y_q2; /* vertical ink centre * 4 (quarter-pixels) */
+    uint8_t page;             /* one-based; 0 means no atlas entry */
+    uint8_t cell_span;        /* terminal cell span (1 or 2) for fallback fit */
     bool tried;
-    bool is_color;          /* colour emoji: draw untinted (white mod) */
+    bool is_color;            /* colour emoji: draw untinted (white mod) */
+    bool fit_cell;            /* fallback face: fit/centre within cell_span */
 } Glyph;
 
 typedef struct GlyphExtraEntry {

@@ -878,6 +878,175 @@ int glyph_atlas_selftest(void)
         }
     }
 
+    /* Fallback geometric shapes (e.g. OpenCode's U+25A0 / U+2B1D spinner and
+     * U+25AA / U+25B6 TUI icons) must keep foreground RGB tinting rather than
+     * rendering untinted white from an emoji face, stay inside their single
+     * cell without bleeding into neighbours, and keep colour emoji (U+1F600
+     * and VS16 sequences) untinted in their 2-cell slot. */
+    {
+        bool have_square = false;
+        bool have_small_dot = false;
+        bool have_emoji = false;
+
+        for (i = 0; i < glyphs.sys_fallback_count; i++) {
+            if (!glyphs.sys_fallbacks[i])
+                continue;
+            if (TTF_FontHasGlyph(glyphs.sys_fallbacks[i], 0x25A0))
+                have_square = true;
+            if (TTF_FontHasGlyph(glyphs.sys_fallbacks[i], 0x2B1D))
+                have_small_dot = true;
+            if (glyphs.sys_fallback_color[i] &&
+                TTF_FontHasGlyph(glyphs.sys_fallbacks[i], 0x1F600))
+                have_emoji = true;
+        }
+        if (have_square) {
+            const int base_x = 16;
+            const int base_y = 8;
+            const int cw = glyphs.cell_width;
+            const int ch = glyphs.cell_height;
+            const char sq_utf8[] = "\xe2\x96\xa0"; /* U+25A0 BLACK SQUARE */
+            const char sm_utf8[] = "\xe2\x96\xaa"; /* U+25AA BLACK SMALL SQUARE */
+            SDL_Color bright_blue = {90, 140, 250, 255};
+            SDL_Color dim_blue = {35, 55, 100, 255};
+            SDL_Surface *snap;
+
+            clear_frame(renderer);
+            glyphs_draw_text(&glyphs, sq_utf8, sizeof sq_utf8 - 1,
+                             (float)base_x, (float)base_y, false, false,
+                             bright_blue);
+            SDL_RenderPresent(renderer);
+            snap = SDL_DuplicateSurface(frame);
+            if (snap) {
+                int x, y;
+                int min_x = snap->w, max_x = -1, min_y = snap->h, max_y = -1;
+                bool tinted_blue = false;
+                bool saw_white = false;
+
+                for (y = 0; y < snap->h; y++) {
+                    for (x = 0; x < snap->w; x++) {
+                        Uint8 r = 0, g = 0, b = 0, a = 0;
+                        if (!SDL_ReadSurfacePixel(snap, x, y, &r, &g, &b, &a))
+                            continue;
+                        if (r == 19 && g == 31 && b == 47)
+                            continue;
+                        if (x < min_x) min_x = x;
+                        if (x > max_x) max_x = x;
+                        if (y < min_y) min_y = y;
+                        if (y > max_y) max_y = y;
+                        if (b > 180 && b > r + 80)
+                            tinted_blue = true;
+                        if (r > 220 && g > 220 && b > 220)
+                            saw_white = true;
+                    }
+                }
+                check(tinted_blue && !saw_white &&
+                      !glyphs.cache[0x25A0].is_color,
+                      "fallback U+25A0 square preserves foreground RGB tint");
+                check(min_x >= base_x && max_x < base_x + cw &&
+                      min_y >= base_y && max_y < base_y + ch,
+                      "fallback U+25A0 square fits strictly inside one cell");
+
+                if (have_small_dot) {
+                    const char dot_utf8[] = "\xe2\xac\x9d"; /* U+2B1D */
+                    SDL_Surface *dot_snap;
+                    int sq_cy = (min_y + max_y);
+
+                    clear_frame(renderer);
+                    glyphs_draw_text(&glyphs, dot_utf8, sizeof dot_utf8 - 1,
+                                     (float)base_x, (float)base_y, false,
+                                     false, dim_blue);
+                    SDL_RenderPresent(renderer);
+                    dot_snap = SDL_DuplicateSurface(frame);
+                    if (dot_snap) {
+                        int dmin_y = dot_snap->h, dmax_y = -1;
+                        int dmin_x = dot_snap->w, dmax_x = -1;
+                        for (y = 0; y < dot_snap->h; y++) {
+                            for (x = 0; x < dot_snap->w; x++) {
+                                Uint8 r = 0, g = 0, b = 0, a = 0;
+                                if (!SDL_ReadSurfacePixel(dot_snap, x, y,
+                                                          &r, &g, &b, &a))
+                                    continue;
+                                if (r == 19 && g == 31 && b == 47)
+                                    continue;
+                                if (x < dmin_x) dmin_x = x;
+                                if (x > dmax_x) dmax_x = x;
+                                if (y < dmin_y) dmin_y = y;
+                                if (y > dmax_y) dmax_y = y;
+                            }
+                        }
+                        {
+                            int dy = sq_cy - (dmin_y + dmax_y);
+                            int dx = (min_x + max_x) - (dmin_x + dmax_x);
+                            if (dy < 0) dy = -dy;
+                            if (dx < 0) dx = -dx;
+                            check(dmin_y <= dmax_y && dy <= 4 && dx <= 4,
+                                  "fallback U+25A0 and U+2B1D share cell centre");
+                        }
+                        SDL_DestroySurface(dot_snap);
+                    }
+                }
+                SDL_DestroySurface(snap);
+            }
+
+            /* U+25AA without VS16 must use text presentation (tinted), not a
+             * glossy colour emoji. */
+            clear_frame(renderer);
+            glyphs_draw_text(&glyphs, sm_utf8, sizeof sm_utf8 - 1,
+                             (float)base_x, (float)base_y, false, false,
+                             bright_blue);
+            SDL_RenderPresent(renderer);
+            check(!glyphs.cache[0x25AA].is_color,
+                  "narrow U+25AA uses text presentation rather than colour emoji");
+
+            /* Fading trail check: bright_blue vs dim_blue must produce
+             * distinct rendered surfaces for U+25A0. */
+            before = draw_snapshot(&glyphs, frame, sq_utf8, sizeof sq_utf8 - 1,
+                                   false, false, bright_blue);
+            after = draw_snapshot(&glyphs, frame, sq_utf8, sizeof sq_utf8 - 1,
+                                  false, false, dim_blue);
+            check(before && after && strong_difference(before, after) > 20,
+                  "U+25A0 renders distinct brightness steps across gradient colours");
+            SDL_DestroySurface(before);
+            SDL_DestroySurface(after);
+            before = after = NULL;
+        }
+
+        if (have_emoji) {
+            const int base_x = 16;
+            const int base_y = 8;
+            const int cw = glyphs.cell_width;
+            const char grin_utf8[] = "\xf0\x9f\x98\x80"; /* U+1F600 */
+            SDL_Color red = {255, 0, 0, 255};
+            SDL_Color green = {0, 255, 0, 255};
+            SDL_Surface *e1 = draw_snapshot(&glyphs, frame, grin_utf8,
+                                            sizeof grin_utf8 - 1, false, false,
+                                            red);
+            SDL_Surface *e2 = draw_snapshot(&glyphs, frame, grin_utf8,
+                                            sizeof grin_utf8 - 1, false, false,
+                                            green);
+            int x, y, max_x = -1;
+
+            if (e1) {
+                for (y = 0; y < e1->h; y++) {
+                    for (x = 0; x < e1->w; x++) {
+                        Uint8 r = 0, g = 0, b = 0, a = 0;
+                        if (SDL_ReadSurfacePixel(e1, x, y, &r, &g, &b, &a) &&
+                            (r != 19 || g != 31 || b != 47) && x > max_x)
+                            max_x = x;
+                    }
+                }
+            }
+            check(e1 && e2 && has_ink(e1) && same_pixels(e1, e2),
+                  "wide colour emoji U+1F600 remains untinted");
+            check(max_x >= 8 && max_x < 8 + 2 * cw,
+                  "wide colour emoji U+1F600 fits within its 2-cell width");
+            SDL_DestroySurface(e1);
+            SDL_DestroySurface(e2);
+            (void)base_x;
+            (void)base_y;
+        }
+    }
+
 cleanup:
     SDL_DestroySurface(before);
     SDL_DestroySurface(after);
