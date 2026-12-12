@@ -1286,6 +1286,22 @@ bool pty_exit_code(Pty *pty, uint32_t *code)
     return true;
 }
 
+/* The shell runs in a job object that its children inherit, so any process
+ * in the job beyond the shell itself is work the user started. */
+bool pty_has_child_processes(Pty *pty)
+{
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info;
+
+    if (!pty || !pty->job || !pty->process)
+        return false;
+    if (WaitForSingleObject(pty->process, 0) == WAIT_OBJECT_0)
+        return false;
+    if (!QueryInformationJobObject(pty->job, JobObjectBasicAccountingInformation,
+                                   &info, sizeof info, NULL))
+        return false;
+    return info.ActiveProcesses > 1;
+}
+
 /* ------------------------------------------------------------------------- */
 /* Close                                                                      */
 /* ------------------------------------------------------------------------- */

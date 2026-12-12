@@ -53,6 +53,20 @@ void session_send(Session *s, const void *data, size_t length)
         pty_write(s->pty, data, length);
 }
 
+bool session_is_busy(Session *s)
+{
+    if (!s || s->shell_exited)
+        return false;
+    if (s->term.command_running || s->term.command_start_pending)
+        return true;
+    /* Shell integration says the prompt is waiting for input: trust it over
+     * process counting, which some shells (WSL launchers, prompt helpers)
+     * would trip permanently. */
+    if (s->term.prompt_input_active)
+        return false;
+    return s->pty && pty_has_child_processes(s->pty);
+}
+
 void session_show_message(Session *s, const char *text)
 {
     term_write(&s->term, text, strlen(text));

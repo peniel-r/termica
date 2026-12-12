@@ -74,7 +74,8 @@ return config
 | Shortcut | Action |
 |---|---|
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / Paste (`Ctrl+V` passes through to the shell by default) |
-| `Ctrl+Shift+T` / `Ctrl+Shift+W` | New tab / Close tab |
+| `Ctrl+Shift+T` / `Ctrl+Shift+W` | New tab / Close tab (asks first if something is still running) |
+| `Ctrl+Shift+Alt+T` | Reopen the last closed tab (same splits and directories, new shells) |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / Previous tab |
 | `Ctrl+Shift+F` | Scrollback search (`Enter`/`F3`, `Alt+C` case, `Alt+R` regex, `Esc`) |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Font zoom in / out / reset |

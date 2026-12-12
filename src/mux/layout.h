@@ -125,6 +125,10 @@ Tab *layout_add_tab(Layout *l, Workspace *ws, Pane *initial_pane);
 bool layout_remove_tab(Layout *l, Workspace *ws, int tab_index,
                        LayoutPaneFreeFn free_pane_session, void *ctx);
 
+/* Move ws->tabs[from] to position `to` (clamped), shifting the tabs between.
+ * The active tab stays the same tab. */
+bool layout_move_tab(Workspace *ws, int from, int to);
+
 /* Allocate a Pane and register it in `l`. If `forced_id != 0`, uses that ID
  * (fails if already present) and advances `l->next_id` past it. */
 Pane *layout_create_pane(Layout *l, uint32_t forced_id, struct Session *session);

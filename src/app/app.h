@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #include "cava.h"
+#include "closed_tabs.h"
 #include "git.h"
 #include "glass.h"
 #include "glyph.h"
@@ -104,6 +105,7 @@ typedef struct App {
     struct ImageCache  *images;       /* private to image.c                */
 
     Layout           layout;
+    ClosedTabs       closed_tabs;   /* reopen stack (IP-002)              */
     bool             layout_ready;
     const char      *session_name;  /* borrowed from argv, or "default" */
     MuxClient       *mux;
@@ -264,6 +266,19 @@ void app_toggle_tab_bar(App *app);
 void app_toggle_zen_mode(App *app);
 bool app_split_pane(App *app, SplitDir direction);
 void app_close_active_pane(App *app);
+
+/* User-initiated closes (IP-002). Each asks first when the panes it would
+ * close have running work (session_is_busy), then closes. Quitting a mux
+ * client only detaches, so it does not ask. Scripted closes (Lua, IPC) and
+ * shell exits use the plain functions above and never ask. */
+void app_request_close_tab(App *app, int index);
+void app_request_close_active_pane(App *app);
+void app_request_quit(App *app);
+
+/* Reopen the most recently closed tab: same splits, ratios, focus, titles
+ * and working directories, with new shells, at its old position. False when
+ * there is nothing to reopen or it could not be rebuilt. */
+bool app_reopen_closed_tab(App *app);
 void app_focus_pane(App *app, uint32_t id);
 void app_pane_action(App *app, KeyAction action);
 void app_refit_layout(App *app);

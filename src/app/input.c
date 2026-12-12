@@ -388,6 +388,7 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
     }
     if (s->search.open && action != KEY_ACTION_QUIT &&
         action != KEY_ACTION_NEW_TAB && action != KEY_ACTION_CLOSE_TAB &&
+        action != KEY_ACTION_REOPEN_TAB &&
         action != KEY_ACTION_NEXT_TAB && action != KEY_ACTION_PREV_TAB &&
         action != KEY_ACTION_TOGGLE_TAB_BAR && action != KEY_ACTION_TOGGLE_ZEN_MODE) {
         search_key(app, s, event, action);
@@ -396,7 +397,16 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
     switch (action) {
     case KEY_ACTION_QUIT:
         if (!event->repeat)
-            app->running = false;
+            app_request_quit(app);
+        return;
+    case KEY_ACTION_REOPEN_TAB:
+        if (!event->repeat) {
+            if (app_reopen_closed_tab(app))
+                toast_active_tab(app);
+            else if (!app->closed_tabs.count)
+                toast_show(TOAST_INFO, "No closed tab to reopen");
+            app->needs_redraw = true;
+        }
         return;
     case KEY_ACTION_NEW_TAB:
         if (!event->repeat && app_new_tab(app))
@@ -404,7 +414,7 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
         return;
     case KEY_ACTION_CLOSE_TAB:
         if (!event->repeat) {
-            app_close_tab(app, app_tab_index(app));
+            app_request_close_tab(app, app_tab_index(app));
             toast_active_tab(app);
         }
         return;
@@ -423,7 +433,7 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
         return;
     case KEY_ACTION_PANE_CLOSE:
         if (!event->repeat)
-            app_close_active_pane(app);
+            app_request_close_active_pane(app);
         return;
     case KEY_ACTION_PANE_FOCUS_LEFT: case KEY_ACTION_PANE_FOCUS_RIGHT:
     case KEY_ACTION_PANE_FOCUS_UP: case KEY_ACTION_PANE_FOCUS_DOWN:
@@ -989,7 +999,7 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
             app_new_tab(app);
         else if (tab_index >= 0) {
             if (tab_close || event->button == SDL_BUTTON_MIDDLE)
-                app_close_tab(app, tab_index);
+                app_request_close_tab(app, tab_index);
             else
                 app_switch_tab(app, tab_index);
         }
