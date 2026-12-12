@@ -2,11 +2,12 @@
 
 | Field | Value |
 |---|---|
-| Plan version | **1.0** |
+| Plan version | **1.1** |
 | Status | **Active** |
 | Date | 2026-12-12 |
 | Baseline | `0.3.1-dev` |
 | Scope | `v0.3.x` through `v1.0` |
+| Platform focus | **Windows 11** (see [section 2.1](#21-platform-scope)) |
 | Owner | Termica maintainers |
 | Related | [PLAN.md](../PLAN.md), [DESIGN.md](../DESIGN.md), [configuration](configuration.md), [scripting](scripting.md), [troubleshooting](troubleshooting.md) |
 
@@ -20,6 +21,7 @@ promises of a date.
 | Plan version | Date | Change |
 |---|---|---|
 | 1.0 | 2026-12-12 | Initial improvements plan: priorities, `v0.3.x` through `v1.0`, feature specs, gates, and risks. |
+| 1.1 | 2026-12-12 | Windows 11 becomes the only gated platform; Windows 10, Linux and macOS gates are deferred. Adds item status (IP-001–IP-003 done), documents the integration branch, merges duplicate items (IP-005/IP-202, IP-008/IP-205), adds missing dependencies, allows additive config keys in `v0.3.x`, requires a spec before P1 work starts, and notes the perf baseline and reference machine. |
 
 Plan versions use `major.minor`: a **major** revision changes milestone scope
 or ordering; a **minor** revision adds or refines work items without changing
@@ -65,6 +67,20 @@ The next gains are therefore not "more terminal escape sequences." They are:
   configuration reference, scripting docs, troubleshooting, and ADRs are part
   of the definition of done.
 
+### 2.1 Platform scope
+
+**Windows 11 is the focus of this plan.** It is the only platform whose tests
+gate an item or a release.
+
+| Platform | Status in this plan |
+|---|---|
+| Windows 11 | **Primary.** Every gate in section 11 runs here. |
+| Windows 10 | **Deferred.** Not tested or gated. The existing minimum (1809) is kept and code is not removed, but regressions there do not block a release. |
+| Linux, macOS | **Deferred.** POSIX code paths stay in the tree and new code keeps its `#ifdef` branches, but they are not built, smoke-tested or gated per item or per release. |
+
+Re-enabling a deferred platform is a plan revision: it adds that platform's
+build and smoke test back to section 11 and lists any work needed to catch up.
+
 ## 3. Priority and effort
 
 ### Priority
@@ -90,7 +106,7 @@ Estimates are relative to this codebase, not calendar promises.
 
 | Release | Theme | Primary outcome | Gate |
 |---|---|---|---|
-| **v0.3.x** | Hardening and quick wins | Safer daily use; fewer accidental losses; faster diagnosis. | All P0/P1 items, patch-release quality, no config changes required. |
+| **v0.3.x** | Hardening and quick wins | Safer daily use; fewer accidental losses; faster diagnosis. | All P0/P1 items, patch-release quality, no breaking config changes. |
 | **v0.4** | Command-aware workflows | Programs can report what they are doing; commands become blocks; one palette; links and keyboard selection work. | P0/P1 items, selftests for OSC 7501/133, palette latency target, no throughput regression. |
 | **v0.5** | Workspaces and navigation | Projects, tabs, sessions, notifications, and sharing feel like one workspace. | P0/P1 items, trust model reviewed, session/layout tests, docs complete. |
 | **v0.6** | Ecosystem and reach | Accessibility, localization, plugins, remote work, and updates. | P0/P1 items, accessibility manual matrix, plugin threat model, update rollback test. |
@@ -111,29 +127,34 @@ items may move forward only by updating this plan and recording the reason.
 
 ## 5. v0.3.x — Hardening and quick wins
 
-**Goal:** make the current feature set safer and easier to live with, without
-changing the configuration schema.
+**Goal:** make the current feature set safer and easier to live with. New
+configuration keys and actions may be added; existing keys keep their meaning
+and no user has to change their configuration.
 
-| ID | P | Item | Acceptance signal | Effort | Depends on |
-|---|---|---|---|---|---|
-| IP-001 | P0 | **Paste safety gate** | Multi-line and control-character pastes show a preview and require an explicit Paste / Paste and run / Cancel choice. | S–M | — |
-| IP-002 | P0 | **Close confirmation and reopen closed tab** | Closing a tab/pane with a running command asks first; a bounded reopen stack restores the last closed tab. | S | — |
-| IP-003 | P1 | **`termica doctor`** | One command reports config parse status, shell integration, ConPTY/PTY, font resolution, backdrop support, and clipboard/notification policy. | S | — |
-| IP-004 | P1 | **Drag-and-drop path insertion** | Dropping files inserts shell-quoted absolute paths at the prompt; modifier chooses new tab. | S | — |
-| IP-005 | P1 | **Duplicate tab and "new tab here"** | New/duplicate tab preserves the active pane's CWD and shell profile. | S | — |
-| IP-006 | P1 | **Tab attention badges** | Bell, OSC 9 notification, OSC 9;4 progress, and "command finished while unfocused" show a per-tab badge; next-attention chord jumps there. | S–M | — |
-| IP-007 | P2 | **System appearance and theme picker** | Follow OS light/dark automatically; a picker shows theme swatches and applies live. | S | — |
-| IP-008 | P1 | **Scrollback save/copy** | Save the active pane's scrollback as text or styled HTML; copy uses the same options. | S–M | — |
+| ID | P | Item | Acceptance signal | Effort | Depends on | Status |
+|---|---|---|---|---|---|---|
+| IP-001 | P0 | **Paste safety gate** | Multi-line and control-character pastes show a preview and require an explicit Paste / Paste and run / Cancel choice. | S–M | — | **Done** (`8b1d88e`) |
+| IP-002 | P0 | **Close confirmation and reopen closed tab** | Closing a tab/pane with a running command asks first; a bounded reopen stack restores the last closed tab. | S | — | **Done** (`984aa22`) |
+| IP-003 | P1 | **`termica doctor`** | One command reports config parse status, shell integration, ConPTY/PTY, font resolution, backdrop support, and clipboard/notification policy. | S | — | **Done** (`0d1e589`) |
+| IP-004 | P1 | **Drag-and-drop path insertion** | Dropping files inserts shell-quoted absolute paths at the prompt; modifier chooses new tab. | S | — | Next |
+| IP-005 | P1 | **Duplicate tab and "new tab here"** | New/duplicate tab preserves the active pane's CWD and shell profile. Owns "duplicate" for IP-202 too. | S | — | Planned |
+| IP-006 | P1 | **Tab attention badges** | Bell, OSC 9 notification, OSC 9;4 progress, and "command finished while unfocused" show a per-tab badge; next-attention chord jumps there. Defines the per-tab attention model that IP-101, IP-108 and IP-203 extend. | S–M | — | Planned |
+| IP-007 | P2 | **System appearance and theme picker** | Follow OS light/dark automatically; a picker shows theme swatches and applies live. | S | — | Planned |
+| IP-008 | P1 | **Scrollback save/copy** | Save the active pane's scrollback as text or styled HTML; copy uses the same options. Its exporter is reused by IP-205. | S–M | — | Planned |
+
+Status values: **Planned**, **Next**, **In progress**, **Done** (with the
+item's commit). Items in later releases are Planned unless marked otherwise.
 
 ### v0.3.x exit criteria
 
 - IP-001 and IP-002 are P0 and must be in the first patch release after this
-  plan.
+  plan. (Both done.)
 - A paste of `rm -rf` style text, an escape sequence, and a 1 MB paste are all
   handled without freezing the UI.
 - Closing all tabs with running processes no longer terminates them silently.
 - `termica doctor` output is safe to paste into an issue and contains no
-  environment secrets.
+  environment secrets. (Done: home directory, user and host names are
+  replaced; `terminal.env` values and the Copilot host are never printed.)
 - README, configuration, troubleshooting, and self tests are updated.
 
 ---
@@ -145,14 +166,14 @@ visible, navigable, and shareable.
 
 | ID | P | Item | Acceptance signal | Effort | Depends on |
 |---|---|---|---|---|---|
-| IP-101 | P0 | **Program status (OSC 7501)** | Per-pane status records drive tab badges, progress rings, taskbar progress, and "needs attention" notifications. | M | — |
-| IP-102 | P0 | **Command blocks (OSC 133)** | Each command becomes a block with prompt, command, output, exit status, error, and duration; jump, copy, collapse, and rerun work. | M–L | — |
+| IP-101 | P0 | **Program status (OSC 7501)** | Per-pane status records drive tab badges, progress rings, taskbar progress, and "needs attention" notifications. | M | IP-006 |
+| IP-102 | P0 | **Command blocks (OSC 133)** | Each command becomes a block with prompt, command, output, exit status, error, and duration; jump, copy, collapse, and rerun work. | M–L | IP-001 (rerun confirmation) |
 | IP-103 | P1 | **Command palette** | `Ctrl+Shift+P` opens a fuzzy palette over actions, themes, profiles, sessions, workspaces, tabs, recent CWDs, and Lua commands. | M | — |
-| IP-104 | P1 | **File-path hyperlinks and editor jump** | `path:line:column` under the pointer is linkable and opens the configured editor at the right location. | S–M | — |
+| IP-104 | P1 | **File-path hyperlinks and editor jump** | `path:line:column` under the pointer is linkable and opens the configured editor at the right location. | S–M | Shell integration (OSC 7) for relative paths |
 | IP-105 | P1 | **Keyboard copy mode and hints** | Keyboard-only selection, prompt navigation, yank, and labelled hints for links/paths work without a mouse. | M | — |
 | IP-106 | P2 | **Global search** | Search across tabs and panes with result previews; filters for command output and failures. | M | IP-102 |
 | IP-107 | P2 | **Broadcast input** | Selected panes receive the same input, with a visible group indicator and an easy off switch. | S–M | — |
-| IP-108 | P1 | **Agent attention routing** | OSC 7501 `blocked` records notify and focus the right pane; "next attention" cycles pending work. | S–M | IP-101 |
+| IP-108 | P1 | **Agent attention routing** | OSC 7501 `blocked` records notify and focus the right pane; "next attention" cycles pending work. | S–M | IP-006, IP-101 |
 | IP-109 | P2 | **Selection file actions** | Copy path, reveal in file manager, and open in editor for a selected path or URL. | S–M | IP-104 |
 
 ### IP-101 — Program status (OSC 7501)
@@ -169,6 +190,8 @@ Design:
   state, kind, progress, app, title, message, updated tick, parent relation.
 - Clear `working`/`blocked` records on a new prompt or program exit; keep
   `done`/`error` until the pane is focused.
+- Feed the per-tab attention model from IP-006 rather than adding a second
+  badge path.
 - Render: tab badge/ring, pane header or status-bar message, taskbar progress,
   and a notification only for `blocked` or `error` while unfocused.
 - Sanitize bidi/control characters and never treat `title`/`message` as markup.
@@ -200,7 +223,7 @@ Design:
 - Keyboard: previous/next prompt, copy last command, copy last failure.
 - Collapse successful output; keep failure output expanded.
 - Rerun must refuse while a command is running or an alternate screen is active,
-  and must confirm multi-line commands.
+  and must confirm multi-line commands through the IP-001 paste guard dialog.
 - Expose block snapshots to Lua for custom UIs.
 
 Acceptance:
@@ -243,6 +266,9 @@ Design:
 - Detect conservative `path[:line[:column]]` forms for Windows, POSIX, `~/`,
   and relative paths. Do not match inside an existing URL.
 - Require the path to exist and be a local file or directory before linking.
+  Run the existence check on `fs_worker`, never on the UI thread during hover.
+- Resolve relative paths against the pane's OSC 7 working directory; without
+  shell integration, only absolute paths are linked.
 - Add `editor.command` as an argv template with `{path}`, `{line}`, `{column}`;
   prefer a configured editor, then a safe fallback.
 - Do not auto-open UNC/network paths, executables, or paths containing control
@@ -251,8 +277,9 @@ Design:
 
 Acceptance:
 
-- Compiler output such as `src\main.c:42:5:` and `/tmp/a file.rs:7:2` opens
-  correctly, including paths with spaces.
+- Compiler output such as `src\main.c:42:5:` and `C:\work\a file.rs:7:2` opens
+  correctly, including paths with spaces. (POSIX forms such as
+  `/tmp/a file.rs:7:2` are implemented but not gated; see section 2.1.)
 - Ordinary prose, version numbers, times, and URLs do not become path links.
 - Denied paths explain why in a toast rather than silently doing nothing.
 
@@ -277,7 +304,7 @@ Acceptance:
 
 - OSC 7501 and OSC 133 self tests pass, including split writes and reflow.
 - Palette latency and memory targets pass on the reference machine.
-- Path opening is covered by Windows and POSIX tests.
+- Path opening is covered by Windows tests.
 - No throughput regression in `docs/perf.md`; no idle CPU regression.
 - Documentation covers new config keys, actions, and Lua events.
 
@@ -290,13 +317,13 @@ single workspace instead of separate features.
 
 | ID | P | Item | Acceptance signal | Effort | Depends on |
 |---|---|---|---|---|---|
-| IP-201 | P1 | **Project workspaces** | A trusted `.termica.toml` applies layout, env, startup commands, and theme per project. | M–L | IP-103 |
-| IP-202 | P1 | **Tab and pane UX** | Rename, color, drag-reorder, pin, close-others, move pane to tab, layout presets, and equalize. | M | — |
-| IP-203 | P2 | **Notification inbox** | Notifications are retained per tab with read/unread state and jump-to-source. | S–M | IP-101 |
+| IP-201 | P1 | **Project workspaces** | A trusted `.termica.toml` applies layout, env, startup commands, and theme per project. | M–L | — (adds palette entries once IP-103 lands) |
+| IP-202 | P1 | **Tab and pane UX** | Rename, color, drag-reorder, pin, close-others, move pane to tab, layout presets, and equalize. | M | IP-005 (duplicate) |
+| IP-203 | P2 | **Notification inbox** | Notifications are retained per tab with read/unread state and jump-to-source. | S–M | IP-006, IP-101 |
 | IP-204 | P1 | **Layout autosave and attach** | Opt-in autosave restores layout on exit; live sessions can be auto-attached on launch. | M | — |
-| IP-205 | P2 | **Recording and export** | Asciinema cast recording plus HTML/PNG export, with a clear notice and redaction options. | M | IP-102 |
+| IP-205 | P2 | **Recording and export** | Asciinema cast recording plus HTML/PNG export, with a clear notice and redaction options. | M | IP-008 (exporter), IP-102 |
 | IP-206 | P2 | **Multi-window and tear-off** | Tabs can move to a new window; each window owns its layout and menu state. | L | IP-202 |
-| IP-207 | P3 | **Remote collaboration** | Read-only observers join a mux session over an authenticated transport. | L | IP-204 |
+| IP-207 | P3 | **Remote collaboration** | Read-only observers join a mux session over an authenticated transport. | L | IP-204, IP-304 (transport) |
 
 ### IP-201 — Project workspaces
 
@@ -326,7 +353,8 @@ Acceptance:
 
 - Inline rename with keyboard commit/cancel and a reset-to-automatic action.
 - Tab color and icon chosen from the palette or a small built-in set.
-- Drag-reorder tabs; pin/unpin; close others; duplicate.
+- Drag-reorder tabs; pin/unpin; close others. Duplicate is delivered by
+  IP-005 and only gains a menu entry here.
 - Move a pane to another tab or workspace; rotate layout; equalize splits.
 - Layout presets: `2x2`, `main + stack`, `three columns`, saved custom presets.
 - Activity semantics: running, attention, done, failed, progress.
@@ -342,7 +370,8 @@ Acceptance:
 
 - Record output, input, resize, and timing as an asciinema v2 cast.
 - Export the visible buffer or full scrollback as text, HTML with styles, and a
-  PNG/SVG snapshot.
+  PNG/SVG snapshot. Text and HTML reuse the IP-008 exporter; this item adds
+  PNG/SVG and the redaction preview.
 - Show a persistent recording indicator; stop and save are explicit.
 - Offer a redaction preview for common secret patterns before export.
 - Never record clipboard contents or environment variables unless explicitly
@@ -376,7 +405,7 @@ turning the config directory into an unaudited program store.
 | IP-302 | P1 | **Localization** | Chrome strings, dialogs, and toasts use a message catalog; at least one non-English locale ships. | M | — |
 | IP-303 | P2 | **Plugin manager and capabilities** | Plugins install with a manifest and explicit filesystem/network/process permissions; unsafe APIs are denied by default. | L | — |
 | IP-304 | P2 | **SSH host manager and remote mux** | SSH config hosts are browsable; remote mux attach works over an authenticated transport. | L | IP-204 |
-| IP-305 | P2 | **Signed updates and rollback** | Update checks, signature/hash verification, staged install, and rollback to the previous version. | M | CI release job |
+| IP-305 | P2 | **Signed updates and rollback** | Update checks, signature/hash verification, staged install, and rollback to the previous version. | M | CI release job (not yet an item; see section 16) |
 | IP-306 | P1 | **Agent approval queue and run ledger** | Agent-proposed commands can be approved or denied with cwd and risk context; the ledger is searchable and exportable. | M–L | IP-101, IP-102 |
 | IP-307 | P2 | **Policy dashboard and secure input** | One place shows clipboard, notification, OSC 52, project-trust, and plugin policies; sensitive input mode is explicit. | M | IP-303 |
 
@@ -385,14 +414,15 @@ turning the config directory into an unaudited program store.
 A custom-rendered terminal is not automatically accessible. Treat this as a
 platform subsystem, not a theme toggle.
 
-- Expose a text provider through UI Automation (Windows), AT-SPI (Linux), and
-  NSAccessibility (macOS). At minimum: role, title, active row/column, current
-  selection, scrollback range, and changed-line events.
+- Expose a text provider through UI Automation on Windows. At minimum: role,
+  title, active row/column, current selection, scrollback range, and
+  changed-line events. AT-SPI (Linux) and NSAccessibility (macOS) are deferred
+  with those platforms (section 2.1).
 - Add high-contrast palettes and a reduced-motion mode that disables animated
   glass, image animations, and non-essential redraws.
 - Ensure every dialog, palette, panel, and overlay has a keyboard focus order
   and an accessible name.
-- Test with NVDA, Orca, and VoiceOver on the supported platforms.
+- Test with NVDA and Narrator on Windows 11.
 
 Acceptance:
 
@@ -444,8 +474,9 @@ Acceptance:
 - Every P0/P1 item in this plan is closed or explicitly deferred with a
   written decision.
 - No known crash bugs; open issues are triaged.
-- The release gates below pass on clean Windows 10, Windows 11, Linux, and
-  macOS machines where supported.
+- The release gates below pass on a clean Windows 11 machine. Whether
+  Windows 10, Linux and macOS are supported at `v1.0` is decided by a plan
+  revision before the `v1.0` gate (section 2.1).
 - Migration guidance exists for every deprecated key and action.
 - The split decision is recorded: native panes are the recommendation, or the
   docs clearly direct users to tmux/zellij for a specific workflow.
@@ -456,8 +487,11 @@ Acceptance:
 
 A work item is done only when all of the following are true:
 
-1. **Behavior:** implemented on every supported platform, or a platform
-   limitation is documented and surfaced.
+0. **Spec:** a P0 or P1 item has a design and acceptance section in this plan
+   before work starts. A one-line table entry is enough only for P2/P3.
+1. **Behavior:** implemented and verified on Windows 11. Code for deferred
+   platforms (section 2.1) keeps its platform branches but is not gated;
+   known gaps there are documented.
 2. **Tests:** a `--selftest` check for pure/model logic; a window, platform, or
    manual check for UI and OS behavior.
 3. **Safety:** untrusted text is sanitized, destructive actions are confirmed,
@@ -478,15 +512,25 @@ A work item is done only when all of the following are true:
 |---|---|
 | Build | `zig build` clean under `-Wall -Wextra -pedantic` for Termica sources. |
 | Tests | `zig build test` and `zig build window-test` pass. |
-| Sanitizers | `zig build test -Dsanitize=true -Doptimize=Debug` passes. |
+| Sanitizers | `zig build test -Dsanitize=true -Doptimize=Debug` reports 0 failures. The two UBSan messages from vendored SDL_ttf (`SDL_ttf.c:1291`, `SDL_ttf.c:467`) predate this plan and are not regressions. |
 | Self test | New features have named checks; release build reports no failures. |
 | Packaging | `scripts/package.ps1` staged folder passes the full self test. |
-| Docs | Generated reference is current; no stale key/action docs. |
-| Platform | Windows 10/11 required; Linux smoke required; macOS documented as validated or not. |
+| Docs | `python tools/generate-reference.py --check` passes; no stale key/action docs. |
+| Platform | Windows 11 required. Windows 10, Linux and macOS are deferred (section 2.1) and not gated. |
+
+Every item runs the Build, Tests, Sanitizers and Docs gates before it merges;
+Packaging runs once per release.
 
 ### Budgets
 
 These are targets to validate during implementation, not measurements yet.
+
+- The `docs/perf.md` numbers are single samples, so run-to-run noise may
+  exceed the 5% throughput budget. Before IP-102 lands, record at least five
+  runs of each workload and use the median as the baseline.
+- The **reference machine** is the Windows 11 development machine whose
+  hardware is recorded in `docs/perf.md` with that baseline. Budgets are
+  checked on it, not on CI runners.
 
 | Area | Budget |
 |---|---|
@@ -520,14 +564,21 @@ and emit a migration note. A key is never silently reinterpreted.
 
 ### Branches and commits
 
-- Plan changes: `docs/improvements-plan`.
-- Feature work: one branch per item, named `feat/ip-101-program-status` or
-  `fix/ip-001-paste-guard`, targeting `main`.
+- **Integration branch:** `docs/improvements-plan` holds both this plan and
+  all finished items. Plan revisions are committed there directly.
+- **Item branches:** one per item, named `feat/ip-101-program-status` or
+  `fix/ip-001-paste-guard`, branched from `docs/improvements-plan`. When
+  the per-item gates (section 11) pass, the item merges back with `--no-ff`
+  and both branches are pushed.
+- **To `main`:** the integration branch merges into `main` through one pull
+  request per release (for example when the `v0.3.x` items are done), after
+  the full release gates pass.
 - Release stabilization: `release/v0.4`, with only fixes and docs.
 - Commit prefixes follow the existing history: `feat(ip-101): ...`,
   `fix(ip-001): ...`, `docs: ...`, `test: ...`, `refactor: ...`.
 
-Each work item gets an issue containing its ID, priority, milestone,
+The **Status** column in this plan is the record of progress. Issues are
+optional; when one exists it carries the item's ID, priority, milestone,
 acceptance signal, dependencies, and docs checklist.
 
 ## 13. Metrics and feedback
@@ -545,7 +596,8 @@ Leading indicators for this plan:
 - Number of commands with a usable block after shell-integration setup.
 - Percentage of actions reachable from the palette.
 - Number of P0/P1 items closed per milestone.
-- Paste-guard and close-confirmation overrides (should be rare in dogfooding).
+- Paste-guard and close-confirmation overrides (should be rare in dogfooding),
+  counted by hand in the dogfood log; nothing is collected automatically.
 
 ## 14. Risks and mitigations
 
@@ -558,6 +610,7 @@ Leading indicators for this plan:
 | Accessibility is deferred too long | Product remains unusable for some users. | Make IP-301 P1 in `v0.6`; build keyboard-first features in `v0.4` so the foundation exists. |
 | Plugin capabilities are too coarse | Users grant more access than intended. | Start with explicit filesystem roots, network hosts, and process spawn; re-approve on manifest changes. |
 | Multi-window refactor destabilizes input | Crashes or cross-window state bugs. | Keep IP-206 P2; land after tab/pane model tests and with a dedicated review. |
+| Deferred platforms drift while ungated | POSIX code stops compiling or Windows 10 regresses unnoticed; catching up later costs more. | Keep platform branches in new code; when a platform is re-enabled, the plan revision lists the catch-up work before new features. |
 | Project config becomes an execution vector | Arbitrary code runs on `cd`. | Declarative TOML only; explicit trust prompt; no project Lua; startup commands confirmed. |
 
 ## 15. Non-goals and deferred work
@@ -578,10 +631,20 @@ These are intentionally outside this plan:
 
 ## 16. Immediate next actions
 
-1. Create issues for IP-001, IP-002, IP-003, IP-004, IP-005, and IP-006.
-2. Land IP-001 and IP-002 as the first `v0.3.x` patch.
-3. Prototype IP-101 and IP-102 behind a config flag, with self tests, before
+Done: IP-001, IP-002 and IP-003 are merged into `docs/improvements-plan`.
+
+1. Finish `v0.3.x`: IP-004, then IP-005, IP-006, IP-008 and IP-007. Write
+   the design and acceptance sections for IP-004–IP-006 and IP-008 before
+   starting each (section 10, rule 0).
+2. Build IP-006's attention model so IP-101 and IP-108 can extend it.
+3. When `v0.3.x` is complete, run the full release gates on Windows 11 and
+   open one pull request from `docs/improvements-plan` to `main`.
+4. Record a five-run perf baseline and the reference machine in
+   `docs/perf.md` before IP-102.
+5. Prototype IP-101 and IP-102 behind a config flag, with self tests, before
    building UI polish.
-4. Build IP-103 as the single entry point for the `v0.4` features; do not add
+6. Build IP-103 as the single entry point for the `v0.4` features; do not add
    a second launcher.
-5. Review this plan after the `v0.4` gate and revise it to `1.1`.
+7. Add a CI release job as a plan item before IP-305 is scheduled.
+8. Review this plan after the `v0.4` gate and revise it to `1.2`, including
+   whether to move a minimal UI Automation text provider ahead of `v0.6`.
