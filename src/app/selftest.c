@@ -27,6 +27,7 @@
 #include "lua_engine.h"
 #include "ipc.h"
 #include "paste_guard.h"
+#include "close_guard.h"
 #include "copilot_poll.h"
 #include "settings.h"
 #include "statusbar.h"
@@ -2833,6 +2834,43 @@ static void test_bell(void)
 #ifdef _WIN32
 /* 1.7: asynchronous pty writer queue preserves FIFO byte ordering across
  * rapid writes into a real ConPTY child. */
+/* Wait up to timeout_ms for pty_has_child_processes to equal want, draining
+ * output so the child never blocks on a full ring. */
+static bool wait_child_state(Pty *pty, bool want, int timeout_ms)
+{
+    for (int waited = 0; waited <= timeout_ms; waited += 50) {
+        uint8_t buf[512];
+        if (pty_has_child_processes(pty) == want)
+            return true;
+        pty_wait(pty, 50);
+        while (pty_read(pty, buf, sizeof buf) > 0) {
+        }
+    }
+    return pty_has_child_processes(pty) == want;
+}
+
+/* IP-002: the close confirmation must see a running program without shell
+ * integration, and must not see one at an idle prompt. */
+static void test_pty_child_processes(void)
+{
+    char error[128];
+    Pty *pty = pty_spawn(L"cmd.exe /Q /K", 80, 24, NULL, NULL,
+                         error, sizeof error);
+
+    check(pty != NULL, "pty_spawn for child-process detection");
+    if (!pty)
+        return;
+    check(wait_child_state(pty, false, 1000),
+          "an idle shell has no child processes");
+    pty_write(pty, "ping -n 3 127.0.0.1 >NUL\r\n", 26);
+    check(wait_child_state(pty, true, 3000),
+          "a running program is seen as a child process");
+    check(wait_child_state(pty, false, 8000),
+          "child processes clear when the program finishes");
+    pty_close(pty);
+    check(!pty_has_child_processes(NULL), "child-process check is safe on NULL");
+}
+
 static void test_pty_writer_queue(void)
 {
     char error[128];
@@ -3436,6 +3474,7 @@ int term_selftest(void)
     failure_count += hyperlink_selftest();
     failure_count += search_selftest();
     failure_count += paste_guard_selftest();
+    failure_count += close_guard_selftest();
     failure_count += diagnostics_selftest();
     failure_count += glyph_atlas_selftest();
     failure_count += resources_selftest();
@@ -3445,6 +3484,7 @@ int term_selftest(void)
 #ifdef _WIN32
     test_pty();
     test_pty_writer_queue();
+    test_pty_child_processes();
     test_pty_close_with_backpressure();
     test_session_pump_continuation();
     test_clipboard_write_conpty();

@@ -65,6 +65,7 @@ termica.action = {
   FontSizeReset = "font_size_reset",
   NewTab = "new_tab",
   CloseTab = "close_tab",
+  ReopenTab = "reopen_tab",
   NextTab = "next_tab",
   PrevTab = "prev_tab",
   ToggleTabBar = "toggle_tab_bar",

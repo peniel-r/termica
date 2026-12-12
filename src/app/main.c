@@ -32,6 +32,7 @@
 #include "app.h"
 #include "chrome.h"
 #include "clipboard.h"
+#include "close_guard.h"
 #include "desktop_signal.h"
 #include "diagnostics.h"
 #include "config_watch.h"
@@ -525,12 +526,28 @@ static void sync_copilot_poll(App *app)
         toast_show(TOAST_WARNING, "Could not start Copilot usage poller");
 }
 
+static const char *pane_cwd(const Pane *pane, void *ctx)
+{
+    (void)ctx;
+    return pane && pane->session ? term_pwd(&pane->session->term) : NULL;
+}
+
+/* Remember a tab for "reopen closed tab" just before it goes away. */
+static void remember_closed_tab(App *app, Workspace *ws, int index)
+{
+    if (!closed_tabs_push(&app->closed_tabs, &app->layout, ws, index,
+                          pane_cwd, NULL))
+        SDL_Log("termica: could not remember closed tab for reopen");
+}
+
 static void close_workspace_tab(App *app, int workspace, int index)
 {
     Workspace *ws = workspace >= 0 && workspace < app->layout.workspace_count
                   ? app->layout.workspaces[workspace] : NULL;
     if (!ws || index < 0 || index >= ws->tab_count)
         return;
+    if (!app->mux || app->mux_controller)
+        remember_closed_tab(app, ws, index);
     if (app->mux) {
         if (app->mux_controller) {
             Pane *members[LAYOUT_MAX_PANES];
@@ -684,6 +701,13 @@ static void close_pane(App *app, uint32_t id)
 void app_close_active_pane(App *app)
 {
     Pane *pane = layout_active_pane(&app->layout);
+    Workspace *ws = layout_active_workspace(&app->layout);
+    Tab *tab = layout_active_tab(&app->layout);
+
+    /* Closing the only pane closes the tab: keep it reopenable. */
+    if (pane && ws && tab && layout_tab_pane_count(tab) == 1 &&
+        (!app->mux || app->mux_controller))
+        remember_closed_tab(app, ws, ws->active_tab);
     if (app->mux) {
         if (pane && app->mux_controller)
             mux_client_send_close_pane(app->mux, pane->id);
@@ -691,6 +715,210 @@ void app_close_active_pane(App *app)
     }
     if (pane)
         close_pane(app, pane->id);
+}
+
+/* IP-002: ask before closing panes that still run something. Escape
+ * cancels; Return confirms, since the dialog itself is the deliberate step.
+ * If no dialog can be shown at all, closing proceeds rather than trapping
+ * the user in a window they cannot close. */
+static bool confirm_close_panes(App *app, CloseGuardScope scope,
+                                Pane *const *panes, int count)
+{
+    const char *titles[CLOSE_GUARD_NAMED_MAX];
+    char heading[64];
+    char body[512];
+    int busy = 0;
+    int named = 0;
+    int pressed = 0;
+
+    for (int i = 0; i < count; i++) {
+        Session *s = panes[i] ? panes[i]->session : NULL;
+        if (!session_is_busy(s))
+            continue;
+        busy++;
+        if (named < CLOSE_GUARD_NAMED_MAX)
+            titles[named++] = panes[i]->title_override[0]
+                            ? panes[i]->title_override : s->term.title;
+    }
+    if (!busy)
+        return true;
+
+    close_guard_describe(scope, busy, titles, named, heading, sizeof heading,
+                         body, sizeof body);
+    const SDL_MessageBoxButtonData buttons[] = {
+        { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel" },
+        { SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, close_guard_button(scope) }
+    };
+    const SDL_MessageBoxData box = {
+        SDL_MESSAGEBOX_WARNING, app->window, heading, body,
+        SDL_arraysize(buttons), buttons, NULL
+    };
+    if (!SDL_ShowMessageBox(&box, &pressed)) {
+        SDL_Log("termica: close confirmation unavailable: %s", SDL_GetError());
+        return true;
+    }
+    return pressed == 1;
+}
+
+void app_request_close_tab(App *app, int index)
+{
+    Workspace *ws = layout_active_workspace(&app->layout);
+    Pane *members[LAYOUT_MAX_PANES];
+    Tab *target;
+    int count;
+
+    if (!ws || index < 0 || index >= ws->tab_count)
+        return;
+    target = ws->tabs[index];
+    count = layout_collect_tab_panes(&app->layout, target, members,
+                                     LAYOUT_MAX_PANES);
+    if (!confirm_close_panes(app, CLOSE_GUARD_TAB, members, count))
+        return;
+    /* The dialog is modal, but find the tab again rather than trust the
+     * index across it. */
+    for (int i = 0; i < ws->tab_count; i++)
+        if (ws->tabs[i] == target) {
+            app_close_tab(app, i);
+            return;
+        }
+}
+
+void app_request_close_active_pane(App *app)
+{
+    Pane *pane = layout_active_pane(&app->layout);
+
+    if (!pane || !confirm_close_panes(app, CLOSE_GUARD_PANE, &pane, 1))
+        return;
+    app_close_active_pane(app);
+}
+
+void app_request_quit(App *app)
+{
+    /* A mux client only detaches; its shells keep running in the daemon. */
+    if (!app->mux &&
+        !confirm_close_panes(app, CLOSE_GUARD_WINDOW, app->layout.panes,
+                             app->layout.pane_count))
+        return;
+    app->running = false;
+}
+
+/* Rebuild `node` into the tab. `pane` already stands where the subtree goes:
+ * a branch splits it, and each side is rebuilt in turn. */
+static bool replay_closed_tree(App *app, Tab *tab, const SplitNode *node,
+                               Pane *pane, Pane **slots, int slot_count)
+{
+    if (node->kind == SPLIT_NODE_LEAF) {
+        if (node->pane_id < (uint32_t)slot_count)
+            slots[node->pane_id] = pane;
+        return true;
+    }
+    Session *s = create_session(app, 80, 24);
+    if (!s)
+        return false;
+    Pane *second = layout_create_pane(&app->layout, 0, s);
+    if (!second) {
+        session_free(s);
+        free(s);
+        return false;
+    }
+    if (!layout_split_pane(&app->layout, tab, pane->id, node->dir,
+                           node->ratio, second)) {
+        layout_discard_unattached_pane(&app->layout, second->id, release_pane,
+                                       NULL);
+        return false;
+    }
+    s->tab_id = tab->id;
+    return replay_closed_tree(app, tab, node->first, pane, slots, slot_count) &&
+           replay_closed_tree(app, tab, node->second, second, slots, slot_count);
+}
+
+bool app_reopen_closed_tab(App *app)
+{
+    Layout *layout = &app->layout;
+    ClosedTab *closed = closed_tabs_pop(&app->closed_tabs);
+    Pane *slots[LAYOUT_MAX_PANES] = {0};
+    Pane *members[LAYOUT_MAX_PANES];
+    Workspace *ws = NULL;
+    int workspace = -1;
+
+    if (!closed)
+        return false;
+    if (app->mux) {
+        /* The daemon owns the layout; reopen as one shell in the directory
+         * of the pane that had focus. */
+        SessionSpawnOptions opts = { .cwd = closed->panes[closed->active_slot].cwd };
+        bool ok = app_new_tab_ex(app, &opts, true, NULL);
+        closed_tab_free(closed);
+        return ok;
+    }
+
+    for (int w = 0; w < layout->workspace_count; w++)
+        if (layout->workspaces[w]->id == closed->workspace_id)
+            workspace = w;
+    if (workspace < 0)
+        workspace = layout->active_workspace;
+    ws = workspace >= 0 && workspace < layout->workspace_count
+       ? layout->workspaces[workspace] : NULL;
+    if (!ws || ws->tab_count >= LAYOUT_MAX_TABS ||
+        layout->pane_count + closed->pane_count > LAYOUT_MAX_PANES) {
+        toast_show(TOAST_WARNING, "Maximum number of panes or tabs reached");
+        closed_tabs_put_back(&app->closed_tabs, closed);
+        return false;
+    }
+
+    Session *s = create_session(app, 80, 24);
+    if (!s) {
+        closed_tabs_put_back(&app->closed_tabs, closed);
+        return false;
+    }
+    Pane *first = layout_create_pane(layout, 0, s);
+    if (!first) {
+        session_free(s);
+        free(s);
+        closed_tabs_put_back(&app->closed_tabs, closed);
+        return false;
+    }
+    Tab *tab = layout_add_tab(layout, ws, first);
+    if (!tab) {
+        layout_discard_unattached_pane(layout, first->id, release_pane, NULL);
+        closed_tabs_put_back(&app->closed_tabs, closed);
+        return false;
+    }
+    s->tab_id = tab->id;
+    SDL_strlcpy(tab->title, closed->title, sizeof tab->title);
+
+    bool complete = replay_closed_tree(app, tab, closed->root, first, slots,
+                                       closed->pane_count);
+    for (int i = 0; i < closed->pane_count; i++)
+        if (slots[i])
+            SDL_strlcpy(slots[i]->title_override,
+                        closed->panes[i].title_override,
+                        sizeof slots[i]->title_override);
+    tab->active_pane_id = slots[closed->active_slot]
+                        ? slots[closed->active_slot]->id : first->id;
+    tab->zoomed_pane_id = closed->zoomed_slot >= 0 && slots[closed->zoomed_slot]
+                        ? slots[closed->zoomed_slot]->id : 0;
+    layout_move_tab(ws, ws->tab_count - 1, closed->index);
+    layout->active_workspace = workspace;
+
+    input_autoscroll_start(app, 0);
+    app->drag_divider = NULL;
+    app->tab_hover = -1;
+    focus_changed(app);
+
+    /* Every pane in the tab gets a shell, even if the rebuild stopped early. */
+    int count = layout_collect_tab_panes(layout, tab, members, LAYOUT_MAX_PANES);
+    for (int i = 0; i < count; i++) {
+        SessionSpawnOptions opts = {0};
+        for (int k = 0; k < closed->pane_count; k++)
+            if (slots[k] == members[i])
+                opts.cwd = closed->panes[k].cwd;
+        spawn_session(app, members[i], &opts);
+    }
+    if (!complete)
+        toast_show(TOAST_WARNING, "Reopened the tab with fewer panes");
+    closed_tab_free(closed);
+    return true;
 }
 
 void app_focus_pane(App *app, uint32_t id)
@@ -1681,7 +1909,9 @@ static void dispatch_event(App *app, const SDL_Event *event)
 {
     switch (event->type) {
     case SDL_EVENT_QUIT:
-        app->running = false;
+        /* Window close button, Alt+F4, or the OS asking: confirm running
+         * work first (IP-002). */
+        app_request_quit(app);
         break;
     case SDL_EVENT_USER:
         if (event->user.code == APP_EVENT_BLINK) {
@@ -2425,6 +2655,7 @@ cleanup:
     resources_close(app.top_bar_runtime.resources);
     SDL_free(app.resource_startup_directory);
     layout_free(&app.layout, release_pane, NULL);
+    closed_tabs_clear(&app.closed_tabs);
     chrome_statusbar_images_invalidate(&app);
     render_free(&app);
     images_free(&app.images);

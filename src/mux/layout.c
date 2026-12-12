@@ -307,6 +307,35 @@ Tab *layout_add_tab(Layout *l, Workspace *ws, Pane *initial_pane)
     return tab;
 }
 
+bool layout_move_tab(Workspace *ws, int from, int to)
+{
+    Tab *moving;
+    Tab *active;
+
+    if (!ws || from < 0 || from >= ws->tab_count)
+        return false;
+    if (to < 0)
+        to = 0;
+    if (to >= ws->tab_count)
+        to = ws->tab_count - 1;
+    if (from == to)
+        return true;
+    active = ws->active_tab >= 0 && ws->active_tab < ws->tab_count
+           ? ws->tabs[ws->active_tab] : NULL;
+    moving = ws->tabs[from];
+    if (from < to)
+        memmove(&ws->tabs[from], &ws->tabs[from + 1],
+                (size_t)(to - from) * sizeof ws->tabs[0]);
+    else
+        memmove(&ws->tabs[to + 1], &ws->tabs[to],
+                (size_t)(from - to) * sizeof ws->tabs[0]);
+    ws->tabs[to] = moving;
+    for (int i = 0; active && i < ws->tab_count; i++)
+        if (ws->tabs[i] == active)
+            ws->active_tab = i;
+    return true;
+}
+
 bool layout_remove_tab(Layout *l, Workspace *ws, int tab_index,
                        LayoutPaneFreeFn free_pane_session, void *ctx)
 {

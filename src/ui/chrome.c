@@ -678,7 +678,7 @@ void chrome_title_button_action(App *app, int index)
             SDL_MaximizeWindow(app->window);
         break;
     default:
-        app->running = false;
+        app_request_quit(app);
         break;
     }
     app->needs_redraw = true;

@@ -79,6 +79,12 @@ typedef struct SessionSpawnOptions {
     const char        *ipc_path;
 } SessionSpawnOptions;
 
+/* True when closing this session would end work the user started: shell
+ * integration (OSC 133) reports a running or just-entered command, or,
+ * when the integration does not report an idle prompt, the shell has child
+ * processes. Remote (mux) replicas rely on OSC 133 only. */
+bool session_is_busy(Session *s);
+
 /* Initialise the terminal and wire its writer and clipboard callbacks. */
 bool session_init(Session *s, uint16_t columns, uint16_t rows,
                   TermClipboardWriteFn clipboard_fn, void *clipboard_userdata);

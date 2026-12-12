@@ -135,6 +135,7 @@ static const NamedAction ACTION_NAMES[] = {
     { "font_size_reset",  KEY_ACTION_FONT_SIZE_RESET },
     { "new_tab",          KEY_ACTION_NEW_TAB },
     { "close_tab",        KEY_ACTION_CLOSE_TAB },
+    { "reopen_tab",       KEY_ACTION_REOPEN_TAB },
     { "next_tab",         KEY_ACTION_NEXT_TAB },
     { "prev_tab",         KEY_ACTION_PREV_TAB },
     { "toggle_tab_bar",   KEY_ACTION_TOGGLE_TAB_BAR },
@@ -443,6 +444,7 @@ KeyAction keys_lookup(const KeyMap *map, SDL_Scancode scancode,
 void keys_default(KeyMap *map)
 {
     const uint8_t cs = KEY_MOD_CTRL | KEY_MOD_SHIFT;
+    const uint8_t csa = KEY_MOD_CTRL | KEY_MOD_SHIFT | KEY_MOD_ALT;
 
     memset(map, 0, sizeof *map);
     keys_set(map, SDL_SCANCODE_Q,        cs,            KEY_ACTION_QUIT);
@@ -468,6 +470,7 @@ void keys_default(KeyMap *map)
     keys_set(map, SDL_SCANCODE_KP_0,     KEY_MOD_CTRL,  KEY_ACTION_FONT_SIZE_RESET);
     keys_set(map, SDL_SCANCODE_T,        cs,            KEY_ACTION_NEW_TAB);
     keys_set(map, SDL_SCANCODE_W,        cs,            KEY_ACTION_CLOSE_TAB);
+    keys_set(map, SDL_SCANCODE_T,        csa,           KEY_ACTION_REOPEN_TAB);
     keys_set(map, SDL_SCANCODE_TAB,      KEY_MOD_CTRL,  KEY_ACTION_NEXT_TAB);
     keys_set(map, SDL_SCANCODE_TAB,      cs,            KEY_ACTION_PREV_TAB);
     keys_set(map, SDL_SCANCODE_H,        cs,            KEY_ACTION_TOGGLE_TAB_BAR);
