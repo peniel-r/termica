@@ -405,7 +405,7 @@ turning the config directory into an unaudited program store.
 | IP-302 | P1 | **Localization** | Chrome strings, dialogs, and toasts use a message catalog; at least one non-English locale ships. | M | — |
 | IP-303 | P2 | **Plugin manager and capabilities** | Plugins install with a manifest and explicit filesystem/network/process permissions; unsafe APIs are denied by default. | L | — |
 | IP-304 | P2 | **SSH host manager and remote mux** | SSH config hosts are browsable; remote mux attach works over an authenticated transport. | L | IP-204 |
-| IP-305 | P2 | **Signed updates and rollback** | Update checks, signature/hash verification, staged install, and rollback to the previous version. | M | CI release job (not yet an item; see section 16) |
+| IP-305 | P2 | **Signed updates and rollback** | Update checks, signature/hash verification, staged install, and rollback to the previous version. | M | CI release job (`release.yml`, done) |
 | IP-306 | P1 | **Agent approval queue and run ledger** | Agent-proposed commands can be approved or denied with cwd and risk context; the ledger is searchable and exportable. | M–L | IP-101, IP-102 |
 | IP-307 | P2 | **Policy dashboard and secure input** | One place shows clipboard, notification, OSC 52, project-trust, and plugin policies; sensitive input mode is explicit. | M | IP-303 |
 
@@ -572,7 +572,11 @@ and emit a migration note. A key is never silently reinterpreted.
   and both branches are pushed.
 - **To `main`:** the integration branch merges into `main` through one pull
   request per release (for example when the `v0.3.x` items are done), after
-  the full release gates pass.
+  the full release gates pass. That pull request bumps `.version` in
+  `build.zig.zon`; when it merges, `.github/workflows/release.yml` publishes
+  the GitHub Release `v<version>` with the x64 and arm64 zips. The same
+  workflow builds and self-tests both zips on every push to
+  `docs/improvements-plan` and every pull request to `main`.
 - Release stabilization: `release/v0.4`, with only fixes and docs.
 - Commit prefixes follow the existing history: `feat(ip-101): ...`,
   `fix(ip-001): ...`, `docs: ...`, `test: ...`, `refactor: ...`.
@@ -645,6 +649,7 @@ Done: IP-001, IP-002 and IP-003 are merged into `docs/improvements-plan`.
    building UI polish.
 6. Build IP-103 as the single entry point for the `v0.4` features; do not add
    a second launcher.
-7. Add a CI release job as a plan item before IP-305 is scheduled.
+7. ~~Add a CI release job~~ Done: `release.yml` builds, self-tests and
+   publishes the zips. IP-305 still needs code signing on top of it.
 8. Review this plan after the `v0.4` gate and revise it to `1.2`, including
    whether to move a minimal UI Automation text provider ahead of `v0.6`.

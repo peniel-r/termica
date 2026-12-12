@@ -91,7 +91,12 @@ if ($LASTEXITCODE -ne 0) { throw "zig build release failed ($LASTEXITCODE). Stag
 
 $bin = Join-Path $stage 'bin'
 $version = (Get-Content -LiteralPath (Join-Path $bin 'VERSION') -TotalCount 1).Trim()
-if ($version -ne '0.3.1') { throw "Expected release VERSION 0.3.1; staged '$version'." }
+$manifest = Get-Content -LiteralPath (Join-Path $project 'build.zig.zon') -Raw
+if ($manifest -notmatch '(?m)^\s*\.version\s*=\s*"([^"]+)"') {
+    throw 'build.zig.zon has no .version field.'
+}
+$expected = $Matches[1]
+if ($version -ne $expected) { throw "Expected release VERSION $expected (build.zig.zon); staged '$version'." }
 $stagedArch = (Get-Content -LiteralPath (Join-Path $bin 'ARCH') -TotalCount 1).Trim()
 switch ($stagedArch) {
     { $_ -in 'x86_64', 'x64' } { $arch = 'x64' }
