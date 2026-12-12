@@ -136,7 +136,7 @@ and no user has to change their configuration.
 | IP-001 | P0 | **Paste safety gate** | Multi-line and control-character pastes show a preview and require an explicit Paste / Paste and run / Cancel choice. | S–M | — | **Done** (`8b1d88e`) |
 | IP-002 | P0 | **Close confirmation and reopen closed tab** | Closing a tab/pane with a running command asks first; a bounded reopen stack restores the last closed tab. | S | — | **Done** (`984aa22`) |
 | IP-003 | P1 | **`termica doctor`** | One command reports config parse status, shell integration, ConPTY/PTY, font resolution, backdrop support, and clipboard/notification policy. | S | — | **Done** (`0d1e589`) |
-| IP-004 | P1 | **Drag-and-drop path insertion** | Dropping files inserts shell-quoted absolute paths at the prompt; modifier chooses new tab. | S | — | **Done** (`7c96619`; Explorer drop check pending) |
+| IP-004 | P1 | **Drag-and-drop path insertion** | Dropping files inserts shell-quoted absolute paths at the prompt; modifier chooses new tab. | S | — | **Done** (`7c96619`; Explorer drop verified on Windows 11) |
 | IP-005 | P1 | **Duplicate tab and "new tab here"** | New/duplicate tab preserves the active pane's CWD and shell profile. Owns "duplicate" for IP-202 too. | S | — | Next |
 | IP-006 | P1 | **Tab attention badges** | Bell, OSC 9 notification, OSC 9;4 progress, and "command finished while unfocused" show a per-tab badge; next-attention chord jumps there. Defines the per-tab attention model that IP-101, IP-108 and IP-203 extend. | S–M | — | Planned |
 | IP-007 | P2 | **System appearance and theme picker** | Follow OS light/dark automatically; a picker shows theme swatches and applies live. | S | — | Planned |
