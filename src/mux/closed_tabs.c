@@ -51,15 +51,18 @@ void closed_tab_free(ClosedTab *tab)
 {
     if (!tab)
         return;
-    for (int i = 0; i < tab->pane_count; i++)
+    for (int i = 0; i < tab->pane_count; i++) {
         free(tab->panes[i].cwd);
+        spawn_profile_free(&tab->panes[i].profile);
+    }
     layout_free_tree(tab->root);
     free(tab);
 }
 
 bool closed_tabs_push(ClosedTabs *stack, const Layout *layout,
                       const Workspace *ws, int tab_index,
-                      ClosedTabsCwdFn cwd_of, void *ctx)
+                      ClosedTabsCwdFn cwd_of, ClosedTabsProfileFn profile_of,
+                      void *ctx)
 {
     Pane *members[LAYOUT_MAX_PANES];
     const Tab *source;
@@ -88,6 +91,13 @@ bool closed_tabs_push(ClosedTabs *stack, const Layout *layout,
                      ? slot_of(members, count, source->zoomed_pane_id) : -1;
     for (int i = 0; i < count; i++) {
         const char *cwd = cwd_of ? cwd_of(members[i], ctx) : NULL;
+        const SpawnProfile *profile = profile_of ? profile_of(members[i], ctx)
+                                                 : NULL;
+
+        if (profile && !spawn_profile_copy(&tab->panes[i].profile, profile)) {
+            closed_tab_free(tab);
+            return false;
+        }
         memcpy(tab->panes[i].title_override, members[i]->title_override,
                sizeof tab->panes[i].title_override);
         tab->panes[i].title_override[sizeof tab->panes[i].title_override - 1] = '\0';

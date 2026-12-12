@@ -465,6 +465,46 @@ bool app_new_tab(App *app)
     return app_new_tab_ex(app, NULL, true, NULL);
 }
 
+/* Spawn options that start the program a pane was started with (IP-005). */
+static void profile_options(const SpawnProfile *profile, SessionSpawnOptions *opts)
+{
+    if (!profile)
+        return;
+    opts->command = (const char *const *)profile->argv;
+    opts->command_argc = profile->argc;
+    opts->env = profile->env;
+    opts->env_count = profile->env_count;
+}
+
+bool app_duplicate_tab(App *app)
+{
+    Workspace *ws = layout_active_workspace(&app->layout);
+    Session *current = app_active_session(app);
+    int index = ws ? ws->active_tab : -1;
+    SessionSpawnOptions opts = {0};
+
+    if (current) {
+        opts.cwd = term_pwd(&current->term);
+        profile_options(&current->profile, &opts);
+    }
+    if (!app_new_tab_ex(app, &opts, true, NULL))
+        return false;
+    /* Next to the original. The mux daemon owns tab order. */
+    if (!app->mux && ws && index >= 0 && index + 1 < ws->tab_count - 1) {
+        layout_move_tab(ws, ws->tab_count - 1, index + 1);
+        invalidate_lua_tab_titles(app);
+        app->needs_redraw = true;
+    }
+    return true;
+}
+
+bool app_new_tab_here(App *app)
+{
+    Session *current = app_active_session(app);
+    SessionSpawnOptions opts = { .cwd = current ? term_pwd(&current->term) : NULL };
+
+    return app_new_tab_ex(app, &opts, true, NULL);
+}
 static void sync_ipc(App *app)
 {
     if (!app->settings.ipc) {
@@ -533,11 +573,17 @@ static const char *pane_cwd(const Pane *pane, void *ctx)
     return pane && pane->session ? term_pwd(&pane->session->term) : NULL;
 }
 
+static const SpawnProfile *pane_profile(const Pane *pane, void *ctx)
+{
+    (void)ctx;
+    return pane && pane->session ? &pane->session->profile : NULL;
+}
+
 /* Remember a tab for "reopen closed tab" just before it goes away. */
 static void remember_closed_tab(App *app, Workspace *ws, int index)
 {
     if (!closed_tabs_push(&app->closed_tabs, &app->layout, ws, index,
-                          pane_cwd, NULL))
+                          pane_cwd, pane_profile, NULL))
         SDL_Log("termica: could not remember closed tab for reopen");
 }
 
@@ -848,6 +894,7 @@ bool app_reopen_closed_tab(App *app)
         /* The daemon owns the layout; reopen as one shell in the directory
          * of the pane that had focus. */
         SessionSpawnOptions opts = { .cwd = closed->panes[closed->active_slot].cwd };
+        profile_options(&closed->panes[closed->active_slot].profile, &opts);
         bool ok = app_new_tab_ex(app, &opts, true, NULL);
         closed_tab_free(closed);
         return ok;
@@ -912,8 +959,10 @@ bool app_reopen_closed_tab(App *app)
     for (int i = 0; i < count; i++) {
         SessionSpawnOptions opts = {0};
         for (int k = 0; k < closed->pane_count; k++)
-            if (slots[k] == members[i])
+            if (slots[k] == members[i]) {
                 opts.cwd = closed->panes[k].cwd;
+                profile_options(&closed->panes[k].profile, &opts);
+            }
         spawn_session(app, members[i], &opts);
     }
     if (!complete)
