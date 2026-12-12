@@ -113,6 +113,7 @@ return config
 | `custom_bars.lua` | Hybrid TOML + Lua bar composition (`termica.load_toml`, `termica.statusbar.merge`, `config.statusbar`) and event-driven `$custom.venv`, `$custom.node`, and `$custom.agent` status bar modules (`examples/bars/dev_context.toml`). |
 | `weather_bar.lua` | Live `$custom.weather` Nerd Font weather icon + temperature in `statusbar` or `top_bar` fetched asynchronously from `wttr.in` via `curl` (`termica.spawn_async` + `examples/bars/weather.toml` + disk cache + `Ctrl+Shift+Y` forecast toast). |
 | `folder_tree.lua` | Left/right Clay sidebar (`termica.panel.register`) synced to the active split pane's CWD (`pane-focus-changed`, `pane-cwd-changed`), backed by `termica.fs.list_dir_async`, per-root LRU cache, sash resize, scroll, and keyboard/mouse navigation. |
+| `quick_settings.lua` | Right-docked Clay settings panel for common runtime controls (backdrop, opacity, font size, theme cycle, tab bar toggle, config reload) via `termica.panel` and `termica.*` runtime setting APIs. |
 
 ## Hook ownership
 
@@ -195,3 +196,4 @@ package.path = "C:/path/to/termica/examples/?.lua;" ..
 
 Live reload watches every file loaded through `require()`, so edits to a module
 take effect after the usual debounce without restarting termica.
+

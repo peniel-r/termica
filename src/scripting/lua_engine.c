@@ -378,6 +378,113 @@ static int l_termica_reload_config(lua_State *L)
     return 0;
 }
 
+static App *require_engine_app(lua_State *L)
+{
+    LuaEngine *engine = engine_from_lua(L);
+    App *app = lua_engine_app(engine);
+    if (!app)
+        luaL_error(L, "window instance is unavailable");
+    return app;
+}
+
+static void termica_runtime_refresh(App *app)
+{
+    if (!app)
+        return;
+    if (app->lua_render)
+        lua_render_invalidate(app->lua_render);
+    /* Force a full layout/refit pass so visual changes apply immediately even
+     * when triggered from a docked panel click. */
+    app_refit_layout(app);
+    app->needs_redraw = true;
+}
+
+static int l_termica_set_opacity(lua_State *L)
+{
+    App *app = require_engine_app(L);
+    double val = luaL_checknumber(L, 1);
+
+    if (!isfinite(val) || val < 0.0 || val > 1.0)
+        return luaL_error(L, "opacity must be between 0.0 and 1.0");
+    app->panel_opacity = (float)val;
+    app->settings.panel_opacity = (float)val;
+    ui_settings_save(app, "opacity");
+    termica_runtime_refresh(app);
+    return 0;
+}
+
+static int l_termica_set_backdrop(lua_State *L)
+{
+    App *app = require_engine_app(L);
+    const char *name = luaL_checkstring(L, 1);
+    int backdrop = 0;
+
+    if (!settings_parse_backdrop(name, &backdrop))
+        return luaL_error(L, "unknown backdrop '%s'", name);
+    app->backdrop = window_sync_chrome(app->window, (WindowBackdrop)backdrop,
+                                       app->decoration,
+                                       chrome_corner_radius(app));
+    if (app->backdrop != WINDOW_BACKDROP_PANEL)
+        glass_sync_window_rect(&app->glass, app->window);
+    app->settings.backdrop = (int)app->backdrop;
+    ui_settings_save(app, "backdrop");
+    termica_runtime_refresh(app);
+    return 0;
+}
+
+static int l_termica_set_font_size(lua_State *L)
+{
+    App *app = require_engine_app(L);
+    double pt = luaL_checknumber(L, 1);
+
+    if (!isfinite(pt) || pt <= 0.0 || pt > 200.0)
+        return luaL_error(L, "font size must be in (0, 200]");
+    app_set_font_size(app, (float)pt);
+    termica_runtime_refresh(app);
+    return 0;
+}
+
+static int l_termica_set_theme(lua_State *L)
+{
+    App *app = require_engine_app(L);
+    const char *name = luaL_checkstring(L, 1);
+    char err[256] = "";
+
+    if (!app_apply_theme(app, name, err, sizeof err)) {
+        lua_pushboolean(L, 0);
+        lua_pushstring(L, err[0] ? err : "failed to apply theme");
+        return 2;
+    }
+    termica_runtime_refresh(app);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+static int l_termica_get_theme(lua_State *L)
+{
+    App *app = require_engine_app(L);
+    lua_pushstring(L, app->settings.colors.scheme_name);
+    return 1;
+}
+
+static int l_termica_cycle_theme(lua_State *L)
+{
+    App *app = require_engine_app(L);
+    int delta = lua_isnoneornil(L, 1) ? 1 : (int)luaL_checkinteger(L, 1);
+    app_cycle_theme(app, delta);
+    termica_runtime_refresh(app);
+    lua_pushstring(L, app->settings.colors.scheme_name);
+    return 1;
+}
+
+static int l_termica_toggle_tab_bar(lua_State *L)
+{
+    App *app = require_engine_app(L);
+    app_toggle_tab_bar(app);
+    termica_runtime_refresh(app);
+    return 0;
+}
+
 /* ------------------------------------------------------------------------- */
 /* C-backed TOML loader (`termica.parse_toml` / `termica.load_toml`)         */
 /* ------------------------------------------------------------------------- */
@@ -1502,6 +1609,13 @@ static int luaopen_termica(lua_State *L)
         { "log_warn",                       l_termica_log_warn },
         { "log_error",                      l_termica_log_error },
         { "reload_config",                  l_termica_reload_config },
+        { "set_opacity",                    l_termica_set_opacity },
+        { "set_backdrop",                   l_termica_set_backdrop },
+        { "set_font_size",                  l_termica_set_font_size },
+        { "set_theme",                      l_termica_set_theme },
+        { "get_theme",                      l_termica_get_theme },
+        { "cycle_theme",                    l_termica_cycle_theme },
+        { "toggle_tab_bar",                 l_termica_toggle_tab_bar },
         { nullptr, nullptr }
     };
 
