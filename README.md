@@ -77,10 +77,14 @@ return config
 | `Ctrl+Shift+T` / `Ctrl+Shift+W` | New tab / Close tab (asks first if something is still running) |
 | `Ctrl+Shift+Alt+T` | Reopen the last closed tab (same splits and directories, new shells) |
 | `Ctrl+Shift+D` | Duplicate the tab: same program and folder, next to it |
+| `Ctrl+Shift+→` / `Ctrl+Shift+↓` | Split the pane right / down |
+| `Alt+Shift+Arrow` | Move focus to the pane in that direction |
+| `Ctrl+Alt+Shift+Arrow` | Resize the pane |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / Previous tab |
 | `Ctrl+Shift+F` | Scrollback search (`Enter`/`F3`, `Alt+C` case, `Alt+R` regex, `Esc`) |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Font zoom in / out / reset |
 | `Shift+PgUp` / `Shift+PgDn` | Scroll page up / down |
+| `Ctrl+Shift+PgUp` / `Ctrl+Shift+PgDn` | Scroll one line up / down |
 | `Ctrl+Shift+=` / `Ctrl+Shift+-` | Panel opacity up / down |
 | `Ctrl+Shift+B` / `Ctrl+Shift+H` | Cycle backdrop / Toggle tab bar |
 | `Ctrl+Shift+Q` | Quit |
