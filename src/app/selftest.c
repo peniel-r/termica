@@ -3174,6 +3174,25 @@ static void test_mouse_release_over_panel(void)
           memcmp(reports.bytes, expected, sizeof expected - 1) == 0,
           "the shell receives its release over the dock, not the panel button's release");
 
+    /* A wheel the program takes makes it redraw other text into the same
+     * cells, so the selection goes; a Shift+wheel scrolls our scrollback,
+     * where the selection moves with its text and stays. */
+    SDL_MouseWheelEvent wheel = {
+        .direction = SDL_MOUSEWHEEL_NORMAL, .y = 1.0f, .integer_y = 1,
+        .mouse_x = terminal.x, .mouse_y = terminal.y,
+    };
+    size_t sent = reports.length;
+    term_selection_cells(&session.term, 0, 0, 3, 0, false);
+    SDL_SetModState(SDL_KMOD_LSHIFT);
+    input_handle_mouse_wheel(app, &wheel);
+    check(term_selection_has(&session.term) && reports.length == sent,
+          "Shift+wheel scrolls the scrollback and keeps the selection");
+    SDL_SetModState(SDL_KMOD_NONE);
+    input_handle_mouse_wheel(app, &wheel);
+    SDL_SetModState(saved_mods);
+    check(!term_selection_has(&session.term) && reports.length > sent,
+          "a wheel sent to a mouse-tracking program clears the selection");
+
 done:
     layout_free(&app->layout, NULL, NULL);
     ui_layout_destroy(app->ui_layout);

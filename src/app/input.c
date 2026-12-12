@@ -1302,6 +1302,12 @@ void input_handle_mouse_wheel(App *app, const SDL_MouseWheelEvent *event)
                                   event->mouse_x, event->mouse_y,
                                   encoded, sizeof encoded);
         if (bytes > 0) {
+            /* The program scrolls by redrawing other text into the same
+             * cells, so a selection there would mark text it never named. */
+            if (!s->select.dragging && term_selection_has(&s->term)) {
+                term_selection_clear(&s->term);
+                app->needs_redraw = true;
+            }
             session_send(s, encoded, bytes);
             bytes = term_encode_mouse(&s->term, GHOSTTY_MOUSE_ACTION_RELEASE,
                                       button,
