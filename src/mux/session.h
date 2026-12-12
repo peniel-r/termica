@@ -17,6 +17,9 @@
 #include "settings.h"
 #include "term.h"
 #include "search.h"
+#include "shell_path.h"
+#include "spawn_profile.h"
+#include "attention.h"
 
 /* Room for uncommitted IME text. SDL3 hands the string over for the
  * duration of the event, so the session keeps its own copy; 128 bytes is
@@ -68,6 +71,18 @@ typedef struct Session {
     bool          lua_tab_title_valid;
 
     bool          shell_exited;
+    /* The program spawned in this session, classified when it starts; used
+     * to quote dropped paths (IP-004). Unknown for mux replicas. */
+    ShellKind     shell_kind;
+    /* The program and extra environment Lua or IPC asked for, so a
+     * duplicate or reopened tab starts the same thing (IP-005). Empty for
+     * the configured shell and for mux replicas. */
+    SpawnProfile  profile;
+    /* Reasons to look at this pane, raised while it is not watched
+     * (IP-006), and the OSC 9;4 progress last shown on its tab. */
+    Attention     attention;
+    GhosttyTerminalProgressState shown_progress_state;
+    int8_t        shown_progress;
 } Session;
 
 typedef struct SessionSpawnOptions {
@@ -78,6 +93,12 @@ typedef struct SessionSpawnOptions {
     int                env_count;
     const char        *ipc_path;
 } SessionSpawnOptions;
+
+/* True when closing this session would end work the user started: shell
+ * integration (OSC 133) reports a running or just-entered command, or,
+ * when the integration does not report an idle prompt, the shell has child
+ * processes. Remote (mux) replicas rely on OSC 133 only. */
+bool session_is_busy(Session *s);
 
 /* Initialise the terminal and wire its writer and clipboard callbacks. */
 bool session_init(Session *s, uint16_t columns, uint16_t rows,
@@ -138,8 +159,16 @@ void session_send_text(Session *s, const char *text);
 void session_set_composing(Session *s, const char *text);
 void session_clear_composing(Session *s);
 
-/* Paste from the system clipboard through libghostty's bracketed/unsafe
- * paste path, prompting with a modal dialog over `window` if unsafe. */
+/* Paste from the system clipboard through libghostty's bracketed paste
+ * path. Text the paste guard flags (line breaks without bracketed paste,
+ * control or bidi characters, an end-of-paste marker) is previewed in a
+ * modal Paste / Paste and run / Cancel dialog over `window` first. */
 bool session_paste(Session *s, SDL_Window *window);
+
+/* Paste text the app built itself (dropped paths) through the same
+ * bracketed-paste path, without the paste guard dialog. The caller must
+ * have refused control and bidi characters already; libghostty's own
+ * unsafe-paste check still applies. Never presses Enter. */
+bool session_paste_text(Session *s, const char *text, size_t length);
 
 #endif /* TERMICA_SESSION_H */

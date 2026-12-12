@@ -135,6 +135,10 @@ static const NamedAction ACTION_NAMES[] = {
     { "font_size_reset",  KEY_ACTION_FONT_SIZE_RESET },
     { "new_tab",          KEY_ACTION_NEW_TAB },
     { "close_tab",        KEY_ACTION_CLOSE_TAB },
+    { "reopen_tab",       KEY_ACTION_REOPEN_TAB },
+    { "duplicate_tab",    KEY_ACTION_DUPLICATE_TAB },
+    { "new_tab_here",     KEY_ACTION_NEW_TAB_HERE },
+    { "next_attention",   KEY_ACTION_NEXT_ATTENTION },
     { "next_tab",         KEY_ACTION_NEXT_TAB },
     { "prev_tab",         KEY_ACTION_PREV_TAB },
     { "toggle_tab_bar",   KEY_ACTION_TOGGLE_TAB_BAR },
@@ -443,14 +447,16 @@ KeyAction keys_lookup(const KeyMap *map, SDL_Scancode scancode,
 void keys_default(KeyMap *map)
 {
     const uint8_t cs = KEY_MOD_CTRL | KEY_MOD_SHIFT;
+    const uint8_t csa = KEY_MOD_CTRL | KEY_MOD_SHIFT | KEY_MOD_ALT;
 
     memset(map, 0, sizeof *map);
     keys_set(map, SDL_SCANCODE_Q,        cs,            KEY_ACTION_QUIT);
     keys_set(map, SDL_SCANCODE_C,        cs,            KEY_ACTION_COPY);
     /* Default paste is Ctrl+Shift+V only so Ctrl+V reaches vim and readline. */
     keys_set(map, SDL_SCANCODE_V,        cs,            KEY_ACTION_PASTE);
-    keys_set(map, SDL_SCANCODE_UP,       cs,            KEY_ACTION_SCROLL_UP);
-    keys_set(map, SDL_SCANCODE_DOWN,     cs,            KEY_ACTION_SCROLL_DOWN);
+    /* Ctrl+Shift+Arrow splits panes, so line scrolling uses PageUp/Down. */
+    keys_set(map, SDL_SCANCODE_PAGEUP,   cs,            KEY_ACTION_SCROLL_UP);
+    keys_set(map, SDL_SCANCODE_PAGEDOWN, cs,            KEY_ACTION_SCROLL_DOWN);
     keys_set(map, SDL_SCANCODE_HOME,     cs,            KEY_ACTION_SCROLL_TOP);
     keys_set(map, SDL_SCANCODE_END,      cs,            KEY_ACTION_SCROLL_BOTTOM);
     keys_set(map, SDL_SCANCODE_PAGEUP,   KEY_MOD_SHIFT, KEY_ACTION_SCROLL_PAGE_UP);
@@ -468,9 +474,26 @@ void keys_default(KeyMap *map)
     keys_set(map, SDL_SCANCODE_KP_0,     KEY_MOD_CTRL,  KEY_ACTION_FONT_SIZE_RESET);
     keys_set(map, SDL_SCANCODE_T,        cs,            KEY_ACTION_NEW_TAB);
     keys_set(map, SDL_SCANCODE_W,        cs,            KEY_ACTION_CLOSE_TAB);
+    keys_set(map, SDL_SCANCODE_T,        csa,           KEY_ACTION_REOPEN_TAB);
+    keys_set(map, SDL_SCANCODE_D,        cs,            KEY_ACTION_DUPLICATE_TAB);
+    keys_set(map, SDL_SCANCODE_A,        cs,            KEY_ACTION_NEXT_ATTENTION);
     keys_set(map, SDL_SCANCODE_TAB,      KEY_MOD_CTRL,  KEY_ACTION_NEXT_TAB);
     keys_set(map, SDL_SCANCODE_TAB,      cs,            KEY_ACTION_PREV_TAB);
     keys_set(map, SDL_SCANCODE_H,        cs,            KEY_ACTION_TOGGLE_TAB_BAR);
     keys_set(map, SDL_SCANCODE_Z, cs, KEY_ACTION_TOGGLE_ZEN_MODE);
     keys_set(map, SDL_SCANCODE_F,        cs,            KEY_ACTION_SEARCH);
+
+    /* Panes: Ctrl+Shift+Arrow splits, Alt+Shift+Arrow moves focus,
+     * Ctrl+Alt+Shift+Arrow resizes. */
+    const uint8_t as = KEY_MOD_ALT | KEY_MOD_SHIFT;
+    keys_set(map, SDL_SCANCODE_RIGHT,    cs,            KEY_ACTION_SPLIT_RIGHT);
+    keys_set(map, SDL_SCANCODE_DOWN,     cs,            KEY_ACTION_SPLIT_DOWN);
+    keys_set(map, SDL_SCANCODE_LEFT,     as,            KEY_ACTION_PANE_FOCUS_LEFT);
+    keys_set(map, SDL_SCANCODE_RIGHT,    as,            KEY_ACTION_PANE_FOCUS_RIGHT);
+    keys_set(map, SDL_SCANCODE_UP,       as,            KEY_ACTION_PANE_FOCUS_UP);
+    keys_set(map, SDL_SCANCODE_DOWN,     as,            KEY_ACTION_PANE_FOCUS_DOWN);
+    keys_set(map, SDL_SCANCODE_LEFT,     csa,           KEY_ACTION_PANE_RESIZE_LEFT);
+    keys_set(map, SDL_SCANCODE_RIGHT,    csa,           KEY_ACTION_PANE_RESIZE_RIGHT);
+    keys_set(map, SDL_SCANCODE_UP,       csa,           KEY_ACTION_PANE_RESIZE_UP);
+    keys_set(map, SDL_SCANCODE_DOWN,     csa,           KEY_ACTION_PANE_RESIZE_DOWN);
 }

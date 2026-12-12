@@ -478,7 +478,7 @@ otherwise.
   and C/C++ compilation. This replaces the previous CMake/llvm-mingw decision;
   there is no wrapper or alternate preset toolchain. Pin package URLs and
   content hashes in `build.zig.zon`. Default builds are ReleaseFast and
-  `0.3.1-dev`; `-Drelease=true` produces `0.3.1`. Standard target and prefix
+  `0.3.2-dev`; `-Drelease=true` produces `0.3.2`. Standard target and prefix
   options control cross-compilation and staging. Git revision lookup is optional.
 - **Consequences:** Windows requires no Visual Studio or separate compiler.
   Unix still needs its native system SDK and development libraries. The exact
@@ -565,8 +565,13 @@ otherwise.
 ### ADR-010: Clipboard policy
 
 - **Decision:** Pasting goes through `ghostty_terminal_paste`, which handles
-  bracketed paste and detects unsafe pastes. An unsafe paste asks for
-  confirmation. OSC 52 writes default to **`ask`**, because a remote host
+  bracketed paste and detects unsafe pastes. Termica applies a stricter gate
+  on top (`src/term/paste_guard.c`, IP-001): line breaks without bracketed
+  paste, control characters, bidi controls, and an embedded end-of-paste
+  marker open a preview dialog with **Paste** (trailing line breaks trimmed,
+  offered only when nothing would run), **Paste and run**, and **Cancel**.
+  Bracketed multi-line pastes are not gated, so normal work stays fast.
+  OSC 52 writes default to **`ask`**, because a remote host
   could otherwise replace the clipboard silently. OSC 52 reads are not
   answered yet.
 - **Consequences:** The defaults are safe and the user can opt in to more.

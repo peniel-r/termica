@@ -19,7 +19,9 @@ pub fn build(b: *std.Build) !void {
     if (os != .windows and os != .linux and os != .macos) return error.UnsupportedOperatingSystem;
     if (os == .windows and target.result.cpu.arch != .x86_64 and target.result.cpu.arch != .aarch64)
         return error.UnsupportedWindowsArchitecture;
-    const version: []const u8 = if (release) "0.3.1" else "0.3.1-dev";
+    // build.zig.zon is the single source of the version; a release bumps it.
+    const base_version = @import("build.zig.zon").version;
+    const version: []const u8 = if (release) base_version else base_version ++ "-dev";
 
     const graphics = b.dependency("graphics", .{
         .target = target,
@@ -43,7 +45,8 @@ pub fn build(b: *std.Build) !void {
     exe.root_module.addCSourceFiles(.{ .files = &.{
         "src/app/main.c", "src/mux/session.c", "src/app/input.c", "src/ui/render.c", "src/term/image.c",
         "src/mux/layout.c", "src/mux/session_store.c", "src/mux/mux_client.c", "src/mux/mux_ipc.c",
-        "src/mux/mux_server.c", "src/mux/mux_view.c", "src/mux/mux_test.c",
+        "src/mux/mux_server.c", "src/mux/mux_view.c", "src/mux/mux_test.c", "src/mux/closed_tabs.c", "src/mux/spawn_profile.c", "src/mux/spawn_profile_test.c", "src/mux/attention.c", "src/mux/attention_test.c",
+        "src/app/close_guard.c", "src/app/close_guard_test.c", "src/app/doctor.c", "src/app/doctor_test.c", "src/app/drop.c",
         "src/ui/chrome.c", "src/ui/colors.c", "src/config/theme.c", "src/config/theme_gogh.c", "src/config/keys.c", "src/term/term.c", "src/term/pty.c",
         "src/app/embed.c", "src/platform/console.c", "src/config/settings.c", "src/scripting/lua_engine.c", "src/scripting/lua_render.c",
         "src/scripting/lua_ui.c", "src/ui/ui_layout.c", "src/ui/ui_render.c", "src/ui/ui_test.c", "src/platform/fs_worker.c",
@@ -51,6 +54,7 @@ pub fn build(b: *std.Build) !void {
         "src/app/selftest.c", "src/platform/clipboard.c", "src/config/config_watch.c", "src/config/config_test.c",
         "src/platform/desktop_signal.c", "src/platform/desktop_signal_test.c", "src/platform/diagnostics.c", "src/platform/diagnostics_test.c",
         "src/term/hyperlink.c", "src/term/hyperlink_test.c", "src/term/search.c", "src/term/search_test.c",
+        "src/term/paste_guard.c", "src/term/paste_guard_test.c", "src/term/shell_path.c", "src/term/shell_path_test.c",
         "src/ui/toast.c", "src/ui/ui_settings.c", "src/ui/glyph.c", "src/ui/glyph_atlas_test.c", "src/term/git.c",
         "src/ui/cava.c", "src/ui/style.c", "src/ui/glass.c", "src/ui/glass_test.c", "src/ui/panel.c",
         "src/ui/geometry.c", "src/ui/window.c",

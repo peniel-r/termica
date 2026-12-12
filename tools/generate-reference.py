@@ -17,7 +17,11 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def source(name):
-    return (ROOT / 'src' / name).read_text(encoding='utf-8')
+    # Sources live in module folders (src/config, src/ui, ...); find by name.
+    matches = sorted((ROOT / 'src').rglob(name))
+    if len(matches) != 1:
+        raise ValueError('expected exactly one src/**/' + name + ', found ' + str(len(matches)))
+    return matches[0].read_text(encoding='utf-8')
 
 
 def function(text, name):
@@ -357,7 +361,7 @@ def key_reference(keys):
     bindings = re.findall(r'keys_set\(map,\s*SDL_SCANCODE_(\w+),\s*(\w+),\s*KEY_ACTION_(\w+)\s*\);', defaults)
     if not bindings or len(bindings) != len(re.findall(r'\bkeys_set\s*\(', defaults)):
         raise ValueError('unrecognised default binding syntax')
-    mods = {'cs': 'Ctrl+Shift+', 'KEY_MOD_CTRL': 'Ctrl+', 'KEY_MOD_SHIFT': 'Shift+'}
+    mods = {'cs': 'Ctrl+Shift+', 'csa': 'Ctrl+Shift+Alt+', 'as': 'Alt+Shift+', 'KEY_MOD_CTRL': 'Ctrl+', 'KEY_MOD_SHIFT': 'Shift+'}
     rows = []
     for scancode, mod, action in bindings:
         if scancode not in reverse or action not in action_by_id or mod not in mods:
@@ -399,7 +403,7 @@ def generate():
                   'Keyboard tab changes show a two-second toast with the 1-based tab number and its title/directory label, including when tabs are hidden. `toggle_tab_bar` (default `Ctrl+Shift+H`) toggles `window.tab_bar`, immediately refits the terminal, and saves the override to `ui_overrides.toml`.', '',
                   '### Lua events and 2D rendering (`termica.on`)', '',
                   '- `render-background` / `render-overlay`: `function(ctx)` receives a retained `DrawContext` with read-only metrics (`width`, `height`, `scale`, `grid_left`, `grid_top`, `grid_width`, `grid_height`, `cell_width`, `cell_height`, `time_ms`, `focused`, `active_tab`, `tab_count`, `backdrop`, `opacity`) and 2D drawing methods (`fill_rect`, `stroke_rect`, `rounded_rect`, `line`, `text`, `image`, `request_redraw`). Draw lists are cached in C until state changes or `request_redraw(ms)` expires.',
-                  '- `format-tab-title`: `function(tab)` receives `{ tab_index, is_active, title, cwd, command_running }` and returns a string (cached until tab/title/cwd state changes).',
+                  '- `format-tab-title`: `function(tab)` receives `{ tab_index, tab_id, is_active, title, cwd, command_running, attention, user_vars }` and returns a string (cached until tab/title/cwd/user-var/attention state changes).',
                   '- `config-reloaded` / `window-config-changed`: `function(window)` receives a `WindowProxy`.', '',
                   '### Hybrid TOML bar loader & custom bar modules (`termica.load_toml`, `termica.statusbar`)', '',
                   '- `termica.load_toml(path)`: Parses a TOML file via the embedded C `tomlc17` parser (up to 256 KiB; relative paths resolve against `termica.config_dir` first, `~/` expands to home) and registers it with the live-reload file watcher.',

@@ -27,7 +27,7 @@ zig build -Doptimize=Debug
 zig build -Dtarget=aarch64-windows-gnu
 ```
 
-The default is **ReleaseFast**, version **0.3.1-dev**. `-Drelease=true` produces **0.3.1**. Optimization choices are `Debug`, `ReleaseSafe`, `ReleaseFast`, and `ReleaseSmall`. The wrapper equivalents are `-Optimize Debug`, `-Target aarch64-windows-gnu`, and `-Sanitize $true`.
+The default is **ReleaseFast**. The version comes from `.version` in `build.zig.zon` (currently **0.3.2**): normal builds are `0.3.2-dev`, and `-Drelease=true` produces `0.3.2`. Optimization choices are `Debug`, `ReleaseSafe`, `ReleaseFast`, and `ReleaseSmall`. The wrapper equivalents are `-Optimize Debug`, `-Target aarch64-windows-gnu`, and `-Sanitize $true`.
 
 `build.ps1 -BuildDir <directory>` (also `-Prefix`) selects a development install prefix; pass the same `-BuildDir` to `run.ps1`. Native `run.ps1` builds first and accepts `-Optimize`, `-Sanitize`, and `-ZigPath`; `-NoBuild` skips compilation. `build.ps1 -Release` delegates to release packaging with the same compiler selection; its temporary package layout is independent of `-BuildDir`.
 
@@ -82,6 +82,12 @@ pwsh -File ./build.ps1 -Release
 
 Runs `zig build -Drelease=true --prefix <stage>`, checks staged `bin/VERSION` and `bin/ARCH`, flattens the executable and runtime dependencies beside starter configs, `examples/` (including `examples/modules/folder_tree.lua`), `integrations/`, installed licenses (including `licenses/clay.txt`), and installer, runs the full `--selftest` from that layout, and writes `dist\termica-<version>-windows-<arch>.zip` with its `.sha256`. The self test must prove the bundled ConPTY loaded. `scripts/package.ps1` accepts `-OutputDir`, optional `-Target x86_64-windows-gnu` or `-Target aarch64-windows-gnu`, and explicit `-SkipSelfTest` for hosts unable to execute the target. Cross-compilation does not silently skip validation.
 
+### Published releases (GitHub Actions)
+
+[`.github/workflows/release.yml`](../.github/workflows/release.yml) runs `scripts/package.ps1` for x64 (`windows-latest`) and arm64 (`windows-11-arm`), each with the full staged self test, on every pull request to `main` and every push to `main` or `docs/improvements-plan`. The zips are kept as workflow artifacts.
+
+To publish a release, bump `.version` in `build.zig.zon` in the release pull request from `docs/improvements-plan` to `main`. When it merges, the workflow creates the GitHub Release `v<version>` with both zips and their `.sha256` files and generated notes. A push to `main` whose version is already released publishes nothing. To rebuild the assets of an existing release, run the workflow manually on `main` with **replace_assets** checked.
+
 ## Linux, macOS, and WSLg
 
 Install the native system development packages listed above and use Zig 0.17.1:
@@ -118,6 +124,7 @@ termica.exe 18                       # point-size override for this run
 termica.exe C:\path\to\Font.ttf 16   # font face/path and size override for this run
 termica.exe --selftest               # run headless self-test suite; exit code = failures
 termica.exe --version                # print build revision and libghostty-vt version
+termica.exe doctor                   # check config, shell, PTY, fonts, backdrop and policies; exit 1 on failure
 ```
 
 ## Development & verification

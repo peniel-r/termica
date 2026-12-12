@@ -120,6 +120,11 @@ bool ui_overrides_load_path(const char *path, UiOverrides *out)
     return true;
 }
 
+bool ui_overrides_path(char *out, size_t capacity)
+{
+    return config_path(UI_OVERRIDES_FILE_NAME, out, capacity);
+}
+
 void ui_overrides_load(UiOverrides *out)
 {
     char path[512];

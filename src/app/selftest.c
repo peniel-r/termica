@@ -26,6 +26,12 @@
 #include "layout.h"
 #include "lua_engine.h"
 #include "ipc.h"
+#include "paste_guard.h"
+#include "close_guard.h"
+#include "doctor.h"
+#include "shell_path.h"
+#include "spawn_profile.h"
+#include "attention.h"
 #include "copilot_poll.h"
 #include "settings.h"
 #include "statusbar.h"
@@ -2832,6 +2838,43 @@ static void test_bell(void)
 #ifdef _WIN32
 /* 1.7: asynchronous pty writer queue preserves FIFO byte ordering across
  * rapid writes into a real ConPTY child. */
+/* Wait up to timeout_ms for pty_has_child_processes to equal want, draining
+ * output so the child never blocks on a full ring. */
+static bool wait_child_state(Pty *pty, bool want, int timeout_ms)
+{
+    for (int waited = 0; waited <= timeout_ms; waited += 50) {
+        uint8_t buf[512];
+        if (pty_has_child_processes(pty) == want)
+            return true;
+        pty_wait(pty, 50);
+        while (pty_read(pty, buf, sizeof buf) > 0) {
+        }
+    }
+    return pty_has_child_processes(pty) == want;
+}
+
+/* IP-002: the close confirmation must see a running program without shell
+ * integration, and must not see one at an idle prompt. */
+static void test_pty_child_processes(void)
+{
+    char error[128];
+    Pty *pty = pty_spawn(L"cmd.exe /Q /K", 80, 24, NULL, NULL,
+                         error, sizeof error);
+
+    check(pty != NULL, "pty_spawn for child-process detection");
+    if (!pty)
+        return;
+    check(wait_child_state(pty, false, 1000),
+          "an idle shell has no child processes");
+    pty_write(pty, "ping -n 3 127.0.0.1 >NUL\r\n", 26);
+    check(wait_child_state(pty, true, 3000),
+          "a running program is seen as a child process");
+    check(wait_child_state(pty, false, 8000),
+          "child processes clear when the program finishes");
+    pty_close(pty);
+    check(!pty_has_child_processes(NULL), "child-process check is safe on NULL");
+}
+
 static void test_pty_writer_queue(void)
 {
     char error[128];
@@ -3132,6 +3175,25 @@ static void test_mouse_release_over_panel(void)
           memcmp(reports.bytes, expected, sizeof expected - 1) == 0,
           "the shell receives its release over the dock, not the panel button's release");
 
+    /* A wheel the program takes makes it redraw other text into the same
+     * cells, so the selection goes; a Shift+wheel scrolls our scrollback,
+     * where the selection moves with its text and stays. */
+    SDL_MouseWheelEvent wheel = {
+        .direction = SDL_MOUSEWHEEL_NORMAL, .y = 1.0f, .integer_y = 1,
+        .mouse_x = terminal.x, .mouse_y = terminal.y,
+    };
+    size_t sent = reports.length;
+    term_selection_cells(&session.term, 0, 0, 3, 0, false);
+    SDL_SetModState(SDL_KMOD_LSHIFT);
+    input_handle_mouse_wheel(app, &wheel);
+    check(term_selection_has(&session.term) && reports.length == sent,
+          "Shift+wheel scrolls the scrollback and keeps the selection");
+    SDL_SetModState(SDL_KMOD_NONE);
+    input_handle_mouse_wheel(app, &wheel);
+    SDL_SetModState(saved_mods);
+    check(!term_selection_has(&session.term) && reports.length > sent,
+          "a wheel sent to a mouse-tracking program clears the selection");
+
 done:
     layout_free(&app->layout, NULL, NULL);
     ui_layout_destroy(app->ui_layout);
@@ -3150,6 +3212,31 @@ static void test_tabs(void)
     check(keys_lookup(&map, SDL_SCANCODE_T,
                       SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) == KEY_ACTION_NEW_TAB,
           "Ctrl+Shift+T opens a new tab by default");
+    check(keys_lookup(&map, SDL_SCANCODE_D,
+                      SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) == KEY_ACTION_DUPLICATE_TAB,
+          "Ctrl+Shift+D duplicates the tab by default");
+    check(keys_lookup(&map, SDL_SCANCODE_A,
+                      SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) == KEY_ACTION_NEXT_ATTENTION,
+          "Ctrl+Shift+A jumps to the next attention by default");
+    check(keys_lookup(&map, SDL_SCANCODE_RIGHT, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) ==
+                  KEY_ACTION_SPLIT_RIGHT &&
+              keys_lookup(&map, SDL_SCANCODE_DOWN, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) ==
+                  KEY_ACTION_SPLIT_DOWN,
+          "Ctrl+Shift+Right/Down split the pane by default");
+    check(keys_lookup(&map, SDL_SCANCODE_LEFT, SDL_KMOD_LALT | SDL_KMOD_LSHIFT) ==
+                  KEY_ACTION_PANE_FOCUS_LEFT &&
+              keys_lookup(&map, SDL_SCANCODE_UP, SDL_KMOD_RALT | SDL_KMOD_RSHIFT) ==
+                  KEY_ACTION_PANE_FOCUS_UP,
+          "Alt+Shift+Arrow moves pane focus by default");
+    check(keys_lookup(&map, SDL_SCANCODE_DOWN,
+                      SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT | SDL_KMOD_LALT) ==
+                  KEY_ACTION_PANE_RESIZE_DOWN,
+          "Ctrl+Alt+Shift+Arrow resizes the pane by default");
+    check(keys_lookup(&map, SDL_SCANCODE_PAGEUP, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) ==
+                  KEY_ACTION_SCROLL_UP &&
+              keys_lookup(&map, SDL_SCANCODE_UP, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) ==
+                  KEY_ACTION_NONE,
+          "line scrolling moved to Ctrl+Shift+PageUp/PageDown");
     check(keys_lookup(&map, SDL_SCANCODE_W,
                       SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) == KEY_ACTION_CLOSE_TAB,
           "Ctrl+Shift+W closes the active tab by default");
@@ -3434,6 +3521,12 @@ int term_selftest(void)
     failure_count += desktop_signal_selftest();
     failure_count += hyperlink_selftest();
     failure_count += search_selftest();
+    failure_count += paste_guard_selftest();
+    failure_count += close_guard_selftest();
+    failure_count += doctor_selftest();
+    failure_count += shell_path_selftest();
+    failure_count += spawn_profile_selftest();
+    failure_count += attention_selftest();
     failure_count += diagnostics_selftest();
     failure_count += glyph_atlas_selftest();
     failure_count += resources_selftest();
@@ -3443,6 +3536,7 @@ int term_selftest(void)
 #ifdef _WIN32
     test_pty();
     test_pty_writer_queue();
+    test_pty_child_processes();
     test_pty_close_with_backpressure();
     test_session_pump_continuation();
     test_clipboard_write_conpty();

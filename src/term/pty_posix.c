@@ -1005,4 +1005,22 @@ bool pty_output_drained(Pty *pty)
     pthread_mutex_unlock(&pty->lock);
     return drained;
 }
+
+/* The shell leads its own process group; a different foreground group on
+ * the terminal is a job the user started (vim, a build, ssh). */
+bool pty_has_child_processes(Pty *pty)
+{
+    pid_t foreground;
+    bool exited;
+
+    if (!pty || pty->pid <= 0 || pty->master < 0)
+        return false;
+    pthread_mutex_lock(&pty->lock);
+    exited = pty->exited;
+    pthread_mutex_unlock(&pty->lock);
+    if (exited)
+        return false;
+    foreground = tcgetpgrp(pty->master);
+    return foreground > 0 && foreground != pty->pid;
+}
 #endif

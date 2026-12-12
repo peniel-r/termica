@@ -21,7 +21,7 @@
 ## Highlights
 
 - **Ghostty VT core:** Parsing, screen state, scrollback, reflow, selection semantics, and key/mouse encoding come directly from [libghostty-vt](https://lib.ghostty.org/vt/).
-- **Native transports & tabs:** ConPTY on Windows (with bundled OpenConsole for Kitty graphics) and native POSIX PTYs on Linux and macOS, with multi-tab management.
+- **Native transports & tabs:** ConPTY on Windows (with bundled OpenConsole for Kitty graphics) and native POSIX PTYs on Linux and macOS, with multi-tab management. Drop files onto a pane to insert their paths quoted for its shell (PowerShell, cmd, bash/zsh/fish, Git Bash, WSL), or `Ctrl`+drop to open a tab there.
 - **Sharp rendering & backdrops:** 24-bit color, HarfBuzz-shaped ligatures, five underline styles, Kitty graphics, embedded Lilex & Symbols Nerd Fonts, plus Mica, Acrylic and Liquid Glass on Windows.
 - **Programmable `termica.lua`:** Embedded Lua 5.4 configuration with `require()` module splitting, keybinding callbacks, `format-tab-title`, retained 2D background/overlay drawing, Clay-backed declarative UI panels (`termica.panel`, `termica.fs.list_dir_async`, `termica.workspace.apply_layout`), and live reload.
 - **Hybrid TOML + Lua status bars:** Starship-style [`statusbar.toml` and `top_bar.toml`](docs/status-bar.md) with git, shell duration/status, local CPU/RAM/disk metrics, live `$copilot` quota, Cava visualizer, SVG/pixmap images, `termica.load_toml()` preset composition, and custom Lua-backed `$custom.<name>` segments.
@@ -33,7 +33,7 @@
 #    Extract it and add its directory to PATH (Git is optional).
 zig version  # must print 0.17.1
 
-# 2. Native build (ReleaseFast, 0.3.1-dev; output: zig-out/bin)
+# 2. Native build (ReleaseFast, 0.3.2-dev; output: zig-out/bin)
 pwsh -File ./build.ps1
 
 # 3. Build and run (add -NoBuild to launch the existing build)
@@ -41,7 +41,7 @@ pwsh -File ./run.ps1
 pwsh -File ./run.ps1 -SelfTest
 ```
 
-See [docs/building.md](docs/building.md) for **Linux**, **macOS**, **WSLg**, **release zips** (`install.ps1`), **CLI flags**, and **ASan/UBSan** builds.
+See [docs/building.md](docs/building.md) for **Linux**, **macOS**, **WSLg**, **release zips** (`install.ps1`), **CLI flags**, and **ASan/UBSan** builds. If something looks wrong, run `termica.exe doctor`: it checks your configuration, shell and shell integration, PTY, fonts, backdrop and policies, and its output is safe to paste into an issue ([troubleshooting](docs/troubleshooting.md#start-with-termica-doctor)).
 
 ## Configuration
 
@@ -74,11 +74,18 @@ return config
 | Shortcut | Action |
 |---|---|
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / Paste (`Ctrl+V` passes through to the shell by default) |
-| `Ctrl+Shift+T` / `Ctrl+Shift+W` | New tab / Close tab |
+| `Ctrl+Shift+T` / `Ctrl+Shift+W` | New tab / Close tab (asks first if something is still running) |
+| `Ctrl+Shift+Alt+T` | Reopen the last closed tab (same splits and directories, new shells) |
+| `Ctrl+Shift+D` | Duplicate the tab: same program and folder, next to it |
+| `Ctrl+Shift+A` | Jump to the tab that needs attention (failed or finished command, bell, notification) |
+| `Ctrl+Shift+→` / `Ctrl+Shift+↓` | Split the pane right / down |
+| `Alt+Shift+Arrow` | Move focus to the pane in that direction |
+| `Ctrl+Alt+Shift+Arrow` | Resize the pane |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / Previous tab |
 | `Ctrl+Shift+F` | Scrollback search (`Enter`/`F3`, `Alt+C` case, `Alt+R` regex, `Esc`) |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Font zoom in / out / reset |
 | `Shift+PgUp` / `Shift+PgDn` | Scroll page up / down |
+| `Ctrl+Shift+PgUp` / `Ctrl+Shift+PgDn` | Scroll one line up / down |
 | `Ctrl+Shift+=` / `Ctrl+Shift+-` | Panel opacity up / down |
 | `Ctrl+Shift+B` / `Ctrl+Shift+H` | Cycle backdrop / Toggle tab bar |
 | `Ctrl+Shift+Q` | Quit |
@@ -96,6 +103,7 @@ See [docs/configuration.md](docs/configuration.md#default-key-bindings) for all 
 | [docs/status-bar.md](docs/status-bar.md) | Top & bottom status bars, modules, images, and shell integration snippets |
 | [docs/agent-integrations.md](docs/agent-integrations.md) | Agentic LLM harness integrations (OpenCode, OMP, Pi, Claude, Codex, Antigravity-CLI, Copilot), `termica ctl`, and built-in MCP server |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Troubleshooting, known limitations, crash logs, and privacy |
+| [docs/improvements-plan.md](docs/improvements-plan.md) | Versioned improvement plan, priorities, release gates, and risks |
 | [DESIGN.md](DESIGN.md) | Architecture, threading invariants, rendering pipeline, and ADRs |
 | [PLAN.md](PLAN.md) | Roadmap from v0.0 to v1.0 |
 | [docs/perf.md](docs/perf.md) | Throughput and scrolling frame-time measurements |

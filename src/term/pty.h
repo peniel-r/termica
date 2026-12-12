@@ -130,6 +130,11 @@ bool pty_wait(Pty *pty, uint32_t timeout_ms);
  * termination is represented as 128 plus the signal number. */
 bool pty_exit_code(Pty *pty, uint32_t *code);
 
+/* True while the shell has started other processes: on Windows, more than
+ * the shell in its job object; on POSIX, a foreground process group other
+ * than the shell's. Used to ask before closing running work. Never blocks. */
+bool pty_has_child_processes(Pty *pty);
+
 /* Terminate remaining jobs, close the pseudoconsole, join its I/O threads,
  * and free everything. Safe on NULL. */
 void pty_close(Pty *pty);

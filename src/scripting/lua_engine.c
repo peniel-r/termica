@@ -1805,6 +1805,17 @@ static int l_win_cycle_theme(lua_State *L)
     return 1;
 }
 
+/* IP-006: the highest attention reason as a string, or nil. */
+static void push_attention(lua_State *L, uint8_t reasons)
+{
+    const char *name = attention_name(reasons);
+
+    if (name)
+        lua_pushstring(L, name);
+    else
+        lua_pushnil(L);
+}
+
 static void push_user_vars_table(lua_State *L, const Term *term)
 {
     unsigned count = term_user_var_count(term);
@@ -1950,6 +1961,8 @@ static int l_win_get_tabs(lua_State *L)
         lua_setfield(L, -2, "cwd");
         lua_pushboolean(L, s->term.command_running);
         lua_setfield(L, -2, "command_running");
+        push_attention(L, app_tab_attention(app, i));
+        lua_setfield(L, -2, "attention");
         push_user_vars_table(L, &s->term);
         lua_setfield(L, -2, "user_vars");
         lua_rawseti(L, -2, i + 1);
@@ -2091,6 +2104,13 @@ static int l_pane_is_command_running(lua_State *L)
     return 1;
 }
 
+static int l_pane_attention(lua_State *L)
+{
+    LuaPaneProxy *p = check_pane_proxy(L, 1);
+    push_attention(L, p->session->attention.reasons);
+    return 1;
+}
+
 static int l_pane_get_dimensions(lua_State *L)
 {
     LuaPaneProxy *p = check_pane_proxy(L, 1);
@@ -2219,6 +2239,7 @@ static void register_proxy_metatables(lua_State *L)
         { "get_title",          l_pane_get_title },
         { "get_cwd",            l_pane_get_cwd },
         { "is_command_running", l_pane_is_command_running },
+    { "attention", l_pane_attention },
         { "get_dimensions",     l_pane_get_dimensions },
         { "get_tab_id",         l_pane_get_tab_id },
         { "get_user_vars",      l_pane_get_user_vars },
@@ -3596,7 +3617,7 @@ bool lua_engine_call_key_action(LuaEngine *engine, App *app, int lua_ref,
 }
 
 bool lua_engine_format_tab_title(LuaEngine *engine, const Session *session,
-                                 int index, bool active,
+                                 int index, bool active, uint8_t attention,
                                  char *out, size_t capacity)
 {
     if (!lua_engine_has_hook(engine, LUA_HOOK_FORMAT_TAB_TITLE) ||
@@ -3625,6 +3646,8 @@ bool lua_engine_format_tab_title(LuaEngine *engine, const Session *session,
     lua_setfield(L, -2, "cwd");
     lua_pushboolean(L, session->term.command_running);
     lua_setfield(L, -2, "command_running");
+    push_attention(L, attention);
+    lua_setfield(L, -2, "attention");
     push_user_vars_table(L, &session->term);
     lua_setfield(L, -2, "user_vars");
     begin_budget(engine, LUA_HOOK_BUDGET_NS);

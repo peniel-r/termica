@@ -1,0 +1,144 @@
+name: Release
+
+# Builds and self-tests the Windows release zips on every pull request to
+# main and every push to main or the integration branch. When a push to main
+# carries a version (build.zig.zon) that has no GitHub Release yet, the zips
+# are published as release v<version>. A release is one pull request from
+# docs/improvements-plan to main that bumps .version in build.zig.zon.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, docs/improvements-plan]
+  workflow_dispatch:
+    inputs:
+      replace_assets:
+        description: Re-upload the zips to an existing release of this version
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  ZIG_VERSION: 0.17.1
+
+jobs:
+  package:
+    name: Package (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            target: x86_64-windows-gnu
+            zig: zig-x86_64-windows-0.17.1
+            zig_sha256: b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e
+          - arch: arm64
+            runner: windows-11-arm
+            target: aarch64-windows-gnu
+            zig: zig-aarch64-windows-0.17.1
+            zig_sha256: 4789895bdb1e312a2ea73b2a7c0a0cc8d2ab62ba6976e834a7c54cf443377c15
+    env:
+      ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}\..\zig-global-cache
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # git describe needs history and tags for the build revision.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Cache Zig packages
+        uses: actions/cache@v6
+        with:
+          path: |
+            zig-pkg
+            ${{ env.ZIG_GLOBAL_CACHE_DIR }}
+          key: zig-${{ env.ZIG_VERSION }}-${{ matrix.arch }}-${{ hashFiles('**/build.zig.zon') }}
+          restore-keys: zig-${{ env.ZIG_VERSION }}-${{ matrix.arch }}-
+
+      - name: Install Zig ${{ env.ZIG_VERSION }}
+        id: zig
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP '${{ matrix.zig }}.zip'
+          Invoke-WebRequest "https://ziglang.org/download/$env:ZIG_VERSION/${{ matrix.zig }}.zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne '${{ matrix.zig_sha256 }}') { throw "Zig archive hash mismatch: $hash" }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+          $exe = Join-Path $env:RUNNER_TEMP '${{ matrix.zig }}\zig.exe'
+          & $exe version
+          "path=$exe" >> $env:GITHUB_OUTPUT
+
+      - name: Check generated configuration reference
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: python tools/generate-reference.py --check
+
+      - name: Build, self-test and zip
+        shell: pwsh
+        run: >-
+          ./scripts/package.ps1
+          -Target ${{ matrix.target }}
+          -ZigPath '${{ steps.zig.outputs.path }}'
+          -OutputDir dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: termica-windows-${{ matrix.arch }}
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: package
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create or update the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPLACE: ${{ inputs.replace_assets }}
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' build.zig.zon | head -n1)
+          test -n "$version"
+          tag="v$version"
+          ls -l dist
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ "$REPLACE" = "true" ]; then
+              gh release upload "$tag" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+              echo "Replaced the assets of $tag." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "$tag already exists; nothing published. Bump .version in build.zig.zon to release." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            gh release create "$tag" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "termica $version" \
+              --generate-notes
+            echo "Published $tag." >> "$GITHUB_STEP_SUMMARY"
+          fi

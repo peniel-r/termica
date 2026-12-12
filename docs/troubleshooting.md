@@ -2,6 +2,20 @@
 
 On Windows, Termica requires Windows 10 version 1809 or later; Mica and Acrylic require Windows 11 22H2 or later. Linux needs an X11 or Wayland session, Fontconfig and GIO; macOS uses the app bundle. See the [configuration reference](configuration.md) and [Lua scripting guide](scripting.md) for all settings.
 
+## Start with `termica doctor`
+
+Run `termica doctor` (`termica.exe doctor` on Windows) from any terminal. It checks, without opening a window or starting a shell:
+
+- **Configuration:** whether `termica.lua`, `ui_overrides.toml`, `statusbar.toml` and `top_bar.toml` exist and parse, with the error message when they do not.
+- **PTY:** on Windows, whether the bundled `conpty.dll` + `OpenConsole.exe` (needed for Kitty graphics) or the inbox ConPTY is used; on Linux and macOS, whether a pseudo-terminal can be opened.
+- **Shell:** which program `terminal.shell` or `terminal.command` starts, whether it is on `PATH`, and whether `terminal.cwd` exists.
+- **Shell integration:** whether your PowerShell profile, `~/.bashrc`/`~/.bash_profile`/`~/.profile` or `~/.zshrc` loads the matching script from [`shell/`](../shell/). `cmd.exe` has none; inside WSL it is not checked.
+- **Fonts:** whether the configured face and each fallback resolve to a file.
+- **Backdrop:** whether the configured material is supported on this OS build, or falls back to the drawn panel.
+- **Policies:** OSC 52 clipboard reads, notifications, bell, IPC, and crash diagnostics.
+
+Each line is tagged `[ok]`, `[info]`, `[warn]` or `[FAIL]`; the exit status is `1` when any check fails. The report replaces your home directory with `~` and your user and host names with `<user>` and `<host>`, and prints neither `terminal.env` values nor the Copilot host, so it can be pasted into an issue. Read it before posting anyway.
+
 ## Startup and shells
 
 - If the executable cannot find `ghostty-vt.dll`, keep the DLL from the same build next to `termica.exe`.
@@ -32,6 +46,12 @@ On Windows, Termica requires Windows 10 version 1809 or later; Mica and Acrylic 
 ## Input, clipboard, and notifications
 
 - `Ctrl+V` is sent to the program by default; paste with `Ctrl+Shift+V` or configure a binding in `config.keys`. Key bindings use physical SDL scancodes and exact modifiers. Search has its own overlay shortcuts (`Enter`/`F3`, `Shift+Enter`/`Shift+F3`, `Alt+C`, `Alt+R`, `Escape`).
+- A **Review paste** dialog appears when the clipboard could run a command or hide something: line breaks while the program has not enabled bracketed paste (mode 2004), control characters or escape sequences, bidi text-direction characters, or an embedded end-of-paste marker. It shows a preview with hidden characters made visible (`^[`, `<U+202E>`). **Paste** inserts the text with trailing line breaks removed, so nothing runs (offered only when that is true); **Paste and run** presses Enter afterwards; `Escape` cancels. Multi-line pastes into a shell with bracketed paste go through without a prompt, because the shell does not run them until you press Enter. Escape and other C0 control characters are always replaced with spaces.
+- **Close confirmation:** closing a pane or tab, or quitting, asks first when something is still running there. With shell integration (OSC 133, see [`shell/`](../shell/)) Termica uses the shell's own report: a running command asks, an idle prompt does not. Without it, Termica counts the shell's child processes (the ConPTY job object on Windows, the terminal's foreground process group on POSIX); a shell that always keeps a helper process (some WSL launchers) will then ask every time, and installing shell integration fixes that. Quitting a mux client only detaches, so it never asks. Closes from Lua or IPC scripts and shells that exit on their own never ask.
+- **Drag and drop:** dropping files or folders onto a pane inserts their paths, quoted for that pane's shell and followed by a space, without pressing Enter: PowerShell gets `'C:\a b\it''s.txt'`, cmd and unknown Windows programs `"C:\a b\x.txt"`, bash/zsh `'/a b/it'\''s'`, Git Bash `'C:/a b/x.txt'`, and WSL `'/mnt/c/a b/x.txt'` (paths under `\\wsl$\<distro>` or `\\wsl.localhost\<distro>` become Linux paths). The pane under the pointer receives them and takes focus. Hold `Ctrl` while dropping to open a new tab in the dropped folder (or a file's folder) instead. At most 64 items are inserted per drop; names containing control or text-direction characters, and network paths in a WSL pane, are skipped with a warning. Dropped text (not files) is ignored. Windows does not deliver drops from Explorer to a Termica window running as administrator.
+- **Reopen closed tab** (`reopen_tab`, default `Ctrl+Shift+Alt+T`) restores the last 10 closed tabs with their splits, focus, titles and working directories, at their old position, but with new shells: processes and scrollback are not kept (use the [live mux](multiplexer.md) for that). A pane opened from Lua or IPC with its own program (for example `wsl -d Ubuntu`) and environment restarts that program. In a mux session the tab reopens as a single pane in the directory that had focus.
+- **Attention badges:** a tab you are not looking at gets a dot before its title when one of its panes needs you: red when a command failed (non-zero exit) or a program reported a progress error, accent for a bell or an OSC 9 / OSC 777 notification (shown even when desktop notifications are denied), green when a command finished. Finished commands need shell integration (OSC 133). The dot clears when you look at the pane. `Ctrl+Shift+A` (`next_attention`) jumps to the pane that has waited longest. OSC 9;4 progress draws a thin bar along the tab's bottom edge. The tab bar must be visible (`Ctrl+Shift+H`) to see dots; scripts can read `pane:attention()` or `ctl list-tabs`.
+- **Duplicate tab** (`duplicate_tab`, default `Ctrl+Shift+D`) opens a tab next to the current one running the active pane's program in its folder. **New tab here** (`new_tab_here`, unbound by default) opens the configured shell in that folder. The folder is the one the shell last reported through shell integration (OSC 7 / OSC 9;9); without integration (plain cmd) it is the folder the pane started in. In a mux session both start the configured shell, and the duplicate goes to the end of the tab bar.
 - Applications can capture the mouse; hold `Shift` while selecting or scrolling to take the pointer back. OSC 52 clipboard access and OSC notifications are denied by default; enable them only for trusted programs.
 - On Linux, notifications require a session D-Bus notification service and URL opening requires a working desktop opener. On macOS, run the app bundle and grant notification permission when prompted. Windows Focus Assist or notification settings may suppress alerts.
 
@@ -48,4 +68,4 @@ On Windows, Termica requires Windows 10 version 1809 or later; Mica and Acrylic 
 
 Diagnostics are enabled by default. On Windows, logs and unhandled-exception minidumps are written under `%LOCALAPPDATA%\termica\logs` when possible. To opt out before launching from PowerShell, set `$env:TERMICA_DIAGNOSTICS = '0'`; remove the variable to restore the default.
 
-To report a crash, record the OS version, exact steps, and the output of `termica --version`. **Minidumps can contain private terminal and process memory, secrets, and paths.** Inspect logs and config before sharing and never upload a dump to a public issue; use the [bug report template](../.github/ISSUE_TEMPLATE/bug_report.yml).
+To report a crash, record the OS version, exact steps, and the output of `termica --version` and `termica doctor`. **Minidumps can contain private terminal and process memory, secrets, and paths.** Inspect logs and config before sharing and never upload a dump to a public issue; use the [bug report template](../.github/ISSUE_TEMPLATE/bug_report.yml).

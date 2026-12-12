@@ -28,6 +28,12 @@ body:
       label: Shell and environment
       description: Shell/version, WSL distribution or remote host type if relevant; omit private hostnames.
   - type: textarea
+    id: doctor
+    attributes:
+      label: termica doctor output
+      description: Paste the output of `termica.exe doctor`. It replaces your home directory, user and host names and prints no environment values, but read it before posting.
+      render: text
+  - type: textarea
     id: steps
     attributes:
       label: Steps to reproduce
