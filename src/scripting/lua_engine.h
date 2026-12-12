@@ -83,7 +83,7 @@ bool lua_engine_take_reload_request(LuaEngine *engine);
 /* Invoke the `format-tab-title` hook if registered. Returns true if Lua
  * produced a non-empty string into `out`. */
 bool lua_engine_format_tab_title(LuaEngine *engine, const Session *session,
-                                 int index, bool active,
+                                 int index, bool active, uint8_t attention,
                                  char *out, size_t capacity);
 
 /* Invoke a registered hook passing a single argument pushed by `push_arg`. */

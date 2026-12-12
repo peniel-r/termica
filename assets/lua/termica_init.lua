@@ -68,6 +68,7 @@ termica.action = {
   ReopenTab = "reopen_tab",
   DuplicateTab = "duplicate_tab",
   NewTabHere = "new_tab_here",
+  NextAttention = "next_attention",
   NextTab = "next_tab",
   PrevTab = "prev_tab",
   ToggleTabBar = "toggle_tab_bar",

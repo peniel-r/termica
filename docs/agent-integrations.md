@@ -93,7 +93,7 @@ Pass `--socket <path>` to target a specific instance; otherwise `termica ctl` us
 
 | Tool | Description |
 |---|---|
-| `termica_list_tabs` | List open tabs with `tab_id`, `title`, `cwd`, `command_running`, dimensions, and `user_vars` |
+| `termica_list_tabs` | List open tabs with `tab_id`, `title`, `cwd`, `command_running`, `attention`, dimensions, and `user_vars` |
 | `termica_new_tab` | Open a new tab with optional `command`, `cwd`, `env`, `user_vars`, and `activate` |
 | `termica_close_tab` | Close a tab by `tab_id` |
 | `termica_focus_tab` | Focus a tab by `tab_id` or 1-based `tab_index` |

@@ -138,6 +138,7 @@ static const NamedAction ACTION_NAMES[] = {
     { "reopen_tab",       KEY_ACTION_REOPEN_TAB },
     { "duplicate_tab",    KEY_ACTION_DUPLICATE_TAB },
     { "new_tab_here",     KEY_ACTION_NEW_TAB_HERE },
+    { "next_attention",   KEY_ACTION_NEXT_ATTENTION },
     { "next_tab",         KEY_ACTION_NEXT_TAB },
     { "prev_tab",         KEY_ACTION_PREV_TAB },
     { "toggle_tab_bar",   KEY_ACTION_TOGGLE_TAB_BAR },
@@ -475,6 +476,7 @@ void keys_default(KeyMap *map)
     keys_set(map, SDL_SCANCODE_W,        cs,            KEY_ACTION_CLOSE_TAB);
     keys_set(map, SDL_SCANCODE_T,        csa,           KEY_ACTION_REOPEN_TAB);
     keys_set(map, SDL_SCANCODE_D,        cs,            KEY_ACTION_DUPLICATE_TAB);
+    keys_set(map, SDL_SCANCODE_A,        cs,            KEY_ACTION_NEXT_ATTENTION);
     keys_set(map, SDL_SCANCODE_TAB,      KEY_MOD_CTRL,  KEY_ACTION_NEXT_TAB);
     keys_set(map, SDL_SCANCODE_TAB,      cs,            KEY_ACTION_PREV_TAB);
     keys_set(map, SDL_SCANCODE_H,        cs,            KEY_ACTION_TOGGLE_TAB_BAR);

@@ -138,9 +138,9 @@ and no user has to change their configuration.
 | IP-003 | P1 | **`termica doctor`** | One command reports config parse status, shell integration, ConPTY/PTY, font resolution, backdrop support, and clipboard/notification policy. | S | — | **Done** (`0d1e589`) |
 | IP-004 | P1 | **Drag-and-drop path insertion** | Dropping files inserts shell-quoted absolute paths at the prompt; modifier chooses new tab. | S | — | **Done** (`7c96619`; Explorer drop verified on Windows 11) |
 | IP-005 | P1 | **Duplicate tab and "new tab here"** | New/duplicate tab preserves the active pane's CWD and shell profile. Owns "duplicate" for IP-202 too. | S | — | **Done** (`2e15b11`; verified on Windows 11) |
-| IP-006 | P1 | **Tab attention badges** | Bell, OSC 9 notification, OSC 9;4 progress, and "command finished while unfocused" show a per-tab badge; next-attention chord jumps there. Defines the per-tab attention model that IP-101, IP-108 and IP-203 extend. | S–M | — | Next |
+| IP-006 | P1 | **Tab attention badges** | Bell, OSC 9 notification, OSC 9;4 progress, and "command finished while unfocused" show a per-tab badge; next-attention chord jumps there. Defines the per-tab attention model that IP-101, IP-108 and IP-203 extend. | S–M | — | **Done** (`0e5caaa`; manual check pending) |
 | IP-007 | P2 | **System appearance and theme picker** | Follow OS light/dark automatically; a picker shows theme swatches and applies live. | S | — | Planned |
-| IP-008 | P1 | **Scrollback save/copy** | Save the active pane's scrollback as text or styled HTML; copy uses the same options. Its exporter is reused by IP-205. | S–M | — | Planned |
+| IP-008 | P1 | **Scrollback save/copy** | Save the active pane's scrollback as text or styled HTML; copy uses the same options. Its exporter is reused by IP-205. | S–M | — | Next |
 
 Status values: **Planned**, **Next**, **In progress**, **Done** (with the
 item's commit). Items in later releases are Planned unless marked otherwise.
@@ -218,6 +218,43 @@ Acceptance:
   Lua starts that distro; duplicating a cmd tab after `cd` (no integration)
   opens in the folder it started in; reopen of a closed Lua-spawned tab
   restarts its program.
+
+### IP-006 — Tab attention badges
+
+Design:
+
+- Each pane keeps an attention record: a set of reasons and the order it was
+  first raised. Reasons, highest first: **failed** (a command finished with a
+  non-zero exit status, or OSC 9;4 reported an error), **notification**
+  (OSC 9 / OSC 777, whether or not the desktop notification is allowed),
+  **bell** (BEL), **done** (a command finished, OSC 133).
+- A reason is raised only while the pane is not watched. A pane is watched
+  when the window has input focus and the pane is visible in the active tab
+  of the active workspace. Attention clears as soon as the pane is watched.
+- A tab shows the highest reason among its panes as a coloured dot before
+  its title: red for failed, accent for notification and bell, green for
+  done. A tab whose pane reports OSC 9;4 progress shows a thin bar along its
+  bottom edge (red for error; dimmed for paused, and full width for
+  indeterminate).
+- BEL in a background pane no longer flashes late when the pane is next
+  focused: it is consumed at once and only raises attention.
+- **`next_attention`** (default `Ctrl+Shift+A`) switches to the pane that
+  has waited longest, across tabs and workspaces; a toast says when nothing
+  needs attention.
+- Lua: `pane:attention()` and the `attention` field of `format-tab-title`
+  and `window:get_tabs()` give the highest reason as a string, or `nil`. IPC
+  `list_tabs` reports it as well. This is the model IP-101, IP-108 and
+  IP-203 extend.
+
+Acceptance:
+
+- Self tests: reason priority, raising and clearing, oldest-first choice
+  for `next_attention`, and command-end classification by exit status.
+- Manual check on Windows 11: `sleep 3; exit 1` style commands in a
+  background tab give a red dot, a successful one a green dot; `printf
+  '\a'` and an OSC 9 notification from a background tab give an accent dot;
+  `Ctrl+Shift+A` jumps there and the dot clears; an OSC 9;4 progress
+  sequence draws the bar.
 
 ### v0.3.x exit criteria
 
