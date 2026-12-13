@@ -182,6 +182,12 @@ pub fn build(b: *std.Build) !void {
         .install_dir = .prefix,
         .install_subdir = "integrations",
     });
+    // Shell integration scripts, dot-sourced from the user's profile.
+    b.installDirectory(.{
+        .source_dir = b.path("shell"),
+        .install_dir = .prefix,
+        .install_subdir = "shell",
+    });
     @import("graphics").installLicenses(b, graphics);
 
     const installed_exe: std.Build.LazyPath = .{ .relative = .{
