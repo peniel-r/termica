@@ -32,6 +32,7 @@
 #include "shell_path.h"
 #include "spawn_profile.h"
 #include "attention.h"
+#include "export.h"
 #include "copilot_poll.h"
 #include "settings.h"
 #include "statusbar.h"
@@ -3223,6 +3224,15 @@ static void test_tabs(void)
     check(keys_lookup(&map, SDL_SCANCODE_A,
                       SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) == KEY_ACTION_NEXT_ATTENTION,
           "Ctrl+Shift+A jumps to the next attention by default");
+    check(keys_lookup(&map, SDL_SCANCODE_S,
+                      SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) == KEY_ACTION_SAVE_SCROLLBACK,
+          "Ctrl+Shift+S saves the scrollback by default");
+    check(keys_lookup(&map, SDL_SCANCODE_C,
+                      SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT | SDL_KMOD_LALT) ==
+              KEY_ACTION_COPY_SCROLLBACK &&
+              keys_lookup(&map, SDL_SCANCODE_C, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) ==
+              KEY_ACTION_COPY,
+          "Ctrl+Shift+Alt+C copies the scrollback; Ctrl+Shift+C still copies");
     check(keys_lookup(&map, SDL_SCANCODE_RIGHT, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) ==
                   KEY_ACTION_SPLIT_RIGHT &&
               keys_lookup(&map, SDL_SCANCODE_DOWN, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) ==
@@ -3404,6 +3414,39 @@ static void test_user_vars_and_readback(void)
           "term_screen_text respects max_lines tail slicing");
     free(text);
 
+    /* Scrollback export (IP-008): push line-one out of the viewport. */
+    for (int i = 0; i < 200; i++) {
+        char line[32];
+        snprintf(line, sizeof line, "\r\nfiller-%03d", i);
+        term_write_text(&term, line);
+    }
+    term_write_text(&term, "\r\n\x1b[31mred\x1b[0m <&> \xe4\xb8\xad");
+    text = term_export(&term, TERM_EXPORT_ALL, false, &len);
+    check(text && len == strlen(text) && strstr(text, "line-one") &&
+              strstr(text, "filler-199") && strstr(text, "red <&> \xe4\xb8\xad"),
+          "export: all covers the scrollback and the screen as text");
+    free(text);
+    text = term_export(&term, TERM_EXPORT_VISIBLE, false, &len);
+    check(text && !strstr(text, "line-one") && strstr(text, "filler-199"),
+          "export: visible covers only the viewport");
+    free(text);
+    term_selection_clear(&term);
+    check(term_export(&term, TERM_EXPORT_SELECTION, false, &len) == NULL && len == 0,
+          "export: no selection exports nothing");
+    text = term_export(&term, TERM_EXPORT_ALL, true, &len);
+    check(text && strstr(text, "line-one") && strstr(text, "var(--vt-palette-1)") &&
+              strstr(text, "&lt;&amp;&gt;"),
+          "export: HTML keeps colours and escapes text");
+    free(text);
+    {
+        uint8_t fg[3], bg[3];
+        ColorScheme scheme;
+        check(colors_preset(&scheme, "dark") &&
+                  (term_set_colors(&term, &scheme), term_export_colors(&term, fg, bg)) &&
+                  fg[0] == scheme.foreground.r && bg[2] == scheme.background.b,
+              "export: the theme's default colours can be read");
+    }
+
     term_free(&term);
 }
 
@@ -3532,6 +3575,7 @@ int term_selftest(void)
     failure_count += shell_path_selftest();
     failure_count += spawn_profile_selftest();
     failure_count += attention_selftest();
+    failure_count += export_selftest();
     failure_count += diagnostics_selftest();
     failure_count += glyph_atlas_selftest();
     failure_count += resources_selftest();

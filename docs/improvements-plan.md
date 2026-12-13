@@ -139,8 +139,8 @@ and no user has to change their configuration.
 | IP-004 | P1 | **Drag-and-drop path insertion** | Dropping files inserts shell-quoted absolute paths at the prompt; modifier chooses new tab. | S | — | **Done** (`7c96619`; Explorer drop verified on Windows 11) |
 | IP-005 | P1 | **Duplicate tab and "new tab here"** | New/duplicate tab preserves the active pane's CWD and shell profile. Owns "duplicate" for IP-202 too. | S | — | **Done** (`2e15b11`; verified on Windows 11) |
 | IP-006 | P1 | **Tab attention badges** | Bell, OSC 9 notification, OSC 9;4 progress, and "command finished while unfocused" show a per-tab badge; next-attention chord jumps there. Defines the per-tab attention model that IP-101, IP-108 and IP-203 extend. | S–M | — | **Done** (`0e5caaa`; manual check passed; fixes `17f3238` pwsh exit code, `6258b97` progress clears at command end) |
-| IP-007 | P2 | **System appearance and theme picker** | Follow OS light/dark automatically; a picker shows theme swatches and applies live. | S | — | Planned |
-| IP-008 | P1 | **Scrollback save/copy** | Save the active pane's scrollback as text or styled HTML; copy uses the same options. Its exporter is reused by IP-205. | S–M | — | Next |
+| IP-007 | P2 | **System appearance and theme picker** | Follow OS light/dark automatically; a picker shows theme swatches and applies live. | S | — | Next |
+| IP-008 | P1 | **Scrollback save/copy** | Save the active pane's scrollback as text or styled HTML; copy uses the same options. Its exporter is reused by IP-205. | S–M | — | **Done** (`6a3c602`; manual check pending) |
 
 Status values: **Planned**, **Next**, **In progress**, **Done** (with the
 item's commit). Items in later releases are Planned unless marked otherwise.
@@ -255,6 +255,51 @@ Acceptance:
   '\a'` and an OSC 9 notification from a background tab give an accent dot;
   `Ctrl+Shift+A` jumps there and the dot clears; an OSC 9;4 progress
   sequence draws the bar.
+
+### IP-008 — Scrollback save/copy
+
+Design:
+
+- One exporter, `term_export(term, scope, format)`, built on libghostty's
+  formatter. Scopes: **all** (scrollback and screen), **visible** (the
+  viewport) and **selection**. Formats: **text** (UTF-8, trailing spaces
+  trimmed, soft-wrapped lines kept as the rows that were shown) and **html**
+  (a standalone UTF-8 page: the formatter's styled cells inside a `<pre>`,
+  with the pane's font family, background and foreground colours, and the
+  tab title as the page title). IP-205 reuses it.
+- **`save_scrollback`** (default `Ctrl+Shift+S`): takes a snapshot of the
+  active pane's whole buffer, in both formats, then opens the system save
+  dialog with *Text (`.txt`)* and *HTML (`.html`)* filters and a suggested
+  name `termica-<yyyymmdd-hhmmss>.txt` in the Documents folder. An `.htm` or
+  `.html` name, or the HTML filter, saves HTML; anything else saves text. A
+  name with no extension gets the filter's. A toast reports the saved path
+  or the error; cancel does nothing. Only one dialog is open at a time.
+- The snapshot is taken when the action runs, so output arriving while the
+  dialog is open is not included, and closing the pane meanwhile does not
+  lose the save. The dialog's answer comes back on the main thread.
+- **`copy_scrollback`** (default `Ctrl+Shift+Alt+C`): puts the whole buffer
+  on the clipboard as text. On Windows the same clipboard entry also carries
+  the HTML version (`HTML Format`), so rich editors paste the colours and
+  plain editors paste text. A toast reports the number of lines copied.
+- Lua: `pane:export_text{format = "text" | "html", scope = "all" |
+  "visible" | "selection"}` returns the string (nil when the scope is
+  empty); `act.SaveScrollback` and `act.CopyScrollback`.
+- Files are written as UTF-8 without a BOM, through a temporary file in the
+  same folder that replaces the target only when complete.
+- Mux replicas export what the local replica holds.
+
+Acceptance:
+
+- Self tests: text export of scrollback plus screen, visible and selection
+  scopes; HTML is a complete page that escapes `<`, `>`, `&` and keeps
+  colours, bold and underline; a wide character and a wrapped line export
+  correctly; the save-format choice from name and filter; the CF_HTML header
+  offsets are correct; writing replaces the target only on success.
+- Exporting 10,000 lines takes under 250 ms in a release build.
+- Manual check on Windows 11: `Ctrl+Shift+S` saves a coloured `ls`/`git
+  log` output as `.txt` and `.html` (the HTML opens in a browser with
+  colours); `Ctrl+Shift+Alt+C` then paste into Notepad gives text and into
+  Word gives colours.
 
 ### v0.3.x exit criteria
 

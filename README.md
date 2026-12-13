@@ -78,6 +78,8 @@ return config
 | `Ctrl+Shift+Alt+T` | Reopen the last closed tab (same splits and directories, new shells) |
 | `Ctrl+Shift+D` | Duplicate the tab: same program and folder, next to it |
 | `Ctrl+Shift+A` | Jump to the tab that needs attention (failed or finished command, bell, notification) |
+| `Ctrl+Shift+S` | Save the pane's scrollback as text or HTML |
+| `Ctrl+Shift+Alt+C` | Copy the pane's scrollback (with colours in rich editors) |
 | `Ctrl+Shift+→` / `Ctrl+Shift+↓` | Split the pane right / down |
 | `Alt+Shift+Arrow` | Move focus to the pane in that direction |
 | `Ctrl+Alt+Shift+Arrow` | Resize the pane |

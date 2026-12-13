@@ -15,6 +15,7 @@
 #include "cava.h"
 #include "closed_tabs.h"
 #include "drop.h"
+#include "export.h"
 #include "git.h"
 #include "glass.h"
 #include "glyph.h"
@@ -269,6 +270,13 @@ uint8_t app_tab_attention(const App *app, int index);
 bool app_tab_progress(const App *app, int index, GhosttyTerminalProgressState *state,
                       int8_t *progress);
 bool app_next_attention(App *app);
+/* IP-008: the active pane's whole buffer to a file through the save dialog,
+ * or to the clipboard (text, plus HTML on Windows). app_export_pane gives a
+ * pane's scope as text or a standalone HTML page; the caller frees it. */
+void app_save_scrollback(App *app);
+void app_copy_scrollback(App *app);
+char *app_export_pane(App *app, Session *s, TermExportScope scope,
+                      ExportFormat format, size_t *out_length);
 Session *app_session_by_tab_id(const App *app, uint64_t id, int *index);
 bool app_focus_tab_id(App *app, uint64_t id);
 bool app_close_tab_id(App *app, uint64_t id);

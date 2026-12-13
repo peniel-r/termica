@@ -2209,6 +2209,40 @@ static int l_pane_get_screen_text(lua_State *L)
     return 1;
 }
 
+/* IP-008: pane:export_text{format = "text"|"html", scope = "all"|"visible"|
+ * "selection"}. Text by default, over the whole buffer; nil when the scope
+ * holds nothing. */
+static int l_pane_export_text(lua_State *L)
+{
+    static const char *const formats[] = { "text", "html", nullptr };
+    static const char *const scopes[] = { "all", "visible", "selection", nullptr };
+    LuaPaneProxy *p = check_pane_proxy(L, 1);
+    int format = 0, scope = 0;
+    size_t len = 0;
+    char *text;
+
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        lua_getfield(L, 2, "format");
+        format = luaL_checkoption(L, -1, "text", formats);
+        lua_getfield(L, 2, "scope");
+        scope = luaL_checkoption(L, -1, "all", scopes);
+        lua_pop(L, 2);
+    }
+    text = app_export_pane(p->app, p->session,
+                           scope == 1 ? TERM_EXPORT_VISIBLE
+                           : scope == 2 ? TERM_EXPORT_SELECTION : TERM_EXPORT_ALL,
+                           format == 1 ? EXPORT_FORMAT_HTML : EXPORT_FORMAT_TEXT,
+                           &len);
+    if (text) {
+        lua_pushlstring(L, text, len);
+        free(text);
+    } else {
+        lua_pushnil(L);
+    }
+    return 1;
+}
+
 static void register_proxy_metatables(lua_State *L)
 {
     static const luaL_Reg win_methods[] = {
@@ -2247,6 +2281,7 @@ static void register_proxy_metatables(lua_State *L)
         { "set_user_var",       l_pane_set_user_var },
         { "get_selection",      l_pane_get_selection },
         { "get_visible_text",   l_pane_get_visible_text },
+        { "export_text",        l_pane_export_text },
         { "get_screen_text",    l_pane_get_screen_text },
         { nullptr, nullptr }
     };
