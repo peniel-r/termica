@@ -30,13 +30,21 @@ if ($__termica_prev) {
 }
 
 function global:prompt {
+    # Read the result first: any statement here would overwrite $?.
+    $ok = $?
+    $native = $global:LASTEXITCODE
     $out = ''
 
     # The previous command finished: report its exit code (D;code).
+    # $LASTEXITCODE keeps the last *native* exit code until another native
+    # program runs, so it is only trusted when the command failed ($? false);
+    # otherwise `cmd /c exit 1` followed by `echo ok` would report 1 again.
     if ($Global:__termica_ran) {
         $code = 0
-        if ($null -ne $global:LASTEXITCODE) { $code = $global:LASTEXITCODE }
-        elseif (-not $?) { $code = 1 }
+        if (-not $ok) {
+            $code = 1
+            if ($null -ne $native -and $native -ne 0) { $code = $native }
+        }
         $out += "$esc]133;D;$code$bell"
         $Global:__termica_ran = $false
     }
