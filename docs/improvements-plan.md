@@ -362,47 +362,89 @@ Acceptance:
 **Goal:** use the semantic data the terminal already receives to make commands
 visible, navigable, and shareable.
 
-| ID | P | Item | Acceptance signal | Effort | Depends on |
-|---|---|---|---|---|---|
-| IP-101 | P0 | **Program status (OSC 7501)** | Per-pane status records drive tab badges, progress rings, taskbar progress, and "needs attention" notifications. | M | IP-006 |
-| IP-102 | P0 | **Command blocks (OSC 133)** | Each command becomes a block with prompt, command, output, exit status, error, and duration; jump, copy, collapse, and rerun work. | M–L | IP-001 (rerun confirmation) |
-| IP-103 | P1 | **Command palette** | `Ctrl+Shift+P` opens a fuzzy palette over actions, themes, profiles, sessions, workspaces, tabs, recent CWDs, and Lua commands. | M | — |
-| IP-104 | P1 | **File-path hyperlinks and editor jump** | `path:line:column` under the pointer is linkable and opens the configured editor at the right location. | S–M | Shell integration (OSC 7) for relative paths |
-| IP-105 | P1 | **Keyboard copy mode and hints** | Keyboard-only selection, prompt navigation, yank, and labelled hints for links/paths work without a mouse. | M | — |
-| IP-106 | P2 | **Global search** | Search across tabs and panes with result previews; filters for command output and failures. | M | IP-102 |
-| IP-107 | P2 | **Broadcast input** | Selected panes receive the same input, with a visible group indicator and an easy off switch. | S–M | — |
-| IP-108 | P1 | **Agent attention routing** | OSC 7501 `blocked` records notify and focus the right pane; "next attention" cycles pending work. | S–M | IP-006, IP-101 |
-| IP-109 | P2 | **Selection file actions** | Copy path, reveal in file manager, and open in editor for a selected path or URL. | S–M | IP-104 |
+| ID | P | Item | Acceptance signal | Effort | Depends on | Status |
+|---|---|---|---|---|---|---|
+| IP-101 | P0 | **Program status (OSC 7501)** | Per-pane status records drive tab badges, progress rings, taskbar progress, and "needs attention" notifications. | M | IP-006 | In progress |
+| IP-102 | P0 | **Command blocks (OSC 133)** | Each command becomes a block with prompt, command, output, exit status, error, and duration; jump, copy, collapse, and rerun work. | M–L | IP-001 (rerun confirmation) | — |
+| IP-103 | P1 | **Command palette** | `Ctrl+Shift+P` opens a fuzzy palette over actions, themes, profiles, sessions, workspaces, tabs, recent CWDs, and Lua commands. | M | — | — |
+| IP-104 | P1 | **File-path hyperlinks and editor jump** | `path:line:column` under the pointer is linkable and opens the configured editor at the right location. | S–M | Shell integration (OSC 7) for relative paths | — |
+| IP-105 | P1 | **Keyboard copy mode and hints** | Keyboard-only selection, prompt navigation, yank, and labelled hints for links/paths work without a mouse. | M | — | — |
+| IP-106 | P2 | **Global search** | Search across tabs and panes with result previews; filters for command output and failures. | M | IP-102 | — |
+| IP-107 | P2 | **Broadcast input** | Selected panes receive the same input, with a visible group indicator and an easy off switch. | S–M | — | — |
+| IP-108 | P1 | **Agent attention routing** | OSC 7501 `blocked` records notify and focus the right pane; "next attention" cycles pending work. | S–M | IP-006, IP-101 | — |
+| IP-109 | P2 | **Selection file actions** | Copy path, reveal in file manager, and open in editor for a selected path or URL. | S–M | IP-104 | — |
 
 ### IP-101 — Program status (OSC 7501)
 
-`libghostty-vt` already parses OSC 7501 and exposes
-`GhosttyTerminalProgramStatus` with `state`, `kind`, `progress`, `id`, `app`,
-`title`, and `message`. Termica currently registers the progress callback but
-not `GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS`.
+`libghostty-vt` parses OSC 7501 and calls `GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS`
+with a `GhosttyTerminalProgramStatus` (`state`, `kind`, `progress`, `id`,
+`app`, `title`, `message`). It stores nothing: the record rules in its header
+are the application's job. Registering the callback also makes termica answer
+the support query `ESC ] 7501 ; ? ST`.
 
 Design:
 
-- Register the callback in `src/term/term.c`; copy all strings immediately.
-- Keep a bounded record map per pane (spec suggests 64–256 records): `id`,
-  state, kind, progress, app, title, message, updated tick, parent relation.
-- Clear `working`/`blocked` records on a new prompt or program exit; keep
-  `done`/`error` until the pane is focused.
-- Feed the per-tab attention model from IP-006 rather than adding a second
-  badge path.
-- Render: tab badge/ring, pane header or status-bar message, taskbar progress,
-  and a notification only for `blocked` or `error` while unfocused.
-- Sanitize bidi/control characters and never treat `title`/`message` as markup.
-- Expose `program-status-changed` to Lua with a read-only snapshot.
+- **Model.** A pure module `src/term/program_status.{h,c}` (no SDL, unit
+  tested like `attention`). Each pane keeps up to **64** records, allocated on
+  the first report. A record holds `id` (127 bytes), `app` (63), `title`
+  (127), `message` (255), state, kind, progress and an update sequence. Text
+  is cut on a UTF-8 boundary.
+- **Rules** (from the libghostty header): a report replaces its record
+  completely; `clear` removes the id and every `id/...` beneath it, and an
+  empty id removes all; a record without `app` shows its nearest ancestor's;
+  a new record over the cap evicts the least recently updated one.
+- **Lifetime.** A primary prompt start (OSC 133 A) removes `working`,
+  `blocked` and `idle` records. `done` and `error` stay until seen: they are
+  removed when the pane becomes watched after being unwatched (window focused,
+  pane visible in the active tab), or when the next command starts (OSC 133
+  C). A full reset arrives as a clear from the library.
+- **Sanitising, once, on store.** Bidi controls (U+061C, U+200E–U+200F,
+  U+202A–U+202E, U+2066–U+2069) and zero-width characters (U+200B–U+200D,
+  U+2060, U+FEFF) are removed, so the tab, status bar, notification and Lua
+  all see the same clean text. Text is never markup.
+- **Attention (IP-006).** A new reason `ATTENTION_BLOCKED`, the highest, with
+  an amber dot and the Lua name `"blocked"`. A record entering `blocked`
+  raises it, `error` raises `ATTENTION_FAILED`, `done` raises
+  `ATTENTION_DONE`, through the existing `update_attention` (watched panes
+  raise nothing). No second badge path.
+- **Progress.** A pane's progress is its OSC 9;4 report when it has one;
+  otherwise its most urgent record (blocked > error > working > done > idle,
+  newest first): `blocked` shows as paused, `error` as error, `working` as a
+  percentage or indeterminate. This drives the existing tab progress bar (the
+  "ring") and the taskbar for the active pane; no new drawing.
+- **Status bar.** A built-in `$program_status` module shows the most urgent
+  record as `app: message` (the title, then the state word, when there is no
+  message), with `style`, `style_warning` (blocked) and `style_critical`
+  (error). It is empty when there are no records, and joins the default
+  `right_format`.
+- **Notifications.** While the window is not focused, a record entering
+  `blocked` or `error` shows a desktop notification titled
+  `termica · Tab N` with `app: message`, at most one per pane per 5 seconds.
+  `config.program_status_notifications = false` turns it off. In a shared
+  session only the controller notifies, as for OSC 9.
+- **Lua.** `termica.on("program-status-changed", fn(window, pane, records))`
+  runs at most once per pane per output batch, and `pane:program_status()`
+  returns the same snapshot: an array sorted by id of `{ id, app, title,
+  message, state, kind, progress, updated_ms }` (`kind` and `progress` are
+  nil when absent, `app` is the inherited one).
+- **Shared panes.** Mux replicas parse the same stream into their own `Term`,
+  so they keep records too.
+- **Manual fixture.** `tools/program-status-demo.ps1` emits working with
+  progress, blocked:permission, done, error and clear, with pauses.
 
 Acceptance:
 
-- A fixture program emitting `working` with progress, `blocked:permission`,
-  `done`, and `error` updates the correct tab and pane.
-- A clear report removes the record and its descendants; the cap evicts the
-  least recently updated record.
-- 1,000 rapid reports do not stall the event loop or grow memory without bound.
-- The payload passed to Lua and notifications is sanitized.
+- Self tests feed OSC 7501 bytes into a real `Term`: working 40% shows as a
+  40% tab bar and taskbar state; blocked:permission in a background tab gives
+  the amber badge; done and error give the green and red badges.
+- A clear removes the record and its descendants; the 65th record evicts the
+  least recently updated; a prompt start removes working and blocked records
+  and keeps done and error until the pane is watched.
+- 1,000 reports in one write are handled in under 50 ms in a release build,
+  with no more than 64 records and one Lua event.
+- The text given to the tab, status bar, Lua and notifications has bidi and
+  zero-width characters removed.
+- The support query gets a reply.
 
 ### IP-102 — Command blocks (OSC 133)
 
