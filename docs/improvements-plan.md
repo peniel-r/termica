@@ -362,47 +362,90 @@ Acceptance:
 **Goal:** use the semantic data the terminal already receives to make commands
 visible, navigable, and shareable.
 
-| ID | P | Item | Acceptance signal | Effort | Depends on |
-|---|---|---|---|---|---|
-| IP-101 | P0 | **Program status (OSC 7501)** | Per-pane status records drive tab badges, progress rings, taskbar progress, and "needs attention" notifications. | M | IP-006 |
-| IP-102 | P0 | **Command blocks (OSC 133)** | Each command becomes a block with prompt, command, output, exit status, error, and duration; jump, copy, collapse, and rerun work. | M–L | IP-001 (rerun confirmation) |
-| IP-103 | P1 | **Command palette** | `Ctrl+Shift+P` opens a fuzzy palette over actions, themes, profiles, sessions, workspaces, tabs, recent CWDs, and Lua commands. | M | — |
-| IP-104 | P1 | **File-path hyperlinks and editor jump** | `path:line:column` under the pointer is linkable and opens the configured editor at the right location. | S–M | Shell integration (OSC 7) for relative paths |
-| IP-105 | P1 | **Keyboard copy mode and hints** | Keyboard-only selection, prompt navigation, yank, and labelled hints for links/paths work without a mouse. | M | — |
-| IP-106 | P2 | **Global search** | Search across tabs and panes with result previews; filters for command output and failures. | M | IP-102 |
-| IP-107 | P2 | **Broadcast input** | Selected panes receive the same input, with a visible group indicator and an easy off switch. | S–M | — |
-| IP-108 | P1 | **Agent attention routing** | OSC 7501 `blocked` records notify and focus the right pane; "next attention" cycles pending work. | S–M | IP-006, IP-101 |
-| IP-109 | P2 | **Selection file actions** | Copy path, reveal in file manager, and open in editor for a selected path or URL. | S–M | IP-104 |
+| ID | P | Item | Acceptance signal | Effort | Depends on | Status |
+|---|---|---|---|---|---|---|
+| IP-101 | P0 | **Program status (OSC 7501)** | Per-pane status records drive tab badges, progress rings, taskbar progress, and "needs attention" notifications. | M | IP-006 | **Done** (`01fd32d`; manual check passed; icons and scrolling `bb8e0ee` pending) |
+| IP-102 | P0 | **Command blocks (OSC 133)** | Each command becomes a block with prompt, command, output, exit status, error, and duration; jump, copy, collapse, and rerun work. | M–L | IP-001 (rerun confirmation) | **Done** (`e74054a`; `tools/verify-v0.4.ps1` passes; user check pending) |
+| IP-103 | P1 | **Command palette** | `Ctrl+Shift+P` opens a fuzzy palette over actions, themes, profiles, sessions, workspaces, tabs, recent CWDs, and Lua commands. | M | — | **Done** (`4c1f464`; `tools/verify-v0.4.ps1` passes; user check pending) |
+| IP-104 | P1 | **File-path hyperlinks and editor jump** | `path:line:column` under the pointer is linkable and opens the configured editor at the right location. | S–M | Shell integration (OSC 7) for relative paths | **Done** (`078df90`; `tools/verify-v0.4.ps1` passes; user check pending) |
+| IP-105 | P1 | **Keyboard copy mode and hints** | Keyboard-only selection, prompt navigation, yank, and labelled hints for links/paths work without a mouse. | M | — | **Done** (`4597510`; `tools/verify-v0.4.ps1` passes; user check pending) |
+| IP-106 | P2 | **Global search** | Search across tabs and panes with result previews; filters for command output and failures. | M | IP-102 | — |
+| IP-107 | P2 | **Broadcast input** | Selected panes receive the same input, with a visible group indicator and an easy off switch. | S–M | — | — |
+| IP-108 | P1 | **Agent attention routing** | OSC 7501 `blocked` records notify and focus the right pane; "next attention" cycles pending work. | S–M | IP-006, IP-101 | **Done** (`bc6769f`; `tools/verify-v0.4.ps1` passes; user check pending) |
+| IP-109 | P2 | **Selection file actions** | Copy path, reveal in file manager, and open in editor for a selected path or URL. | S–M | IP-104 | — |
 
 ### IP-101 — Program status (OSC 7501)
 
-`libghostty-vt` already parses OSC 7501 and exposes
-`GhosttyTerminalProgramStatus` with `state`, `kind`, `progress`, `id`, `app`,
-`title`, and `message`. Termica currently registers the progress callback but
-not `GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS`.
+`libghostty-vt` parses OSC 7501 and calls `GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS`
+with a `GhosttyTerminalProgramStatus` (`state`, `kind`, `progress`, `id`,
+`app`, `title`, `message`). It stores nothing: the record rules in its header
+are the application's job. Registering the callback also makes termica answer
+the support query `ESC ] 7501 ; ? ST`.
 
 Design:
 
-- Register the callback in `src/term/term.c`; copy all strings immediately.
-- Keep a bounded record map per pane (spec suggests 64–256 records): `id`,
-  state, kind, progress, app, title, message, updated tick, parent relation.
-- Clear `working`/`blocked` records on a new prompt or program exit; keep
-  `done`/`error` until the pane is focused.
-- Feed the per-tab attention model from IP-006 rather than adding a second
-  badge path.
-- Render: tab badge/ring, pane header or status-bar message, taskbar progress,
-  and a notification only for `blocked` or `error` while unfocused.
-- Sanitize bidi/control characters and never treat `title`/`message` as markup.
-- Expose `program-status-changed` to Lua with a read-only snapshot.
+- **Model.** A pure module `src/term/program_status.{h,c}` (no SDL, unit
+  tested like `attention`). Each pane keeps up to **64** records, allocated on
+  the first report. A record holds `id` (128 bytes, the spec's limit), `app` (63), `title`
+  (127), `message` (255), state, kind, progress and an update sequence. Longer
+  titles and messages (the spec allows 192 and 2048 bytes) are cut on a UTF-8
+  boundary, which the spec permits.
+- **Rules** (from the libghostty header): a report replaces its record
+  completely; `clear` removes the id and every `id/...` beneath it, and an
+  empty id removes all; a record without `app` shows its nearest ancestor's;
+  a new record over the cap evicts the least recently updated one.
+- **Lifetime.** A primary prompt start (OSC 133 A) removes `working`,
+  `blocked` and `idle` records. `done` and `error` stay until seen: they are
+  removed when the pane becomes watched after being unwatched (window focused,
+  pane visible in the active tab), or when the next command starts (OSC 133
+  C). A full reset arrives as a clear from the library.
+- **Sanitising, once, on store.** Bidi controls (U+061C, U+200E–U+200F,
+  U+202A–U+202E, U+2066–U+2069) and zero-width characters (U+200B–U+200D,
+  U+2060, U+FEFF) are removed, so the tab, status bar, notification and Lua
+  all see the same clean text. Text is never markup.
+- **Attention (IP-006).** A new reason `ATTENTION_BLOCKED`, the highest, with
+  an amber dot and the Lua name `"blocked"`. A record entering `blocked`
+  raises it, `error` raises `ATTENTION_FAILED`, `done` raises
+  `ATTENTION_DONE`, through the existing `update_attention` (watched panes
+  raise nothing). No second badge path.
+- **Progress.** A pane's progress is its OSC 9;4 report when it has one;
+  otherwise its most urgent record (blocked > error > working > done > idle,
+  newest first): `blocked` shows as paused, `error` as error, `working` as a
+  percentage or indeterminate. This drives the existing tab progress bar (the
+  "ring") and the taskbar for the active pane; no new drawing.
+- **Status bar.** A built-in `$program_status` module shows the most urgent
+  record as `app: message` (the title, then the state word, when there is no
+  message), with `style`, `style_warning` (blocked) and `style_critical`
+  (error). It is empty when there are no records, and joins the default
+  `right_format`.
+- **Notifications.** While the window is not focused, a record entering
+  `blocked` or `error` shows a desktop notification titled
+  `termica · Tab N` with `app: message`, at most one per pane per 5 seconds.
+  `config.program_status_notifications = false` turns it off. In a shared
+  session only the controller notifies, as for OSC 9.
+- **Lua.** `termica.on("program-status-changed", fn(window, pane, records))`
+  runs at most once per pane per output batch, and `pane:program_status()`
+  returns the same snapshot: an array sorted by id of `{ id, app, title,
+  message, state, kind, progress, updated_ms }` (`kind` and `progress` are
+  nil when absent, `app` is the inherited one).
+- **Shared panes.** Mux replicas parse the same stream into their own `Term`,
+  so they keep records too.
+- **Manual fixture.** `tools/program-status-demo.ps1` emits working with
+  progress, blocked:permission, done, error and clear, with pauses.
 
 Acceptance:
 
-- A fixture program emitting `working` with progress, `blocked:permission`,
-  `done`, and `error` updates the correct tab and pane.
-- A clear report removes the record and its descendants; the cap evicts the
-  least recently updated record.
-- 1,000 rapid reports do not stall the event loop or grow memory without bound.
-- The payload passed to Lua and notifications is sanitized.
+- Self tests feed OSC 7501 bytes into a real `Term`: working 40% shows as a
+  40% tab bar and taskbar state; blocked:permission in a background tab gives
+  the amber badge; done and error give the green and red badges.
+- A clear removes the record and its descendants; the 65th record evicts the
+  least recently updated; a prompt start removes working and blocked records
+  and keeps done and error until the pane is watched.
+- 1,000 reports in one write are handled in under 50 ms in a release build,
+  with no more than 64 records and one Lua event.
+- The text given to the tab, status bar, Lua and notifications has bidi and
+  zero-width characters removed.
+- The support query gets a reply.
 
 ### IP-102 — Command blocks (OSC 133)
 
@@ -423,6 +466,13 @@ Design:
 - Rerun must refuse while a command is running or an alternate screen is active,
   and must confirm multi-line commands through the IP-001 paste guard dialog.
 - Expose block snapshots to Lua for custom UIs.
+- As built: the PowerShell integration sends the command with `133;C`
+  (`cmdline_url`); libghostty drops an OSC longer than about 2 KiB, which
+  would also lose the command's start, so a command whose encoded form is
+  over 1,900 bytes is sent without it and read from the screen. A command
+  longer than 1 KiB is stored cut and never rerun. Folding keeps the
+  prompt in place and slides earlier rows down; those rows are painted from
+  grid references, without the row cache.
 
 Acceptance:
 
@@ -498,6 +548,99 @@ Acceptance:
 - Hint labels never overlap or leave the viewport.
 - Screen-reader focus order is defined for the overlay.
 
+### IP-108 — Agent attention routing
+
+IP-006 gives each pane attention reasons and `next_attention`; IP-101 adds
+`blocked`. This item makes a waiting program hard to miss and quick to reach.
+
+Design:
+
+- **Order.** `next_attention` (`Ctrl+Shift+A`) picks the most urgent reason
+  first (blocked > failed > notification > bell > done), then the pane that
+  has waited longest. When no pane has attention, it cycles through panes
+  whose most urgent OSC 7501 record is still `blocked` (pending work), in
+  layout order, starting after the active pane. A toast still says when
+  nothing is pending.
+- **In-window routing.** While the window is focused, a background pane
+  entering `blocked` shows an in-app toast, `Tab N · app: message —
+  Ctrl+Shift+A` (the chord is the current binding). The amber tab dot alone
+  is invisible when the tab bar is hidden.
+- **Notification click.** A desktop notification from OSC 7501 (and from
+  OSC 9/777) remembers its pane. Clicking it raises the window and focuses
+  that pane, through the toast's WinRT `Activated` event. A pane that has
+  closed since is ignored.
+- **Lua.** `window:pending_attention()` returns the panes `next_attention`
+  would visit, in order, as `{ pane, reason, waited_ms }`.
+
+Acceptance:
+
+- Self tests: ordering (blocked before an older failure), cycling through
+  still-blocked panes, and the click route for a live and a closed pane.
+- A background `blocked` record while focused shows the routing toast; while
+  unfocused it shows one desktop notification naming the tab.
+
+### v0.4 decisions (2026-12-13)
+
+The items above stay as written; these choices fill in what they left open.
+
+- **IP-102 blocks.** Each pane keeps a ring of the last 512 blocks. Every
+  OSC 133 step anchors a libghostty tracked grid reference at the cursor, so
+  rows follow scrolling, pruning and reflow without rescans; a block whose
+  anchors no longer resolve is dropped. The command text is the shell's
+  (`133;C;cmdline_url=`, now sent by `termica-pwsh.ps1`) or, without it, the
+  grid text between input start and output start, cut at 1 KiB. A block has
+  states prompt, input, running, done. Status shows as a 3 px bar left of the
+  rows (green success, red failure, grey unknown exit). Hovering a prompt row
+  shows *copy command*, *copy output*, *copy all*, *rerun* and *fold*.
+  Actions: `prev_prompt` / `next_prompt` (`Ctrl+Alt+PageUp` /
+  `Ctrl+Alt+PageDown`), and unbound `copy_last_command`,
+  `copy_last_output`, `copy_last_failure`, `rerun_last_command`,
+  `fold_successful` and `unfold_all` (all in the palette). Folding is per
+  block and never automatic: a folded block draws as one summary row
+  (`▸ 120 lines · exit 0 · 2.1 s`) and the rows above move down to fill the
+  space, read from scrollback. `fold_successful` leaves failures open. Lua:
+  `pane:blocks()` and the `command-finished` event.
+- **IP-103 palette.** Native C overlay (`Ctrl+Shift+P`) drawn like the find
+  bar; a pure `palette` module does the fuzzy scoring and MRU so it is unit
+  tested. Sources: every key action (with its chord), Lua entries
+  (`termica.palette.register`), themes, shells (`pwsh`, `powershell`,
+  `cmd` as "new tab with ..."), tabs, workspaces, recent directories (the
+  last 20 OSC 7 directories this run), and the session save/restore actions.
+  Prefixes: `>` actions, `#` themes, `@` tabs and workspaces, `/`
+  directories. The palette is the single launcher; the theme picker stays as
+  its own overlay and is listed in it.
+- **IP-104 paths.** A pure `pathlink` scanner reads the logical line under
+  the pointer (with wrapped rows) and proposes candidates, longest first;
+  a short-lived background thread picks the first that exists (built: the
+  Lua-owned `fs_worker` queue only lists folders, so the check runs on its
+  own thread and posts `APP_EVENT_PATH_PROBE`). Ctrl+click only; hover does
+  not probe. Forms: `C:\a\b.c`, `C:/a/b.c`,
+  `.\x`, `..\x`, `~\x`, `src\x.c`, `src/x.c`, bare `x.c` before `:line`,
+  each with `:line`, `:line:col` or MSVC `(line,col)`. `config.editor.command`
+  is an argv template with `{path}`, `{line}`, `{column}`; with none set,
+  `code --goto` when VS Code is on `PATH`, else the default app (never for
+  executables or scripts). Denied: UNC and device paths, control characters,
+  and executables without an editor; each says why in a toast.
+- **IP-105 copy mode and hints.** `copy_mode` (`Ctrl+Shift+X`): `h j k l`,
+  `w b e`, `0 ^ $`, `g G`, `H M L`, `Ctrl+U/D`, `v` / `V` / `Ctrl+V`
+  (character, line, block), `y` (copy and exit), `/` (find bar), `n N`,
+  `[ ]` (previous/next prompt), Escape. `hints` (`Ctrl+Shift+Space`) labels
+  visible URLs, paths, git hashes, UUIDs and IP addresses in reading order
+  with home-row labels; a label copies its item, Shift plus the label opens
+  it. The defined focus order is reading order (top to bottom, left to
+  right); the current item is also exposed to Lua and IPC.
+- **Automation.** With `TERMICA_AUTOMATION=1` in the environment (never by
+  default), IPC adds `automation_keys`, `automation_mouse`,
+  `automation_state`, `automation_focus`, `automation_screenshot` and
+  `automation_click_notification`. Keys and mouse go through the same
+  handlers as real input.
+- **Verification.** `tools/verify-v0.4.ps1` runs an isolated termica (its
+  own `APPDATA`, pipe and pwsh with shell integration, a recording editor),
+  drives every acceptance check above through the automation IPC, and writes
+  an HTML report with a screenshot per item. `-Perf` adds the throughput
+  budget: five interleaved `cat` and `yes` runs of the `v0.4` build and of
+  the pre-IP-102 build (`4887cb0`), compared by median.
+
 ### v0.4 exit criteria
 
 - OSC 7501 and OSC 133 self tests pass, including split writes and reflow.
@@ -547,6 +690,51 @@ Acceptance:
 - A malformed file falls back with a clear toast and never blocks startup.
 - Removing the project trust clears the applied workspace on next entry.
 
+### IP-201 decisions (2026-12-13)
+
+The user chose the first two; the rest fill in what the section leaves open.
+
+- **Entry opens a workspace.** When the focused pane's directory changes
+  (OSC 7), termica looks for the nearest `.termica.toml` in that folder or
+  its parents (local paths only; network and device paths are skipped). A
+  trusted project opens as its own workspace, named by `name` or the folder,
+  with the file's tabs and splits, and becomes active; entering the project
+  again from elsewhere switches back to it. The pane that changed directory
+  stays where it was. Not available while attached to a mux session.
+- **Trust is path plus content.** The trust store
+  (`trusted_projects.toml` in the config folder) keeps the canonical folder
+  path and the SHA-256 of the file. A changed file asks again. The prompt
+  shows the path and everything the file would do: name, theme, every
+  environment variable, every tab and pane with its folder and startup
+  command. Choices: *Trust and open*, *Trust this folder and the projects
+  below it*, *Not now* (asks again next run), *Never for this folder*.
+  "Below it" trusts `.termica.toml` files in subfolders by path, including
+  later edits, and the prompt says so. `revoke_project_trust` (palette)
+  removes the current project's entry and releases its workspace at once
+  (it stays open as a plain workspace, theme restored); the next entry asks.
+- **Schema v1.** Top-level keys only: `version = 1` (required), `name`,
+  `theme`, `[env]` (strings), and `[[tabs]]` with `title`, `cwd`, `run` and
+  `[[tabs.panes]]` (`split = "right" | "down"`, `cwd`, `run`). Up to 8 tabs
+  of up to 4 panes. A `cwd` is relative to the project folder and may not
+  leave it. Unknown keys, a missing or newer `version`, or a wrong type are
+  errors: a toast names the line, nothing applies, and startup is never
+  blocked. Status bar overrides are deferred to a later schema version.
+- **Startup commands** (`run`) are typed into the pane's shell at its first
+  prompt (or after 5 s without shell integration); the shell stays when the
+  command ends. Trusting the file is the first-time confirmation, and the
+  content hash makes any changed command ask again.
+- **Env and theme.** `[env]` applies to every pane started in the project's
+  workspace, including later tabs and splits. `theme` applies while the
+  workspace is active; switching to another workspace restores the previous
+  colours (not saved to settings).
+- **Automation.** The prompt can be answered through the automation IPC so
+  `tools/verify-v0.4.ps1` covers IP-201 like the v0.4 items.
+
+**Status: Done** (`feat/ip-201-project-workspaces`; `tools/verify-v0.4.ps1`
+IP-201 section passes 13/13, full run 64/64; user check pending). Tab
+`title` names the tab through the pane's name override. User guide:
+[docs/projects.md](projects.md).
+
 ### IP-202 — Tab and pane UX
 
 - Inline rename with keyboard commit/cancel and a reset-to-automatic action.
@@ -563,6 +751,103 @@ Acceptance:
 - Pinned tabs survive "close others" and session restore according to policy.
 - Tab state stays consistent across workspaces and mux attach/detach.
 - Keyboard equivalents exist for every mouse operation.
+
+### IP-202 decisions (2026-12-13)
+
+The user chose: build it all at once, full mux support, a drawn tab menu,
+and compact pinned tabs. The rest fills in what the section leaves open.
+
+- **Tab state** lives on the layout `Tab`: a name (the existing `title`,
+  empty = automatic), a colour (none or one of 8), an icon (none or one of
+  a built-in Nerd Font set), and a pinned flag. It travels everywhere a
+  tab does: saved sessions (store v2, v1 still loads), reopen closed tab,
+  and the mux daemon (protocol v3).
+- **Names.** Double-click a tab, the menu's *Rename*, or `rename_tab`
+  edits the name in place: Enter commits, Escape cancels, an empty name
+  goes back to automatic (also *Reset name* / `reset_tab_name`). A name
+  wins over `format-tab-title`.
+- **Tab menu.** Right-click a tab, or `tab_menu` for the active one,
+  opens a menu drawn in the window's style: Rename, Reset name, a colour
+  row, an icon row, Pin/Unpin, Duplicate, Move to workspace (each other
+  workspace), Close others, Close. Arrows, Enter and Escape drive it.
+- **Pinned tabs** sit at the left as compact squares showing the icon (or
+  the name's first letter) tinted by the colour. Tabs never cross the
+  pinned/unpinned boundary when moved. *Close others* (`close_other_tabs`)
+  closes every other unpinned tab in the workspace, through the IP-002
+  guard and into the reopen stack. Pinned tabs come back pinned from a
+  saved session.
+- **Reorder** by dragging a tab, or `move_tab_left` / `move_tab_right`.
+- **Panes.** `move_pane_to_new_tab`, `move_pane_to_next_tab` /
+  `move_pane_to_prev_tab` (joins that tab beside its focused pane),
+  `move_pane_to_next_workspace` (as a new tab there), `rotate_panes` /
+  `rotate_panes_reverse` (panes cycle positions), and `equalize_panes`.
+  The pane's shell, scrollback and selection move with it. An operation
+  that would leave a workspace empty is refused.
+- **Presets.** `layout_grid` (2x2, then a grid for more panes),
+  `layout_main_stack` (main left, the rest stacked right) and
+  `layout_columns` (three columns, or one per pane) rearrange the current
+  tab, adding panes in the focused pane's folder to reach 4 / 2 / 3.
+  `save_layout_preset` asks for a name and saves the tab's split shape to
+  `layout_presets.toml` in the config folder; the palette lists saved
+  presets as *Layout: name*. A saved preset needs the tab to have at most
+  its number of panes, adding panes to reach it.
+- **Activity.** The tab dot keeps the IP-006 order (blocked, failed,
+  notification, bell, done); a tab with a running command and nothing
+  else to report shows a ring; the progress bar stays. Automation reports
+  each tab's activity.
+- **Mux v3.** `LAYOUT_SYNC` carries the whole structure (tab order, tab
+  state, pane trees across tabs and workspaces, new tabs); the daemon
+  checks that every pane appears exactly once before applying it.
+  Attaching to a daemon from another version fails with a dialog that
+  says to stop it with `termica mux kill <name>`.
+
+**Status: Done** (`feat/ip-202-tab-pane-ux`; `tools/verify-v0.4.ps1`
+IP-202 section 20/20; layout, store v2, preset and mux v3 checks in
+`--selftest`; user check pending). User guide:
+[docs/tabs-and-panes.md](tabs-and-panes.md).
+
+### IP-203 decisions (2026-12-13)
+
+- The inbox keeps OSC 9 / OSC 777 notifications and OSC 7501 `blocked` /
+  `error` reports, whatever the desktop notification policy (they never
+  leave the window). Bells and finished commands stay badge-only.
+- Bounded at 100 entries per window, oldest dropped; not saved or synced
+  through the mux (each window keeps its own).
+- Read state: an entry is read when its pane is being looked at (the same
+  rule that clears attention), when you go to it, or with mark-all-read.
+- UI: a palette mode (`Ctrl+Shift+I`) listing only the inbox, newest
+  first, with an unread dot, source tab and time; Enter jumps, Delete
+  dismisses, `Ctrl+R` marks all read, `Ctrl+Delete` clears. Entries from a
+  closed pane stay and say so.
+
+**Status: Done** (`feat/ip-203-notification-inbox`; `tools/verify-v0.4.ps1`
+IP-203 section 10/10; inbox model checks in `--selftest`; user check
+pending). User guide: [docs/troubleshooting.md](troubleshooting.md).
+
+### IP-204 decisions (2026-12-13)
+
+- Settings live under `config.terminal`: `autosave` (default `false`),
+  `autosave_seconds` (5 to 3600, default 60) and `attach` (a mux session
+  name, default empty). Turning `autosave` off disables both saving and
+  restoring.
+- The autosave reuses the session store (layout, names, pins, folders; no
+  output) in its own slot, `session-autosave.bin`, written atomically and
+  only when a fingerprint of the bytes changed. That is the bound: at most
+  one small file, rewritten at most every `autosave_seconds`.
+- One window per config folder owns the autosave (a named mutex); others
+  start empty and take over when the owner exits. Closing the last tab
+  deletes the save. Mux-attached windows never autosave.
+- A plain launch attaches to `attach` when its daemon is listening, else
+  restores the autosave, else opens a fresh window. `--fresh` skips both
+  once; explicit `--session` / `--restore-session` / `mux attach` win.
+- IP-206 and IP-207 are deferred out of v0.5 (user decision, 2026-12-13):
+  IP-207 needs the IP-304 transport (v0.6); IP-206 needs the multi-window
+  design called out under risks.
+
+**Status: Done** (`feat/ip-204-autosave-attach`; `tools/verify-v0.4.ps1`
+IP-204 section 10/10; fingerprint and removal checks in `--selftest`;
+user check pending). User guide:
+[docs/multiplexer.md](multiplexer.md#autosave-and-attach-on-launch).
 
 ### IP-205 — Recording and export
 
@@ -581,6 +866,30 @@ Acceptance:
 - HTML export preserves colors, underline styles, and wide characters.
 - Recording and export do not drop input or block the UI on large buffers.
 
+### IP-205 decisions (2026-12-13)
+
+- `toggle_recording` records the active pane (one recording per window)
+  as asciinema v2: output, resizes and timing; keystrokes only with
+  `terminal.record_input = true`. No environment or clipboard is written.
+  The cast streams to `<config>/recordings` through a 64 KiB buffer
+  flushed each second; stopping offers redaction, then a save dialog.
+  Cancelling, closing the pane or quitting keeps the file there.
+- `save_screen` saves the visible pane as text, HTML (the IP-008
+  exporter) or a PNG captured from the next frame before overlays. SVG is
+  not offered: the PNG covers the snapshot need.
+- Redaction is a pattern scanner (`src/term/redact.c`): prefixed API keys,
+  JWTs, private key blocks, Bearer tokens and secret assignments. Text and
+  HTML exports and casts can be redacted (casts in JSON mode, so the file
+  stays valid); PNGs only warn. The preview never shows a whole secret.
+- Message boxes and save dialogs go through `app_ask` /
+  `app_save_dialog`, which automation can answer, so the verifier covers
+  them end to end.
+
+**Status: Done** (`feat/ip-205-recording-export`; `tools/verify-v0.4.ps1`
+IP-205 section 11/11, with casts checked as asciinema v2 by a parser;
+cast and redaction checks in `--selftest`; user check pending). User
+guide: [docs/troubleshooting.md](troubleshooting.md).
+
 ### v0.5 exit criteria
 
 - Project trust is covered by tests for accept, decline, revoke, and malformed
@@ -589,6 +898,13 @@ Acceptance:
   and keyboard paths.
 - Autosave is opt-in, bounded, and disabled when the config says so.
 - Recording is off by default and visibly indicated when on.
+
+**v0.5 status (2026-12-13):** IP-201 to IP-205 are done. Project trust,
+the layout model, autosave and recording have `--selftest` coverage, and
+`tools/verify-v0.4.ps1` drives every item's mouse and keyboard paths in a
+real window. IP-206 (multi-window) and IP-207 (remote observers, which
+needs the IP-304 transport) were moved out of v0.5 by the user and stay
+open.
 
 ---
 

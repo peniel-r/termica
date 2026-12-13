@@ -50,6 +50,8 @@
 #include "geometry.h"
 #include "font_lookup.h"
 #include "input.h"
+#include "palette_ui.h"
+#include "pathlink_open.h"
 #include "image.h"
 #include "lua_engine.h"
 #include "theme.h"
@@ -353,10 +355,42 @@ static Session *create_session(App *app, uint16_t cols, uint16_t rows)
 static void spawn_session(App *app, Pane *pane, const SessionSpawnOptions *opts)
 {
     SessionSpawnOptions effective = {0};
+    SettingsEnv merged[SETTINGS_MAX_ENV];
     if (opts)
         effective = *opts;
     if (!effective.ipc_path && app->ipc)
         effective.ipc_path = ipc_path(app->ipc);
+    /* IP-201: a pane in a project's workspace gets the project's env, under
+     * any env of its own (a duplicated tab's profile). */
+    {
+        uint32_t ws_id = 0;
+        for (int w = 0; w < app->layout.workspace_count && !ws_id; w++) {
+            Workspace *ws = app->layout.workspaces[w];
+            for (int t = 0; t < ws->tab_count && !ws_id; t++) {
+                Pane *members[LAYOUT_MAX_PANES];
+                int n = layout_collect_tab_panes(&app->layout, ws->tabs[t], members,
+                                                 LAYOUT_MAX_PANES);
+                for (int i = 0; i < n; i++)
+                    if (members[i] == pane)
+                        ws_id = ws->id;
+            }
+        }
+        int count = ws_id ? project_ui_env(app, ws_id, merged, SETTINGS_MAX_ENV) : 0;
+        if (count > 0) {
+            for (int i = 0; i < effective.env_count; i++) {
+                int j = 0;
+                while (j < count && strcmp(merged[j].key, effective.env[i].key) != 0)
+                    j++;
+                if (j == count && count == SETTINGS_MAX_ENV)
+                    continue;
+                merged[j] = effective.env[i];
+                if (j == count)
+                    count++;
+            }
+            effective.env = merged;
+            effective.env_count = count;
+        }
+    }
     session_spawn_shell_ex(pane->session, &app->settings, &effective,
                            pane->session->term.columns, pane->session->term.rows,
                            on_pty_output, app);
@@ -372,7 +406,19 @@ static void focus_changed(App *app)
     invalidate_lua_tab_titles(app);
     app_refit_layout(app);
     refresh_git_for_active(app);
+    project_ui_workspace_changed(app);
     lua_engine_emit_pane_focus_changed(app->lua, app, s);
+}
+
+static void send_mux_layout(App *app);
+
+void app_refresh_focus(App *app)
+{
+    app->drag_divider = NULL;
+    app->tab_hover = -1;
+    input_autoscroll_start(app, 0);
+    focus_changed(app);
+    send_mux_layout(app);
 }
 
 static void poll_mux(App *app);
@@ -671,6 +717,21 @@ void app_switch_tab(App *app, int index)
     send_mux_layout(app);
 }
 
+void app_switch_workspace(App *app, int index)
+{
+    Layout *layout = &app->layout;
+
+    if (index < 0 || index >= layout->workspace_count ||
+        index == layout->active_workspace)
+        return;
+    app->drag_divider = NULL;
+    input_autoscroll_start(app, 0);
+    layout->active_workspace = index;
+    app->tab_hover = -1;
+    focus_changed(app);
+    send_mux_layout(app);
+}
+
 void app_next_tab(App *app, int delta)
 {
     int next;
@@ -684,7 +745,7 @@ void app_next_tab(App *app, int delta)
     app_switch_tab(app, next);
 }
 
-bool app_split_pane(App *app, SplitDir direction)
+bool app_split_pane_ex(App *app, SplitDir direction, const SessionSpawnOptions *with)
 {
     Tab *tab = layout_active_tab(&app->layout);
     Session *current = app_active_session(app);
@@ -712,8 +773,15 @@ bool app_split_pane(App *app, SplitDir direction)
     s->tab_id = tab->id;
     focus_changed(app);
     SessionSpawnOptions opts = { .cwd = term_pwd(&current->term) };
+    if (with)
+        opts = *with;
     spawn_session(app, pane, &opts);
     return true;
+}
+
+bool app_split_pane(App *app, SplitDir direction)
+{
+    return app_split_pane_ex(app, direction, NULL);
 }
 
 static void close_pane(App *app, uint32_t id)
@@ -769,7 +837,7 @@ void app_close_active_pane(App *app)
  * cancels; Return confirms, since the dialog itself is the deliberate step.
  * If no dialog can be shown at all, closing proceeds rather than trapping
  * the user in a window they cannot close. */
-static bool confirm_close_panes(App *app, CloseGuardScope scope,
+bool app_confirm_close_panes(App *app, CloseGuardScope scope,
                                 Pane *const *panes, int count)
 {
     const char *titles[CLOSE_GUARD_NAMED_MAX];
@@ -820,7 +888,7 @@ void app_request_close_tab(App *app, int index)
     target = ws->tabs[index];
     count = layout_collect_tab_panes(&app->layout, target, members,
                                      LAYOUT_MAX_PANES);
-    if (!confirm_close_panes(app, CLOSE_GUARD_TAB, members, count))
+    if (!app_confirm_close_panes(app, CLOSE_GUARD_TAB, members, count))
         return;
     /* The dialog is modal, but find the tab again rather than trust the
      * index across it. */
@@ -835,7 +903,7 @@ void app_request_close_active_pane(App *app)
 {
     Pane *pane = layout_active_pane(&app->layout);
 
-    if (!pane || !confirm_close_panes(app, CLOSE_GUARD_PANE, &pane, 1))
+    if (!pane || !app_confirm_close_panes(app, CLOSE_GUARD_PANE, &pane, 1))
         return;
     app_close_active_pane(app);
 }
@@ -844,7 +912,7 @@ void app_request_quit(App *app)
 {
     /* A mux client only detaches; its shells keep running in the daemon. */
     if (!app->mux &&
-        !confirm_close_panes(app, CLOSE_GUARD_WINDOW, app->layout.panes,
+        !app_confirm_close_panes(app, CLOSE_GUARD_WINDOW, app->layout.panes,
                              app->layout.pane_count))
         return;
     app->running = false;
@@ -935,6 +1003,8 @@ bool app_reopen_closed_tab(App *app)
     }
     s->tab_id = tab->id;
     SDL_strlcpy(tab->title, closed->title, sizeof tab->title);
+    SDL_strlcpy(tab->icon, closed->icon, sizeof tab->icon);
+    tab->color = closed->color;
 
     bool complete = replay_closed_tree(app, tab, closed->root, first, slots,
                                        closed->pane_count);
@@ -947,7 +1017,13 @@ bool app_reopen_closed_tab(App *app)
                         ? slots[closed->active_slot]->id : first->id;
     tab->zoomed_pane_id = closed->zoomed_slot >= 0 && slots[closed->zoomed_slot]
                         ? slots[closed->zoomed_slot]->id : 0;
-    layout_move_tab(ws, ws->tab_count - 1, closed->index);
+    if (closed->pinned)
+        layout_set_tab_pinned(ws, ws->tab_count - 1, true);
+    for (int i = 0; i < ws->tab_count; i++)
+        if (ws->tabs[i] == tab) {
+            layout_move_tab(ws, i, closed->index);
+            break;
+        }
     layout->active_workspace = workspace;
 
     input_autoscroll_start(app, 0);
@@ -995,10 +1071,10 @@ static void rekey_tree(SplitNode *node, uint32_t offset)
     }
 }
 
-static bool restore_session(App *app)
+bool app_restore_session(App *app, const char *name)
 {
     SavedSession saved;
-    if (!session_store_load(NULL, app->session_name, &saved))
+    if (!session_store_load(NULL, name, &saved))
         return false;
     Layout *next = &saved.layout;
     /* Never let existing IPC IDs address a different shell after restore. */
@@ -1132,7 +1208,7 @@ void app_pane_action(App *app, KeyAction action)
             SDL_arraysize(buttons), buttons, NULL
         };
         int choice = 0;
-        if (SDL_ShowMessageBox(&box, &choice) && choice == 1 && !restore_session(app))
+        if (SDL_ShowMessageBox(&box, &choice) && choice == 1 && !app_restore_session(app, app->session_name))
             toast_show(TOAST_ERROR, "Could not restore saved session");
         break;
     }
@@ -1164,16 +1240,24 @@ static bool load_and_show_theme(App *app, const char *name, bool save,
     if (!theme_load(name, &next_colors, &meta, error, error_cap))
         return false;
 
-    app->settings.colors = next_colors;
-    for (i = 0; i < app->layout.pane_count; i++)
+    (void)i;
+    app_show_colors(app, &next_colors);
+    if (save) {
+        ui_settings_save(app, "theme");
+        project_ui_theme_chosen(app);
+    }
+    return true;
+}
+
+void app_show_colors(App *app, const ColorScheme *colors)
+{
+    app->settings.colors = *colors;
+    for (int i = 0; i < app->layout.pane_count; i++)
         term_set_colors(&app->layout.panes[i]->session->term, &app->settings.colors);
     render_invalidate(app);
     if (app->lua_render)
         lua_render_invalidate(app->lua_render);
-    if (save)
-        ui_settings_save(app, "theme");
     app->needs_redraw = true;
-    return true;
 }
 
 bool app_apply_theme(App *app, const char *name, char *error, size_t error_cap)
@@ -1284,10 +1368,24 @@ static bool apply_mux_event(App *app, const MuxEvent *event)
     switch (event->type) {
     case MUX_EVENT_DISCONNECTED:
         fprintf(stderr, "Mux disconnected: %s\n", event->payload ? (const char *)event->payload : "connection closed");
+        if (!app->mux_ready && !app->mux_controller) {
+            /* Dropped before the first state: most likely a daemon from
+             * another termica version (the protocol changed in IP-202). */
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "termica",
+                "Could not attach to the mux session.\n\n"
+                "If it was started by a different version of termica, stop it with\n"
+                "    termica mux kill <name>\n"
+                "and attach again. Its shells end when it stops.", app->window);
+        }
         return false;
     case MUX_MSG_WELCOME: {
         uint32_t version;
         uint8_t controller;
+        if (mux_read_u32(&r, &version) && version != MUX_PROTO_VERSION)
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "termica",
+                "This mux session was started by a different version of termica.\n\n"
+                "Stop it with\n    termica mux kill <name>\nand attach again.", app->window);
+        r.pos = 0;
         if (!mux_read_u32(&r, &version) || version != MUX_PROTO_VERSION ||
             !mux_read_str(&r, NULL, 0) || !mux_read_u8(&r, &controller) ||
             controller > 1 || r.pos != r.len)
@@ -1335,6 +1433,8 @@ static bool apply_mux_event(App *app, const MuxEvent *event)
                 app->mux_ready = false;
         if (app->mux_ready)
             focus_changed(app);
+        if (app->mux_ready && event->type == MUX_MSG_STATE_SNAPSHOT)
+            tab_ui_layout_changed(app);
     }
     app->needs_redraw = true;
     return true;
@@ -2035,6 +2135,10 @@ static void dispatch_event(App *app, const SDL_Event *event)
         } else if (event->user.code == APP_EVENT_FS) {
             if (lua_ui_poll_fs(app))
                 app->needs_redraw = true;
+        } else if (event->user.code == APP_EVENT_NOTIFY_CLICK) {
+            app_handle_notification_click(app, (uint32_t)(uintptr_t)event->user.data1);
+        } else if (event->user.code == APP_EVENT_PATH_PROBE) {
+            pathlink_open_finish(app, event->user.data1);
         }
         break;
     case SDL_EVENT_KEY_DOWN:
@@ -2180,18 +2284,35 @@ static bool notification_allowed(App *app, const TermNotification *item)
 
 /* IP-006: a pane is watched while the window has focus and the pane shows in
  * the active tab. Watched panes drop their attention; others collect it. */
+static bool pane_watched(App *app, const Pane *pane, bool window_focused)
+{
+    Tab *tab = layout_active_tab(&app->layout);
+
+    return window_focused && pane->visible && tab && pane->session &&
+           pane->session->tab_id == tab->id;
+}
+
+bool app_window_focused(const App *app)
+{
+    if (app->focus_override >= 0)
+        return app->focus_override != 0;
+    return (SDL_GetWindowFlags(app->window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+}
+
 static void update_attention(App *app, Pane *pane, uint8_t reasons,
                              bool window_focused)
 {
     Session *s = pane->session;
-    Tab *tab = layout_active_tab(&app->layout);
-    bool watched = window_focused && pane->visible && tab && s->tab_id == tab->id;
+    bool watched = pane_watched(app, pane, window_focused);
     uint8_t before = s->attention.reasons;
 
-    if (watched)
+    if (watched) {
         attention_clear(&s->attention);
-    else
+        inbox_ui_pane_viewed(app, pane->id);
+    } else
         attention_raise(&s->attention, reasons, &app->attention_clock);
+    if (!before && s->attention.reasons)
+        s->attention_raised_ms = SDL_GetTicks();
     if (s->attention.reasons != before) {
         /* The tab's title shows its panes' combined attention. */
         invalidate_lua_tab_titles(app);
@@ -2216,6 +2337,21 @@ uint8_t app_tab_attention(const App *app, int index)
     return reasons;
 }
 
+bool app_tab_running(const App *app, int index)
+{
+    const Workspace *ws = layout_active_workspace(&app->layout);
+    Pane *members[LAYOUT_MAX_PANES];
+    int n;
+
+    if (!ws || index < 0 || index >= ws->tab_count)
+        return false;
+    n = layout_collect_tab_panes(&app->layout, ws->tabs[index], members, LAYOUT_MAX_PANES);
+    for (int i = 0; i < n; i++)
+        if (members[i]->session && members[i]->session->term.command_running)
+            return true;
+    return false;
+}
+
 bool app_tab_progress(const App *app, int index, GhosttyTerminalProgressState *state,
                       int8_t *progress)
 {
@@ -2228,24 +2364,132 @@ bool app_tab_progress(const App *app, int index, GhosttyTerminalProgressState *s
                                          LAYOUT_MAX_PANES);
     for (int i = 0; i < count; i++) {
         const Session *s = members[i]->session;
-        if (s && s->term.progress.state != GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE) {
-            *state = s->term.progress.state;
-            *progress = s->term.progress.progress;
+        if (s && term_effective_progress(&s->term, state, progress))
             return true;
-        }
     }
     return false;
 }
 
-bool app_next_attention(App *app)
+/* IP-108: whether a pane's most urgent OSC 7501 record is still blocked. */
+static bool pane_still_blocked(const Pane *pane)
+{
+    const ProgramStatus *ps;
+    int top;
+
+    if (!pane || !pane->session)
+        return false;
+    ps = &pane->session->term.program_status;
+    top = program_status_top(ps);
+    return top >= 0 && ps->records[top].state == PROGRAM_STATUS_BLOCKED;
+}
+
+static int active_pane_index(const App *app)
+{
+    const Session *active = app_active_session_const(app);
+
+    for (int i = 0; i < app->layout.pane_count; i++)
+        if (app->layout.panes[i]->session == active)
+            return i;
+    return -1;
+}
+
+/* The layout index next_attention visits: pending attention by urgency and
+ * age, else the next pane a program is still blocked on. -1 for none. */
+static int next_attention_index(App *app)
 {
     const Attention *items[LAYOUT_MAX_PANES];
+    bool pending[LAYOUT_MAX_PANES];
     int count = app->layout.pane_count;
+    int current = active_pane_index(app);
+    int best;
 
     for (int i = 0; i < count; i++)
         items[i] = app->layout.panes[i]->session
                  ? &app->layout.panes[i]->session->attention : NULL;
-    int best = attention_oldest(items, count);
+    best = attention_next(items, count);
+    if (best >= 0)
+        return best;
+    for (int i = 0; i < count; i++)
+        pending[i] = pane_still_blocked(app->layout.panes[i]);
+    best = attention_cycle(pending, count, current);
+    return best == current ? -1 : best;
+}
+
+int app_pending_attention(App *app, AppPendingAttention *out, int cap)
+{
+    const Attention *items[LAYOUT_MAX_PANES];
+    bool taken[LAYOUT_MAX_PANES] = { false };
+    int count = app->layout.pane_count;
+    int written = 0;
+    uint64_t now = SDL_GetTicks();
+
+    for (int i = 0; i < count; i++)
+        items[i] = app->layout.panes[i]->session
+                 ? &app->layout.panes[i]->session->attention : NULL;
+    for (;;) {
+        int best = attention_next(items, count);
+        if (best < 0 || written >= cap)
+            break;
+        out[written].pane_id = app->layout.panes[best]->id;
+        out[written].reason = attention_top(items[best]->reasons);
+        out[written].waited_ms = now - app->layout.panes[best]->session->attention_raised_ms;
+        written++;
+        taken[best] = true;
+        items[best] = NULL;
+    }
+    for (int i = 0; i < count && written < cap; i++) {
+        if (taken[i] || !pane_still_blocked(app->layout.panes[i]))
+            continue;
+        out[written].pane_id = app->layout.panes[i]->id;
+        out[written].reason = 0;
+        out[written].waited_ms = 0;
+        written++;
+    }
+    return written;
+}
+
+bool app_notify_desktop(App *app, uint32_t pane_id, const char *title,
+                        const char *body)
+{
+    AppNotification *n;
+
+    if (++app->notification_tag == 0)
+        app->notification_tag = 1;
+    n = &app->notifications[app->notification_tag % APP_NOTIFICATIONS];
+    memset(n, 0, sizeof *n);
+    n->tag = app->notification_tag;
+    n->pane_id = pane_id;
+    n->shown_ms = SDL_GetTicks();
+    SDL_strlcpy(n->title, title ? title : "", sizeof n->title);
+    SDL_strlcpy(n->body, body ? body : "", sizeof n->body);
+    return desktop_signal_notify_tagged(true, n->title, strlen(n->title), n->body,
+                                        strlen(n->body), n->tag);
+}
+
+bool app_handle_notification_click(App *app, uint32_t tag)
+{
+    AppNotification *n = &app->notifications[tag % APP_NOTIFICATIONS];
+    Pane *pane;
+
+    if (!tag || n->tag != tag)
+        return false;
+    n->clicked = true;
+    pane = layout_find_pane(&app->layout, n->pane_id);
+    if (!pane || !pane->session || !app_focus_tab_id(app, pane->session->tab_id))
+        return false;
+    app_focus_pane(app, pane->id);
+    attention_clear(&pane->session->attention);
+    pane->session->lua_tab_title_valid = false;
+    if (SDL_GetWindowFlags(app->window) & SDL_WINDOW_MINIMIZED)
+        SDL_RestoreWindow(app->window);
+    SDL_RaiseWindow(app->window);
+    app->needs_redraw = true;
+    return true;
+}
+
+bool app_next_attention(App *app)
+{
+    int best = next_attention_index(app);
     if (best < 0)
         return false;
     Pane *pane = app->layout.panes[best];
@@ -2258,6 +2502,149 @@ bool app_next_attention(App *app)
     app->needs_redraw = true;
     return true;
 }
+/* 1-based position of the session's tab in the active workspace, or 0. */
+static int session_tab_number(const App *app, const Session *s)
+{
+    const Workspace *ws = layout_active_workspace(&app->layout);
+
+    for (int i = 0; ws && i < ws->tab_count; i++)
+        if (ws->tabs[i] && ws->tabs[i]->id == s->tab_id)
+            return i + 1;
+    return 0;
+}
+
+/* IP-101: a record just entered blocked or error while the window is not
+ * focused. The text is the program's, already sanitised; the title says
+ * which tab it came from, so a program cannot pass for another. */
+/* "app: message" for a pane's most urgent record, with a phrase for the
+ * kind when the program sent no text. False when there is no record. */
+static bool program_status_summary(const Session *s, char *out, size_t cap)
+{
+    const ProgramStatus *ps = &s->term.program_status;
+    const ProgramStatusRecord *r;
+    const char *app_name;
+    const char *text;
+    int top = program_status_top(ps);
+
+    if (top < 0)
+        return false;
+    r = &ps->records[top];
+    app_name = program_status_app(ps, top);
+    text = r->message[0] ? r->message : r->title[0] ? r->title
+         : r->state == PROGRAM_STATUS_ERROR ? "failed"
+         : r->kind == PROGRAM_STATUS_KIND_PERMISSION ? "needs your approval"
+         : r->kind == PROGRAM_STATUS_KIND_QUESTION ? "has a question"
+         : r->kind == PROGRAM_STATUS_KIND_AUTH ? "needs you to sign in"
+         : "needs you";
+    snprintf(out, cap, "%s%s%s", app_name, app_name[0] ? ": " : "", text);
+    return true;
+}
+
+static void notify_program_status(App *app, Pane *pane)
+{
+    Session *s = pane->session;
+    const ProgramStatus *ps = &s->term.program_status;
+    const ProgramStatusRecord *r;
+    char title[64];
+    char body[PROGRAM_STATUS_APP_MAX + PROGRAM_STATUS_MESSAGE_MAX + 32];
+    uint64_t now = SDL_GetTicks();
+    int top = program_status_top(ps);
+
+    if (!app->settings.program_status_notifications ||
+        (app->mux && !app->mux_controller) || top < 0)
+        return;
+    r = &ps->records[top];
+    if (r->state != PROGRAM_STATUS_BLOCKED && r->state != PROGRAM_STATUS_ERROR)
+        return;
+    if (s->status_notified_ms && now - s->status_notified_ms < 5000)
+        return;
+    s->status_notified_ms = now;
+
+    snprintf(title, sizeof title, "termica \xC2\xB7 Tab %d", session_tab_number(app, s));
+    program_status_summary(s, body, sizeof body);
+    if (!app_notify_desktop(app, pane->id, title, body))
+        toast_show(TOAST_WARNING, "The desktop could not display the notification");
+}
+
+/* IP-108: a background pane became blocked while the window is focused. The
+ * tab dot is easy to miss (and absent with the tab bar hidden), so say where
+ * it is and how to get there. */
+static void route_program_status(App *app, Session *s)
+{
+    char summary[PROGRAM_STATUS_APP_MAX + PROGRAM_STATUS_MESSAGE_MAX + 32];
+    char chord[48];
+    char message[256];
+    uint64_t now = SDL_GetTicks();
+
+    if (s->status_routed_ms && now - s->status_routed_ms < 5000)
+        return;
+    if (!program_status_summary(s, summary, sizeof summary))
+        return;
+    s->status_routed_ms = now;
+    if (keys_chord_for_action(&app->settings.keys, KEY_ACTION_NEXT_ATTENTION,
+                              chord, sizeof chord))
+        snprintf(message, sizeof message, "Tab %d \xC2\xB7 %s \xE2\x80\x94 %s",
+                 session_tab_number(app, s), summary, chord);
+    else
+        snprintf(message, sizeof message, "Tab %d \xC2\xB7 %s",
+                 session_tab_number(app, s), summary);
+    toast_show(TOAST_WARNING, message);
+}
+
+/* IP-101: turn a pane's record changes since the last batch into attention
+ * reasons, a notification, a redraw and one Lua event. False when Lua
+ * closed the pane. */
+bool app_take_program_status(App *app, Pane *pane, uint32_t pane_id,
+                             bool window_focused, uint8_t *reasons)
+{
+    Session *s = pane->session;
+    ProgramStatus *ps = &s->term.program_status;
+    bool watched = pane_watched(app, pane, window_focused);
+
+    /* Done and error records stay until the user looks at the pane. */
+    if (watched && !s->status_watched && program_status_seen(ps))
+        s->term.progress_changed = true;
+    s->status_watched = watched;
+
+    if (ps->raised) {
+        uint8_t raised = ps->raised;
+
+        ps->raised = 0;
+        if (raised & (PROGRAM_STATUS_RAISED(PROGRAM_STATUS_BLOCKED) |
+                      PROGRAM_STATUS_RAISED(PROGRAM_STATUS_ERROR))) {
+            /* IP-203: a blocked or failed program goes in the inbox too. */
+            char summary[PROGRAM_STATUS_APP_MAX + PROGRAM_STATUS_MESSAGE_MAX + 32];
+            bool blocked = (raised & PROGRAM_STATUS_RAISED(PROGRAM_STATUS_BLOCKED)) != 0;
+            if (!program_status_summary(s, summary, sizeof summary))
+                summary[0] = '\0';
+            inbox_ui_record(app, pane, blocked ? INBOX_BLOCKED : INBOX_FAILED,
+                            blocked ? "Blocked" : "Failed", summary, watched);
+        }
+        if (raised & PROGRAM_STATUS_RAISED(PROGRAM_STATUS_BLOCKED))
+            *reasons |= ATTENTION_BLOCKED;
+        if (raised & PROGRAM_STATUS_RAISED(PROGRAM_STATUS_ERROR))
+            *reasons |= ATTENTION_FAILED;
+        if (raised & PROGRAM_STATUS_RAISED(PROGRAM_STATUS_DONE))
+            *reasons |= ATTENTION_DONE;
+        if (!window_focused &&
+            (raised & (PROGRAM_STATUS_RAISED(PROGRAM_STATUS_BLOCKED) |
+                       PROGRAM_STATUS_RAISED(PROGRAM_STATUS_ERROR))))
+            notify_program_status(app, pane);
+        else if (window_focused && !watched &&
+                 (raised & PROGRAM_STATUS_RAISED(PROGRAM_STATUS_BLOCKED)))
+            route_program_status(app, s);
+    }
+    if (ps->changed) {
+        ps->changed = false;
+        s->lua_tab_title_valid = false;
+        app->needs_redraw = true;
+        lua_engine_emit_program_status_changed(app->lua, app, s);
+        if (!layout_find_pane(&app->layout, pane_id))
+            return false;
+    }
+    return true;
+}
+
 static bool sync_session_and_git(App *app)
 {
     Session *active;
@@ -2267,7 +2654,7 @@ static bool sync_session_and_git(App *app)
     int count = app->layout.pane_count;
     for (int i = 0; i < count; i++)
         ids[i] = app->layout.panes[i]->id;
-    bool window_focused = (SDL_GetWindowFlags(app->window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    bool window_focused = app_window_focused(app);
     Session *active_before = app_active_session(app);
     for (int i = 0; i < count; i++) {
         Pane *pane = layout_find_pane(&app->layout, ids[i]);
@@ -2294,10 +2681,13 @@ static bool sync_session_and_git(App *app)
             TermNotification notification;
             while (term_take_notification(&s->term, &notification)) {
                 reasons |= ATTENTION_NOTIFICATION;
+                /* IP-203: kept in the inbox whatever the desktop policy;
+                 * it never leaves the window. */
+                inbox_ui_record(app, pane, INBOX_NOTIFICATION, notification.title,
+                                notification.body, pane_watched(app, pane, window_focused));
                 bool allowed = (!app->mux || app->mux_controller) && notification_allowed(app, &notification);
-                if (allowed && !desktop_signal_notify(true, notification.title,
-                        strlen(notification.title), notification.body,
-                        strlen(notification.body)))
+                if (allowed && !app_notify_desktop(app, ids[i], notification.title,
+                                                   notification.body))
                     toast_show(TOAST_WARNING, "The desktop could not display the notification");
             }
         }
@@ -2318,9 +2708,31 @@ static bool sync_session_and_git(App *app)
 
         if (!layout_find_pane(&app->layout, ids[i]))
             continue;
-        if (prev_running && !s->term.command_running)
+        if (s->term.command_end_count != s->seen_command_ends) {
+            s->seen_command_ends = s->term.command_end_count;
             reasons |= attention_for_command_end(s->term.last_command_known,
                                                  s->term.last_exit_code);
+        }
+        if (s->term.blocks.finished != s->seen_block_finishes) {
+            /* D and the next prompt usually arrive together, so the newest
+             * block is often a fresh prompt: report every block that has
+             * finished since the last report, oldest first. */
+            TermBlocks *tb = &s->term.blocks;
+            uint64_t from = s->reported_block_id;
+
+            s->seen_block_finishes = tb->finished;
+            for (int k = tb->count - 1; k >= 0; k--) {
+                const Block *block = blocks_newest(tb, k);
+
+                if (block->id <= from || block->state != BLOCK_DONE)
+                    continue;
+                s->reported_block_id = block->id;
+                lua_engine_emit_command_finished(app->lua, app, s, block);
+                if (!layout_find_pane(&app->layout, ids[i]))
+                    break;
+            }
+            app->needs_redraw = true;
+        }
         if (s->term.bell_rang) {
             if (s != active_before) {
                 /* Consumed now: flashing later, when the pane is next
@@ -2331,15 +2743,23 @@ static bool sync_session_and_git(App *app)
                 reasons |= ATTENTION_BELL;
             }
         }
-        if (s->term.progress.state != s->shown_progress_state ||
-            s->term.progress.progress != s->shown_progress) {
-            if (s->term.progress.state == GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR &&
-                s->shown_progress_state != GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR)
-                reasons |= ATTENTION_FAILED;
-            s->shown_progress_state = s->term.progress.state;
-            s->shown_progress = s->term.progress.progress;
-            if (chrome_tab_strip_visible(app))
-                app->needs_redraw = true;
+        if (!app_take_program_status(app, layout_find_pane(&app->layout, ids[i]), ids[i],
+                                     window_focused, &reasons))
+            continue;
+        {
+            GhosttyTerminalProgressState shown = GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE;
+            int8_t value = -1;
+
+            (void)term_effective_progress(&s->term, &shown, &value);
+            if (shown != s->shown_progress_state || value != s->shown_progress) {
+                if (shown == GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR &&
+                    s->shown_progress_state != GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR)
+                    reasons |= ATTENTION_FAILED;
+                s->shown_progress_state = shown;
+                s->shown_progress = value;
+                if (chrome_tab_strip_visible(app))
+                    app->needs_redraw = true;
+            }
         }
         update_attention(app, layout_find_pane(&app->layout, ids[i]), reasons,
                          window_focused);
@@ -2371,8 +2791,11 @@ static bool sync_session_and_git(App *app)
     if (active->term.progress_changed) {
         void *hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(app->window),
                                              SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
-        desktop_signal_progress(hwnd, (int)active->term.progress.state,
-                                (int)active->term.progress.progress);
+        GhosttyTerminalProgressState state = GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE;
+        int8_t value = -1;
+
+        (void)term_effective_progress(&active->term, &state, &value);
+        desktop_signal_progress(hwnd, (int)state, (int)value);
         active->term.progress_changed = false;
     }
 
@@ -2383,8 +2806,7 @@ static bool sync_session_and_git(App *app)
             app->bell_flash_until_ms = SDL_GetTicks() + 120;
             app->needs_redraw = true;
         } else if (app->settings.bell == SETTINGS_BELL_TASKBAR &&
-                   (SDL_GetWindowFlags(app->window) &
-                    SDL_WINDOW_INPUT_FOCUS) == 0) {
+                   !app_window_focused(app)) {
             window_flash_taskbar(app->window);
         }
     }
@@ -2399,6 +2821,8 @@ static bool sync_session_and_git(App *app)
         lua_engine_mark_statusbar_dirty(app->lua);
         lua_engine_emit_pane_cwd_changed(app->lua, app, active,
                                          term_pwd(&active->term));
+        palette_ui_note_directory(app, term_pwd(&active->term));
+        project_ui_directory(app, active, term_pwd(&active->term));
     }
     if (app->command_was_running && !active->term.command_running) {
         app->git_refresh_pending = true;
@@ -2437,6 +2861,8 @@ int main(int argc, char **argv)
     const char *font_label;
     const char *requested_font = NULL;
     bool restore_on_start = false;
+    bool fresh = false;        /* --fresh: no autosave restore or attach */
+    bool auto_attach = false;
     const char *attach_name = NULL;
     ConfigWatch *watch = NULL;
     bool size_override = false;
@@ -2481,6 +2907,7 @@ int main(int argc, char **argv)
 
     char startup_lua_err[256] = "";
     memset(&app, 0, sizeof app);
+    app.focus_override = -1;
     layout_init(&app.layout);
     app.ui_layout = ui_layout_create();
     app.fs_worker = fs_worker_create(APP_EVENT_FS);
@@ -2510,6 +2937,8 @@ int main(int argc, char **argv)
 
         if (strcmp(argv[index], "--ipc") == 0) {
             app.settings.ipc = true;
+        } else if (strcmp(argv[index], "--fresh") == 0) {
+            fresh = true;
         } else if (strcmp(argv[index], "--session") == 0 ||
                    strcmp(argv[index], "--restore-session") == 0) {
             restore_on_start = strcmp(argv[index], "--restore-session") == 0;
@@ -2563,6 +2992,7 @@ int main(int argc, char **argv)
         goto cleanup;
     }
     desktop_signal_init();
+    desktop_signal_set_click_event(SDL_EVENT_USER, APP_EVENT_NOTIFY_CLICK);
 
     app.window = window_create(APP_TITLE, 900, 480, app.decoration,
                                app.title_bar);
@@ -2646,22 +3076,34 @@ int main(int argc, char **argv)
 
     /* Open the initial tab (measures the grid, spawns the shell, requests
      * initial git status). */
+    /* IP-204: a plain launch attaches to terminal.attach when it is running. */
+    if (!attach_name && !restore_on_start && !fresh) {
+        attach_name = autosave_launch_attach(&app);
+        auto_attach = attach_name != NULL;
+    }
     if (attach_name) {
         char error[256] = "";
         fit_grid(&app);
         app.mux = mux_client_connect(attach_name, (uint16_t)SDL_min(512, app.columns),
                                      (uint16_t)SDL_min(512, app.rows), on_mux_event, NULL,
                                      error, sizeof error);
-        if (!app.mux) {
+        if (!app.mux && auto_attach) {
+            fprintf(stderr, "%s\n", error);
+            toast_show(TOAST_WARNING, "Could not attach to the mux session; opened a new window");
+            attach_name = NULL;
+        } else if (!app.mux) {
             fprintf(stderr, "%s\n", error);
             goto cleanup;
         }
+        app.autosave.attached = app.mux && auto_attach;
     }
-    if (restore_on_start && !restore_session(&app)) {
+    if (restore_on_start && !app_restore_session(&app, app.session_name)) {
         fprintf(stderr, "Could not restore session '%s'\n", app.session_name);
         goto cleanup;
     }
-    if (!attach_name && !restore_on_start &&
+    /* IP-204: or restores the autosaved layout. */
+    bool autosaved = !attach_name && !restore_on_start && !fresh && autosave_restore(&app);
+    if (!attach_name && !restore_on_start && !autosaved &&
         (!layout_add_workspace(&app.layout, "main") || !app_new_tab(&app))) {
         fprintf(stderr, "libghostty-vt setup failed\n");
         goto cleanup;
@@ -2703,6 +3145,9 @@ int main(int argc, char **argv)
         if (app.mux && !app.mux_ready)
             continue;
         (void)sync_session_and_git(&app);
+        project_ui_tick(&app);
+        autosave_tick(&app);
+        recording_tick(&app);
         ipc_pump(app.ipc, &app);
         {
             unsigned changes = config_watch_take(watch);
@@ -2829,6 +3274,7 @@ int main(int argc, char **argv)
         }
     }
     exit_code = app.mux_failed ? 1 : 0;
+    autosave_exit(&app);
 
 cleanup:
     /* UI edits are saved when made; closing never rewrites configuration. */
@@ -2864,6 +3310,12 @@ cleanup:
     resources_close(app.statusbar_runtime.resources);
     resources_close(app.top_bar_runtime.resources);
     SDL_free(app.resource_startup_directory);
+    project_ui_free(&app);
+    tab_ui_free(&app);
+    autosave_free(&app);
+    recording_free(&app);
+    if (app.snapshot)
+        SDL_DestroySurface(app.snapshot);
     layout_free(&app.layout, release_pane, NULL);
     closed_tabs_clear(&app.closed_tabs);
     drop_reset(&app.drop);

@@ -5,6 +5,8 @@
 #include "render.h"
 
 #include "chrome.h"
+#include "copy_mode.h"
+#include "palette_ui.h"
 #include "hyperlink.h"
 #include "image.h"
 #include "lua_render.h"
@@ -27,6 +29,7 @@ typedef struct FrameContext {
     GhosttyCursorStyle        cursor_style;
     const Hyperlink          *hovered_link;
     int                       row_offset; /* window y mapped to target y */
+    const FoldView           *fold;       /* IP-102: folded output, or NULL */
 } FrameContext;
 
 typedef struct CellPaint {
@@ -820,18 +823,28 @@ static bool grid_build(FrameContext *frame, Session *session,
 
 /* Composite one layer of every cached row. Transparent pixels leave whatever
  * was drawn underneath alone, which is what keeps image layers visible. */
-static bool grid_composite(App *app, struct RenderCache *cache, DrawPhase phase)
+static bool grid_composite(App *app, struct RenderCache *cache, DrawPhase phase,
+                           const FoldView *fold)
 {
-    int i;
+    int d;
 
-    for (i = 0; i < cache->rows; i++) {
+    /* d is the display row; with folded output, a cached row can be drawn
+     * lower than its viewport row, or not at all. */
+    for (d = 0; d < cache->rows; d++) {
         SDL_Texture *texture;
+        int i = d;
         float dest_height = (float)(cache->cell_height *
                                     (phase == DRAW_BACKGROUND ? 1 : 2));
         SDL_FRect destination = { 0.0f,
-            (float)(cache->grid_top + i * cache->cell_height),
+            (float)(cache->grid_top + d * cache->cell_height),
             (float)cache->width, dest_height };
-        if (!cache->row[i].valid)
+
+        if (fold) {
+            if (d >= fold->rows || fold->slot[d].kind != FOLD_SLOT_VIEWPORT)
+                continue;
+            i = fold->slot[d].viewport_row;
+        }
+        if (i < 0 || i >= cache->rows || !cache->row[i].valid)
             continue;
         texture = phase == DRAW_BACKGROUND ? cache->row[i].background
                                            : cache->row[i].text;
@@ -869,11 +882,113 @@ static bool grid_direct(FrameContext *frame, Session *session, DrawPhase phase,
                 GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
                 &term->cell_iterator) != GHOSTTY_SUCCESS)
             return false;
+        if (frame->fold) {
+            int d = y < frame->fold->rows ? frame->fold->display_of[y] : -1;
+
+            if (d < 0)
+                continue;
+            frame->row_offset = (y - d) * frame->app->glyphs.cell_height;
+        }
         paint_row(frame, session, y, selection_start, selection_end,
                   cursor_drawn, cursor_column, cursor_row, search_offset,
                   phase);
+        frame->row_offset = 0;
     }
     return true;
+}
+
+/* IP-102: with folded output, history above the viewport slides down into
+ * the window. Those rows are not in the render state, so they are painted
+ * straight from the screen through grid references. */
+static bool fold_color(const GhosttyStyleColor *color,
+                       const GhosttyRenderStateColors *colors, GhosttyColorRgb *out)
+{
+    switch (color->tag) {
+    case GHOSTTY_STYLE_COLOR_PALETTE:
+        *out = colors->palette[color->value.palette];
+        return true;
+    case GHOSTTY_STYLE_COLOR_RGB:
+        *out = color->value.rgb;
+        return true;
+    default:
+        return false;
+    }
+}
+
+static void paint_history_row(FrameContext *frame, Session *session, int display_row,
+                              uint64_t screen_row, DrawPhase phase)
+{
+    Term *term = &session->term;
+
+    for (int x = 0; x < frame->columns; x++) {
+        GhosttyGridRef ref = { 0 };
+        GhosttyCell raw = 0;
+        GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+        GhosttyCellContentTag tag = GHOSTTY_CELL_CONTENT_CODEPOINT;
+        CellPaint cell;
+        uint32_t cps[16];
+        size_t count = 0;
+        char text[64];
+        size_t length = 0;
+
+        if (!term_screen_ref(term, x, screen_row, &ref) ||
+            ghostty_grid_ref_cell(&ref, &raw) != GHOSTTY_SUCCESS)
+            return;
+        (void)ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &wide);
+        if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL)
+            continue;
+        memset(&cell, 0, sizeof cell);
+        cell.column = x;
+        cell.row = display_row;
+        cell.wide = wide == GHOSTTY_CELL_WIDE_WIDE;
+        (void)ghostty_grid_ref_style(&ref, &cell.style);
+        cell.has_foreground = fold_color(&cell.style.fg_color, &frame->colors,
+                                         &cell.foreground);
+        cell.has_background = fold_color(&cell.style.bg_color, &frame->colors,
+                                         &cell.background);
+        (void)ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CONTENT_TAG, &tag);
+        if (tag == GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE) {
+            GhosttyColorPaletteIndex index = 0;
+
+            if (ghostty_cell_get(raw, GHOSTTY_CELL_DATA_COLOR_PALETTE, &index) == GHOSTTY_SUCCESS) {
+                cell.background = frame->colors.palette[index];
+                cell.has_background = true;
+            }
+        } else if (tag == GHOSTTY_CELL_CONTENT_BG_COLOR_RGB) {
+            cell.has_background = ghostty_cell_get(raw, GHOSTTY_CELL_DATA_COLOR_RGB,
+                                                   &cell.background) == GHOSTTY_SUCCESS;
+        } else if (ghostty_grid_ref_graphemes(&ref, cps, SDL_arraysize(cps), &count) ==
+                   GHOSTTY_SUCCESS) {
+            for (size_t i = 0; i < count && length + 4 < sizeof text; i++)
+                length += term_utf8_encode(cps[i], text + length);
+        }
+        cell.text = (const uint8_t *)text;
+        cell.text_length = length;
+        if (phase == DRAW_BACKGROUND) {
+            draw_cell_background(frame, &cell);
+        } else {
+            CellStyle style;
+
+            resolve_cell_style(frame, &cell, &style);
+            draw_cell_glyph(frame, &cell, &style, false);
+            draw_cell_decorations(frame, &cell, &style);
+        }
+    }
+}
+
+static void draw_fold_rows(FrameContext *frame, Session *session, DrawPhase phase)
+{
+    const FoldView *fold = frame->fold;
+    int saved = frame->row_offset;
+
+    if (!fold)
+        return;
+    /* These rows are drawn straight to the window, not to a row texture. */
+    frame->row_offset = 0;
+    for (int d = 0; d < fold->rows; d++)
+        if (fold->slot[d].kind == FOLD_SLOT_SCREEN)
+            paint_history_row(frame, session, d, fold->slot[d].screen_row, phase);
+    frame->row_offset = saved;
 }
 
 
@@ -894,15 +1009,17 @@ static bool draw_grid(FrameContext *frame, Session *session,
                       uint64_t search_offset)
 {
     draw_image_layer(frame, session, images, GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND);
-    if (cache ? !grid_composite(frame->app, cache, DRAW_BACKGROUND)
+    if (cache ? !grid_composite(frame->app, cache, DRAW_BACKGROUND, frame->fold)
               : !grid_direct(frame, session, DRAW_BACKGROUND, cursor_drawn,
                              cursor_column, cursor_row, search_offset))
         return false;
+    draw_fold_rows(frame, session, DRAW_BACKGROUND);
     draw_image_layer(frame, session, images, GHOSTTY_IMAGE_LAYER_BELOW_TEXT);
-    if (cache ? !grid_composite(frame->app, cache, DRAW_TEXT)
+    if (cache ? !grid_composite(frame->app, cache, DRAW_TEXT, frame->fold)
               : !grid_direct(frame, session, DRAW_TEXT, cursor_drawn,
                              cursor_column, cursor_row, search_offset))
         return false;
+    draw_fold_rows(frame, session, DRAW_TEXT);
     draw_image_layer(frame, session, images, GHOSTTY_IMAGE_LAYER_ABOVE_TEXT);
     return true;
 }
@@ -1173,6 +1290,10 @@ void render_frame(App *app)
         }
     }
 
+    /* IP-102: folded command output, applied when the rows are placed (the
+     * row textures themselves do not change). */
+    frame.fold = blocks_ui_prepare(app, show_focused ? session : NULL, frame.rows);
+
     draw_window_background(app, frame.default_background, pixel_width, pixel_height);
 
     if (show_focused && (!focused || clip_pane(renderer, focused))) {
@@ -1214,6 +1335,9 @@ void render_frame(App *app)
      * Clay panels, the status bar, and overlays all need the full window. */
     if (!split)
         SDL_SetRenderClipRect(renderer, NULL);
+    if (show_focused && grid_painted)
+        blocks_ui_draw(app, session, (float)frame.grid_left, (float)frame.grid_top,
+                       frame.columns, frame.rows);
 
     if (split) {
         if (!tab->zoomed_pane_id) {
@@ -1252,9 +1376,36 @@ void render_frame(App *app)
         panel_draw(&app->panel, renderer, pixel_width, pixel_height,
                    chrome_corner_radius(app), flash, no_border);
     }
+    /* IP-205: the pane as it is, before overlays, for save_screen's PNG. */
+    if (app->snapshot_pane) {
+        Pane *shot_pane = layout_find_pane(&app->layout, app->snapshot_pane);
+        app->snapshot_pane = 0;
+        if (shot_pane && shot_pane->w > 0 && shot_pane->h > 0) {
+            SDL_Rect r = { shot_pane->x, shot_pane->y, shot_pane->w, shot_pane->h };
+            if (app->snapshot)
+                SDL_DestroySurface(app->snapshot);
+            app->snapshot = SDL_RenderReadPixels(renderer, &r);
+        }
+    }
+    recording_draw(app);
     lua_render_draw_overlay(app);
     chrome_draw_search(app);
+    copy_mode_draw(app);
+    hints_draw(app);
+    palette_ui_draw(app);
+    tab_ui_draw(app);
     toast_render(app);
+
+    /* Automation (TERMICA_AUTOMATION=1): save this frame before it is
+     * presented, while the back buffer still holds it. */
+    if (app->screenshot_path[0]) {
+        SDL_Surface *shot = SDL_RenderReadPixels(renderer, NULL);
+        if (shot) {
+            SDL_SaveBMP(shot, app->screenshot_path);
+            SDL_DestroySurface(shot);
+        }
+        app->screenshot_path[0] = '\0';
+    }
 
     /* Only consume damage for grids that reached the presented frame. */
     if (SDL_RenderPresent(renderer)) {

@@ -62,11 +62,13 @@ def settings_reference(settings, lua_engine, header):
         'font': ['face', 'size', 'ligatures', 'fallback'],
         'window': ['opacity', 'corner_radius', 'backdrop', 'decoration', 'title_bar', 'tab_bar',
                    'pane_cards', 'pane_gap', 'pane_padding', 'pane_radius', 'panel_radius', 'statusbar', 'top_bar'],
-        'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines', 'ipc', 'ipc_path', 'copilot_host', 'copilot_poll_seconds'],
+        'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'program_status_notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines', 'ipc', 'ipc_path', 'copilot_host', 'copilot_poll_seconds', 'autosave', 'autosave_seconds', 'attach', 'record_input'],
+        'program_status': ['icons', 'width', 'marquee'],
+        'editor': ['command'],
         'colors': ['scheme', 'palette', 'foreground', 'background', 'cursor', 'accent', 'selection_foreground', 'selection_fg', 'selection_background', 'selection_bg'],
     }
     extract_tbl = function(lua_engine, 'extract_config_table')
-    dispatched = set(re.findall(r'"(font|window|terminal|colors|keys)"', extract_tbl))
+    dispatched = set(re.findall(r'"(font|window|terminal|program_status|editor|colors|keys)"', extract_tbl))
     if dispatched != set(tables) | {'keys'}:
         raise ValueError('settings table dispatch changed; update reference')
     for sec, expected in tables.items():
@@ -105,6 +107,7 @@ def settings_reference(settings, lua_engine, header):
         'terminal.shell': ('shell', '`auto` selects pwsh, then powershell, then cmd; or choose `pwsh`, `powershell`, or `cmd`.'),
         'terminal.osc52': ('osc52', '`ask`, `allow`, or `deny` for OSC 52 clipboard reads and writes.'),
         'terminal.notifications': ('notifications', '`ask`, `allow`, or `deny` for OSC 9/777 notifications.'),
+        'terminal.program_status_notifications': ('program_status_notifications', 'Boolean, default `true`. While the window is not focused, a program status report (OSC 7501) entering `blocked` or `error` shows a desktop notification naming the tab, at most one per pane every 5 seconds.'),
         'terminal.bell': ('bell', '`visual`, `taskbar`, or `none`.'),
         'terminal.cursor_shape': ('cursor_shape', '`auto` follows the program\'s DECSCUSR shape; otherwise `block`, `bar` (also `beam`), `underline` (also `underscore`), or `block_hollow` (also `hollow`, `outline`).'),
         'terminal.command': (None, 'Array of up to SETTINGS_MAX_ARGS argument strings; nonempty element `[1]`. Overrides `shell`; no shell string splitting.'),
@@ -115,6 +118,14 @@ def settings_reference(settings, lua_engine, header):
         'terminal.ipc_path': (None, 'Optional custom IPC pipe/socket path; empty uses a per-instance default and writes the discovery file.'),
         'terminal.copilot_host': (None, 'GitHub Enterprise or GitHub.com hostname (e.g. `aptv.ghe.com`) to auto-run the background Copilot usage poller; empty disables auto-polling.'),
         'terminal.copilot_poll_seconds': ('copilot_poll_seconds', 'Integer from 15 to 86400; refresh interval in seconds for the managed Copilot usage poller.'),
+        'terminal.autosave': ('autosave', 'Boolean, default `false`. Save the window\'s layout (workspaces, tabs, splits, names and folders, no output) while termica runs and when it closes, and restore it on the next plain launch. Closing the last tab deletes the save. See [multiplexer.md](multiplexer.md#autosave-and-attach-on-launch).'),
+        'terminal.autosave_seconds': ('autosave_seconds', 'Integer from 5 to 3600, default 60: how often the autosave checks for layout changes. Unchanged layouts are not rewritten.'),
+        'terminal.record_input': ('record_input', 'Boolean, default `false`. Also record keystrokes (asciinema `"i"` events) in `toggle_recording` casts. Off by default because typed passwords would be saved; clipboard contents and environment variables are never recorded.'),
+        'terminal.attach': (None, 'Mux session name (letters, digits, `-`, `_`); a plain launch attaches to it when its daemon is running, otherwise opens a normal window. Empty (default) turns this off.'),
+        'program_status.icons': ('icons', 'Table of up to 32 `app = "icon"` entries, usually one Nerd Font glyph each, shown before the message in place of the app name. They override the built-in icons (cargo, npm, node, docker, git, go, python, java, zig, brew, terraform, kubectl, dotnet, make, claude-code, codex, copilot and others); `""` shows the name instead. App names are the OSC 7501 `app` value: letters, digits, `_ . + -`, at most 32.'),
+        'program_status.width': ('program_status_width', 'Integer from 0 to 200: the most columns the message takes in `$program_status`; `0` means no limit.'),
+        'program_status.marquee': ('program_status_marquee', 'Boolean; a longer message scrolls from right to left (holding 1.5 s at the start). `false` cuts it with an ellipsis instead.'),
+        'editor.command': ('editor_command', 'List of strings: the program and arguments that open a file path you Ctrl+click in the terminal. `{path}`, `{line}` and `{column}` are replaced (line and column are `1` when the text has none); `{path}` is required. Not set: `code --goto` when VS Code is on PATH, otherwise the file\'s default app (never for programs and scripts, which are refused). Example: `{ "nvim-qt", "+{line}", "{path}" }`.'),
         'colors.scheme': ('preset', 'Theme name (from `themes/*.toml`) or built-in preset (`dark`, `default`, `light`); applied before individual overrides.'),
         'colors.palette': ('preset', 'Array of up to 16 `#RRGGBB` strings in ANSI order; entries override the scheme.'),
         'colors.foreground': ('preset', 'Default foreground; `#RRGGBB`.'),
@@ -149,6 +160,10 @@ def settings_reference(settings, lua_engine, header):
             return code(preset + ' preset')
         if field == 'font':
             return code('""')
+        if field == 'icons':
+            return code('{}') + ' (built-in icons)'
+        if field == 'editor_command':
+            return code('{}') + ' (VS Code or the default app)'
         assignment = require(r'\.' + field + r'\s*=\s*([^,\n]+)', init, 'default ' + field).group(1).strip()
         if assignment in constants:
             assignment = constants[assignment]
@@ -306,6 +321,12 @@ def statusbar_reference(status, header):
             lines.extend([notes[name], ''])
         if name == 'copilot':
             lines.extend(['Remaining GitHub Enterprise / Copilot quota read from the local JSON snapshot written by `integrations/copilot/ghe-usage-poll.ps1` (or `.sh`) every 5 seconds when `$copilot` is present in a visible bar. Supports `$value`, `$free`, `$used`, `$total`, and `$percentage`, falling back to the active tab\'s `COPILOT_BUDGET` user variable. `path` defaults to `%APPDATA%\\termica\\integrations\\copilot\\copilot-usage.json` (or `~/.config/termica/integrations/copilot/copilot-usage.json`).', ''])
+        if name == 'program_status':
+            lines.extend(['The active pane\'s most urgent program status record (OSC 7501): blocked, then error, working, done and idle, newest first. `$symbol` is the app\'s icon followed by a space (see `config.program_status.icons`) and `$value` the message, falling back to the title and then the state word; an app without an icon shows as `app: message`. The message is fitted to `config.program_status.width` columns and scrolls when longer. Empty when the pane has no records.', ''])
+        per_module = {
+            ('program_status', 'style_warning'): 'Style applied while the record is `blocked`.',
+            ('program_status', 'style_critical'): 'Style applied when the record is `error`.',
+        }
         rows = []
         for key in names:
             field = 'min_time_ms' if key == 'min_time' else key
@@ -314,7 +335,7 @@ def statusbar_reference(status, header):
                      field_default(generic, 'm', field))
             if value is None:
                 raise ValueError('missing default for ' + name + '.' + key)
-            rows.append((code(key), value, descriptions[key]))
+            rows.append((code(key), value, per_module.get((name, key), descriptions[key])))
         write_table(lines, ('Key', 'Default', 'Meaning'), rows)
     known_image = set(re.findall(r'key_is\(key,\s*"([^"]+)"\)', function(status, 'apply_image_entry')))
     if known_image != {'path', 'height', 'width', 'scale_mode'}:
@@ -351,7 +372,11 @@ def key_reference(keys):
     names_body = require(r'KEY_NAMES\[\]\s*=\s*\{(.*?)\n\};', keys, 'key names', re.S).group(1)
     names = re.findall(r'\{\s*"([^"]+)",\s*SDL_SCANCODE_(\w+)\s*\}', names_body)
     actions_body = require(r'ACTION_NAMES\[\]\s*=\s*\{(.*?)\n\};', keys, 'actions', re.S).group(1)
-    actions = re.findall(r'\{\s*"([^"]+)",\s*KEY_ACTION_(\w+)\s*\}', actions_body)
+    labelled = re.findall(r'\{\s*"([^"]+)",\s*KEY_ACTION_(\w+),\s*"([^"]*)"\s*\}', actions_body)
+    actions = [(name, identifier) for name, identifier, _ in labelled]
+    labels = {name: label for name, _, label in labelled}
+    if len(labelled) != len(re.findall(r'KEY_ACTION_\w+', actions_body)):
+        raise ValueError('unrecognised action table entry')
     if not names or not actions:
         raise ValueError('empty key names or actions')
     reverse = {}
@@ -362,7 +387,7 @@ def key_reference(keys):
     bindings = re.findall(r'keys_set\(map,\s*SDL_SCANCODE_(\w+),\s*(\w+),\s*KEY_ACTION_(\w+)\s*\);', defaults)
     if not bindings or len(bindings) != len(re.findall(r'\bkeys_set\s*\(', defaults)):
         raise ValueError('unrecognised default binding syntax')
-    mods = {'cs': 'Ctrl+Shift+', 'csa': 'Ctrl+Shift+Alt+', 'as': 'Alt+Shift+', 'KEY_MOD_CTRL': 'Ctrl+', 'KEY_MOD_SHIFT': 'Shift+'}
+    mods = {'cs': 'Ctrl+Shift+', 'csa': 'Ctrl+Shift+Alt+', 'as': 'Alt+Shift+', 'ca': 'Ctrl+Alt+', 'KEY_MOD_CTRL': 'Ctrl+', 'KEY_MOD_SHIFT': 'Shift+'}
     rows = []
     for scancode, mod, action in bindings:
         if scancode not in reverse or action not in action_by_id or mod not in mods:
@@ -370,8 +395,10 @@ def key_reference(keys):
         rows.append((code(mods[mod] + reverse[scancode]), code(action_by_id[action])))
     lines = ['## Default key bindings', '']
     write_table(lines, ('Chord', 'Action'), rows)
-    lines.extend(['## Actions', '', ', '.join(code(name) for name, _ in actions) + '.', '',
-                  '## Accepted key names', '', ', '.join(code(name) for name, _ in names) + '.', ''])
+    lines.extend(['## Actions', '', 'Every action is also listed in the command palette (`Ctrl+Shift+P`) with its description and current chord.', ''])
+    write_table(lines, ('Action', 'Description'),
+                [(code(name), labels[name]) for name, _ in actions if name != 'none'] + [(code('none'), 'Removes a default binding.')])
+    lines.extend(['## Accepted key names', '', ', '.join(code(name) for name, _ in names) + '.', ''])
     return lines
 
 

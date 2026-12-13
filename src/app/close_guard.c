@@ -67,18 +67,20 @@ const char *close_guard_button(CloseGuardScope scope)
     case CLOSE_GUARD_PANE:   return "Close pane";
     case CLOSE_GUARD_TAB:    return "Close tab";
     case CLOSE_GUARD_WINDOW: return "Quit";
+    case CLOSE_GUARD_OTHER_TABS: return "Close tabs";
     }
     return "Close";
 }
 
-static const char *scope_noun(CloseGuardScope scope)
+static const char *scope_place(CloseGuardScope scope)
 {
     switch (scope) {
-    case CLOSE_GUARD_PANE:   return "pane";
-    case CLOSE_GUARD_TAB:    return "tab";
-    case CLOSE_GUARD_WINDOW: return "window";
+    case CLOSE_GUARD_PANE:   return "this pane";
+    case CLOSE_GUARD_TAB:    return "this tab";
+    case CLOSE_GUARD_WINDOW: return "this window";
+    case CLOSE_GUARD_OTHER_TABS: return "the other tabs";
     }
-    return "pane";
+    return "this pane";
 }
 
 void close_guard_describe(CloseGuardScope scope, int busy_count,
@@ -95,7 +97,8 @@ void close_guard_describe(CloseGuardScope scope, int busy_count,
     if (heading && heading_capacity)
         snprintf(heading, heading_capacity, "%s",
                  scope == CLOSE_GUARD_WINDOW ? "Quit termica?"
-                 : scope == CLOSE_GUARD_TAB  ? "Close tab?" : "Close pane?");
+                 : scope == CLOSE_GUARD_TAB  ? "Close tab?"
+                 : scope == CLOSE_GUARD_OTHER_TABS ? "Close other tabs?" : "Close pane?");
     if (!body || body_capacity == 0)
         return;
 
@@ -120,13 +123,13 @@ void close_guard_describe(CloseGuardScope scope, int busy_count,
 
     if (busy_count == 1)
         snprintf(body, body_capacity,
-                 "%s is still running in this %s. %s ends it.",
-                 named ? names : "A program", scope_noun(scope),
+                 "%s is still running in %s. %s ends it.",
+                 named ? names : "A program", scope_place(scope),
                  scope == CLOSE_GUARD_WINDOW ? "Quitting" : "Closing");
     else
         snprintf(body, body_capacity,
-                 "%d panes in this %s have running programs%s%s. %s ends them.",
-                 busy_count, scope_noun(scope), named ? ": " : "",
+                 "%d panes in %s have running programs%s%s. %s ends them.",
+                 busy_count, scope_place(scope), named ? ": " : "",
                  named ? names : "",
                  scope == CLOSE_GUARD_WINDOW ? "Quitting" : "Closing");
 }

@@ -8,7 +8,7 @@
 #include <string.h>
 
 /* Little-endian [u32 type][u32 payload length], followed by binary payload. */
-#define MUX_PROTO_VERSION 2u
+#define MUX_PROTO_VERSION 3u   /* 3: whole-layout sync and tab state (IP-202) */
 #define MUX_FRAME_HEADER_BYTES 8u
 #define MUX_MAX_MSG_BYTES (4u * 1024u * 1024u)
 

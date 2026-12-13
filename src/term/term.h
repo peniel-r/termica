@@ -20,6 +20,8 @@
 #include <ghostty/vt.h>
 
 #include "colors.h"
+#include "blocks.h"
+#include "program_status.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -99,6 +101,9 @@ struct Term {
      * in progress. NULL when there is no drag. */
     GhosttyTrackedGridRef drag_anchor;
 
+    /* IP-102: the commands this pane's shell reported (OSC 133). */
+    TermBlocks blocks;
+
     /* A program asked to put text on the clipboard. The app answers; the
      * library's reply is sent from inside the callback, so this must not
      * outlive it. */
@@ -113,6 +118,10 @@ struct Term {
     unsigned notification_count;
     bool progress_changed;
     GhosttyTerminalProgressReport progress;
+
+    /* OSC 7501 program status records (IP-101). progress_changed is also
+     * set when they change, since they feed the same progress display. */
+    ProgramStatus program_status;
 
     uint16_t columns;
     uint16_t rows;
@@ -134,6 +143,9 @@ struct Term {
     /* OSC 133 command state. Some integrations omit C: in that case a
      * plain Enter at the marked prompt is an approximate start time. */
     bool     command_running;
+    /* Commands that have ended (OSC 133 D after C or typed input), so a
+     * start and end inside one output batch are not missed. */
+    uint32_t command_end_count;
     bool     last_command_known;
     bool     last_duration_known;
     bool     prompt_input_active;
@@ -176,6 +188,12 @@ void term_set_clipboard_read(Term *term, TermClipboardReadFn read,
 
 /* Configure retained history; Ghostty prunes in page-sized increments. */
 bool term_set_scrollback_lines(Term *term, size_t lines);
+
+/* The progress to show for this terminal: its OSC 9;4 report when it has
+ * one, otherwise its most urgent program status record (IP-101). False when
+ * there is nothing to show. */
+bool term_effective_progress(const Term *term, GhosttyTerminalProgressState *state,
+                             int8_t *progress);
 
 /* Retrieve one queued OSC 9/777 notification, if present. */
 bool term_take_notification(Term *term, TermNotification *out);
@@ -325,6 +343,27 @@ void term_scroll_bottom(Term *term);
  * same one GhosttyTerminalScrollbar reports as `offset`, which is what makes
  * a scrollbar drag land where the thumb was. */
 void term_scroll_row(Term *term, uint32_t row);
+/* Scroll to the delta-th shell prompt (OSC 133 A) before (negative) or
+ * after (positive) the viewport. */
+void term_scroll_prompt(Term *term, intptr_t delta);
+/* A full-screen program (vim, less) has the alternate screen up. */
+bool term_alternate_screen(Term *term);
+/* Select between two cells in screen coordinates (the row space of the
+ * scrollbar's offset), so either end may be off the viewport. */
+bool term_selection_screen(Term *term, int ax, uint64_t ay, int fx, uint64_t fy,
+                           bool rectangle);
+/* The code points of screen row y (0 for an empty cell); *wraps when the
+ * row continues on the next. Returns the cell count. */
+int term_screen_row_cells(Term *term, uint64_t y, uint32_t *cells, int max, bool *wraps);
+/* Text of screen rows first_y..last_y, starting at first_x on the first
+ * row: soft-wrapped rows are joined, trailing blanks dropped and rows
+ * separated by "\n". At most max_bytes (cut at a character). malloc'd. */
+/* A grid reference to a cell in screen coordinates. */
+bool term_screen_ref(Term *term, int x, uint64_t y, GhosttyGridRef *out_ref);
+/* One code point as UTF-8 (out has room for 4). The byte count, 0 if invalid. */
+size_t term_utf8_encode(uint32_t cp, char *out);
+char *term_screen_range_text(Term *term, uint64_t first_y, int first_x, uint64_t last_y,
+                             size_t max_bytes);
 
 /* Whether the viewport is following the active area (at the bottom). */
 bool term_viewport_at_bottom(Term *term);

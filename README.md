@@ -77,7 +77,7 @@ return config
 | `Ctrl+Shift+T` / `Ctrl+Shift+W` | New tab / Close tab (asks first if something is still running) |
 | `Ctrl+Shift+Alt+T` | Reopen the last closed tab (same splits and directories, new shells) |
 | `Ctrl+Shift+D` | Duplicate the tab: same program and folder, next to it |
-| `Ctrl+Shift+A` | Jump to the tab that needs attention (failed or finished command, bell, notification) |
+| `Ctrl+Shift+A` | Jump to the tab that needs attention (a program waiting for you, failed or finished command, bell, notification) |
 | `Ctrl+Shift+S` | Save the pane's scrollback as text or HTML |
 | `Ctrl+Shift+Alt+C` | Copy the pane's scrollback (with colours in rich editors) |
 | `Ctrl+Shift+Alt+P` | Theme picker: arrows preview, type to filter, Enter keeps, Esc restores |
@@ -102,6 +102,8 @@ See [docs/configuration.md](docs/configuration.md#default-key-bindings) for all 
 | [docs/building.md](docs/building.md) | Build prerequisites, platform guides, releases, CLI, tests, and [code duplication review](docs/building.md#code-duplication-review) |
 | [docs/scripting.md](docs/scripting.md) | `termica.lua` API, `require()` modules, callbacks, 2D `DrawContext`, Clay UI panels & async filesystem, watchdogs |
 | [docs/multiplexer.md](docs/multiplexer.md) | Split panes, workspaces, named saves, and live daemon sessions |
+| [docs/tabs-and-panes.md](docs/tabs-and-panes.md) | Rename, colour, icon, pin, reorder and move tabs; move, rotate and equalize panes; layout presets |
+| [docs/projects.md](docs/projects.md) | Project workspaces: `.termica.toml` tabs, splits, env, startup commands, theme, and trust |
 | [docs/configuration.md](docs/configuration.md) | Generated reference for `termica.lua`, `statusbar.toml`, `top_bar.toml`, and keys |
 | [docs/status-bar.md](docs/status-bar.md) | Top & bottom status bars, modules, images, and shell integration snippets |
 | [docs/agent-integrations.md](docs/agent-integrations.md) | Agentic LLM harness integrations (OpenCode, OMP, Pi, Claude, Codex, Antigravity-CLI, Copilot), `termica ctl`, and built-in MCP server |

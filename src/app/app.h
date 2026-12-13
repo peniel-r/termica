@@ -20,6 +20,16 @@
 #include "glass.h"
 #include "glyph.h"
 #include "layout.h"
+#include "blocks_ui.h"
+#include "copy_motion.h"
+#include "palette.h"
+#include "project_ui.h"
+#include "tab_ui.h"
+#include "autosave.h"
+#include "inbox_ui.h"
+#include "recording.h"
+#include "dialogs.h"
+#include "close_guard.h"
 #include "panel.h"
 #include "session.h"
 #include "settings.h"
@@ -72,8 +82,28 @@ enum {
     APP_EVENT_LUA_ANIM   = 8,
     APP_EVENT_IPC        = 9,
     APP_EVENT_GLASS      = 10,
-    APP_EVENT_FS         = 11
+    APP_EVENT_FS         = 11,
+    APP_EVENT_NOTIFY_CLICK = 12,  /* data1: the notification's tag (IP-108) */
+    APP_EVENT_PATH_PROBE   = 13   /* data1: a finished path check (IP-104)  */
 };
+
+/* IP-108: a desktop notification termica showed, and the pane it names. */
+#define APP_NOTIFICATIONS 16
+typedef struct AppNotification {
+    uint32_t tag;          /* nonzero; passed back when it is clicked */
+    uint32_t pane_id;
+    uint64_t shown_ms;
+    bool     clicked;
+    char     title[64];
+    char     body[320];
+} AppNotification;
+
+/* IP-108: a pane next_attention would visit, in order. */
+typedef struct AppPendingAttention {
+    uint32_t pane_id;
+    uint8_t  reason;       /* ATTENTION_* top reason; 0 when only blocked */
+    uint64_t waited_ms;
+} AppPendingAttention;
 
 /* Each visible bar owns its sampling, audio and renderer resources. */
 typedef struct StatusbarRuntime {
@@ -110,6 +140,27 @@ typedef struct App {
     ClosedTabs       closed_tabs;   /* reopen stack (IP-002)              */
     DropState        drop;          /* files being dropped (IP-004)       */
     uint64_t         attention_clock; /* orders attention raises (IP-006) */
+    AppNotification  notifications[APP_NOTIFICATIONS]; /* ring (IP-108)     */
+    uint32_t         notification_tag; /* last tag handed out             */
+    int8_t           focus_override;  /* automation: -1 real, 0 or 1 forced */
+    char             screenshot_path[512]; /* automation: save next frame */
+    Palette          palette;              /* IP-103 command palette      */
+    ProjectUiState   project;              /* IP-201 project workspaces   */
+    TabUiState       tab_ui;               /* IP-202 tab and pane UX      */
+    AutosaveState    autosave;             /* IP-204 layout autosave      */
+    int              palette_prompt;       /* IP-202: the palette asks for text */
+    bool             palette_inbox;        /* IP-203: the palette shows the inbox */
+    Inbox            inbox;                /* IP-203 notification inbox   */
+    Recording        recording;            /* IP-205 asciinema recording  */
+    uint32_t         snapshot_pane;        /* IP-205: capture this pane next frame */
+    SDL_Surface     *snapshot;             /* ...here, for save_screen's PNG */
+    char             automation_answer[64];    /* next app_ask answer (tests) */
+    char             automation_save_path[1024]; /* next save dialog path (tests) */
+    CopyModeState    copy_mode;            /* IP-105                      */
+    HintState        hints;                /* IP-105                      */
+    BlocksUiState    blocks_ui;            /* IP-102                      */
+    char             recent_dirs[20][512]; /* OSC 7 folders, newest first */
+    int              recent_dir_count;
     bool             appearance_light; /* system appearance last seen (IP-007) */
     bool             layout_ready;
     const char      *session_name;  /* borrowed from argv, or "default" */
@@ -178,6 +229,7 @@ typedef struct App {
     char             busy_frames[STATUSBAR_MAX_FRAMES][8];
     int              busy_frame_count;
     int              busy_frame_index;
+    int              program_status_offset; /* last drawn marquee step, -1 none */
 
     /* Last clock second the bar drew, so the clock only redraws on a
      * rollover. */
@@ -268,13 +320,39 @@ bool app_new_tab_here(App *app);
  * workspace; the OSC 9;4 progress one of them reports (false when none);
  * and a jump to the pane that has waited longest (false when none waits). */
 uint8_t app_tab_attention(const App *app, int index);
+/* IP-202: a pane in the tab is running a command. */
+bool app_tab_running(const App *app, int index);
+/* Replaces the layout with a saved session and starts its shells. */
+bool app_restore_session(App *app, const char *name);
+/* Ask before closing panes with running programs (IP-002). */
+bool app_confirm_close_panes(App *app, CloseGuardScope scope, Pane *const *panes, int count);
 bool app_tab_progress(const App *app, int index, GhosttyTerminalProgressState *state,
                       int8_t *progress);
+
+/* IP-101: take a pane's OSC 7501 changes since the last output batch: done
+ * and error records go once the pane becomes watched, entered states add
+ * attention reasons (and notify while the window is unfocused), and a change
+ * redraws and emits the Lua event. False when Lua closed the pane. */
+bool app_take_program_status(App *app, Pane *pane, uint32_t pane_id,
+                             bool window_focused, uint8_t *reasons);
 bool app_next_attention(App *app);
+/* IP-108: whether the window has input focus (automation may force it). */
+bool app_window_focused(const App *app);
+/* IP-108: show a desktop notification for a pane and remember it, so a
+ * click on it focuses that pane. False when the desktop refused it. */
+bool app_notify_desktop(App *app, uint32_t pane_id, const char *title,
+                        const char *body);
+/* IP-108: a notification was clicked; raise the window and focus its pane.
+ * False when the tag is unknown or the pane has closed. */
+bool app_handle_notification_click(App *app, uint32_t tag);
+/* IP-108: the panes next_attention would visit, in order. */
+int app_pending_attention(App *app, AppPendingAttention *out, int cap);
 /* IP-008: the active pane's whole buffer to a file through the save dialog,
  * or to the clipboard (text, plus HTML on Windows). app_export_pane gives a
  * pane's scope as text or a standalone HTML page; the caller frees it. */
 void app_save_scrollback(App *app);
+/* IP-205: the visible screen as text, HTML or a PNG snapshot. */
+void app_save_screen(App *app);
 void app_copy_scrollback(App *app);
 char *app_export_pane(App *app, Session *s, TermExportScope scope,
                       ExportFormat format, size_t *out_length);
@@ -284,10 +362,17 @@ bool app_close_tab_id(App *app, uint64_t id);
 bool app_set_session_user_var(App *app, Session *s, const char *key, const char *value);
 void app_close_tab(App *app, int index);
 void app_switch_tab(App *app, int index);
+void app_switch_workspace(App *app, int index);
 void app_next_tab(App *app, int delta);
 void app_toggle_tab_bar(App *app);
 void app_toggle_zen_mode(App *app);
 bool app_split_pane(App *app, SplitDir direction);
+/* The same, starting the new pane with `opts` (its folder, program, env). */
+bool app_split_pane_ex(App *app, SplitDir direction, const SessionSpawnOptions *opts);
+/* Show these colours without saving them (IP-201 project themes). */
+void app_show_colors(App *app, const ColorScheme *colors);
+/* After changing the active workspace, tab or pane directly. */
+void app_refresh_focus(App *app);
 void app_close_active_pane(App *app);
 
 /* User-initiated closes (IP-002). Each asks first when the panes it would

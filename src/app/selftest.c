@@ -25,13 +25,24 @@
 #include "keys.h"
 #include "layout.h"
 #include "lua_engine.h"
+#include <lua.h>
 #include "ipc.h"
 #include "paste_guard.h"
+#include "project.h"
+#include "layout_presets.h"
+#include "inbox.h"
+#include "cast.h"
+#include "redact.h"
+#include "tab_style.h"
 #include "close_guard.h"
 #include "doctor.h"
 #include "shell_path.h"
 #include "spawn_profile.h"
 #include "attention.h"
+#include "program_status.h"
+#include "palette.h"
+#include "pathlink.h"
+#include "copy_motion.h"
 #include "export.h"
 #include "copilot_poll.h"
 #include "settings.h"
@@ -1047,6 +1058,45 @@ static void test_settings(void)
     check(!eval_lua_settings(&settings,
                              "return { terminal = { copy_on_select = 'yes' } }\n"),
           "a non-boolean copy-on-select is refused");
+    {
+        Settings defaults;
+
+        settings_default(&defaults);
+        check(defaults.program_status_notifications &&
+              eval_lua_settings(&settings,
+                  "return { terminal = { program_status_notifications = false } }\n") &&
+              !settings.program_status_notifications &&
+              !eval_lua_settings(&settings,
+                  "return { terminal = { program_status_notifications = 1 } }\n"),
+              "program status notifications default on, parse, and need a boolean");
+        check(defaults.program_status_width == 32 && defaults.program_status_marquee &&
+              strcmp(settings_program_status_icon(&defaults, "cargo"), "") == 0 &&
+              settings_program_status_icon(&defaults, "unknown-tool") == nullptr,
+              "program status display defaults: 32 columns, marquee, built-in icons");
+        check(eval_lua_settings(&settings,
+                  "local c = require('termica').config_builder()\n"
+                  "c.program_status.icons.cargo = 'R'\n"
+                  "c.program_status.icons['my-agent'] = 'A'\n"
+                  "c.program_status.icons.docker = ''\n"
+                  "c.program_status.width = 20\n"
+                  "c.program_status.marquee = false\n"
+                  "return c\n") &&
+              settings.program_status_width == 20 && !settings.program_status_marquee &&
+              strcmp(settings_program_status_icon(&settings, "cargo"), "R") == 0 &&
+              strcmp(settings_program_status_icon(&settings, "my-agent"), "A") == 0 &&
+              settings_program_status_icon(&settings, "docker") == nullptr &&
+              strcmp(settings_program_status_icon(&settings, "git"), "") == 0,
+              "program_status icons override the built-ins; an empty icon shows the name");
+        check(!eval_lua_settings(&settings, "return { program_status = { width = -1 } }\n") &&
+              !eval_lua_settings(&settings, "return { program_status = { width = 2.5 } }\n") &&
+              !eval_lua_settings(&settings, "return { program_status = { marquee = 'yes' } }\n") &&
+              !eval_lua_settings(&settings,
+                  "return { program_status = { icons = { ['bad name'] = 'x' } } }\n") &&
+              !eval_lua_settings(&settings,
+                  "return { program_status = { icons = { cargo = 7 } } }\n") &&
+              !eval_lua_settings(&settings, "return { program_status = { speed = 1 } }\n"),
+              "bad program_status settings are refused");
+    }
 
     check(eval_lua_settings(&settings,
                             "return { window = { backdrop = 'mica_alt' } }\n"),
@@ -1287,11 +1337,167 @@ static void test_terminal_effects(void)
               term.progress.progress == 42,
           "OSC 9;4 progress reaches the terminal callback");
     term.progress_changed = false;
-    term_write_text(&term, "\x1b]133;C\x07\x1b]133;D;0\x07");
-    check(term.progress_changed &&
-              term.progress.state == GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE,
-          "the end of a command clears the progress it left behind");
+    {
+        uint32_t ends = term.command_end_count;
+
+        term_write_text(&term, "\x1b]133;C\x07\x1b]133;D;0\x07");
+        check(term.progress_changed &&
+                  term.progress.state == GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE,
+              "the end of a command clears the progress it left behind");
+        check(term.command_end_count == ends + 1 && !term.command_running,
+              "a command that starts and ends in one batch is still counted");
+        term_write_text(&term, "\x1b]133;D;0\x07");
+        check(term.command_end_count == ends + 1,
+              "an end without a running command is not counted again");
+    }
     term_free(&term);
+}
+
+/* IP-102: command blocks from OSC 133. */
+static char *block_output(Term *term, const Block *block)
+{
+    GhosttyTerminalScrollbar bar = { 0 };
+    BlockRows rows;
+
+    if (!block || !term_scrollbar(term, &bar) || !blocks_rows(block, bar.total, &rows) ||
+        rows.last < rows.output_first)
+        return NULL;
+    return term_screen_range_text(term, rows.output_first, 0, rows.last, 1u << 20);
+}
+
+static bool block_output_is(Term *term, const Block *block, const char *want)
+{
+    char *text = block_output(term, block);
+    bool same = text ? strcmp(text, want) == 0 : want[0] == '\0';
+
+    if (!same)
+        fprintf(stderr, "  block output: [%s], want [%s]\n", text ? text : "(none)", want);
+    free(text);
+    return same;
+}
+
+static void test_command_blocks(void)
+{
+    static const char pwsh[] =
+        "\x1b]133;A\x07PS> \x1b]133;B\x07" "echo hi\x1b]133;C;cmdline_url=echo%20hi\x07"
+        "\r\nhi\r\nthere\r\n\x1b]133;D;3\x07";
+    Term term;
+    Block *b;
+    int count;
+
+    if (!term_init(&term, 40, 6)) {
+        check(false, "term_init for command blocks");
+        return;
+    }
+
+    /* PowerShell style: C at the end of the input line, with the command. */
+    term_write_text(&term, pwsh);
+    b = blocks_newest(&term.blocks, 0);
+    check(b && b->state == BLOCK_DONE && b->has_exit && b->exit_code == 3,
+          "a block records the exit code from 133;D");
+    check(b && strcmp(b->command, "echo hi") == 0 && b->command_from_shell,
+          "a block takes the command from cmdline_url");
+    check(block_output_is(&term, b, "hi\nthere"),
+          "copy output excludes the prompt and the command line");
+
+    /* No exit code, no command line: C at the start of the output. */
+    term_write_text(&term, "\x1b]133;A\x07$ \x1b]133;B\x07ls -la\r\n\x1b]133;C\x07"
+                           "file1\r\nfile2\r\n\x1b]133;D\x07");
+    b = blocks_newest(&term.blocks, 0);
+    check(b && b->state == BLOCK_DONE && !b->has_exit,
+          "an end without an exit code leaves the exit unknown");
+    check(b && strcmp(b->command, "ls -la") == 0 && !b->command_from_shell,
+          "without cmdline_url the command comes from the input on screen");
+    check(block_output_is(&term, b, "file1\nfile2"),
+          "output starts on the row where C was sent at column 0");
+
+    /* The same sequence split at every byte. */
+    count = term.blocks.count;
+    for (size_t i = 0; pwsh[i]; i++)
+        term_write(&term, &pwsh[i], 1);
+    b = blocks_newest(&term.blocks, 0);
+    check(term.blocks.count == count + 1 && b && b->state == BLOCK_DONE &&
+              b->exit_code == 3 && strcmp(b->command, "echo hi") == 0 &&
+              block_output_is(&term, b, "hi\nthere"),
+          "OSC 133 split into single bytes builds the same block");
+
+    /* A prompt that never ran a command does not leave an empty block. */
+    count = term.blocks.count;
+    term_write_text(&term, "\x1b]133;A\x07$ \x1b]133;B\x07\r\n");
+    term_write_text(&term, "\x1b]133;A\x07$ \x1b]133;B\x07");
+    check(term.blocks.count == count + 1,
+          "an empty prompt is reused, not kept as a block");
+
+    /* A command whose shell never sends D ends at the next prompt. */
+    term_write_text(&term, "x\x1b]133;C\x07\r\nout\r\n\x1b]133;A\x07$ ");
+    b = blocks_newest(&term.blocks, 1);
+    check(b && b->state == BLOCK_DONE && !b->has_exit && strcmp(b->command, "x") == 0,
+          "a command without 133;D is finished by the next prompt");
+
+    /* Truncation stays on a UTF-8 boundary. */
+    {
+        char *seq = (char *)malloc(8192);
+        size_t n = 0;
+
+        if (seq) {
+            /* libghostty drops an OSC over ~2 KiB, so the command is 1,034
+             * bytes: 1,022 ASCII, then é across the 1 KiB cut, then more. */
+            n += (size_t)sprintf(seq + n, "\x1b]133;A\x07$ \x1b]133;B\x07\x1b]133;C;cmdline_url=");
+            for (int i = 0; i < 1022; i++)
+                seq[n++] = 'a';
+            n += (size_t)sprintf(seq + n, "%%C3%%A9bbbbbbbbbb");
+            n += (size_t)sprintf(seq + n, "\x07\r\n\x1b]133;D;0\x07");
+            term_write(&term, seq, n);
+            free(seq);
+        }
+        b = blocks_newest(&term.blocks, 0);
+        check(b && b->state == BLOCK_DONE && strlen(b->command) == 1022 &&
+                  b->command[1021] == 'a' && b->command_truncated,
+              "a long command is cut at 1 KiB on a character boundary");
+    }
+
+    /* Reflow: a wrapped output line keeps its block and its text. */
+    term_write_text(&term, "\x1b]133;A\x07$ \x1b]133;B\x07\x1b]133;C;cmdline_url=w\x07\r\n"
+                           "abcdefghijklmnopqrstuvwxyz0123456789\r\n\x1b]133;D;0\x07");
+    b = blocks_newest(&term.blocks, 0);
+    term_resize(&term, 20, 6, 8, 16);
+    check(b && block_output_is(&term, b, "abcdefghijklmnopqrstuvwxyz0123456789"),
+          "after a narrowing resize the block's output text is unchanged");
+    term_resize(&term, 40, 8, 8, 16);
+    check(b && block_output_is(&term, b, "abcdefghijklmnopqrstuvwxyz0123456789"),
+          "after widening again the block still maps to its output");
+
+    /* The ring keeps the newest 512 blocks. */
+    for (int i = 0; i < 520; i++)
+        term_write_text(&term, "\x1b]133;A\x07$ \x1b]133;B\x07\x1b]133;C;cmdline_url=r\x07"
+                               "\r\n\x1b]133;D;0\x07");
+    check(term.blocks.count == BLOCKS_MAX && blocks_newest(&term.blocks, 0)->state == BLOCK_DONE,
+          "the block ring is capped at 512");
+    term_free(&term);
+
+    /* Folding: rows 11-12 of a 5-row viewport at row 10 are one summary;
+     * row 9 slides into view. */
+    {
+        static FoldView view;
+        FoldRange range = { .first = 11, .last = 12, .block_id = 7 };
+
+        fold_layout(&view, 10, 5, &range, 1);
+        check(view.active && view.slot[0].kind == FOLD_SLOT_SCREEN && view.slot[0].screen_row == 9 &&
+                  view.slot[1].kind == FOLD_SLOT_VIEWPORT && view.slot[1].viewport_row == 0 &&
+                  view.slot[2].kind == FOLD_SLOT_SUMMARY && view.slot[2].block_id == 7 &&
+                  view.slot[3].viewport_row == 3 && view.slot[4].viewport_row == 4,
+              "a fold shows a summary and pulls the row above into view");
+        check(view.display_of[0] == 1 && view.display_of[1] == -1 &&
+                  view.display_of[2] == -1 && view.display_of[4] == 4,
+              "folded viewport rows map to no display row");
+        range.first = 2;
+        range.last = 8;
+        fold_layout(&view, 0, 5, &range, 1);
+        check(view.slot[4].kind == FOLD_SLOT_SUMMARY && view.slot[3].viewport_row == 1 &&
+                  view.slot[2].viewport_row == 0 && view.slot[1].kind == FOLD_SLOT_EMPTY &&
+                  view.slot[0].kind == FOLD_SLOT_EMPTY,
+              "a fold near the top of the scrollback leaves empty rows above");
+    }
 }
 
 /* Kitty graphics: the library parses the protocol, stores the pixels and
@@ -2594,6 +2800,219 @@ done:
     free(app);
 }
 
+typedef struct ReplySink {
+    char   data[256];
+    size_t len;
+} ReplySink;
+
+static void capture_reply(void *userdata, const void *data, size_t length)
+{
+    ReplySink *sink = (ReplySink *)userdata;
+    size_t room = sizeof sink->data - 1 - sink->len;
+
+    if (length > room)
+        length = room;
+    memcpy(sink->data + sink->len, data, length);
+    sink->len += length;
+    sink->data[sink->len] = '\0';
+}
+
+/* IP-101: OSC 7501 through a real terminal, then into the tab badges,
+ * progress and the "seen" rule. */
+static void test_program_status(void)
+{
+    App *app = (App *)calloc(1, sizeof *app);
+    Session *one = (Session *)calloc(1, sizeof *one);
+    Session *two = (Session *)calloc(1, sizeof *two);
+    ReplySink sink = { 0 };
+    GhosttyTerminalProgressState state;
+    int8_t value;
+    uint8_t reasons;
+    Pane *pane_two;
+    bool one_ok = false, two_ok = false;
+
+    check(app && one && two, "allocate program status fixture");
+    if (!app || !one || !two)
+        goto out;
+    one_ok = session_init(one, 40, 10, NULL, NULL);
+    two_ok = session_init(two, 40, 10, NULL, NULL);
+    if (!one_ok || !two_ok) {
+        check(false, "initialize sessions for program status");
+        goto out;
+    }
+    settings_default(&app->settings);
+    app->settings.program_status_notifications = false;
+    layout_init(&app->layout);
+    Workspace *ws = layout_add_workspace(&app->layout, NULL);
+    if (!ws || !add_test_tab(&app->layout, ws, one) ||
+        !add_test_tab(&app->layout, ws, two)) {
+        check(false, "create tab fixture for program status");
+        goto done;
+    }
+    ws->active_tab = 0;
+    pane_two = layout_find_pane(&app->layout, ws->tabs[1]->active_pane_id);
+    layout_find_pane(&app->layout, ws->tabs[0]->active_pane_id)->visible = true;
+
+    /* Registering the callback answers the support query. */
+    term_set_writer(&two->term, capture_reply, &sink);
+    write_string(two->term.handle, "\x1b]7501;?\x1b\\");
+    check(strstr(sink.data, "7501;?") != NULL && strstr(sink.data, "blocked") != NULL,
+          "program status: the support query gets a reply");
+
+    write_string(two->term.handle,
+                 "\x1b]7501;state=working:app=cargo:title=QnVpbGQ=:progress=40:"
+                 "msg=Y29tcGlsaW5n\x07");
+    check(two->term.program_status.count == 1 &&
+          strcmp(two->term.program_status.records[0].message, "compiling") == 0 &&
+          strcmp(two->term.program_status.records[0].title, "Build") == 0 &&
+          term_effective_progress(&two->term, &state, &value) &&
+          state == GHOSTTY_TERMINAL_PROGRESS_STATE_SET && value == 40 &&
+          app_tab_progress(app, 1, &state, &value) && value == 40 &&
+          !app_tab_progress(app, 0, &state, &value),
+          "program status: working 40% shows on its own tab");
+
+    reasons = 0;
+    write_string(two->term.handle,
+                 "\x1b]7501;state=blocked:kind=permission:app=terraform:msg=QXBwbHk/\x07");
+    check(app_take_program_status(app, pane_two, pane_two->id, true, &reasons) &&
+          (reasons & ATTENTION_BLOCKED) && app_tab_progress(app, 1, &state, &value) &&
+          state == GHOSTTY_TERMINAL_PROGRESS_STATE_PAUSE,
+          "program status: blocked in a background tab raises the blocked badge");
+    attention_raise(&two->attention, reasons, &app->attention_clock);
+    check(attention_top(app_tab_attention(app, 1)) == ATTENTION_BLOCKED &&
+          app_tab_attention(app, 0) == 0,
+          "program status: the badge lands on the reporting tab only");
+
+    reasons = 0;
+    write_string(two->term.handle, "\x1b]7501;state=done:id=lint\x07"
+                                   "\x1b]7501;state=error:id=test\x07");
+    app_take_program_status(app, pane_two, pane_two->id, true, &reasons);
+    check((reasons & ATTENTION_DONE) && (reasons & ATTENTION_FAILED),
+          "program status: done and error raise their badges");
+
+    /* A new prompt ends the live work; done and error wait to be seen. */
+    write_string(two->term.handle, "\x1b]133;A\x07");
+    check(two->term.program_status.count == 2 &&
+          app_tab_progress(app, 1, &state, &value) &&
+          state == GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR,
+          "program status: a prompt removes blocked, keeps done and error");
+    ws->active_tab = 1;
+    pane_two->visible = true;
+    reasons = 0;
+    app_take_program_status(app, pane_two, pane_two->id, true, &reasons);
+    check(two->term.program_status.count == 0 &&
+          !app_tab_progress(app, 1, &state, &value),
+          "program status: looking at the pane removes done and error");
+
+    /* Sanitised on store: a right-to-left override cannot disguise text. */
+    write_string(two->term.handle, "\x1b]7501;state=blocked:msg=b2vigK5mZHAuZXhl\x07");
+    check(two->term.program_status.count == 1 &&
+          strcmp(two->term.program_status.records[0].message, "okfdp.exe") == 0,
+          "program status: bidi overrides are removed before anyone sees the text");
+    write_string(two->term.handle, "\x1b]7501;state=clear\x07");
+    check(two->term.program_status.count == 0,
+          "program status: an empty clear removes every record");
+
+    /* Lua gets a read-only snapshot, the same as pane:program_status(). */
+    {
+        char err[256] = "";
+        Settings ls;
+        LuaEngine *eng = lua_engine_create(".", err, sizeof err);
+        const char *src =
+            "local t = require('termica')\n"
+            "t.on('program-status-changed', function(win, pane, records)\n"
+            "  local a, b = records[1], records[2]\n"
+            "  local again = pane:program_status()\n"
+            "  calls = (calls or 0) + 1\n"
+            "  verdict = #records == 2 and a.id == 'deploy' and a.state == 'blocked'\n"
+            "    and a.kind == 'permission' and a.message == 'Apply?'\n"
+            "    and a.app == 'terraform' and a.progress == nil\n"
+            "    and b.id == 'deploy/eu' and b.app == 'terraform' and b.progress == 5\n"
+            "    and b.kind == nil and #again == 2 and again[1].id == 'deploy'\n"
+            "  a.message = 'changed'\n"
+            "end)\n"
+            "return {}\n";
+        bool lua_ok = false;
+
+        settings_default(&ls);
+        if (eng && lua_engine_load_string(eng, src, strlen(src), "=ps", &ls,
+                                          err, sizeof err)) {
+            lua_State *L = lua_engine_state(eng);
+
+            write_string(two->term.handle,
+                         "\x1b]7501;state=blocked:kind=permission:id=deploy:"
+                         "app=terraform:msg=QXBwbHk/\x07"
+                         "\x1b]7501;state=working:id=deploy/eu:progress=5\x07");
+            lua_engine_emit_program_status_changed(eng, app, two);
+            lua_getglobal(L, "verdict");
+            lua_getglobal(L, "calls");
+            lua_ok = lua_toboolean(L, -2) && lua_tointeger(L, -1) == 1 &&
+                     strcmp(two->term.program_status.records[0].message, "Apply?") == 0;
+            lua_pop(L, 2);
+        }
+        check(lua_ok, "program status: Lua gets a sorted snapshot with inherited apps");
+        lua_engine_destroy(eng);
+        write_string(two->term.handle, "\x1b]7501;state=clear\x07");
+    }
+
+    /* The status bar module: in the default layout, styled by state. */
+    {
+        Statusbar sb;
+        StatusbarState sbs = { 0 };
+        StatusbarRun runs[8];
+        char out[256], err[256] = "";
+        const char *toml = "[program_status]\nstyle_warning = 'fg:#112233'\n";
+        bool changed = false;
+        int n;
+
+        statusbar_default(&sb);
+        check(strstr(sb.right_format, "$program_status") != NULL,
+              "program status: the default status bar shows it");
+        check(statusbar_reload_text(&sb, toml, strlen(toml), &changed, err, sizeof err) &&
+              sb.modules[STATUSBAR_PROGRAM_STATUS].parsed_warning.fg.r == 0x11,
+              "program status: [program_status] style_warning parses");
+        sbs.program_status.value = "terraform: Apply?";
+        sbs.program_status.style = &sb.modules[STATUSBAR_PROGRAM_STATUS].parsed_warning;
+        n = statusbar_render(&sb, &sbs, "$program_status", out, sizeof out, runs, 8);
+        check(n >= 1 && strcmp(out, "terraform: Apply?") == 0,
+              "program status: the module renders app: message");
+        sbs.program_status.value = NULL;
+        statusbar_render(&sb, &sbs, "$program_status", out, sizeof out, runs, 8);
+        check(out[0] == '\0', "program status: the module is empty with no records");
+    }
+
+    /* 1,000 reports in one write stay bounded. */
+    {
+        char *burst = (char *)malloc(1000 * 48);
+        size_t used = 0;
+        uint64_t start;
+
+        if (burst) {
+            for (int i = 0; i < 1000; i++)
+                used += (size_t)snprintf(burst + used, 48,
+                                         "\x1b]7501;state=working:id=job%d:progress=%d\x07",
+                                         i, i % 101);
+            start = SDL_GetTicksNS();
+            ghostty_terminal_vt_write(two->term.handle, (const uint8_t *)burst, used);
+            printf("      1000 OSC 7501 reports: %.2f ms\n",
+                   (double)(SDL_GetTicksNS() - start) / 1e6);
+            free(burst);
+        }
+        check(burst && two->term.program_status.count == PROGRAM_STATUS_MAX,
+              "program status: 1,000 reports keep at most 64 records");
+    }
+done:
+    layout_free(&app->layout, NULL, NULL);
+out:
+    if (one_ok)
+        session_free(one);
+    if (two_ok)
+        session_free(two);
+    free(one);
+    free(two);
+    free(app);
+}
+
 /* 1.1: shell profiles (command argv, cwd, [terminal.env]) and Windows
  * command-line quoting / environment block construction. */
 static void test_shell_profiles(void)
@@ -2946,7 +3365,9 @@ static void test_pty_close_with_backpressure(void)
         check(false, "start child for ConPTY shutdown under backpressure");
         return;
     }
-    deadline = SDL_GetTicks() + 5000;
+    /* A cold CI runner can take over 5 s just to start powershell.exe. The
+     * loop stops as soon as the ring is full; the child sleeps for 30 s. */
+    deadline = SDL_GetTicks() + 20000;
     while (pty_pending(pty) < ring_size && SDL_GetTicks() < deadline)
         SDL_Delay(5);
     check(pty_pending(pty) == ring_size, "ConPTY output backs up before close");
@@ -3561,15 +3982,24 @@ int term_selftest(void)
     test_git_parser();
     test_term_pwd_and_prompts();
     test_prompt_duration_without_output_start();
+    test_program_status();
     test_embedded_fonts();
     test_font_lookup();
     test_clipboard_write();
     test_terminal_effects();
     test_kitty_graphics();
+    test_command_blocks();
     test_image_draw();
     test_user_vars_and_readback();
     test_statusbar_copilot();
     failure_count += config_test();
+    failure_count += project_selftest();
+    failure_count += layout_selftest();
+    failure_count += tab_style_selftest();
+    failure_count += layout_presets_selftest();
+    failure_count += inbox_selftest();
+    failure_count += cast_selftest();
+    failure_count += redact_selftest();
     failure_count += desktop_signal_selftest();
     failure_count += hyperlink_selftest();
     failure_count += search_selftest();
@@ -3579,6 +4009,10 @@ int term_selftest(void)
     failure_count += shell_path_selftest();
     failure_count += spawn_profile_selftest();
     failure_count += attention_selftest();
+    failure_count += program_status_selftest();
+    failure_count += palette_selftest();
+    failure_count += pathlink_selftest();
+    failure_count += copy_motion_selftest();
     failure_count += export_selftest();
     failure_count += diagnostics_selftest();
     failure_count += glyph_atlas_selftest();

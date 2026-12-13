@@ -5,6 +5,8 @@
 
 #include <string.h>
 
+#include <SDL3/SDL_stdinc.h>
+
 typedef struct NamedScancode {
     const char  *name;
     SDL_Scancode scancode;
@@ -114,61 +116,96 @@ static const NamedScancode KEY_NAMES[] = {
 typedef struct NamedAction {
     const char *name;
     KeyAction   action;
+    const char *label;   /* shown in the command palette */
 } NamedAction;
 
 static const NamedAction ACTION_NAMES[] = {
-    { "none",             KEY_ACTION_NONE },
-    { "copy",             KEY_ACTION_COPY },
-    { "paste",            KEY_ACTION_PASTE },
-    { "scroll_up",        KEY_ACTION_SCROLL_UP },
-    { "scroll_down",      KEY_ACTION_SCROLL_DOWN },
-    { "scroll_page_up",   KEY_ACTION_SCROLL_PAGE_UP },
-    { "scroll_page_down", KEY_ACTION_SCROLL_PAGE_DOWN },
-    { "scroll_top",       KEY_ACTION_SCROLL_TOP },
-    { "scroll_bottom",    KEY_ACTION_SCROLL_BOTTOM },
-    { "opacity_up",       KEY_ACTION_OPACITY_UP },
-    { "opacity_down",     KEY_ACTION_OPACITY_DOWN },
-    { "cycle_backdrop",   KEY_ACTION_CYCLE_BACKDROP },
-    { "cycle_theme",      KEY_ACTION_CYCLE_THEME },
-    { "font_size_up",     KEY_ACTION_FONT_SIZE_UP },
-    { "font_size_down",   KEY_ACTION_FONT_SIZE_DOWN },
-    { "font_size_reset",  KEY_ACTION_FONT_SIZE_RESET },
-    { "new_tab",          KEY_ACTION_NEW_TAB },
-    { "close_tab",        KEY_ACTION_CLOSE_TAB },
-    { "reopen_tab",       KEY_ACTION_REOPEN_TAB },
-    { "duplicate_tab",    KEY_ACTION_DUPLICATE_TAB },
-    { "new_tab_here",     KEY_ACTION_NEW_TAB_HERE },
-    { "next_attention",   KEY_ACTION_NEXT_ATTENTION },
-    { "save_scrollback",  KEY_ACTION_SAVE_SCROLLBACK },
-    { "copy_scrollback",  KEY_ACTION_COPY_SCROLLBACK },
-    { "theme_picker",     KEY_ACTION_THEME_PICKER },
-    { "next_tab",         KEY_ACTION_NEXT_TAB },
-    { "prev_tab",         KEY_ACTION_PREV_TAB },
-    { "toggle_tab_bar",   KEY_ACTION_TOGGLE_TAB_BAR },
-    { "toggle_zen_mode",  KEY_ACTION_TOGGLE_ZEN_MODE },
-    { "search",           KEY_ACTION_SEARCH },
-    { "quit",             KEY_ACTION_QUIT },
-    { "split_right",       KEY_ACTION_SPLIT_RIGHT },
-    { "split_down",        KEY_ACTION_SPLIT_DOWN },
-    { "close_pane",        KEY_ACTION_PANE_CLOSE },
-    { "focus_pane_left",   KEY_ACTION_PANE_FOCUS_LEFT },
-    { "focus_pane_right",  KEY_ACTION_PANE_FOCUS_RIGHT },
-    { "focus_pane_up",     KEY_ACTION_PANE_FOCUS_UP },
-    { "focus_pane_down",   KEY_ACTION_PANE_FOCUS_DOWN },
-    { "resize_pane_left",  KEY_ACTION_PANE_RESIZE_LEFT },
-    { "resize_pane_right", KEY_ACTION_PANE_RESIZE_RIGHT },
-    { "resize_pane_up",    KEY_ACTION_PANE_RESIZE_UP },
-    { "resize_pane_down",  KEY_ACTION_PANE_RESIZE_DOWN },
-    { "swap_pane_next",    KEY_ACTION_PANE_SWAP_NEXT },
-    { "swap_pane_prev",    KEY_ACTION_PANE_SWAP_PREV },
-    { "toggle_pane_zoom",  KEY_ACTION_PANE_ZOOM },
-    { "new_workspace",    KEY_ACTION_WORKSPACE_NEW },
-    { "next_workspace",   KEY_ACTION_WORKSPACE_NEXT },
-    { "prev_workspace",   KEY_ACTION_WORKSPACE_PREV },
-    { "save_session",     KEY_ACTION_SESSION_SAVE },
-    { "restore_session",  KEY_ACTION_SESSION_RESTORE },
+    { "none",             KEY_ACTION_NONE, "" },
+    { "copy",             KEY_ACTION_COPY, "Copy the selection" },
+    { "paste",            KEY_ACTION_PASTE, "Paste" },
+    { "scroll_up",        KEY_ACTION_SCROLL_UP, "Scroll up one line" },
+    { "scroll_down",      KEY_ACTION_SCROLL_DOWN, "Scroll down one line" },
+    { "scroll_page_up",   KEY_ACTION_SCROLL_PAGE_UP, "Scroll up one page" },
+    { "scroll_page_down", KEY_ACTION_SCROLL_PAGE_DOWN, "Scroll down one page" },
+    { "scroll_top",       KEY_ACTION_SCROLL_TOP, "Scroll to the top" },
+    { "scroll_bottom",    KEY_ACTION_SCROLL_BOTTOM, "Scroll to the bottom" },
+    { "opacity_up",       KEY_ACTION_OPACITY_UP, "Increase window opacity" },
+    { "opacity_down",     KEY_ACTION_OPACITY_DOWN, "Decrease window opacity" },
+    { "cycle_backdrop",   KEY_ACTION_CYCLE_BACKDROP, "Next window backdrop" },
+    { "cycle_theme",      KEY_ACTION_CYCLE_THEME, "Next theme" },
+    { "font_size_up",     KEY_ACTION_FONT_SIZE_UP, "Increase font size" },
+    { "font_size_down",   KEY_ACTION_FONT_SIZE_DOWN, "Decrease font size" },
+    { "font_size_reset",  KEY_ACTION_FONT_SIZE_RESET, "Reset font size" },
+    { "new_tab",          KEY_ACTION_NEW_TAB, "New tab" },
+    { "close_tab",        KEY_ACTION_CLOSE_TAB, "Close tab" },
+    { "reopen_tab",       KEY_ACTION_REOPEN_TAB, "Reopen closed tab" },
+    { "duplicate_tab",    KEY_ACTION_DUPLICATE_TAB, "Duplicate tab" },
+    { "new_tab_here",     KEY_ACTION_NEW_TAB_HERE, "New tab in this folder" },
+    { "next_attention",   KEY_ACTION_NEXT_ATTENTION, "Go to the pane that needs attention" },
+    { "save_scrollback",  KEY_ACTION_SAVE_SCROLLBACK, "Save scrollback to a file" },
+    { "copy_scrollback",  KEY_ACTION_COPY_SCROLLBACK, "Copy scrollback" },
+    { "theme_picker",     KEY_ACTION_THEME_PICKER, "Choose a theme" },
+    { "next_tab",         KEY_ACTION_NEXT_TAB, "Next tab" },
+    { "prev_tab",         KEY_ACTION_PREV_TAB, "Previous tab" },
+    { "toggle_tab_bar",   KEY_ACTION_TOGGLE_TAB_BAR, "Show or hide the tab bar" },
+    { "toggle_zen_mode",  KEY_ACTION_TOGGLE_ZEN_MODE, "Toggle zen mode" },
+    { "search",           KEY_ACTION_SEARCH, "Find in scrollback" },
+    { "quit",             KEY_ACTION_QUIT, "Quit" },
+    { "split_right",       KEY_ACTION_SPLIT_RIGHT, "Split pane right" },
+    { "split_down",        KEY_ACTION_SPLIT_DOWN, "Split pane down" },
+    { "close_pane",        KEY_ACTION_PANE_CLOSE, "Close pane" },
+    { "focus_pane_left",   KEY_ACTION_PANE_FOCUS_LEFT, "Focus the pane to the left" },
+    { "focus_pane_right",  KEY_ACTION_PANE_FOCUS_RIGHT, "Focus the pane to the right" },
+    { "focus_pane_up",     KEY_ACTION_PANE_FOCUS_UP, "Focus the pane above" },
+    { "focus_pane_down",   KEY_ACTION_PANE_FOCUS_DOWN, "Focus the pane below" },
+    { "resize_pane_left",  KEY_ACTION_PANE_RESIZE_LEFT, "Move the divider left" },
+    { "resize_pane_right", KEY_ACTION_PANE_RESIZE_RIGHT, "Move the divider right" },
+    { "resize_pane_up",    KEY_ACTION_PANE_RESIZE_UP, "Move the divider up" },
+    { "resize_pane_down",  KEY_ACTION_PANE_RESIZE_DOWN, "Move the divider down" },
+    { "swap_pane_next",    KEY_ACTION_PANE_SWAP_NEXT, "Swap with the next pane" },
+    { "swap_pane_prev",    KEY_ACTION_PANE_SWAP_PREV, "Swap with the previous pane" },
+    { "toggle_pane_zoom",  KEY_ACTION_PANE_ZOOM, "Zoom or unzoom the pane" },
+    { "new_workspace",    KEY_ACTION_WORKSPACE_NEW, "New workspace" },
+    { "next_workspace",   KEY_ACTION_WORKSPACE_NEXT, "Next workspace" },
+    { "prev_workspace",   KEY_ACTION_WORKSPACE_PREV, "Previous workspace" },
+    { "save_session",     KEY_ACTION_SESSION_SAVE, "Save the session" },
+    { "restore_session",  KEY_ACTION_SESSION_RESTORE, "Restore the saved session" },
+    { "command_palette",  KEY_ACTION_COMMAND_PALETTE, "Open the command palette" },
+    { "copy_mode",        KEY_ACTION_COPY_MODE, "Select text with the keyboard (copy mode)" },
+    { "hints",            KEY_ACTION_HINTS, "Label links, paths and hashes to copy or open" },
+    { "prev_prompt",      KEY_ACTION_PREV_PROMPT, "Jump to the previous prompt" },
+    { "next_prompt",      KEY_ACTION_NEXT_PROMPT, "Jump to the next prompt" },
+    { "copy_last_command", KEY_ACTION_COPY_LAST_COMMAND, "Copy the last command" },
+    { "copy_last_output", KEY_ACTION_COPY_LAST_OUTPUT, "Copy the last command's output" },
+    { "copy_last_failure", KEY_ACTION_COPY_LAST_FAILURE, "Copy the last failed command and its output" },
+    { "rerun_last_command", KEY_ACTION_RERUN_LAST_COMMAND, "Run the last command again" },
+    { "fold_successful",  KEY_ACTION_FOLD_SUCCESSFUL, "Fold the output of successful commands" },
+    { "unfold_all",       KEY_ACTION_UNFOLD_ALL, "Unfold all command output" },
+    { "revoke_project_trust", KEY_ACTION_REVOKE_PROJECT_TRUST, "Forget the trust answer for this project folder" },
+    { "rename_tab",       KEY_ACTION_RENAME_TAB, "Rename tab" },
+    { "reset_tab_name",   KEY_ACTION_RESET_TAB_NAME, "Reset tab name to automatic" },
+    { "tab_menu",         KEY_ACTION_TAB_MENU, "Tab menu" },
+    { "pin_tab",          KEY_ACTION_PIN_TAB, "Pin or unpin tab" },
+    { "move_tab_left",    KEY_ACTION_MOVE_TAB_LEFT, "Move tab left" },
+    { "move_tab_right",   KEY_ACTION_MOVE_TAB_RIGHT, "Move tab right" },
+    { "close_other_tabs", KEY_ACTION_CLOSE_OTHER_TABS, "Close other tabs" },
+    { "move_pane_to_new_tab", KEY_ACTION_MOVE_PANE_TO_NEW_TAB, "Move pane to a new tab" },
+    { "move_pane_to_next_tab", KEY_ACTION_MOVE_PANE_TO_NEXT_TAB, "Move pane to the next tab" },
+    { "move_pane_to_prev_tab", KEY_ACTION_MOVE_PANE_TO_PREV_TAB, "Move pane to the previous tab" },
+    { "move_pane_to_next_workspace", KEY_ACTION_MOVE_PANE_TO_NEXT_WORKSPACE, "Move pane to the next workspace" },
+    { "rotate_panes",     KEY_ACTION_ROTATE_PANES, "Rotate panes" },
+    { "rotate_panes_reverse", KEY_ACTION_ROTATE_PANES_REVERSE, "Rotate panes backwards" },
+    { "equalize_panes",   KEY_ACTION_EQUALIZE_PANES, "Equalize pane sizes" },
+    { "layout_grid",      KEY_ACTION_LAYOUT_GRID, "Layout: 2x2 grid" },
+    { "layout_main_stack", KEY_ACTION_LAYOUT_MAIN_STACK, "Layout: main and stack" },
+    { "layout_columns",   KEY_ACTION_LAYOUT_COLUMNS, "Layout: three columns" },
+    { "save_layout_preset", KEY_ACTION_SAVE_LAYOUT_PRESET, "Save this tab's layout as a preset" },
+    { "notification_inbox", KEY_ACTION_NOTIFICATION_INBOX, "Open the notification inbox" },
+    { "mark_notifications_read", KEY_ACTION_MARK_NOTIFICATIONS_READ, "Mark all notifications read" },
+    { "clear_notifications", KEY_ACTION_CLEAR_NOTIFICATIONS, "Clear the notification inbox" },
+    { "toggle_recording", KEY_ACTION_TOGGLE_RECORDING, "Start or stop recording the pane (asciinema)" },
+    { "save_screen",      KEY_ACTION_SAVE_SCREEN, "Save the visible screen as text, HTML or PNG" },
 };
-
 static void fold_token(const char *text, size_t length, char *out,
                        size_t capacity)
 {
@@ -225,6 +262,26 @@ const char *keys_action_name(KeyAction action)
             return ACTION_NAMES[index].name;
     }
     return "none";
+}
+
+const char *keys_action_label(KeyAction action)
+{
+    for (size_t index = 0; index < SDL_arraysize(ACTION_NAMES); index++)
+        if (ACTION_NAMES[index].action == action)
+            return ACTION_NAMES[index].label;
+    return "";
+}
+
+int keys_action_count(void)
+{
+    return (int)SDL_arraysize(ACTION_NAMES) - 1;
+}
+
+KeyAction keys_action_at(int index)
+{
+    if (index < 0 || index >= keys_action_count())
+        return KEY_ACTION_NONE;
+    return ACTION_NAMES[index + 1].action;
 }
 
 static bool parse_modifier(const char *folded, uint8_t *mods)
@@ -437,6 +494,36 @@ bool keys_lookup_binding(const KeyMap *map, SDL_Scancode scancode,
     return false;
 }
 
+void keys_format_chord(SDL_Scancode scancode, uint8_t mods, char *out, size_t cap)
+{
+    const char *name = "?";
+
+    if (!out || cap == 0)
+        return;
+    for (size_t i = 0; i < SDL_arraysize(KEY_NAMES); i++)
+        if (KEY_NAMES[i].scancode == scancode) {
+            name = KEY_NAMES[i].name;
+            break;
+        }
+    SDL_snprintf(out, cap, "%s%s%s%s%c%s",
+                 (mods & KEY_MOD_CTRL) ? "Ctrl+" : "",
+                 (mods & KEY_MOD_SHIFT) ? "Shift+" : "",
+                 (mods & KEY_MOD_ALT) ? "Alt+" : "",
+                 (mods & KEY_MOD_SUPER) ? "Win+" : "",
+                 (char)SDL_toupper((unsigned char)name[0]), name[0] ? name + 1 : "");
+}
+
+bool keys_chord_for_action(const KeyMap *map, KeyAction action, char *out,
+                           size_t cap)
+{
+    for (int i = 0; map && i < map->count; i++)
+        if (map->entries[i].action == action) {
+            keys_format_chord(map->entries[i].scancode, map->entries[i].mods, out, cap);
+            return true;
+        }
+    return false;
+}
+
 KeyAction keys_lookup(const KeyMap *map, SDL_Scancode scancode,
                       SDL_Keymod sdl_mods)
 {
@@ -482,12 +569,28 @@ void keys_default(KeyMap *map)
     keys_set(map, SDL_SCANCODE_A,        cs,            KEY_ACTION_NEXT_ATTENTION);
     keys_set(map, SDL_SCANCODE_S,        cs,            KEY_ACTION_SAVE_SCROLLBACK);
     keys_set(map, SDL_SCANCODE_C,        csa,           KEY_ACTION_COPY_SCROLLBACK);
+    keys_set(map, SDL_SCANCODE_R,        csa,           KEY_ACTION_TOGGLE_RECORDING);
+    keys_set(map, SDL_SCANCODE_S,        csa,           KEY_ACTION_SAVE_SCREEN);
     keys_set(map, SDL_SCANCODE_P,        csa,           KEY_ACTION_THEME_PICKER);
     keys_set(map, SDL_SCANCODE_TAB,      KEY_MOD_CTRL,  KEY_ACTION_NEXT_TAB);
     keys_set(map, SDL_SCANCODE_TAB,      cs,            KEY_ACTION_PREV_TAB);
     keys_set(map, SDL_SCANCODE_H,        cs,            KEY_ACTION_TOGGLE_TAB_BAR);
     keys_set(map, SDL_SCANCODE_Z, cs, KEY_ACTION_TOGGLE_ZEN_MODE);
     keys_set(map, SDL_SCANCODE_F,        cs,            KEY_ACTION_SEARCH);
+    /* v0.4: the palette, keyboard selection and command blocks. */
+    const uint8_t ca = KEY_MOD_CTRL | KEY_MOD_ALT;
+    keys_set(map, SDL_SCANCODE_P,        cs,            KEY_ACTION_COMMAND_PALETTE);
+    keys_set(map, SDL_SCANCODE_X,        cs,            KEY_ACTION_COPY_MODE);
+    keys_set(map, SDL_SCANCODE_SPACE,    cs,            KEY_ACTION_HINTS);
+    keys_set(map, SDL_SCANCODE_PAGEUP,   ca,            KEY_ACTION_PREV_PROMPT);
+    keys_set(map, SDL_SCANCODE_PAGEDOWN, ca,            KEY_ACTION_NEXT_PROMPT);
+    /* v0.5: tabs and panes (IP-202). */
+    keys_set(map, SDL_SCANCODE_R,        cs,            KEY_ACTION_RENAME_TAB);
+    keys_set(map, SDL_SCANCODE_M,        cs,            KEY_ACTION_TAB_MENU);
+    keys_set(map, SDL_SCANCODE_PAGEUP,   csa,           KEY_ACTION_MOVE_TAB_LEFT);
+    keys_set(map, SDL_SCANCODE_PAGEDOWN, csa,           KEY_ACTION_MOVE_TAB_RIGHT);
+    keys_set(map, SDL_SCANCODE_E,        cs,            KEY_ACTION_EQUALIZE_PANES);
+    keys_set(map, SDL_SCANCODE_I,        cs,            KEY_ACTION_NOTIFICATION_INBOX);
 
     /* Panes: Ctrl+Shift+Arrow splits, Alt+Shift+Arrow moves focus,
      * Ctrl+Alt+Shift+Arrow resizes. */

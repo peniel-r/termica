@@ -13,6 +13,7 @@
 
 typedef struct App App;
 typedef struct Session Session;
+typedef struct Block Block;
 typedef struct Settings Settings;
 typedef struct Statusbar Statusbar;
 typedef struct StatusbarCustomValue StatusbarCustomValue;
@@ -27,6 +28,8 @@ enum LuaHookKind : uint8_t {
     LUA_HOOK_USER_VAR_CHANGED,
     LUA_HOOK_PANE_FOCUS_CHANGED,
     LUA_HOOK_PANE_CWD_CHANGED,
+    LUA_HOOK_PROGRAM_STATUS_CHANGED,
+    LUA_HOOK_COMMAND_FINISHED,
     LUA_HOOK_COUNT
 };
 
@@ -104,6 +107,13 @@ int lua_engine_pcall_anchored(lua_State *L, int nargs, int nresults);
 
 /* IP-007: open the bundled theme picker centred in a window of this pixel
  * size. False when it could not open (a toast says so). */
+/* IP-103: entries registered with termica.palette.register. */
+int  lua_engine_palette_count(LuaEngine *engine);
+bool lua_engine_palette_item(LuaEngine *engine, int index, char *label,
+                             size_t label_cap, char *detail, size_t detail_cap);
+bool lua_engine_palette_run(LuaEngine *engine, App *app, int index,
+                            char *error, size_t error_cap);
+
 bool lua_engine_open_theme_picker(LuaEngine *engine, int width, int height,
                                   float scale);
 
@@ -116,7 +126,15 @@ void lua_engine_emit_user_var_changed(LuaEngine *engine, App *app,
 /* Invoke `pane-focus-changed` hook with (window, pane). */
 void lua_engine_emit_pane_focus_changed(LuaEngine *engine, App *app,
                                         Session *session);
+/* IP-102: invoke `command-finished` with (window, pane, block). */
+void lua_engine_emit_command_finished(LuaEngine *engine, App *app, Session *session,
+                                      const Block *block);
+
 /* Invoke `pane-cwd-changed` hook with (window, pane, cwd). */
+/* IP-101: once per pane per output batch when its OSC 7501 records changed;
+ * the handler gets (window, pane, records). */
+void lua_engine_emit_program_status_changed(LuaEngine *engine, App *app,
+                                            Session *session);
 void lua_engine_emit_pane_cwd_changed(LuaEngine *engine, App *app,
                                       Session *session, const char *cwd);
 

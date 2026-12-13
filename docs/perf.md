@@ -100,3 +100,23 @@ window's process (`--process_id <PID> --qpc_time_ms --timed 8
 --terminate_after_timed --output_file <CSV>`), and filter the recorded
 samples to the wheel-input interval using the same performance-counter clock.
 Do not grant permanent administrator privileges merely to run the test.
+
+## v0.4 baseline (five runs, before and with command blocks)
+
+Run on 2026-12-13 by `pwsh -File tools\verify-v0.4.ps1 -Only Perf` on the
+reference machine above (Windows 11 Pro 10.0.26300, i9-13900H), windows
+visible. The baseline is `4887cb0` (before the v0.4 items); "current" is
+`e74054a` (IP-102 command blocks, with IP-103 to IP-105 and IP-108). Each
+build ran five interleaved runs of each workload, alternating which build
+went first; the budget compares medians and allows 5%.
+
+| Build | `cat` median MiB/s | `cat` runs | `yes` median MiB/s | `yes` runs |
+|---|---:|---|---:|---|
+| baseline `4887cb0` | 80.10 | 74.05, 71.40, 80.10, 83.68, 94.89 | 8.35 | 8.31, 8.25, 8.47, 8.49, 8.35 |
+| current `e74054a` | 79.27 | 79.27, 96.52, 100.41, 75.71, 74.03 | 8.44 | 8.44, 8.48, 8.47, 8.38, 8.23 |
+| change | −1.0% | | +1.1% | |
+
+Single `cat` runs spread by about 30% (71 to 100 MiB/s), so one run says
+little: an earlier five-run comparison, taken while the machine was busy,
+gave −7% for `cat`. Re-run with nothing else active before judging a
+regression.

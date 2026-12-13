@@ -23,7 +23,7 @@
 #define KEY_MOD_ALT    0x04u
 #define KEY_MOD_SUPER  0x08u
 
-#define KEY_BINDINGS_MAX 64
+#define KEY_BINDINGS_MAX 96
 #define KEY_LUA_REF_NONE (-1)
 
 typedef enum KeyAction : uint8_t {
@@ -77,6 +77,44 @@ typedef enum KeyAction : uint8_t {
     KEY_ACTION_SAVE_SCROLLBACK,
     KEY_ACTION_COPY_SCROLLBACK,
     KEY_ACTION_THEME_PICKER,
+    KEY_ACTION_COMMAND_PALETTE,    /* IP-103 */
+    KEY_ACTION_COPY_MODE,          /* IP-105 */
+    KEY_ACTION_HINTS,
+    KEY_ACTION_PREV_PROMPT,        /* IP-102 */
+    KEY_ACTION_NEXT_PROMPT,
+    KEY_ACTION_COPY_LAST_COMMAND,
+    KEY_ACTION_COPY_LAST_OUTPUT,
+    KEY_ACTION_COPY_LAST_FAILURE,
+    KEY_ACTION_RERUN_LAST_COMMAND,
+    KEY_ACTION_FOLD_SUCCESSFUL,
+    KEY_ACTION_UNFOLD_ALL,
+    KEY_ACTION_REVOKE_PROJECT_TRUST,  /* IP-201 */
+    /* IP-202 */
+    KEY_ACTION_RENAME_TAB,
+    KEY_ACTION_RESET_TAB_NAME,
+    KEY_ACTION_TAB_MENU,
+    KEY_ACTION_PIN_TAB,
+    KEY_ACTION_MOVE_TAB_LEFT,
+    KEY_ACTION_MOVE_TAB_RIGHT,
+    KEY_ACTION_CLOSE_OTHER_TABS,
+    KEY_ACTION_MOVE_PANE_TO_NEW_TAB,
+    KEY_ACTION_MOVE_PANE_TO_NEXT_TAB,
+    KEY_ACTION_MOVE_PANE_TO_PREV_TAB,
+    KEY_ACTION_MOVE_PANE_TO_NEXT_WORKSPACE,
+    KEY_ACTION_ROTATE_PANES,
+    KEY_ACTION_ROTATE_PANES_REVERSE,
+    KEY_ACTION_EQUALIZE_PANES,
+    KEY_ACTION_LAYOUT_GRID,
+    KEY_ACTION_LAYOUT_MAIN_STACK,
+    KEY_ACTION_LAYOUT_COLUMNS,
+    KEY_ACTION_SAVE_LAYOUT_PRESET,
+    /* IP-203 notification inbox */
+    KEY_ACTION_NOTIFICATION_INBOX,
+    KEY_ACTION_MARK_NOTIFICATIONS_READ,
+    KEY_ACTION_CLEAR_NOTIFICATIONS,
+    /* IP-205 recording and export */
+    KEY_ACTION_TOGGLE_RECORDING,
+    KEY_ACTION_SAVE_SCREEN,
     KEY_ACTION_LUA_CALLBACK
 } KeyAction;
 
@@ -110,6 +148,20 @@ bool keys_parse_action(const char *text, KeyAction *action);
 
 /* Canonical action name for formatting, or "none". */
 const char *keys_action_name(KeyAction action);
+
+/* A short sentence-case description ("Open the command palette"), or "". */
+const char *keys_action_label(KeyAction action);
+
+/* The named actions, in table order, excluding "none"; for the palette. */
+int keys_action_count(void);
+KeyAction keys_action_at(int index);
+
+/* "Ctrl+Shift+P" for a chord. */
+void keys_format_chord(SDL_Scancode scancode, uint8_t mods, char *out, size_t cap);
+
+/* The first chord bound to `action`, formatted; false when unbound. */
+bool keys_chord_for_action(const KeyMap *map, KeyAction action, char *out,
+                           size_t cap);
 
 /* Install or replace a binding for (scancode, mods). Setting KEY_ACTION_NONE
  * unbinds that chord. Returns false if the table is full. */

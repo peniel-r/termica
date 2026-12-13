@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /* The numeric states match GhosttyTerminalProgressState. An omitted progress
  * is -1; otherwise it is a percentage from 0 to 100. */
@@ -45,6 +46,15 @@ bool desktop_signal_init(void);
  * notification availability depends on application identity and settings. */
 bool desktop_signal_notify(bool allowed, const char *title, size_t title_length,
                            const char *body, size_t body_length);
+
+/* IP-108: as above, and when the user clicks the notification an SDL user
+ * event (set once with desktop_signal_set_click_event) is pushed with
+ * `tag` in data1. The click arrives on a system thread; only the event push
+ * happens there. A tag of 0 registers no click handler. Windows only; other
+ * platforms show the notification without the click route. */
+void desktop_signal_set_click_event(uint32_t sdl_event_type, int32_t code);
+bool desktop_signal_notify_tagged(bool allowed, const char *title, size_t title_length,
+                                  const char *body, size_t body_length, uint32_t tag);
 
 /* On Windows native_hwnd is SDL_PROP_WINDOW_WIN32_HWND_POINTER; on other
  * platforms it is ignored. Values are GhosttyTerminalProgressReport.state and

@@ -45,12 +45,13 @@ pub fn build(b: *std.Build) !void {
     exe.root_module.addCSourceFiles(.{ .files = &.{
         "src/app/main.c", "src/mux/session.c", "src/app/input.c", "src/ui/render.c", "src/term/image.c",
         "src/mux/layout.c", "src/mux/session_store.c", "src/mux/mux_client.c", "src/mux/mux_ipc.c",
-        "src/mux/mux_server.c", "src/mux/mux_view.c", "src/mux/mux_test.c", "src/mux/closed_tabs.c", "src/mux/spawn_profile.c", "src/mux/spawn_profile_test.c", "src/mux/attention.c", "src/mux/attention_test.c", "src/term/export.c", "src/term/export_test.c", "src/app/scrollback_export.c",
+        "src/mux/mux_server.c", "src/mux/mux_view.c", "src/mux/mux_test.c", "src/mux/closed_tabs.c", "src/mux/spawn_profile.c", "src/mux/spawn_profile_test.c", "src/mux/attention.c", "src/mux/attention_test.c", "src/term/program_status.c", "src/term/program_status_test.c", "src/term/export.c", "src/term/export_test.c", "src/app/scrollback_export.c",
         "src/app/close_guard.c", "src/app/close_guard_test.c", "src/app/doctor.c", "src/app/doctor_test.c", "src/app/drop.c",
         "src/ui/chrome.c", "src/ui/colors.c", "src/config/theme.c", "src/config/theme_gogh.c", "src/config/keys.c", "src/term/term.c", "src/term/pty.c",
         "src/app/embed.c", "src/platform/console.c", "src/config/settings.c", "src/scripting/lua_engine.c", "src/scripting/lua_render.c",
         "src/scripting/lua_ui.c", "src/ui/ui_layout.c", "src/ui/ui_render.c", "src/ui/ui_test.c", "src/platform/fs_worker.c",
-        "src/platform/ipc.c", "src/platform/copilot_poll.c", "src/ui/statusbar.c", "src/app/resources.c", "src/app/resources_test.c", "src/platform/font_lookup.c",
+        "src/platform/ipc.c", "src/platform/json.c", "src/app/automation.c", "src/ui/palette.c", "src/ui/copy_motion.c", "src/ui/copy_motion_test.c", "src/term/pathlink.c", "src/term/blocks.c", "src/platform/sha256.c", "src/config/project.c", "src/config/project_test.c", "src/mux/layout_test.c", "src/ui/tab_style.c", "src/config/layout_presets.c", "src/term/pathlink_test.c", "src/app/palette_ui.c", "src/app/copy_mode.c", "src/app/blocks_ui.c", "src/app/project_ui.c", "src/app/tab_ui.c",
+        "src/app/autosave.c", "src/mux/inbox.c", "src/app/inbox_ui.c", "src/term/cast.c", "src/term/redact.c", "src/app/dialogs.c", "src/app/recording.c", "src/app/pathlink_open.c", "src/ui/palette_test.c", "src/platform/copilot_poll.c", "src/ui/statusbar.c", "src/app/resources.c", "src/app/resources_test.c", "src/platform/font_lookup.c",
         "src/app/selftest.c", "src/platform/clipboard.c", "src/config/config_watch.c", "src/config/config_test.c",
         "src/platform/desktop_signal.c", "src/platform/desktop_signal_test.c", "src/platform/appearance.c", "src/platform/diagnostics.c", "src/platform/diagnostics_test.c",
         "src/term/hyperlink.c", "src/term/hyperlink_test.c", "src/term/search.c", "src/term/search_test.c",
@@ -181,6 +182,12 @@ pub fn build(b: *std.Build) !void {
         .source_dir = b.path("integrations"),
         .install_dir = .prefix,
         .install_subdir = "integrations",
+    });
+    // Shell integration scripts, dot-sourced from the user's profile.
+    b.installDirectory(.{
+        .source_dir = b.path("shell"),
+        .install_dir = .prefix,
+        .install_subdir = "shell",
     });
     @import("graphics").installLicenses(b, graphics);
 

@@ -21,6 +21,7 @@ enum {
     ATTENTION_BELL         = 1u << 1,  /* BEL                            */
     ATTENTION_NOTIFICATION = 1u << 2,  /* OSC 9 / OSC 777                */
     ATTENTION_FAILED       = 1u << 3,  /* non-zero exit or progress error */
+    ATTENTION_BLOCKED      = 1u << 4,  /* OSC 7501 blocked (IP-101)      */
 };
 
 typedef struct Attention {
@@ -38,7 +39,7 @@ bool attention_clear(Attention *a);
 /* The single reason a badge shows (the highest bit set), or 0. */
 uint8_t attention_top(uint8_t reasons);
 
-/* "failed", "notification", "bell", "done", or nullptr for none. */
+/* "blocked", "failed", "notification", "bell", "done", or nullptr. */
 const char *attention_name(uint8_t reasons);
 
 /* Reasons for a command that just finished: DONE, plus FAILED when the
@@ -48,6 +49,16 @@ uint8_t attention_for_command_end(bool exit_known, int32_t exit_code);
 /* Index of the record that has waited longest, or -1 when none is
  * pending. NULL entries are skipped. */
 int attention_oldest(const Attention *const *items, int count);
+
+/* IP-108: the record next_attention visits: the most urgent reason first
+ * (blocked, failed, notification, bell, done), then the longest wait. -1
+ * when none is pending. NULL entries are skipped. */
+int attention_next(const Attention *const *items, int count);
+
+/* IP-108: the first index after `current` (wrapping, `current` itself
+ * last) whose `pending` flag is set, or -1. Used to cycle through panes a
+ * program is still blocked on once their attention has been seen. */
+int attention_cycle(const bool *pending, int count, int current);
 
 /* Self tests; returns the failure count. */
 int attention_selftest(void);

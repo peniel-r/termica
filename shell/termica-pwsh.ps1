@@ -66,10 +66,23 @@ function global:prompt {
 }
 
 # Command submitted (output start, C): emitted before the line is accepted,
-# so it lands ahead of the command's own output.
+# so it lands ahead of the command's own output. It carries the command line
+# (percent-encoded, cmdline_url) for command blocks: copy and rerun use it.
 if (Get-Command Set-PSReadLineKeyHandler -ErrorAction SilentlyContinue) {
     Set-PSReadLineKeyHandler -Key Enter -ScriptBlock {
-        [Console]::Write("$esc]133;C$bell")
+        $line = $null
+        $cursor = $null
+        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
+        $encoded = ''
+        if ($line) { $encoded = [Uri]::EscapeDataString($line) }
+        # Terminals drop an OSC over about 2 KiB, and losing C loses the
+        # command's start. A long command goes without its text; termica then
+        # reads it from the screen.
+        if ($encoded.Length -gt 1900) {
+            [Console]::Write("$esc]133;C$bell")
+        } else {
+            [Console]::Write("$esc]133;C;cmdline_url=$encoded$bell")
+        }
         $Global:__termica_ran = $true
         [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
     }

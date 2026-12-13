@@ -32,6 +32,12 @@ static int store_test(const char *dir)
     Pane *first = layout_create_pane(&layout, 0, NULL);
     Tab *tab = workspace && first ? layout_add_tab(&layout, workspace, first) : NULL;
     Pane *second = layout_create_pane(&layout, 0, NULL);
+    if (tab) {
+        tab->color = 6;
+        tab->pinned = true;
+        SDL_strlcpy(tab->icon, "\xEF\x84\xB5", sizeof tab->icon);
+        SDL_strlcpy(tab->title, "logs", sizeof tab->title);
+    }
     bool ok = tab && second && layout_split_pane(&layout, tab, first->id, SPLIT_TOP_BOTTOM, 0.65f, second) &&
               layout_toggle_zoom(tab) && session_store_save(&layout, dir, "layout") &&
               session_store_load(dir, "layout", &saved);
@@ -41,6 +47,9 @@ static int store_test(const char *dir)
                          loaded->root->ratio > 0.64f && loaded->root->ratio < 0.66f &&
                          saved.layout.pane_count == 2,
                          "saved split layout round-trips pane IDs, ratio and focus");
+    failures += check(loaded && loaded->color == 6 && loaded->pinned &&
+                      strcmp(loaded->icon, "\xEF\x84\xB5") == 0 && strcmp(loaded->title, "logs") == 0,
+                      "store v2 keeps a tab's name, colour, icon and pin");
     session_store_free(&saved);
     if (ok) {
         tab->active_pane_id = 0;
@@ -49,6 +58,20 @@ static int store_test(const char *dir)
                           layout_active_tab(&saved.layout)->active_pane_id == second->id,
                           "invalid save cannot replace the last valid generation");
         session_store_free(&saved);
+        uint64_t none;
+        failures += check(!session_store_fingerprint(&layout, &none),
+                          "autosave: an unsaveable layout has no fingerprint");
+        tab->active_pane_id = second->id;
+        uint64_t a = 0, b = 0, c = 0;
+        bool hashed = session_store_fingerprint(&layout, &a) && session_store_fingerprint(&layout, &b);
+        SDL_strlcpy(tab->title, "logs2", sizeof tab->title);
+        hashed = hashed && session_store_fingerprint(&layout, &c);
+        failures += check(hashed && a == b && a != c,
+                          "autosave: the fingerprint is stable and changes with the layout");
+        failures += check(session_store_remove(dir, "layout") &&
+                          !session_store_load(dir, "layout", &saved) &&
+                          session_store_remove(dir, "layout"),
+                          "autosave: removing a snapshot deletes it, and removing it again succeeds");
     }
     layout_free(&layout, NULL, NULL);
     char path[128];
@@ -134,6 +157,84 @@ static bool enter(TestView *view, const char *text)
     return p && mux_client_send_input(view->client, p->id, text, strlen(text));
 }
 
+typedef bool (*LayoutDone)(const Layout *l);
+
+static bool pump_until(TestView *view, LayoutDone done)
+{
+    uint64_t until = SDL_GetTicks() + 4000;
+    while (SDL_GetTicks() < until) {
+        MuxEvent ev;
+        while (mux_client_poll(view->client, &ev)) {
+            bool ok = ev.type == MUX_MSG_WELCOME || ev.type == MUX_MSG_ERROR ||
+                      ev.type == MUX_MSG_NEW_PANE || mux_view_apply(&view->layout, view->client, &ev);
+            mux_event_free(&ev);
+            if (!ok)
+                return false;
+        }
+        if (done(&view->layout))
+            return true;
+        SDL_Delay(5);
+    }
+    return false;
+}
+
+static bool has_two_panes(const Layout *l)
+{
+    return l->pane_count == 2 && layout_active_tab(l) &&
+           layout_tab_pane_count(layout_active_tab(l)) == 2;
+}
+
+static bool has_styled_tabs(const Layout *l)
+{
+    const Workspace *ws = layout_active_workspace(l);
+    return ws && ws->tab_count == 2 && ws->tabs[0]->pinned && ws->tabs[0]->color == 3 &&
+           strcmp(ws->tabs[0]->title, "build") == 0 && strcmp(ws->tabs[0]->icon, "*") == 0 &&
+           !ws->tabs[1]->pinned && ws->tabs[1]->id != 0 &&
+           layout_tab_pane_count(ws->tabs[0]) == 1 && layout_tab_pane_count(ws->tabs[1]) == 1;
+}
+
+/* IP-202: protocol v3 syncs tab state and moves panes between tabs. */
+static int sync_test(TestView *view)
+{
+    Pane *first = layout_active_pane(&view->layout);
+    int failures = check(first && mux_client_send_split(view->client, first->id, SPLIT_LEFT_RIGHT,
+                                                        0.5f, 40, 24, NULL) &&
+                         pump_until(view, has_two_panes),
+                         "mux: a split reaches the controller");
+    if (failures)
+        return failures;
+    Workspace *ws = layout_active_workspace(&view->layout);
+    Tab *tab = ws->tabs[0];
+    uint32_t moving = tab->active_pane_id;
+    Pane *pane = layout_find_pane(&view->layout, moving);
+    bool local = layout_detach_pane(&view->layout, tab, moving);
+    Tab *fresh = local ? layout_add_tab(&view->layout, ws, pane) : NULL;
+    if (fresh)
+        fresh->unsynced = true;
+    snprintf(tab->title, sizeof tab->title, "build");
+    snprintf(tab->icon, sizeof tab->icon, "*");
+    tab->color = 3;
+    layout_set_tab_pinned(ws, 0, true);
+    failures += check(fresh && mux_client_send_layout_sync(view->client, &view->layout) &&
+                      pump_until(view, has_styled_tabs),
+                      "mux v3: a pane moves to a new tab and tab name, colour, icon and pin sync");
+    /* A sync that drops a pane is refused and changes nothing. */
+    ws = layout_active_workspace(&view->layout);
+    if (ws && ws->tab_count == 2) {
+        Layout *l = &view->layout;
+        Tab *gone = ws->tabs[1];
+        ws->tabs[1] = NULL;
+        ws->tab_count = 1;
+        bool sent = mux_client_send_layout_sync(view->client, l);
+        ws->tabs[1] = gone;
+        ws->tab_count = 2;
+        SDL_Delay(200);
+        failures += check(sent && pump_until(view, has_styled_tabs),
+                          "mux v3: a sync that loses a pane is refused");
+    }
+    return failures;
+}
+
 static int attach_test(const char *name)
 {
 #ifdef _WIN32
@@ -178,6 +279,8 @@ static int attach_test(const char *name)
     failures += check(observing && wait_for(&second, 1, NULL) && enter(&second, show) &&
                       wait_for(&second, 1, "retained_shell_state"),
                       "detach promotes an observer and preserves live shell state");
+    if (second.role == 1)
+        failures += sync_test(&second);
     close_view(&second);
     int killed = mux_cli_kill(name);
     SDL_WaitThread(thread, NULL);

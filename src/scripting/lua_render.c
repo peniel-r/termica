@@ -618,7 +618,7 @@ void lua_render_prepare(App *app, int pixel_width, int pixel_height)
     state->renderer = app->renderer;
 
     bool focused = app->window &&
-                   (SDL_GetWindowFlags(app->window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+                   app_window_focused(app);
     LuaRenderKey key = {
         .width          = pixel_width,
         .height         = pixel_height,

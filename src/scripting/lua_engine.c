@@ -295,6 +295,14 @@ static bool parse_hook_name(const char *name, enum LuaHookKind *out)
         *out = LUA_HOOK_PANE_CWD_CHANGED;
         return true;
     }
+    if (strcmp(name, "program-status-changed") == 0) {
+        *out = LUA_HOOK_PROGRAM_STATUS_CHANGED;
+        return true;
+    }
+    if (strcmp(name, "command-finished") == 0) {
+        *out = LUA_HOOK_COMMAND_FINISHED;
+        return true;
+    }
     return false;
 }
 
@@ -2014,6 +2022,40 @@ static int l_win_focus_tab_by_id(lua_State *L)
     return 1;
 }
 
+static LuaPaneProxy *push_pane_proxy(lua_State *L, App *app, Session *session);
+
+/* IP-108: window:pending_attention() -> { { pane, reason, waited_ms }, ... }
+ * in the order next_attention visits them. seen is true for a pane whose
+ * program is still blocked after its attention was cleared. */
+static int l_win_pending_attention(lua_State *L)
+{
+    LuaWindowProxy *p = check_window_proxy(L, 1);
+    App *app = require_live_app(L, p);
+    AppPendingAttention items[LAYOUT_MAX_PANES];
+    int count = app_pending_attention(app, items, LAYOUT_MAX_PANES);
+    int n = 0;
+
+    lua_createtable(L, count, 0);
+    for (int i = 0; i < count; i++) {
+        Pane *pane = layout_find_pane(&app->layout, items[i].pane_id);
+        const char *reason = attention_name(items[i].reason);
+
+        if (!pane || !pane->session)
+            continue;
+        lua_createtable(L, 0, 3);
+        push_pane_proxy(L, app, pane->session);
+        lua_setfield(L, -2, "pane");
+        lua_pushstring(L, reason ? reason : "blocked");
+        lua_setfield(L, -2, "reason");
+        lua_pushboolean(L, reason == nullptr);
+        lua_setfield(L, -2, "seen");
+        lua_pushinteger(L, (lua_Integer)items[i].waited_ms);
+        lua_setfield(L, -2, "waited_ms");
+        lua_rawseti(L, -2, ++n);
+    }
+    return 1;
+}
+
 static int l_win_get_tabs(lua_State *L)
 {
     LuaWindowProxy *p = check_window_proxy(L, 1);
@@ -2319,6 +2361,102 @@ static int l_pane_export_text(lua_State *L)
     return 1;
 }
 
+/* IP-101: a pane's program status records as an array sorted by id. Each
+ * entry is a fresh table, so scripts cannot change the stored records. */
+static void push_program_status(lua_State *L, const Term *term)
+{
+    const ProgramStatus *ps = &term->program_status;
+    int order[PROGRAM_STATUS_MAX];
+    int count = program_status_sorted(ps, order);
+
+    lua_createtable(L, count, 0);
+    for (int i = 0; i < count; i++) {
+        const ProgramStatusRecord *r = &ps->records[order[i]];
+        const char *kind = program_status_kind_name(r->kind);
+
+        lua_createtable(L, 0, 8);
+        lua_pushstring(L, r->id);
+        lua_setfield(L, -2, "id");
+        lua_pushstring(L, program_status_app(ps, order[i]));
+        lua_setfield(L, -2, "app");
+        lua_pushstring(L, r->title);
+        lua_setfield(L, -2, "title");
+        lua_pushstring(L, r->message);
+        lua_setfield(L, -2, "message");
+        lua_pushstring(L, program_status_state_name(r->state));
+        lua_setfield(L, -2, "state");
+        if (kind) {
+            lua_pushstring(L, kind);
+            lua_setfield(L, -2, "kind");
+        }
+        if (r->progress >= 0) {
+            lua_pushinteger(L, r->progress);
+            lua_setfield(L, -2, "progress");
+        }
+        lua_pushinteger(L, (lua_Integer)r->updated_ms);
+        lua_setfield(L, -2, "updated_ms");
+        lua_rawseti(L, -2, i + 1);
+    }
+}
+
+static int l_pane_program_status(lua_State *L)
+{
+    LuaPaneProxy *p = check_pane_proxy(L, 1);
+
+    push_program_status(L, &p->session->term);
+    return 1;
+}
+
+/* IP-102: one command block as a table. */
+static void push_block(lua_State *L, Term *term, const Block *block)
+{
+    static const char *const states[] = { "prompt", "input", "running", "done" };
+    GhosttyTerminalScrollbar bar = { 0 };
+    BlockRows rows;
+
+    (void)term_scrollbar(term, &bar);
+    lua_createtable(L, 0, 10);
+    lua_pushinteger(L, (lua_Integer)block->id);
+    lua_setfield(L, -2, "id");
+    lua_pushstring(L, states[block->state]);
+    lua_setfield(L, -2, "state");
+    lua_pushstring(L, block->command);
+    lua_setfield(L, -2, "command");
+    if (block->has_exit) {
+        lua_pushinteger(L, block->exit_code);
+        lua_setfield(L, -2, "exit_code");
+    }
+    lua_pushboolean(L, block->folded);
+    lua_setfield(L, -2, "folded");
+    if (block->state == BLOCK_DONE && block->ended_ms >= block->started_ms) {
+        lua_pushinteger(L, (lua_Integer)(block->ended_ms - block->started_ms));
+        lua_setfield(L, -2, "duration_ms");
+    }
+    if (blocks_rows(block, bar.total, &rows)) {
+        lua_pushinteger(L, (lua_Integer)(rows.last >= rows.output_first
+                                             ? rows.last - rows.output_first + 1 : 0));
+        lua_setfield(L, -2, "output_rows");
+    }
+}
+
+static int l_pane_blocks(lua_State *L)
+{
+    LuaPaneProxy *p = check_pane_proxy(L, 1);
+    TermBlocks *blocks = &p->session->term.blocks;
+    int n = 0;
+
+    lua_createtable(L, blocks->count, 0);
+    for (int i = blocks->count - 1; i >= 0; i--) {
+        const Block *block = blocks_newest(blocks, i);
+
+        if (!block || block->state < BLOCK_RUNNING)
+            continue;
+        push_block(L, &p->session->term, block);
+        lua_rawseti(L, -2, ++n);
+    }
+    return 1;
+}
+
 static void register_proxy_metatables(lua_State *L)
 {
     static const luaL_Reg win_methods[] = {
@@ -2335,6 +2473,7 @@ static void register_proxy_metatables(lua_State *L)
         { "switch_tab",       l_win_activate_tab },
         { "focus_tab_by_id",  l_win_focus_tab_by_id },
         { "get_tabs",         l_win_get_tabs },
+        { "pending_attention", l_win_pending_attention },
         { "send_text_to_tab", l_win_send_text_to_tab },
         { "next_tab",         l_win_next_tab },
         { "prev_tab",         l_win_prev_tab },
@@ -2358,6 +2497,8 @@ static void register_proxy_metatables(lua_State *L)
         { "get_selection",      l_pane_get_selection },
         { "get_visible_text",   l_pane_get_visible_text },
         { "export_text",        l_pane_export_text },
+        { "program_status",     l_pane_program_status },
+        { "blocks",             l_pane_blocks },
         { "get_screen_text",    l_pane_get_screen_text },
         { nullptr, nullptr }
     };
@@ -2708,6 +2849,13 @@ static bool extract_terminal(lua_State *L, int table_idx, Settings *s,
                     lua_pop(L, 2);
                     return false;
                 }
+            } else if (strcmp(key, "program_status_notifications") == 0) {
+                if (lua_type(L, -1) != LUA_TBOOLEAN) {
+                    set_error(err, cap, "invalid terminal.program_status_notifications");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->program_status_notifications = lua_toboolean(L, -1) != 0;
             } else if (strcmp(key, "notifications") == 0) {
                 const char *str = nullptr;
                 if (!read_strict_string(L, -1, &str, nullptr) ||
@@ -2785,6 +2933,43 @@ static bool extract_terminal(lua_State *L, int table_idx, Settings *s,
                     return false;
                 }
                 s->copilot_poll_seconds = (int)v;
+            } else if (strcmp(key, "record_input") == 0) {
+                if (lua_type(L, -1) != LUA_TBOOLEAN) {
+                    set_error(err, cap, "invalid terminal.record_input");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->record_input = lua_toboolean(L, -1) != 0;
+            } else if (strcmp(key, "autosave") == 0) {
+                if (lua_type(L, -1) != LUA_TBOOLEAN) {
+                    set_error(err, cap, "invalid terminal.autosave");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->autosave = lua_toboolean(L, -1) != 0;
+            } else if (strcmp(key, "autosave_seconds") == 0) {
+                if (lua_type(L, -1) != LUA_TNUMBER || !lua_isinteger(L, -1) ||
+                    lua_tointeger(L, -1) < 5 || lua_tointeger(L, -1) > 3600) {
+                    set_error(err, cap, "invalid terminal.autosave_seconds");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->autosave_seconds = (int)lua_tointeger(L, -1);
+            } else if (strcmp(key, "attach") == 0) {
+                const char *str = nullptr;
+                size_t len = 0;
+                bool ok = read_strict_string(L, -1, &str, &len) && len < sizeof s->attach;
+                for (size_t i = 0; ok && i < len; i++) {
+                    unsigned char c = (unsigned char)str[i];
+                    ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                         (c >= '0' && c <= '9') || c == '-' || c == '_';
+                }
+                if (!ok) {
+                    set_error(err, cap, "invalid terminal.attach");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                memcpy(s->attach, str, len + 1);
             } else if (strcmp(key, "cwd") == 0) {
                 const char *str = nullptr;
                 size_t len = 0;
@@ -3370,6 +3555,152 @@ static bool extract_bar_overlay(LuaEngine *engine, lua_State *L, int table_idx,
     return true;
 }
 
+/* An OSC 7501 app name: [A-Za-z0-9_.+-]{1,32}. */
+static bool valid_status_app(const char *app)
+{
+    size_t len = strlen(app);
+
+    if (len == 0 || len > 32)
+        return false;
+    for (size_t i = 0; i < len; i++) {
+        char c = app[i];
+        if (!SDL_isalnum((unsigned char)c) && c != '_' && c != '.' &&
+            c != '+' && c != '-')
+            return false;
+    }
+    return true;
+}
+
+/* IP-101: config.program_status = { icons = { app = "glyph" }, width, marquee }. */
+static bool extract_program_status(lua_State *L, int table_idx, Settings *s,
+                                   char *err, size_t cap)
+{
+    lua_pushnil(L);
+    while (lua_next(L, table_idx) != 0) {
+        const char *key = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : "";
+
+        if (strcmp(key, "width") == 0) {
+            lua_Integer width;
+            if (!lua_isinteger(L, -1) || (width = lua_tointeger(L, -1)) < 0 || width > 200) {
+                set_error(err, cap, "program_status.width must be an integer from 0 to 200");
+                lua_pop(L, 2);
+                return false;
+            }
+            s->program_status_width = (int)width;
+        } else if (strcmp(key, "marquee") == 0) {
+            if (lua_type(L, -1) != LUA_TBOOLEAN) {
+                set_error(err, cap, "program_status.marquee must be a boolean");
+                lua_pop(L, 2);
+                return false;
+            }
+            s->program_status_marquee = lua_toboolean(L, -1) != 0;
+        } else if (strcmp(key, "icons") == 0) {
+            int icons_idx = lua_absindex(L, -1);
+
+            if (!lua_istable(L, -1)) {
+                set_error(err, cap, "program_status.icons must be a table of app = icon");
+                lua_pop(L, 2);
+                return false;
+            }
+            s->program_status_icon_count = 0;
+            lua_pushnil(L);
+            while (lua_next(L, icons_idx) != 0) {
+                const char *app = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : nullptr;
+                const char *icon = nullptr;
+                size_t icon_len = 0;
+                char msg[128];
+
+                if (!app || !valid_status_app(app)) {
+                    set_error(err, cap, "program_status.icons keys must be app names "
+                                        "(letters, digits, _ . + -, at most 32)");
+                    lua_pop(L, 4);
+                    return false;
+                }
+                if (!read_strict_string(L, -1, &icon, &icon_len) ||
+                    icon_len >= sizeof s->program_status_icons[0].icon) {
+                    snprintf(msg, sizeof msg,
+                             "program_status.icons.%s must be a string under 16 bytes", app);
+                    set_error(err, cap, msg);
+                    lua_pop(L, 4);
+                    return false;
+                }
+                if (s->program_status_icon_count >= SETTINGS_APP_ICONS_MAX) {
+                    set_error(err, cap, "program_status.icons holds at most 32 apps");
+                    lua_pop(L, 4);
+                    return false;
+                }
+                SettingsAppIcon *entry =
+                    &s->program_status_icons[s->program_status_icon_count++];
+                memset(entry, 0, sizeof *entry);
+                SDL_strlcpy(entry->app, app, sizeof entry->app);
+                SDL_strlcpy(entry->icon, icon, sizeof entry->icon);
+                lua_pop(L, 1);
+            }
+        } else {
+            char msg[96];
+            snprintf(msg, sizeof msg, "unknown program_status key '%.40s'", key);
+            set_error(err, cap, msg);
+            lua_pop(L, 2);
+            return false;
+        }
+        lua_pop(L, 1);
+    }
+    return true;
+}
+
+/* IP-104: config.editor = { command = { "code", "--goto", "{path}:{line}:{column}" } }. */
+static bool extract_editor(lua_State *L, int table_idx, Settings *s,
+                           char *err, size_t cap)
+{
+    lua_pushnil(L);
+    while (lua_next(L, table_idx) != 0) {
+        const char *key = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : "";
+
+        if (strcmp(key, "command") == 0) {
+            lua_Integer len;
+            bool has_path = false;
+
+            if (!lua_istable(L, -1) || (len = (lua_Integer)lua_rawlen(L, -1)) < 1 ||
+                len > (lua_Integer)SDL_arraysize(s->editor_command)) {
+                set_error(err, cap, "editor.command must be a list of 1 to 16 strings");
+                lua_pop(L, 2);
+                return false;
+            }
+            s->editor_command_argc = 0;
+            for (lua_Integer i = 1; i <= len; i++) {
+                const char *arg = nullptr;
+                size_t arg_len = 0;
+
+                lua_rawgeti(L, -1, i);
+                if (!read_strict_string(L, -1, &arg, &arg_len) ||
+                    arg_len >= sizeof s->editor_command[0] || (i == 1 && !arg[0])) {
+                    set_error(err, cap, "editor.command entries must be strings under 256 bytes");
+                    lua_pop(L, 3);
+                    return false;
+                }
+                has_path = has_path || strstr(arg, "{path}") != nullptr;
+                SDL_strlcpy(s->editor_command[s->editor_command_argc++], arg,
+                            sizeof s->editor_command[0]);
+                lua_pop(L, 1);
+            }
+            if (!has_path) {
+                s->editor_command_argc = 0;
+                set_error(err, cap, "editor.command needs a {path} placeholder");
+                lua_pop(L, 2);
+                return false;
+            }
+        } else {
+            char msg[96];
+            snprintf(msg, sizeof msg, "unknown editor key '%.40s'", key);
+            set_error(err, cap, msg);
+            lua_pop(L, 2);
+            return false;
+        }
+        lua_pop(L, 1);
+    }
+    return true;
+}
+
 static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
                                  char *err, size_t cap)
 {
@@ -3378,7 +3709,7 @@ static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
     const char *top_theme = nullptr;
     bool colors_seen = false;
     static const char *const sections[] = {
-        "font", "window", "terminal", "colors", "keys"
+        "font", "window", "terminal", "colors", "keys", "program_status", "editor"
     };
 
     lua_getfield(L, cfg_idx, "theme");
@@ -3472,6 +3803,10 @@ static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
                 ok = extract_colors(L, abs_idx, top_theme, s, err, cap);
             } else if (strcmp(name, "keys") == 0)
                 ok = extract_keys(L, abs_idx, s, err, cap);
+            else if (strcmp(name, "program_status") == 0)
+                ok = extract_program_status(L, abs_idx, s, err, cap);
+            else if (strcmp(name, "editor") == 0)
+                ok = extract_editor(L, abs_idx, s, err, cap);
             if (!ok) {
                 lua_pop(L, 1);
                 return false;
@@ -3739,6 +4074,9 @@ static LuaPaneProxy *push_pane_proxy(lua_State *L, App *app, Session *session)
     return p;
 }
 
+static bool call_with_window_pane(LuaEngine *engine, App *app, char *error,
+                                  size_t error_cap);
+
 bool lua_engine_call_key_action(LuaEngine *engine, App *app, int lua_ref,
                                 char *error, size_t error_cap)
 {
@@ -3756,7 +4094,94 @@ bool lua_engine_call_key_action(LuaEngine *engine, App *app, int lua_ref,
         set_error(error, error_cap, "key action is not a function");
         return false;
     }
+    return call_with_window_pane(engine, app, error, error_cap);
+}
 
+/* Push termica.palette._items[index + 1] (a table) and return true. */
+static bool push_palette_item(lua_State *L, int index)
+{
+    int base = lua_gettop(L);
+
+    luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+    if (lua_getfield(L, -1, "termica") != LUA_TTABLE ||
+        lua_getfield(L, -1, "palette") != LUA_TTABLE ||
+        lua_getfield(L, -1, "_items") != LUA_TTABLE ||
+        lua_rawgeti(L, -1, index + 1) != LUA_TTABLE) {
+        lua_settop(L, base);
+        return false;
+    }
+    lua_replace(L, base + 1);
+    lua_settop(L, base + 1);
+    return true;
+}
+
+int lua_engine_palette_count(LuaEngine *engine)
+{
+    lua_State *L;
+    int base, count = 0;
+
+    if (!engine || !engine->L)
+        return 0;
+    L = engine->L;
+    base = lua_gettop(L);
+    luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+    if (lua_getfield(L, -1, "termica") == LUA_TTABLE &&
+        lua_getfield(L, -1, "palette") == LUA_TTABLE &&
+        lua_getfield(L, -1, "_items") == LUA_TTABLE)
+        count = (int)lua_rawlen(L, -1);
+    lua_settop(L, base);
+    return count;
+}
+
+bool lua_engine_palette_item(LuaEngine *engine, int index, char *label,
+                             size_t label_cap, char *detail, size_t detail_cap)
+{
+    lua_State *L;
+    const char *text;
+
+    if (!engine || !engine->L)
+        return false;
+    L = engine->L;
+    if (!push_palette_item(L, index))
+        return false;
+    lua_getfield(L, -1, "label");
+    text = lua_tostring(L, -1);
+    snprintf(label, label_cap, "%s", text ? text : "");
+    lua_pop(L, 1);
+    lua_getfield(L, -1, "detail");
+    text = lua_tostring(L, -1);
+    snprintf(detail, detail_cap, "%s", text ? text : "Lua");
+    lua_pop(L, 2);
+    return label[0] != '\0';
+}
+
+bool lua_engine_palette_run(LuaEngine *engine, App *app, int index,
+                            char *error, size_t error_cap)
+{
+    lua_State *L;
+
+    if (error && error_cap)
+        error[0] = '\0';
+    if (!engine || !engine->L || !push_palette_item(engine->L, index)) {
+        set_error(error, error_cap, "the palette entry is gone");
+        return false;
+    }
+    L = engine->L;
+    lua_getfield(L, -1, "action");
+    lua_remove(L, -2);
+    if (lua_type(L, -1) != LUA_TFUNCTION) {
+        lua_pop(L, 1);
+        set_error(error, error_cap, "palette entry has no action function");
+        return false;
+    }
+    return call_with_window_pane(engine, app, error, error_cap);
+}
+
+/* Call the function on the stack top with (window, active pane). */
+static bool call_with_window_pane(LuaEngine *engine, App *app, char *error,
+                                  size_t error_cap)
+{
+    lua_State *L = engine->L;
     LuaWindowProxy *win = push_window_proxy(L, app, engine);
     LuaPaneProxy *pane = nullptr;
     Session *active = app ? app_active_session(app) : nullptr;
@@ -4029,6 +4454,38 @@ void lua_engine_emit_pane_focus_changed(LuaEngine *engine, App *app,
     }
 }
 
+void lua_engine_emit_command_finished(LuaEngine *engine, App *app, Session *session,
+                                      const Block *block)
+{
+    if (!lua_engine_has_hook(engine, LUA_HOOK_COMMAND_FINISHED) || !session || !block)
+        return;
+
+    lua_State *L = engine->L;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, engine->hook_refs[LUA_HOOK_COMMAND_FINISHED]);
+    if (lua_type(L, -1) != LUA_TFUNCTION) {
+        lua_pop(L, 1);
+        return;
+    }
+
+    LuaWindowProxy *win = push_window_proxy(L, app, engine);
+    LuaPaneProxy *pane = push_pane_proxy(L, app, session);
+    push_block(L, &session->term, block);
+
+    begin_budget(engine, LUA_HOOK_BUDGET_NS);
+    int status = lua_engine_pcall_anchored(L, 3, 0);
+    end_budget(engine);
+
+    win->alive = false;
+    pane->alive = false;
+    if (status != LUA_OK) {
+        const char *err = lua_tostring(L, -1);
+        fprintf(stderr, "lua command-finished: %s\n", err ? err : "error");
+        toast_show(TOAST_WARNING, "Lua command-finished failed; disabled until reload");
+        lua_pop(L, 1);
+        lua_engine_disable_hook(engine, LUA_HOOK_COMMAND_FINISHED);
+    }
+}
+
 void lua_engine_emit_pane_cwd_changed(LuaEngine *engine, App *app,
                                       Session *session, const char *cwd)
 {
@@ -4059,6 +4516,39 @@ void lua_engine_emit_pane_cwd_changed(LuaEngine *engine, App *app,
         toast_show(TOAST_WARNING, "Lua pane-cwd-changed failed; disabled until reload");
         lua_pop(L, 1);
         lua_engine_disable_hook(engine, LUA_HOOK_PANE_CWD_CHANGED);
+    }
+}
+
+void lua_engine_emit_program_status_changed(LuaEngine *engine, App *app,
+                                            Session *session)
+{
+    if (!lua_engine_has_hook(engine, LUA_HOOK_PROGRAM_STATUS_CHANGED) || !session)
+        return;
+
+    lua_State *L = engine->L;
+    lua_rawgeti(L, LUA_REGISTRYINDEX,
+                engine->hook_refs[LUA_HOOK_PROGRAM_STATUS_CHANGED]);
+    if (lua_type(L, -1) != LUA_TFUNCTION) {
+        lua_pop(L, 1);
+        return;
+    }
+
+    LuaWindowProxy *win = push_window_proxy(L, app, engine);
+    LuaPaneProxy *pane = push_pane_proxy(L, app, session);
+    push_program_status(L, &session->term);
+
+    begin_budget(engine, LUA_HOOK_BUDGET_NS);
+    int status = lua_engine_pcall_anchored(L, 3, 0);
+    end_budget(engine);
+
+    win->alive = false;
+    pane->alive = false;
+    if (status != LUA_OK) {
+        const char *err = lua_tostring(L, -1);
+        fprintf(stderr, "lua program-status-changed: %s\n", err ? err : "error");
+        toast_show(TOAST_WARNING, "Lua program-status-changed failed; disabled until reload");
+        lua_pop(L, 1);
+        lua_engine_disable_hook(engine, LUA_HOOK_PROGRAM_STATUS_CHANGED);
     }
 }
 

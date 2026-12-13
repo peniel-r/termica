@@ -343,10 +343,14 @@ ExportFormat export_format_for_path(const char *path, int filter)
 {
     const char *ext = path ? path_extension(path) : NULL;
 
-    if (ext)
+    if (ext) {
+        if (SDL_strcasecmp(ext, "png") == 0)
+            return EXPORT_FORMAT_PNG;
         return (SDL_strcasecmp(ext, "html") == 0 || SDL_strcasecmp(ext, "htm") == 0)
                    ? EXPORT_FORMAT_HTML : EXPORT_FORMAT_TEXT;
-    return filter == EXPORT_FILTER_HTML ? EXPORT_FORMAT_HTML : EXPORT_FORMAT_TEXT;
+    }
+    return filter == EXPORT_FILTER_HTML ? EXPORT_FORMAT_HTML
+           : filter == EXPORT_FILTER_PNG ? EXPORT_FORMAT_PNG : EXPORT_FORMAT_TEXT;
 }
 
 char *export_path_with_extension(const char *path, ExportFormat format)
@@ -359,7 +363,8 @@ char *export_path_with_extension(const char *path, ExportFormat format)
         return NULL;
     n = strlen(path);
     suffix = path_extension(path) ? ""
-             : format == EXPORT_FORMAT_HTML ? ".html" : ".txt";
+             : format == EXPORT_FORMAT_HTML ? ".html"
+             : format == EXPORT_FORMAT_PNG ? ".png" : ".txt";
     /* "name." has an empty extension: keep the dot, add the letters. */
     if (*suffix && n > 0 && path[n - 1] == '.')
         suffix++;

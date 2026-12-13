@@ -516,10 +516,17 @@ bool mux_client_send_layout_sync(MuxClient *c, const Layout *layout)
     mux_buf_u32(&buf, (uint32_t)layout->workspace_count);
     for (int wi = 0; wi < layout->workspace_count && !buf.oom; ++wi) {
         const Workspace *ws = layout->workspaces[wi];
+        mux_buf_u32(&buf, ws->id);
         mux_buf_u32(&buf, (uint32_t)ws->active_tab);
         mux_buf_u32(&buf, (uint32_t)ws->tab_count);
         for (int ti = 0; ti < ws->tab_count && !buf.oom; ++ti) {
             const Tab *tab = ws->tabs[ti];
+            /* v3: the whole tab; 0 asks the daemon for a new tab. */
+            mux_buf_u32(&buf, tab->unsynced ? 0u : tab->id);
+            mux_buf_str(&buf, tab->title);
+            mux_buf_u8(&buf, tab->color);
+            mux_buf_u8(&buf, tab->pinned ? 1 : 0);
+            mux_buf_str(&buf, tab->icon);
             mux_buf_u32(&buf, tab->active_pane_id);
             mux_buf_u32(&buf, tab->zoomed_pane_id);
             if (!mux_server_write_tree(&buf, tab->root))

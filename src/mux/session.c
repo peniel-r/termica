@@ -6,6 +6,9 @@
 
 #include "paste_guard.h"
 #include "settings.h"
+#include "cast.h"
+
+#include <SDL3/SDL.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,6 +45,8 @@ void session_free(Session *s)
     s->pty = NULL;
     search_free(&s->search);
     spawn_profile_free(&s->profile);
+    free(s->startup_input);
+    s->startup_input = NULL;
     term_free(&s->term);
 }
 
@@ -49,6 +54,8 @@ void session_send(Session *s, const void *data, size_t length)
 {
     if (!length)
         return;
+    if (s->cast)
+        cast_input(s->cast, SDL_GetTicksNS(), data, length);
     if (s->remote_send)
         s->remote_send(s->remote_ctx, s->remote_id, data, length);
     else if (s->pty)
@@ -283,6 +290,8 @@ void session_resize(Session *s, uint16_t columns, uint16_t rows,
 {
     term_resize(&s->term, columns, rows, cell_width, cell_height);
     search_invalidate(&s->search);
+    if (s->cast)
+        cast_resize(s->cast, SDL_GetTicksNS(), columns, rows);
     /* The console follows the grid, so full-screen programs see the new
      * size and reflow. */
     if (s->pty)
@@ -332,6 +341,8 @@ bool session_pump(Session *s, bool *exited_now, bool *more)
             break;
         }
         term_write(&s->term, buffer, got);
+        if (s->cast)
+            cast_output(s->cast, SDL_GetTicksNS(), buffer, got);
         bytes += got;
         parsed = true;
     }
@@ -551,12 +562,23 @@ static bool paste_text(Session *s, const char *text, size_t length,
 bool session_paste(Session *s, SDL_Window *window)
 {
     char *clipboard = SDL_GetClipboardText();
+    bool ok;
+
+    if (!clipboard)
+        return false;
+    ok = session_paste_guarded(s, window, clipboard);
+    SDL_free(clipboard);
+    return ok;
+}
+
+bool session_paste_guarded(Session *s, SDL_Window *window, const char *clipboard)
+{
     PasteGuardInfo info;
     size_t length;
     bool bracketed;
     bool rejected = false;
 
-    if (!clipboard)
+    if (!s || !clipboard)
         return false;
     length = strlen(clipboard);
     session_jump_to_bottom(s);
@@ -564,10 +586,8 @@ bool session_paste(Session *s, SDL_Window *window)
     bracketed = term_bracketed_paste(&s->term);
 
     if (!paste_guard_needs_confirm(&info, bracketed) &&
-        (paste_text(s, clipboard, length, false, &rejected) || !rejected)) {
-        SDL_free(clipboard);
+        (paste_text(s, clipboard, length, false, &rejected) || !rejected))
         return true;
-    }
 
     switch (confirm_paste(window, clipboard, length, &info, bracketed)) {
     case PASTE_CHOICE_RUN:
@@ -582,7 +602,6 @@ bool session_paste(Session *s, SDL_Window *window)
     case PASTE_CHOICE_CANCEL:
         break;
     }
-    SDL_free(clipboard);
     return true;
 }
 

@@ -176,25 +176,87 @@ static void on_pwd_changed(GhosttyTerminal terminal, void *userdata)
 
 /* Shell integration (OSC 133) reports the steps of a command. The status
  * bar's spinner, duration and exit status all come from these edges. */
+static void cursor_active(GhosttyTerminal terminal, int *x, int *y)
+{
+    uint16_t cx = 0, cy = 0;
+
+    (void)ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_CURSOR_X, &cx);
+    (void)ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &cy);
+    *x = cx;
+    *y = cy;
+}
+
+/* IP-102: the command line as typed, when the shell did not send it: the
+ * grid text from the input start to where the output starts. */
+static void block_command_from_grid(Term *term, Block *block)
+{
+    int ix = 0, ox = 0;
+    uint64_t iy = 0, oy = 0, last;
+    char *text;
+
+    if (block->command[0] || !blocks_ref_point(block->input, &ix, &iy) ||
+        !blocks_ref_point(block->output, &ox, &oy))
+        return;
+    last = ox > 0 || oy == 0 ? oy : oy - 1;
+    if (last < iy)
+        return;
+    text = term_screen_range_text(term, iy, ix, last, BLOCK_COMMAND_MAX - 1);
+    if (!text)
+        return;
+    {
+        char *start = text;
+        size_t n;
+
+        while (*start == ' ')
+            start++;
+        n = strlen(start);
+        while (n > 0 && (start[n - 1] == ' ' || start[n - 1] == '\n'))
+            start[--n] = '\0';
+        memcpy(block->command, start, n + 1);
+        /* The screen text was cut at the buffer size: maybe more follows. */
+        block->command_truncated = n >= BLOCK_COMMAND_MAX - 4;
+    }
+    free(text);
+}
+
 static void on_semantic_prompt(GhosttyTerminal terminal, void *userdata,
                                const GhosttyTerminalSemanticPrompt *event)
 {
     Term *term = (Term *)userdata;
+    int cx = 0, cy = 0;
 
-    (void)terminal;
     if (!term || !event)
         return;
+    cursor_active(terminal, &cx, &cy);
     switch (event->kind) {
     case GHOSTTY_SEMANTIC_PROMPT_PROMPT_START:
+        if (event->prompt_kind == GHOSTTY_SEMANTIC_PROMPT_PROMPT_PRIMARY)
+            blocks_prompt_start(&term->blocks, terminal, cx, cy, SDL_GetTicks());
         if (event->prompt_kind == GHOSTTY_SEMANTIC_PROMPT_PROMPT_PRIMARY) {
             term->prompt_input_active = false;
             term->command_start_pending = false;
+            /* IP-101: the program that reported live work has ended. */
+            if (program_status_prompt_started(&term->program_status))
+                term->progress_changed = true;
         }
         break;
     case GHOSTTY_SEMANTIC_PROMPT_INPUT_START:
         term->prompt_input_active = true;
+        blocks_input_start(&term->blocks, terminal, cx, cy);
         break;
-    case GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START:
+    case GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START: {
+        Block *block = blocks_output_start(&term->blocks, terminal, cx, cy,
+                                           (const char *)event->command.ptr,
+                                           event->command.len, SDL_GetTicks());
+
+        if (block)
+            block_command_from_grid(term, block);
+    }
+        /* IP-101: a new command means the user has moved on from the last
+         * one's done and error records. */
+        if (!term->command_running &&
+            program_status_seen(&term->program_status))
+            term->progress_changed = true;
         if (!term->command_running)
             term->command_started_at = SDL_GetTicks();
         term->command_running = true;
@@ -202,8 +264,12 @@ static void on_semantic_prompt(GhosttyTerminal terminal, void *userdata,
         term->command_start_pending = false;
         break;
     case GHOSTTY_SEMANTIC_PROMPT_COMMAND_END:
+        blocks_command_end(&term->blocks, terminal, cx, cy, event->has_exit_code,
+                           event->exit_code, SDL_GetTicks());
         term->last_duration_known = term->command_running ||
                                     term->command_start_pending;
+        if (term->last_duration_known)
+            term->command_end_count++;
         if (term->last_duration_known)
             term->last_command_ms = SDL_GetTicks() - term->command_started_at;
         term->command_running = false;
@@ -494,6 +560,67 @@ static void on_progress_report(GhosttyTerminal terminal, void *userdata,
     }
 }
 
+/* IP-101: OSC 7501. The report and its strings only live for this call;
+ * program_status copies and sanitises them. */
+static void on_program_status(GhosttyTerminal terminal, void *userdata,
+                              const GhosttyTerminalProgramStatus *report)
+{
+    Term *term = (Term *)userdata;
+
+    (void)terminal;
+    if (!term || !report)
+        return;
+    if (report->state == GHOSTTY_PROGRAM_STATUS_STATE_CLEAR) {
+        if (program_status_clear(&term->program_status,
+                                 (const char *)report->id.ptr, report->id.len))
+            term->progress_changed = true;
+        return;
+    }
+    if (program_status_put(&term->program_status,
+                           (const char *)report->id.ptr, report->id.len,
+                           (uint8_t)report->state, (uint8_t)report->kind,
+                           report->progress,
+                           (const char *)report->app.ptr, report->app.len,
+                           (const char *)report->title.ptr, report->title.len,
+                           (const char *)report->message.ptr, report->message.len,
+                           SDL_GetTicks()))
+        term->progress_changed = true;
+}
+
+bool term_effective_progress(const Term *term, GhosttyTerminalProgressState *state,
+                             int8_t *progress)
+{
+    const ProgramStatus *ps;
+    int top;
+
+    if (!term)
+        return false;
+    if (term->progress.state != GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE) {
+        *state = term->progress.state;
+        *progress = term->progress.progress;
+        return true;
+    }
+    ps = &term->program_status;
+    top = program_status_top(ps);
+    if (top < 0)
+        return false;
+    *progress = ps->records[top].progress;
+    switch (ps->records[top].state) {
+    case PROGRAM_STATUS_BLOCKED:
+        *state = GHOSTTY_TERMINAL_PROGRESS_STATE_PAUSE;
+        return true;
+    case PROGRAM_STATUS_ERROR:
+        *state = GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR;
+        return true;
+    case PROGRAM_STATUS_WORKING:
+        *state = *progress >= 0 ? GHOSTTY_TERMINAL_PROGRESS_STATE_SET
+                                : GHOSTTY_TERMINAL_PROGRESS_STATE_INDETERMINATE;
+        return true;
+    default:
+        return false;   /* done and idle show no progress */
+    }
+}
+
 /* Kitty graphics accepts PNG payloads only when the embedder supplies a
  * decoder. SDL3 can read a PNG from a memory stream, so the terminal and the
  * app use one library for image data. The pixels are copied into a buffer
@@ -634,6 +761,9 @@ static bool term_init_with_handle(Term *term, uint16_t columns, uint16_t rows,
                          GHOSTTY_CALLBACK(on_desktop_notification));
     ghostty_terminal_set(term->handle, GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT,
                          GHOSTTY_CALLBACK(on_progress_report));
+    /* Also makes the terminal answer the OSC 7501 support query. */
+    ghostty_terminal_set(term->handle, GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS,
+                         GHOSTTY_CALLBACK(on_program_status));
     /* Registering the clipboard callback lets kitty know it can answer. */
     ghostty_terminal_set(term->handle, GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
                          GHOSTTY_CALLBACK(on_clipboard_write));
@@ -685,6 +815,7 @@ void term_free(Term *term)
     /* The render state borrows the terminal, and the iterators borrow the
      * render state, so free in that order. */
     term_selection_drag_end(term);
+    blocks_free(&term->blocks);
     ghostty_mouse_event_free(term->mouse_event);
     ghostty_mouse_encoder_free(term->mouse_encoder);
     ghostty_key_event_free(term->key_event);
@@ -698,6 +829,7 @@ void term_free(Term *term)
     free(term->user_vars);
     free(term->user_var_events);
     free(term->osc_scan_buf);
+    program_status_free(&term->program_status);
     memset(term, 0, sizeof *term);
 }
 
@@ -1402,6 +1534,196 @@ void term_scroll_row(Term *term, uint32_t row)
     scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW;
     scroll.value.row = (size_t)row;
     scroll_viewport(term, scroll);
+}
+
+bool term_alternate_screen(Term *term)
+{
+    GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+
+    if (!term->handle)
+        return false;
+    (void)ghostty_terminal_get(term->handle, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
+    return screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE;
+}
+
+void term_scroll_prompt(Term *term, intptr_t delta)
+{
+    GhosttyTerminalScrollViewport scroll = { 0 };
+
+    scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT;
+    scroll.value.delta_prompt = delta;
+    scroll_viewport(term, scroll);
+}
+
+static bool install_selection(Term *term, const GhosttySelection *selection);
+
+static bool screen_ref(Term *term, int x, uint64_t y, GhosttyGridRef *out_ref)
+{
+    GhosttyPoint point = { 0 };
+
+    if (!term->handle || x < 0 || y > UINT32_MAX)
+        return false;
+    point.tag = GHOSTTY_POINT_TAG_SCREEN;
+    point.value.coordinate.x = (uint16_t)x;
+    point.value.coordinate.y = (uint32_t)y;
+    return ghostty_terminal_grid_ref(term->handle, point, out_ref) == GHOSTTY_SUCCESS;
+}
+
+bool term_selection_screen(Term *term, int ax, uint64_t ay, int fx, uint64_t fy,
+                           bool rectangle)
+{
+    GhosttySelection selection = { 0 };
+
+    if (!screen_ref(term, ax, ay, &selection.start) ||
+        !screen_ref(term, fx, fy, &selection.end))
+        return false;
+    selection.rectangle = rectangle;
+    return install_selection(term, &selection);
+}
+
+int term_screen_row_cells(Term *term, uint64_t y, uint32_t *cells, int max, bool *wraps)
+{
+    int n = 0;
+
+    if (wraps)
+        *wraps = false;
+    for (int x = 0; x < term->columns && x < max; x++) {
+        GhosttyGridRef ref = { 0 };
+        GhosttyCell cell;
+        uint32_t cp = 0;
+
+        if (!screen_ref(term, x, y, &ref))
+            return n;
+        if (x == 0 && wraps) {
+            GhosttyRow row;
+            bool wrap = false;
+
+            if (ghostty_grid_ref_row(&ref, &row) == GHOSTTY_SUCCESS &&
+                ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP, &wrap) == GHOSTTY_SUCCESS)
+                *wraps = wrap;
+        }
+        if (ghostty_grid_ref_cell(&ref, &cell) == GHOSTTY_SUCCESS)
+            (void)ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
+        cells[n++] = cp;
+    }
+    return n;
+}
+
+bool term_screen_ref(Term *term, int x, uint64_t y, GhosttyGridRef *out_ref)
+{
+    return screen_ref(term, x, y, out_ref);
+}
+
+size_t term_utf8_encode(uint32_t cp, char *out)
+{
+    if (cp < 0x80) { out[0] = (char)cp; return 1; }
+    if (cp < 0x800) {
+        out[0] = (char)(0xC0 | (cp >> 6));
+        out[1] = (char)(0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (cp < 0x10000) {
+        if (cp >= 0xD800 && cp <= 0xDFFF)
+            return 0;
+        out[0] = (char)(0xE0 | (cp >> 12));
+        out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[2] = (char)(0x80 | (cp & 0x3F));
+        return 3;
+    }
+    if (cp <= 0x10FFFF) {
+        out[0] = (char)(0xF0 | (cp >> 18));
+        out[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        out[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[3] = (char)(0x80 | (cp & 0x3F));
+        return 4;
+    }
+    return 0;
+}
+
+char *term_screen_range_text(Term *term, uint64_t first_y, int first_x, uint64_t last_y,
+                             size_t max_bytes)
+{
+    size_t cap = 4096, len = 0;
+    char *out = (char *)malloc(cap);
+
+    if (!out)
+        return NULL;
+    for (uint64_t y = first_y; y <= last_y && len < max_bytes; y++) {
+        size_t row_start = len, row_end;
+        bool wraps = false;
+
+        for (int x = y == first_y ? first_x : 0; x < term->columns; x++) {
+            GhosttyGridRef ref = { 0 };
+            GhosttyCell cell;
+            GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+            uint32_t graphemes[16];
+            size_t count = 0;
+            uint32_t cp = 0;
+
+            if (!screen_ref(term, x, y, &ref) ||
+                ghostty_grid_ref_cell(&ref, &cell) != GHOSTTY_SUCCESS)
+                break;
+            if (x == 0 || (y == first_y && x == first_x)) {
+                GhosttyRow row;
+                bool wrap = false;
+
+                if (ghostty_grid_ref_row(&ref, &row) == GHOSTTY_SUCCESS &&
+                    ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP, &wrap) == GHOSTTY_SUCCESS)
+                    wraps = wrap;
+            }
+            (void)ghostty_cell_get(cell, GHOSTTY_CELL_DATA_WIDE, &wide);
+            if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD)
+                continue;
+            (void)ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
+            if (cp == 0) {
+                graphemes[0] = ' ';
+                count = 1;
+            } else if (ghostty_grid_ref_graphemes(&ref, graphemes, 16, &count) != GHOSTTY_SUCCESS ||
+                       count == 0) {
+                graphemes[0] = cp;
+                count = 1;
+            }
+            for (size_t i = 0; i < count; i++) {
+                if (len + 8 >= cap) {
+                    char *grown = (char *)realloc(out, cap * 2);
+                    if (!grown) {
+                        free(out);
+                        return NULL;
+                    }
+                    out = grown;
+                    cap *= 2;
+                }
+                len += term_utf8_encode(graphemes[i], out + len);
+            }
+        }
+        /* Trailing blanks are padding, unless the row wraps on. */
+        row_end = len;
+        if (!wraps)
+            while (row_end > row_start && out[row_end - 1] == ' ')
+                row_end--;
+        len = row_end;
+        if (!wraps && y < last_y) {
+            if (len + 2 >= cap) {
+                char *grown = (char *)realloc(out, cap * 2);
+                if (!grown) {
+                    free(out);
+                    return NULL;
+                }
+                out = grown;
+                cap *= 2;
+            }
+            out[len++] = '\n';
+        }
+    }
+    while (len > 0 && out[len - 1] == '\n')
+        len--;
+    if (len > max_bytes) {
+        len = max_bytes;
+        while (len > 0 && ((unsigned char)out[len] & 0xC0) == 0x80)
+            len--;
+    }
+    out[len] = '\0';
+    return out;
 }
 
 bool term_viewport_at_bottom(Term *term)

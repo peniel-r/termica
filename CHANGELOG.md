@@ -4,6 +4,143 @@ Release packages for Windows 11 (x64 and arm64) are attached to each
 [GitHub release](https://github.com/peniel-r/termica/releases). The version
 comes from `.version` in `build.zig.zon`.
 
+## Unreleased
+
+## 0.5.0 — 2026-12-13
+
+The v0.4 (agents and navigation) and v0.5 (workspaces) items of the
+improvements plan. 0.4 was not released on its own. Multi-window tabs
+(IP-206) and remote observers (IP-207) are not in this release.
+
+### Added
+
+- Program status (IP-101, OSC 7501). Build tools and coding agents can
+  report what they are doing. A program waiting for you gives its tab an
+  amber dot, the most urgent badge; failed and finished work give red and
+  green ones. Working and blocked reports fill the tab's progress bar and
+  the taskbar button, and `$program_status` (in the default status bar)
+  shows the most urgent one as `app: message`. While the window is not
+  focused, blocked and error reports show a desktop notification naming the
+  tab (`terminal.program_status_notifications = false` turns it off). Lua:
+  `termica.on("program-status-changed", ...)` and `pane:program_status()`.
+  `tools/program-status-demo.ps1` shows every state. Common programs show a
+  Nerd Font icon instead of their name (set your own with
+  `config.program_status.icons`), and messages longer than
+  `config.program_status.width` (32 columns) scroll from right to left
+  (`marquee = false` cuts them instead).
+- Agent attention routing (IP-108). `Ctrl+Shift+A` now goes to the most
+  urgent pane first (a program waiting for you, then a failure, then a
+  notification, a bell, a finished command), oldest first within each; with
+  nothing pending it cycles through panes whose program is still waiting.
+  While the window is focused, a program in another tab that starts waiting
+  shows a toast naming the tab and the chord. Clicking a desktop
+  notification brings termica forward on the pane that sent it. Lua:
+  `window:pending_attention()`.
+- Command palette (IP-103). `Ctrl+Shift+P` (`command_palette`) opens a
+  searchable list of every action (with its shortcut), Lua commands, themes,
+  shells for a new tab, open tabs, workspaces and the last 20 folders your
+  shell reported. Letters match in order anywhere in a name, so `splrig`
+  finds *Split pane right*; what you used recently comes first. Start the
+  query with `>` for actions, `#` for themes, `@` for tabs, workspaces and
+  shells, or `/` for folders. Lua: `termica.palette.register{ label = ...,
+  detail = ..., action = function(window, pane) ... end }`.
+- File path links (IP-104). Ctrl+click a file path in the terminal to open
+  it: `src/main.c:12:5`, `main.c(7,3)` (MSVC), `"C:\a b\run.py", line 9`
+  (Python), `~/x`, `.\x` and paths with spaces. Relative paths are read from
+  the shell's folder (OSC 7). Files open in `config.editor.command` (an
+  argument list with `{path}`, `{line}` and `{column}`), else in VS Code at
+  the line when it is installed, else in their default app. Folders open in
+  the file manager. Network (`\\server\share`) and device paths are refused,
+  and so are programs and scripts unless an editor is set; a toast says why.
+- Recording and export (IP-205). `Ctrl+Shift+Alt+R` (`toggle_recording`)
+  records the active pane as an asciinema v2 cast, with a REC badge on the
+  pane; keystrokes only with `terminal.record_input = true`.
+  `Ctrl+Shift+Alt+S` (`save_screen`) saves the visible screen as text,
+  HTML or a PNG. Before a recording or an export is written, likely
+  secrets (API keys, tokens, private keys, passwords) are listed and can
+  be redacted. See [docs/troubleshooting.md](docs/troubleshooting.md).
+- Notification inbox (IP-203). `Ctrl+Shift+I` (`notification_inbox`)
+  lists the notifications panes raised (OSC 9 / OSC 777, and blocked or
+  failed program status), newest first, with read/unread state per tab.
+  Enter goes to the pane that sent one; Delete, `Ctrl+R` and
+  `Ctrl+Delete` dismiss, mark all read and clear. Viewing a pane marks
+  its entries read. See [docs/troubleshooting.md](docs/troubleshooting.md).
+- Layout autosave and attach on launch (IP-204), both opt-in. With
+  `terminal.autosave = true`, termica saves the window's layout while it
+  runs and when it closes, and the next plain launch restores it with new
+  shells; closing the last tab deletes the save, and only one window saves
+  at a time. `terminal.attach = "name"` attaches to that mux session on
+  launch when it is running. `termica --fresh` skips both once. See
+  [docs/multiplexer.md](docs/multiplexer.md#autosave-and-attach-on-launch).
+- Tab and pane UX (IP-202). Tabs can be renamed in place (double-click or
+  `rename_tab`), coloured, given an icon, pinned (compact, at the left,
+  kept by *Close other tabs*), reordered by dragging or
+  `move_tab_left`/`move_tab_right`, and moved to another workspace, from a
+  right-click menu that also works from the keyboard (`tab_menu`). Panes
+  can move to a new tab, the next or previous tab, or the next workspace,
+  keeping their shell; `rotate_panes` and `equalize_panes` rearrange them;
+  `layout_grid`, `layout_main_stack` and `layout_columns` apply presets,
+  and `save_layout_preset` saves your own to `layout_presets.toml`. A tab
+  running a command shows a ring. Tab names, colours, icons and pins are
+  kept by saved sessions, reopened tabs and mux sessions. See
+  [docs/tabs-and-panes.md](docs/tabs-and-panes.md).
+- Project workspaces (IP-201). A `.termica.toml` in a project folder
+  describes its tabs and splits (each with a folder and an optional startup
+  command), environment variables and a theme. When a pane enters the
+  folder, termica shows everything the file would do and asks first; a
+  trusted project opens as its own workspace, and entering it again
+  switches back. Trust is tied to the file's content, so a changed file
+  asks again; "Trust folder and below" covers subfolders. Mistakes in the
+  file show as a notification and never block anything. Answers live in
+  `trusted_projects.toml`; `revoke_project_trust` forgets the current
+  project's. See [docs/projects.md](docs/projects.md).
+- Command blocks (IP-102). With shell integration, every command becomes a
+  block: a thin bar left of the prompt shows whether it is running (blue),
+  succeeded (green) or failed (red). Hovering a block shows buttons to copy
+  its command, its output or both, run it again, or fold its output into
+  one summary row (`▸ 12 lines · exit 0 · 1.4 s`; click it to unfold).
+  New actions: `copy_last_command`, `copy_last_output`, `copy_last_failure`
+  (the last failed command with its output), `rerun_last_command` (refused
+  while a command runs, on a full-screen program, or for a command longer
+  than 1 KiB; several lines go through the paste confirmation),
+  `fold_successful`, `unfold_all`, and `prev_prompt`/`next_prompt`
+  (`Ctrl+Alt+PageUp`/`PageDown`). Copied output never includes the prompt or
+  the command line. Lua: `pane:blocks()` and
+  `termica.on("command-finished", function(window, pane, block) ... end)`.
+  The PowerShell integration now sends the command line with OSC 133 `C`
+  (`cmdline_url`); other shells' commands are read from the screen.
+- Copy mode and hints (IP-105). `Ctrl+Shift+X` (`copy_mode`) puts a cursor
+  on the screen, scrollback included, that moves with vi keys: `h j k l`,
+  `w b e`, `0 ^ $`, `gg G`, `H M L`, `Ctrl+U`/`Ctrl+D`, a count prefix,
+  `[` `]` for the previous and next prompt, `/` to search and `n` `N` to
+  move between matches. `v`, `V` and `Ctrl+V` select characters, lines or a
+  block; `y` or Enter copies and leaves (`y` alone copies the line);
+  Escape leaves. `Ctrl+Shift+Space` (`hints`) labels the links, file paths,
+  git hashes, UUIDs and IP addresses on screen with home-row letters: type
+  a label to copy it, or type it in capitals to open the link or file.
+- Automation for testing (opt-in): with `TERMICA_AUTOMATION=1` in its
+  environment, termica accepts `automation_*` IPC methods that send keys and
+  pointer events through the normal input path, report UI state and save
+  screenshots. `tools/verify-v0.4.ps1` uses them to check every v0.4
+  feature in an isolated window and writes an HTML report.
+
+### Changed
+
+- The mux protocol is now version 3 (IP-202). A mux daemon started by an
+  older termica must be stopped (`termica mux kill <name>`) before a new
+  client can attach to it. Saved sessions from older versions still load.
+
+### Fixed
+
+- The release zip and the installed folder now include the shell integration
+  scripts (`shell\termica-pwsh.ps1`, bash and zsh). After installing, add
+  `. "$env:LOCALAPPDATA\Programs\termica\shell\termica-pwsh.ps1"` to your
+  PowerShell profile; before, the scripts were only in the source tree.
+- A command that started and finished within one batch of output (a fast
+  command) raised no done or failed attention.
+- A self test of ConPTY output backpressure gave up after 5 s, which a cold
+  CI runner can need just to start PowerShell; it now waits up to 20 s.
+
 ## 0.3.3 — 2026-12-12
 
 Completes the v0.3.x items of `docs/improvements-plan.md`.

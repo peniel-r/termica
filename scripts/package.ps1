@@ -120,7 +120,8 @@ $stage = $releaseStage
 $required = 'termica.exe', 'ghostty-vt.dll', 'conpty.dll', 'OpenConsole.exe',
             'install.ps1', 'VERSION', 'ARCH', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
             'licenses', 'licenses\clay.txt', 'examples', 'examples\modules\folder_tree.lua',
-            'integrations', 'termica.lua', 'statusbar.toml', 'top_bar.toml'
+            'integrations', 'shell\termica-pwsh.ps1', 'shell\termica-bash.sh', 'shell\termica-zsh.sh',
+            'termica.lua', 'statusbar.toml', 'top_bar.toml'
 foreach ($file in $required) {
     if (-not (Test-Path -LiteralPath (Join-Path $stage $file))) {
         throw "The staged package lacks $file"
