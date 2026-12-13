@@ -270,7 +270,8 @@ Design:
 - **`save_scrollback`** (default `Ctrl+Shift+S`): takes a snapshot of the
   active pane's whole buffer, in both formats, then opens the system save
   dialog with *Text (`.txt`)* and *HTML (`.html`)* filters and a suggested
-  name `termica-<yyyymmdd-hhmmss>.txt` in the Documents folder. An `.htm` or
+  name `termica-<yyyymmdd-hhmmss>` (no extension, so the chosen filter
+  decides) in the Documents folder. An `.htm` or
   `.html` name, or the HTML filter, saves HTML; anything else saves text. A
   name with no extension gets the filter's. A toast reports the saved path
   or the error; cancel does nothing. Only one dialog is open at a time.

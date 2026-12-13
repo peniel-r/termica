@@ -47,7 +47,9 @@ ExportFormat export_format_for_path(const char *path, int filter);
  * caller frees the result. */
 char *export_path_with_extension(const char *path, ExportFormat format);
 
-/* "termica-yyyymmdd-hhmmss.txt" for a local time. */
+/* "termica-yyyymmdd-hhmmss" for a local time. No extension: the Windows save
+ * dialog does not change a typed one when the filter changes, so the filter
+ * the user picks must be what adds it. */
 void export_default_name(char *out, size_t cap, int year, int month, int day,
                          int hour, int minute, int second);
 

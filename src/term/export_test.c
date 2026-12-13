@@ -143,8 +143,10 @@ static void test_paths(void)
     free(p);
 
     export_default_name(name, sizeof name, 2026, 12, 3, 9, 5, 7);
-    check_export(strcmp(name, "termica-20261203-090507.txt") == 0,
-                 "export: the suggested name carries the date and time");
+    check_export(strcmp(name, "termica-20261203-090507") == 0 &&
+                     export_format_for_path(name, EXPORT_FILTER_HTML) == EXPORT_FORMAT_HTML &&
+                     export_format_for_path(name, EXPORT_FILTER_TEXT) == EXPORT_FORMAT_TEXT,
+                 "export: the suggested name has no extension, so the filter decides");
 
     check_export(export_count_lines("a\nb\n", 4) == 2 &&
                      export_count_lines("a\nb", 3) == 2 &&
