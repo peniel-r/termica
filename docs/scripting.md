@@ -71,7 +71,7 @@ config.keys = {
 Callbacks receive short-lived `(window, pane)` proxies that become invalid as soon as the callback returns (calling methods on a stashed proxy later raises a safe Lua error):
 
 - **`window` methods:** `toast(level, msg)`, `set_opacity(0..1)`, `set_backdrop(name)`, `set_font_size(pt)`, `new_tab([opts])` (accepts optional `{ command, cwd, env, user_vars, activate }`; returns `tab_id` or `false`), `close_tab([tab_index])`, `activate_tab(tab_index)` / `switch_tab(tab_index)`, `focus_tab_by_id(tab_id)`, `get_tabs()`, `send_text_to_tab(tab_id, text)`, `next_tab()`, `prev_tab()`, `toggle_tab_bar()`, `reload_config()`, `request_redraw()`, `get_dimensions()` (`{ pixel_width, pixel_height, columns, rows, display_scale, active_tab, tab_count }`).
-- **`pane` methods:** `send_text(str)`, `get_title()`, `get_cwd()`, `is_command_running()`, `attention()` (`"failed"`, `"notification"`, `"bell"`, `"done"` or `nil`), `get_dimensions()` (`{ columns, rows }`), `get_tab_id()`, `get_user_vars()`, `get_user_var(name)`, `set_user_var(name, value)`, `get_selection()`, `get_visible_text()`, `get_screen_text([max_lines])`.
+- **`pane` methods:** `send_text(str)`, `get_title()`, `get_cwd()`, `is_command_running()`, `attention()` (`"failed"`, `"notification"`, `"bell"`, `"done"` or `nil`), `get_dimensions()` (`{ columns, rows }`), `get_tab_id()`, `get_user_vars()`, `get_user_var(name)`, `set_user_var(name, value)`, `get_selection()`, `get_visible_text()`, `get_screen_text([max_lines])`, `export_text{ format = "text" | "html", scope = "all" | "visible" | "selection" }` (defaults `"text"` and `"all"`; HTML is a standalone page with the theme colours; `nil` when the scope is empty).
 ## Events (`termica.on`)
 
 | Event | Signature | Caching / behavior |

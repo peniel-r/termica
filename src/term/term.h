@@ -242,6 +242,23 @@ bool term_paste(Term *term, const char *text, size_t length,
  * bracketed paste, line breaks do not run commands. */
 bool term_bracketed_paste(const Term *term);
 
+/* What term_export covers: the scrollback and screen, the viewport, or the
+ * current selection. */
+typedef enum TermExportScope {
+    TERM_EXPORT_ALL,
+    TERM_EXPORT_VISIBLE,
+    TERM_EXPORT_SELECTION,
+} TermExportScope;
+
+/* The scope as plain UTF-8 text (trailing spaces trimmed), or as
+ * libghostty's styled HTML fragment when html is set. The caller frees the
+ * result. NULL when the scope is empty or on failure. */
+char *term_export(Term *term, TermExportScope scope, bool html,
+                  size_t *out_length);
+
+/* The terminal's current default foreground and background, as RGB. */
+bool term_export_colors(Term *term, uint8_t foreground[3], uint8_t background[3]);
+
 /* Run the self test from the docs. Returns the number of failures. */
 int term_selftest(void);
 

@@ -4,6 +4,23 @@ Release packages for Windows 11 (x64 and arm64) are attached to each
 [GitHub release](https://github.com/peniel-r/termica/releases). The version
 comes from `.version` in `build.zig.zon`.
 
+## Unreleased
+
+### Added
+
+- Save or copy a pane's scrollback (IP-008). `Ctrl+Shift+S` saves the whole
+  buffer as text or as an HTML page with colours; `Ctrl+Shift+Alt+C` copies
+  it, with an HTML version on Windows for rich editors. Lua:
+  `pane:export_text{format, scope}`, `act.SaveScrollback`,
+  `act.CopyScrollback`.
+
+### Fixed
+
+- The PowerShell integration reported the previous program's exit code for
+  later commands, so a command after a failure showed as failed.
+- OSC 9;4 progress left behind by a finished command no longer stays on the
+  tab bar and taskbar.
+
 ## 0.3.2 — 2026-12-12
 
 First published release. Items refer to `docs/improvements-plan.md`.
