@@ -54,14 +54,14 @@ function Write-Step([string] $text) {
     Write-Host $text -ForegroundColor Cyan
 }
 
-Write-Step "1/5 working: the tab's progress bar fills and the status bar shows 'demo: Compiling'"
+Write-Step "1/5 working: the tab's progress bar fills and the status bar shows the demo icon and 'Compiling'"
 foreach ($percent in 0, 20, 40, 60, 80) {
     Send-Status -State working -App demo -Title 'Build' -Progress $percent -Message "Compiling ($percent%)"
     Start-Sleep -Seconds ([Math]::Max(1, [int]($Pause / 2)))
 }
 
-Write-Step "2/5 blocked: switch to another tab now to see the amber dot (and unfocus the window for a notification)"
-Send-Status -State blocked -App demo -Kind permission -Progress 80 -Message 'Apply 3 changes?'
+Write-Step "2/5 blocked: the long message scrolls; switch tabs to see the amber dot (unfocus the window for a notification)"
+Send-Status -State blocked -App demo -Kind permission -Progress 80 -Message 'Apply 3 changes to the staging database and restart the API servers?'
 Start-Sleep -Seconds ($Pause * 2)
 
 Write-Step "3/5 a child record: 'deploy/eu' inherits the app 'demo' from its parent"

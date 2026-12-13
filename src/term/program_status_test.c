@@ -150,5 +150,52 @@ int program_status_selftest(void)
              "program status: state and kind names");
     program_status_free(&ps);
 
+    /* The scroll restarts only when the message changes. */
+    program_status_put(&ps, "", 0, PROGRAM_STATUS_WORKING, 0, 10, "", 0, "", 0,
+                       "Compiling", 9, 1000);
+    program_status_put(&ps, "", 0, PROGRAM_STATUS_WORKING, 0, 20, "", 0, "", 0,
+                       "Compiling", 9, 5000);
+    check_ps(ps.records[0].message_since_ms == 1000,
+             "program status: new progress keeps the message's scroll position");
+    program_status_put(&ps, "", 0, PROGRAM_STATUS_WORKING, 0, 30, "", 0, "", 0,
+                       "Linking", 7, 6000);
+    check_ps(ps.records[0].message_since_ms == 6000,
+             "program status: a new message starts scrolling from the beginning");
+    program_status_free(&ps);
+
+    /* Fitting a message to the bar. */
+    {
+        char out[128];
+        const uint64_t step = PROGRAM_STATUS_STEP_MS;
+
+        program_status_fit(out, sizeof out, "short", 10, true, 99999);
+        check_ps(strcmp(out, "short") == 0, "program status: short text is left alone");
+        program_status_fit(out, sizeof out, "abcdefghij", 0, true, 99999);
+        check_ps(strcmp(out, "abcdefghij") == 0, "program status: width 0 means no limit");
+        program_status_fit(out, sizeof out, "abcdefghij", 5, false, 0);
+        check_ps(strcmp(out, "abcd\xE2\x80\xA6") == 0,
+                 "program status: without marquee long text ends in an ellipsis");
+        program_status_fit(out, sizeof out, "abcdefghij", 5, true, 0);
+        check_ps(strcmp(out, "abcde") == 0,
+                 "program status: the marquee holds at the start");
+        program_status_fit(out, sizeof out, "abcdefghij", 5, true,
+                           PROGRAM_STATUS_HOLD_MS + 2 * step);
+        check_ps(strcmp(out, "cdefg") == 0,
+                 "program status: then moves one column per step, right to left");
+        program_status_fit(out, sizeof out, "abcdefghij", 5, true,
+                           PROGRAM_STATUS_HOLD_MS + 8 * step);
+        check_ps(strcmp(out, "ij   ") == 0,
+                 "program status: a gap follows the end of the text");
+        program_status_fit(out, sizeof out, "abcdefghij", 5, true,
+                           PROGRAM_STATUS_HOLD_MS + 12 * step);
+        check_ps(strcmp(out, " abcd") == 0,
+                 "program status: and the text comes round again");
+        program_status_fit(out, sizeof out, "caf\xC3\xA9 au lait", 4, true,
+                           PROGRAM_STATUS_HOLD_MS + 1 * step);
+        check_ps(strcmp(out, "af\xC3\xA9 ") == 0 &&
+                 program_status_columns("caf\xC3\xA9") == 4,
+                 "program status: the marquee moves by characters, not bytes");
+    }
+
     return failures;
 }

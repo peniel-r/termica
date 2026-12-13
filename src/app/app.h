@@ -178,6 +178,7 @@ typedef struct App {
     char             busy_frames[STATUSBAR_MAX_FRAMES][8];
     int              busy_frame_count;
     int              busy_frame_index;
+    int              program_status_offset; /* last drawn marquee step, -1 none */
 
     /* Last clock second the bar drew, so the clock only redraws on a
      * rollover. */

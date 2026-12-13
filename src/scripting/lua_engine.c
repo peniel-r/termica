@@ -3428,6 +3428,99 @@ static bool extract_bar_overlay(LuaEngine *engine, lua_State *L, int table_idx,
     return true;
 }
 
+/* An OSC 7501 app name: [A-Za-z0-9_.+-]{1,32}. */
+static bool valid_status_app(const char *app)
+{
+    size_t len = strlen(app);
+
+    if (len == 0 || len > 32)
+        return false;
+    for (size_t i = 0; i < len; i++) {
+        char c = app[i];
+        if (!SDL_isalnum((unsigned char)c) && c != '_' && c != '.' &&
+            c != '+' && c != '-')
+            return false;
+    }
+    return true;
+}
+
+/* IP-101: config.program_status = { icons = { app = "glyph" }, width, marquee }. */
+static bool extract_program_status(lua_State *L, int table_idx, Settings *s,
+                                   char *err, size_t cap)
+{
+    lua_pushnil(L);
+    while (lua_next(L, table_idx) != 0) {
+        const char *key = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : "";
+
+        if (strcmp(key, "width") == 0) {
+            lua_Integer width;
+            if (!lua_isinteger(L, -1) || (width = lua_tointeger(L, -1)) < 0 || width > 200) {
+                set_error(err, cap, "program_status.width must be an integer from 0 to 200");
+                lua_pop(L, 2);
+                return false;
+            }
+            s->program_status_width = (int)width;
+        } else if (strcmp(key, "marquee") == 0) {
+            if (lua_type(L, -1) != LUA_TBOOLEAN) {
+                set_error(err, cap, "program_status.marquee must be a boolean");
+                lua_pop(L, 2);
+                return false;
+            }
+            s->program_status_marquee = lua_toboolean(L, -1) != 0;
+        } else if (strcmp(key, "icons") == 0) {
+            int icons_idx = lua_absindex(L, -1);
+
+            if (!lua_istable(L, -1)) {
+                set_error(err, cap, "program_status.icons must be a table of app = icon");
+                lua_pop(L, 2);
+                return false;
+            }
+            s->program_status_icon_count = 0;
+            lua_pushnil(L);
+            while (lua_next(L, icons_idx) != 0) {
+                const char *app = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : nullptr;
+                const char *icon = nullptr;
+                size_t icon_len = 0;
+                char msg[128];
+
+                if (!app || !valid_status_app(app)) {
+                    set_error(err, cap, "program_status.icons keys must be app names "
+                                        "(letters, digits, _ . + -, at most 32)");
+                    lua_pop(L, 4);
+                    return false;
+                }
+                if (!read_strict_string(L, -1, &icon, &icon_len) ||
+                    icon_len >= sizeof s->program_status_icons[0].icon) {
+                    snprintf(msg, sizeof msg,
+                             "program_status.icons.%s must be a string under 16 bytes", app);
+                    set_error(err, cap, msg);
+                    lua_pop(L, 4);
+                    return false;
+                }
+                if (s->program_status_icon_count >= SETTINGS_APP_ICONS_MAX) {
+                    set_error(err, cap, "program_status.icons holds at most 32 apps");
+                    lua_pop(L, 4);
+                    return false;
+                }
+                SettingsAppIcon *entry =
+                    &s->program_status_icons[s->program_status_icon_count++];
+                memset(entry, 0, sizeof *entry);
+                SDL_strlcpy(entry->app, app, sizeof entry->app);
+                SDL_strlcpy(entry->icon, icon, sizeof entry->icon);
+                lua_pop(L, 1);
+            }
+        } else {
+            char msg[96];
+            snprintf(msg, sizeof msg, "unknown program_status key '%.40s'", key);
+            set_error(err, cap, msg);
+            lua_pop(L, 2);
+            return false;
+        }
+        lua_pop(L, 1);
+    }
+    return true;
+}
+
 static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
                                  char *err, size_t cap)
 {
@@ -3436,7 +3529,7 @@ static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
     const char *top_theme = nullptr;
     bool colors_seen = false;
     static const char *const sections[] = {
-        "font", "window", "terminal", "colors", "keys"
+        "font", "window", "terminal", "colors", "keys", "program_status"
     };
 
     lua_getfield(L, cfg_idx, "theme");
@@ -3530,6 +3623,8 @@ static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
                 ok = extract_colors(L, abs_idx, top_theme, s, err, cap);
             } else if (strcmp(name, "keys") == 0)
                 ok = extract_keys(L, abs_idx, s, err, cap);
+            else if (strcmp(name, "program_status") == 0)
+                ok = extract_program_status(L, abs_idx, s, err, cap);
             if (!ok) {
                 lua_pop(L, 1);
                 return false;
