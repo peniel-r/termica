@@ -1082,6 +1082,161 @@ cwd = "sub"
         }
     }
 
+    # ------------------------------------------------------------- IP-204 --
+    if (Want 'IP-204') {
+        Start-Section 'IP-204' 'layout autosave and attach on launch'
+        # Its own config folder and windows; the main test window is untouched.
+        $A204 = Join-Path $OutDir 'appdata-204'
+        $C204 = Join-Path $A204 'termica'
+        $null = New-Item -ItemType Directory -Force $C204
+        Set-Content -Encoding utf8 (Join-Path $C204 'termica.lua') @"
+local termica = require("termica")
+local config = termica.config_builder()
+config.terminal.ipc = true
+config.terminal.ipc_path = "\\\\.\\pipe\\" .. (os.getenv("TV204_PIPE") or "termica-verify204-daemon")
+config.terminal.command = { "pwsh", "-NoLogo", "-NoProfile", "-NoExit", "-Command", $(Lua-String ". '$Integration'") }
+config.terminal.autosave = os.getenv("TV204_AUTOSAVE") ~= "0"
+config.terminal.autosave_seconds = 5
+config.terminal.attach = os.getenv("TV204_ATTACH") or ""
+config.font.size = 11
+return config
+"@
+        $AutosaveFile = Join-Path $C204 'sessions\session-autosave.bin'
+        $MainPipe = $Pipe
+        $Started204 = [System.Collections.Generic.List[object]]::new()
+        $script:Run204 = 0
+        function Start-Instance([string[]] $ArgList = @(), [string] $Autosave = '1', [string] $Attach = '') {
+            $script:Run204++
+            $name = "termica-verify204-$PID-$script:Run204"
+            $saved = @{ A = $env:APPDATA; T = $env:TERMICA_AUTOMATION; P = $env:TV204_PIPE; S = $env:TV204_AUTOSAVE; X = $env:TV204_ATTACH }
+            try {
+                $env:APPDATA = $A204; $env:TERMICA_AUTOMATION = '1'; $env:TV204_PIPE = $name
+                $env:TV204_AUTOSAVE = $Autosave; $env:TV204_ATTACH = $Attach
+                $sp = @{ FilePath = $Exe; WorkingDirectory = $Repo; PassThru = $true
+                         RedirectStandardError = (Join-Path $OutDir "stderr-204-$script:Run204.txt") }
+                if ($ArgList.Count) { $sp.ArgumentList = $ArgList }
+                $p = Start-Process @sp
+            } finally {
+                $env:APPDATA = $saved.A; $env:TERMICA_AUTOMATION = $saved.T; $env:TV204_PIPE = $saved.P
+                $env:TV204_AUTOSAVE = $saved.S; $env:TV204_ATTACH = $saved.X
+            }
+            $Started204.Add($p)
+            $script:Pipe = $name
+            Wait-Until { Invoke-Termica 'ping' } 20000 'the instance''s pipe' | Out-Null
+            return [pscustomobject]@{ Proc = $p; Pipe = $name }
+        }
+        function Use-Instance($I) { $script:Pipe = $I.Pipe }
+        function Stop-Instance($I) {
+            Use-Instance $I
+            try { $null = Invoke-Action 'quit' } catch { }
+            if (-not $I.Proc.WaitForExit(15000)) { Stop-Process -Id $I.Proc.Id -Force; throw "instance $($I.Proc.Id) did not quit" }
+        }
+        function Get-AllPanes { @((Get-State).panes) }
+        try {
+            $a = $null
+            Test-Case 'with terminal.autosave on, the layout is saved while termica runs' {
+                if (Test-Path $AutosaveFile) { Remove-Item $AutosaveFile }
+                $script:a = Start-Instance
+                Wait-Until { (Get-ActivePane).cwd } 20000 'the shell' | Out-Null
+                $null = Invoke-Action 'new_tab'
+                Wait-Until { @((Get-State).tabs).Count -eq 2 } 8000 'the second tab' | Out-Null
+                # (The tab strip, and so renaming, needs two tabs.)
+                $null = Invoke-Action 'rename_tab'; Send-Keys @('text:kept'); Send-Keys @('Return')
+                $null = Invoke-Action 'split_right'
+                Wait-Until { (Get-AllPanes).Count -eq 3 -and @((Get-AllPanes) | Where-Object cwd).Count -eq 3 } 20000 'three shells' | Out-Null
+                $first = (Get-State).autosave.saves
+                $s = Wait-Until { $x = (Get-State).autosave; if ($x.saves -gt $first) { $x } } 12000 'a periodic save'
+                @(($s.enabled -and $s.owner -and (Test-Path $AutosaveFile)), "saves $first -> $($s.saves); owner $($s.owner)")
+            }
+            Test-Case 'a second window neither restores the autosave nor writes it' {
+                $b = Start-Instance
+                $st = Get-State
+                $tabs = @($st.tabs).Count
+                Start-Sleep -Seconds 6
+                $st2 = Get-State
+                Stop-Instance $b
+                @((-not $st.autosave.restored -and -not $st2.autosave.owner -and $st2.autosave.saves -eq 0 -and $tabs -eq 1),
+                  "restored $($st.autosave.restored); owner $($st2.autosave.owner); saves $($st2.autosave.saves); tabs $tabs")
+            }
+            Test-Case 'quitting saves; the next launch restores the tabs, names and splits with new shells' {
+                Stop-Instance $script:a
+                $len = (Get-Item $AutosaveFile).Length
+                $script:a = Start-Instance
+                $st = Wait-Until { $x = Get-State; if (@($x.panes | Where-Object cwd).Count -eq 3) { $x } } 20000 'the restored shells'
+                $labels = @($st.tabs | ForEach-Object label)
+                $Started204 | Out-Null
+                @(($st.autosave.restored -and @($st.tabs).Count -eq 2 -and $labels -contains 'kept' -and @($st.panes).Count -eq 3 -and $len -gt 0),
+                  "restored $($st.autosave.restored); tabs $($labels -join ', '); panes $(@($st.panes).Count)")
+            }
+            Add-Shot 'ip204-restored' 'Restored from the autosave'
+            Test-Case 'closing every tab removes the autosave, so the next launch starts fresh' {
+                Use-Instance $script:a
+                $p = $script:a.Proc
+                for ($i = 0; $i -lt 6 -and -not $p.HasExited; $i++) {
+                    try { $null = Invoke-Action 'close_tab' } catch { }
+                    Start-Sleep -Milliseconds 300
+                }
+                $exited = $p.WaitForExit(10000)
+                $gone = -not (Test-Path $AutosaveFile)
+                $script:a = Start-Instance
+                $st = Get-State
+                @(($exited -and $gone -and -not $st.autosave.restored -and @($st.tabs).Count -eq 1),
+                  "exited $exited; file gone $gone; restored $($st.autosave.restored); tabs $(@($st.tabs).Count)")
+            }
+            Test-Case 'with terminal.autosave off, nothing is restored or written' {
+                Use-Instance $script:a
+                $null = Invoke-Action 'new_tab'
+                Wait-Until { @((Get-State).tabs).Count -eq 2 } 8000 'the second tab' | Out-Null
+                Stop-Instance $script:a
+                $before = (Get-Item $AutosaveFile).LastWriteTimeUtc
+                $off = Start-Instance -Autosave '0'
+                $st = Get-State
+                Start-Sleep -Seconds 6
+                $st2 = Get-State
+                Stop-Instance $off
+                $after = (Get-Item $AutosaveFile).LastWriteTimeUtc
+                @((-not $st.autosave.enabled -and -not $st.autosave.restored -and @($st.tabs).Count -eq 1 -and
+                   $st2.autosave.saves -eq 0 -and $before -eq $after),
+                  "enabled $($st.autosave.enabled); tabs $(@($st.tabs).Count); file unchanged $($before -eq $after)")
+            }
+            Test-Case '--fresh skips the autosave once' {
+                $f = Start-Instance -ArgList @('--fresh')
+                $st = Get-State
+                Stop-Instance $f
+                @((-not $st.autosave.restored -and @($st.tabs).Count -eq 1), "restored $($st.autosave.restored); tabs $(@($st.tabs).Count)")
+            }
+            Test-Case 'terminal.attach attaches to a running mux session on launch' {
+                $mux = "verify204-$PID"
+                $old = $env:APPDATA
+                try {
+                    $env:APPDATA = $A204
+                    & $Exe mux start $mux | Out-Null
+                } finally { $env:APPDATA = $old }
+                # termica writes to the console directly, so `mux ls` cannot be captured here.
+                Start-Sleep -Seconds 2
+                $i = Start-Instance -Attach $mux
+                $st = Wait-Until { $x = Get-State; if ($x.autosave.mux -and @($x.panes).Count -ge 1) { $x } } 15000 'the mux attach'
+                Stop-Instance $i
+                $env:APPDATA = $A204
+                try { & $Exe mux kill $mux | Out-Null } finally { $env:APPDATA = $old }
+                @(($st.autosave.attached -and $st.autosave.mux -and -not $st.autosave.restored), "attached $($st.autosave.attached)")
+            }
+            Test-Case 'terminal.attach falls back to a normal window when the session is not running' {
+                $i = Start-Instance -Attach "verify204-missing-$PID" -ArgList @('--fresh')
+                $st = Get-State
+                Stop-Instance $i
+                $i = Start-Instance -Attach "verify204-missing-$PID"
+                $st2 = Get-State
+                Stop-Instance $i
+                @((-not $st2.autosave.attached -and -not $st2.autosave.mux -and @($st2.tabs).Count -ge 1),
+                  "attached $($st2.autosave.attached); mux $($st2.autosave.mux)")
+            }
+        } finally {
+            foreach ($p in $Started204) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
+            $script:Pipe = $MainPipe
+        }
+    }
+
 } finally {
     if ($Proc -and -not $KeepOpen -and -not $Proc.HasExited) {
         Stop-Process -Id $Proc.Id -Force -ErrorAction SilentlyContinue

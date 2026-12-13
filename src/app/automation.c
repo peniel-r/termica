@@ -507,6 +507,23 @@ static void state_overlays(App *app, JsonBuf *out)
     state_projects(app, out);
     state_tabs(app, out);
 
+    /* IP-204 */
+    jbuf_append(out, ",\"autosave\":{\"enabled\":");
+    jbuf_append_bool(out, app->settings.autosave);
+    jbuf_append(out, ",\"owner\":");
+    jbuf_append_bool(out, app->autosave.owner == 1);
+    jbuf_append(out, ",\"restored\":");
+    jbuf_append_bool(out, app->autosave.restored);
+    jbuf_append(out, ",\"attached\":");
+    jbuf_append_bool(out, app->autosave.attached);
+    jbuf_append(out, ",\"mux\":");
+    jbuf_append_bool(out, app->mux != NULL);
+    jbuf_append(out, ",\"saves\":");
+    jbuf_append_int(out, app->autosave.saves);
+    jbuf_append(out, ",\"failures\":");
+    jbuf_append_int(out, app->autosave.failures);
+    jbuf_append(out, "}");
+
     jbuf_append(out, ",\"palette\":{\"open\":");
     jbuf_append_bool(out, p->open);
     jbuf_append(out, ",\"query\":");

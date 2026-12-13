@@ -58,6 +58,20 @@ static int store_test(const char *dir)
                           layout_active_tab(&saved.layout)->active_pane_id == second->id,
                           "invalid save cannot replace the last valid generation");
         session_store_free(&saved);
+        uint64_t none;
+        failures += check(!session_store_fingerprint(&layout, &none),
+                          "autosave: an unsaveable layout has no fingerprint");
+        tab->active_pane_id = second->id;
+        uint64_t a = 0, b = 0, c = 0;
+        bool hashed = session_store_fingerprint(&layout, &a) && session_store_fingerprint(&layout, &b);
+        SDL_strlcpy(tab->title, "logs2", sizeof tab->title);
+        hashed = hashed && session_store_fingerprint(&layout, &c);
+        failures += check(hashed && a == b && a != c,
+                          "autosave: the fingerprint is stable and changes with the layout");
+        failures += check(session_store_remove(dir, "layout") &&
+                          !session_store_load(dir, "layout", &saved) &&
+                          session_store_remove(dir, "layout"),
+                          "autosave: removing a snapshot deletes it, and removing it again succeeds");
     }
     layout_free(&layout, NULL, NULL);
     char path[128];

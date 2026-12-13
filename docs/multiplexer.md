@@ -30,7 +30,41 @@ Other actions include `resize_pane_left`, `resize_pane_right`, `resize_pane_up`,
 
 `save_session` saves workspace and split layout, focus, and each pane's reported working directory. Use `termica --session NAME` to select the save slot (default: `default`). Use `termica --restore-session NAME` to open that slot, or use the `restore_session` binding to replace the current layout after confirmation. Names can contain ASCII letters, digits, `_`, and `-`.
 
-Saved sessions do **not** persist commands, running processes, or scrollback. They are not saved automatically. Use a live mux session when you need processes to survive window closure.
+Saved sessions do **not** persist commands, running processes, or scrollback. Use a live mux session when you need processes to survive window closure.
+
+## Autosave and attach on launch
+
+Both are off until you turn them on in `termica.lua`:
+
+```lua
+config.terminal.autosave = true          -- save the layout, restore it next time
+config.terminal.autosave_seconds = 60    -- how often to check (5 to 3600)
+config.terminal.attach = "work"          -- attach to this mux session if it is running
+```
+
+With `autosave` on, termica saves the window's layout (the same things as
+`save_session`: workspaces, tabs and their names, colours and pins, splits,
+focus and each pane's folder) while it runs and when you close the window.
+The next time you start termica without arguments, it restores that layout
+with new shells. Nothing else is saved: no output, commands or environment.
+
+- It only writes when the layout changed, to
+  `sessions/session-autosave.bin` in the config folder. Your
+  `save_session` slots are separate.
+- Closing the last tab deletes the save, so the next launch starts fresh.
+- With two windows open, only the first one saves and restores; the other
+  starts empty and takes over when the first one closes.
+- `termica --fresh` starts one window without restoring or attaching.
+- Turning `autosave` off stops both saving and restoring. The last save
+  stays in the sessions folder until you delete it.
+- A window attached to a mux session does not autosave: the daemon keeps
+  its layout.
+
+With `attach` set, starting termica without arguments attaches to that mux
+session when its daemon is running (start it with `termica mux start work`).
+When it is not running, you get a normal window (restored from the autosave
+when that is on). `--session`, `--restore-session`, `mux attach` and
+`--fresh` always win over both settings.
 
 ## Keep running shells in a daemon
 

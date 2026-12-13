@@ -24,6 +24,13 @@ typedef struct SavedSession {
 bool session_store_save(const Layout *layout, const char *dir_override,
                         const char *name);
 
+/* IP-204: a hash of the bytes a save would write, without writing them.
+ * False when the layout cannot be saved. */
+bool session_store_fingerprint(const Layout *layout, uint64_t *out);
+
+/* Deletes a saved snapshot; true when it is gone (or never existed). */
+bool session_store_remove(const char *dir_override, const char *name);
+
 /* `out` must not already own a snapshot. Success transfers validated metadata
  * and layout ownership to the caller. Failure leaves `out` empty. */
 bool session_store_load(const char *dir_override, const char *name,

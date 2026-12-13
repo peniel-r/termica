@@ -46,6 +46,8 @@ void settings_default(Settings *settings)
         .scrollback_lines = SETTINGS_SCROLLBACK_DEFAULT,
         .ipc              = false,
         .copilot_poll_seconds = 60,
+        .autosave         = false,
+        .autosave_seconds = 60,
     };
     colors_preset(&settings->colors, "dark");
     keys_default(&settings->keys);

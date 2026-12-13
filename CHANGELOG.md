@@ -46,7 +46,13 @@ comes from `.version` in `build.zig.zon`.
   the line when it is installed, else in their default app. Folders open in
   the file manager. Network (`\\server\share`) and device paths are refused,
   and so are programs and scripts unless an editor is set; a toast says why.
-- Tab and pane UX (IP-202). Tabs can be renamed in place (double-click or
+- Layout autosave and attach on launch (IP-204), both opt-in. With
+  `terminal.autosave = true`, termica saves the window's layout while it
+  runs and when it closes, and the next plain launch restores it with new
+  shells; closing the last tab deletes the save, and only one window saves
+  at a time. `terminal.attach = "name"` attaches to that mux session on
+  launch when it is running. `termica --fresh` skips both once. See
+  [docs/multiplexer.md](docs/multiplexer.md#autosave-and-attach-on-launch).- Tab and pane UX (IP-202). Tabs can be renamed in place (double-click or
   `rename_tab`), coloured, given an icon, pinned (compact, at the left,
   kept by *Close other tabs*), reordered by dragging or
   `move_tab_left`/`move_tab_right`, and moved to another workspace, from a

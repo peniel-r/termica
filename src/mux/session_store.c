@@ -115,13 +115,30 @@ static bool valid_tab_count(uint32_t count, uint32_t active_tab)
     return count > 0 && count <= LAYOUT_MAX_TABS && active_tab < count;
 }
 
-static bool write_u32(FILE *file, uint32_t value)
+/* Writes go to a file, or into an FNV-1a hash when there is no file (IP-204:
+ * autosave only rewrites the snapshot when its bytes would change). */
+typedef struct Sink {
+    FILE    *file;
+    uint64_t hash;
+} Sink;
+
+static bool put(Sink *sink, const void *data, size_t length)
+{
+    if (sink->file)
+        return fwrite(data, 1, length, sink->file) == length;
+    const unsigned char *bytes = data;
+    for (size_t i = 0; i < length; i++)
+        sink->hash = (sink->hash ^ bytes[i]) * UINT64_C(0x100000001b3);
+    return true;
+}
+
+static bool write_u32(Sink *file, uint32_t value)
 {
     unsigned char bytes[] = {
         (unsigned char)value, (unsigned char)(value >> 8),
         (unsigned char)(value >> 16), (unsigned char)(value >> 24),
     };
-    return fwrite(bytes, 1, sizeof bytes, file) == sizeof bytes;
+    return put(file, bytes, sizeof bytes);
 }
 
 static bool read_u32(FILE *file, uint32_t *value)
@@ -134,13 +151,13 @@ static bool read_u32(FILE *file, uint32_t *value)
     return true;
 }
 
-static bool write_string(FILE *file, const char *text, size_t capacity)
+static bool write_string(Sink *file, const char *text, size_t capacity)
 {
     size_t length = 0;
     while (text && length < capacity && text[length])
         length++;
     return length < capacity && write_u32(file, (uint32_t)length) &&
-           (length == 0 || fwrite(text, 1, length, file) == length);
+           (length == 0 || put(file, text, length));
 }
 
 static bool read_string_bytes(FILE *file, char *text, uint32_t length)
@@ -169,7 +186,7 @@ static bool read_optional_string(FILE *file, char **text, size_t capacity)
     return *text && read_string_bytes(file, *text, length);
 }
 
-static bool write_tree(FILE *file, Topology *topology, const SplitNode *node,
+static bool write_tree(Sink *file, Topology *topology, const SplitNode *node,
                        const SplitNode *parent, unsigned depth)
 {
     if (!node || node->parent != parent || depth >= LAYOUT_MAX_PANES ||
@@ -231,13 +248,13 @@ static bool read_tree(FILE *file, Topology *topology, SplitNode **link,
            read_tree(file, topology, &node->second, node, depth + 1);
 }
 
-static bool write_snapshot(FILE *file, const Layout *layout)
+static bool write_snapshot(Sink *file, const Layout *layout)
 {
     if (!layout || !valid_header(layout->next_id, (uint32_t)layout->workspace_count,
                                  (uint32_t)layout->active_workspace, (uint32_t)layout->pane_count))
         return false;
     Topology topology = { .layout = layout, .remaining_nodes = 2u * (unsigned)layout->pane_count - 1u };
-    if (fwrite(store_magic, 1, sizeof store_magic - 1, file) != sizeof store_magic - 1 ||
+    if (!put(file, store_magic, sizeof store_magic - 1) ||
         !write_u32(file, STORE_VERSION) || !write_u32(file, layout->next_id) ||
         !write_u32(file, (uint32_t)layout->workspace_count) ||
         !write_u32(file, (uint32_t)layout->active_workspace) ||
@@ -371,7 +388,8 @@ static bool snapshot_path(char *path, size_t capacity, const char *dir_override,
 
 static bool finish_write(FILE *file, const Layout *layout)
 {
-    bool ok = write_snapshot(file, layout) && fflush(file) == 0;
+    Sink sink = { .file = file };
+    bool ok = write_snapshot(&sink, layout) && fflush(file) == 0;
     if (ok) {
 #ifdef _WIN32
         ok = _commit(_fileno(file)) == 0;
@@ -487,6 +505,22 @@ bool session_store_save(const Layout *layout, const char *dir_override,
     char path[STORE_PATH_CAP];
     return layout && snapshot_path(path, sizeof path, dir_override, name, true) &&
            replace_snapshot(path, layout);
+}
+
+bool session_store_fingerprint(const Layout *layout, uint64_t *out)
+{
+    Sink sink = { .hash = UINT64_C(0xcbf29ce484222325) };
+    if (!layout || !out || !write_snapshot(&sink, layout))
+        return false;
+    *out = sink.hash;
+    return true;
+}
+
+bool session_store_remove(const char *dir_override, const char *name)
+{
+    char path[STORE_PATH_CAP];
+    return snapshot_path(path, sizeof path, dir_override, name, false) &&
+           (SDL_RemovePath(path) || !SDL_GetPathInfo(path, nullptr));
 }
 
 bool session_store_load(const char *dir_override, const char *name, SavedSession *out)
