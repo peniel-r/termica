@@ -364,7 +364,11 @@ def key_reference(keys):
     names_body = require(r'KEY_NAMES\[\]\s*=\s*\{(.*?)\n\};', keys, 'key names', re.S).group(1)
     names = re.findall(r'\{\s*"([^"]+)",\s*SDL_SCANCODE_(\w+)\s*\}', names_body)
     actions_body = require(r'ACTION_NAMES\[\]\s*=\s*\{(.*?)\n\};', keys, 'actions', re.S).group(1)
-    actions = re.findall(r'\{\s*"([^"]+)",\s*KEY_ACTION_(\w+)\s*\}', actions_body)
+    labelled = re.findall(r'\{\s*"([^"]+)",\s*KEY_ACTION_(\w+),\s*"([^"]*)"\s*\}', actions_body)
+    actions = [(name, identifier) for name, identifier, _ in labelled]
+    labels = {name: label for name, _, label in labelled}
+    if len(labelled) != len(re.findall(r'KEY_ACTION_\w+', actions_body)):
+        raise ValueError('unrecognised action table entry')
     if not names or not actions:
         raise ValueError('empty key names or actions')
     reverse = {}
@@ -375,7 +379,7 @@ def key_reference(keys):
     bindings = re.findall(r'keys_set\(map,\s*SDL_SCANCODE_(\w+),\s*(\w+),\s*KEY_ACTION_(\w+)\s*\);', defaults)
     if not bindings or len(bindings) != len(re.findall(r'\bkeys_set\s*\(', defaults)):
         raise ValueError('unrecognised default binding syntax')
-    mods = {'cs': 'Ctrl+Shift+', 'csa': 'Ctrl+Shift+Alt+', 'as': 'Alt+Shift+', 'KEY_MOD_CTRL': 'Ctrl+', 'KEY_MOD_SHIFT': 'Shift+'}
+    mods = {'cs': 'Ctrl+Shift+', 'csa': 'Ctrl+Shift+Alt+', 'as': 'Alt+Shift+', 'ca': 'Ctrl+Alt+', 'KEY_MOD_CTRL': 'Ctrl+', 'KEY_MOD_SHIFT': 'Shift+'}
     rows = []
     for scancode, mod, action in bindings:
         if scancode not in reverse or action not in action_by_id or mod not in mods:
@@ -383,8 +387,10 @@ def key_reference(keys):
         rows.append((code(mods[mod] + reverse[scancode]), code(action_by_id[action])))
     lines = ['## Default key bindings', '']
     write_table(lines, ('Chord', 'Action'), rows)
-    lines.extend(['## Actions', '', ', '.join(code(name) for name, _ in actions) + '.', '',
-                  '## Accepted key names', '', ', '.join(code(name) for name, _ in names) + '.', ''])
+    lines.extend(['## Actions', '', 'Every action is also listed in the command palette (`Ctrl+Shift+P`) with its description and current chord.', ''])
+    write_table(lines, ('Action', 'Description'),
+                [(code(name), labels[name]) for name, _ in actions if name != 'none'] + [(code('none'), 'Removes a default binding.')])
+    lines.extend(['## Accepted key names', '', ', '.join(code(name) for name, _ in names) + '.', ''])
     return lines
 
 

@@ -145,6 +145,8 @@ bool desktop_signal_notification_xml(const char *title, size_t title_length,
 #include <windows.ui.notifications.h>
 #include <wchar.h>
 
+#include <SDL3/SDL_events.h>
+
 /* Locally defined GUIDs avoid a dependency on generated WinRT UUID libraries
  * and work with both the Windows SDK and llvm-mingw headers. */
 static const GUID clsid_shell_link = {0x00021401,0,0,{0xc0,0,0,0,0,0,0,0x46}};
@@ -318,8 +320,100 @@ static HRESULT runtime_string(const WCHAR *text, HSTRING *out)
     return WindowsCreateString(text, (UINT32)length, out);
 }
 
+/* IP-108: the Activated handler. It is agile (no marshalling to the UI
+ * apartment), so Invoke runs on a system thread and only pushes an event. */
+typedef __FITypedEventHandler_2_Windows__CUI__CNotifications__CToastNotification_IInspectable ClickHandler;
+
+typedef struct ClickObject {
+    ClickHandler   iface;
+    volatile LONG  refs;
+    uint32_t       tag;
+} ClickObject;
+
+static const GUID iid_unknown = {0x00000000,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static const GUID iid_agile = {0x94ea2b94,0xe9cc,0x49e0,{0xc0,0xff,0xee,0x64,0xca,0x8f,0x5b,0x90}};
+static const GUID iid_click_handler = {0xab54de2d,0x97d9,0x5528,{0xb6,0xad,0x10,0x5a,0xfe,0x15,0x65,0x30}};
+static uint32_t click_event_type;
+static int32_t click_event_code;
+
+void desktop_signal_set_click_event(uint32_t sdl_event_type, int32_t code)
+{
+    click_event_type = sdl_event_type;
+    click_event_code = code;
+}
+
+static HRESULT STDMETHODCALLTYPE click_query(ClickHandler *self, REFIID riid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    if (IsEqualGUID(riid, &iid_unknown) || IsEqualGUID(riid, &iid_agile) ||
+        IsEqualGUID(riid, &iid_click_handler)) {
+        *out = self;
+        InterlockedIncrement(&((ClickObject *)self)->refs);
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE click_add_ref(ClickHandler *self)
+{
+    return (ULONG)InterlockedIncrement(&((ClickObject *)self)->refs);
+}
+
+static ULONG STDMETHODCALLTYPE click_release(ClickHandler *self)
+{
+    LONG refs = InterlockedDecrement(&((ClickObject *)self)->refs);
+    if (refs == 0)
+        free(self);
+    return (ULONG)refs;
+}
+
+static HRESULT STDMETHODCALLTYPE click_invoke(ClickHandler *self,
+    __x_ABI_CWindows_CUI_CNotifications_CIToastNotification *sender, IInspectable *args)
+{
+    SDL_Event event;
+
+    (void)sender;
+    (void)args;
+    if (click_event_type) {
+        SDL_zero(event);
+        event.type = click_event_type;
+        event.user.code = click_event_code;
+        event.user.data1 = (void *)(uintptr_t)((ClickObject *)self)->tag;
+        SDL_PushEvent(&event);
+    }
+    return S_OK;
+}
+
+static const __FITypedEventHandler_2_Windows__CUI__CNotifications__CToastNotification_IInspectableVtbl click_vtbl = {
+    click_query, click_add_ref, click_release, click_invoke
+};
+
+/* A toast must outlive Show for its Activated event to reach us; keep the
+ * last few alive. UI thread only. */
+#define KEPT_TOASTS 8
+static __x_ABI_CWindows_CUI_CNotifications_CIToastNotification *kept_toasts[KEPT_TOASTS];
+static int kept_next;
+
+static void keep_toast(__x_ABI_CWindows_CUI_CNotifications_CIToastNotification *toast)
+{
+    if (kept_toasts[kept_next])
+        kept_toasts[kept_next]->lpVtbl->Release(kept_toasts[kept_next]);
+    toast->lpVtbl->AddRef(toast);
+    kept_toasts[kept_next] = toast;
+    kept_next = (kept_next + 1) % KEPT_TOASTS;
+}
+
 bool desktop_signal_notify(bool allowed, const char *title, size_t title_length,
                            const char *body, size_t body_length)
+{
+    return desktop_signal_notify_tagged(allowed, title, title_length, body,
+                                        body_length, 0);
+}
+
+bool desktop_signal_notify_tagged(bool allowed, const char *title, size_t title_length,
+                                  const char *body, size_t body_length, uint32_t tag)
 {
     char *xml = NULL;
     size_t xml_length = 0;
@@ -371,6 +465,20 @@ bool desktop_signal_notify(bool allowed, const char *title, size_t title_length,
     if (FAILED(hr)) goto done;
     hr = factory->lpVtbl->CreateToastNotification(factory, document, &toast);
     if (FAILED(hr)) goto done;
+    if (tag) {
+        ClickObject *click = (ClickObject *)calloc(1, sizeof *click);
+        EventRegistrationToken token;
+
+        if (click) {
+            click->iface.lpVtbl = (void *)&click_vtbl;
+            click->refs = 1;
+            click->tag = tag;
+            /* The toast holds its own reference once registered. */
+            if (SUCCEEDED(toast->lpVtbl->add_Activated(toast, &click->iface, &token)))
+                keep_toast(toast);
+            click->iface.lpVtbl->Release(&click->iface);
+        }
+    }
     hr = runtime_string(L"Windows.UI.Notifications.ToastNotificationManager", &class_string);
     if (FAILED(hr)) goto done;
     hr = RoGetActivationFactory(class_string, &iid_toast_manager, (void **)&manager);
@@ -497,6 +605,18 @@ done:
     return ok;
 }
 
+void desktop_signal_set_click_event(uint32_t sdl_event_type, int32_t code)
+{
+    (void)sdl_event_type; (void)code;
+}
+
+bool desktop_signal_notify_tagged(bool allowed, const char *title, size_t title_length,
+                                  const char *body, size_t body_length, uint32_t tag)
+{
+    (void)tag;
+    return desktop_signal_notify(allowed, title, title_length, body, body_length);
+}
+
 bool desktop_signal_progress(void *native_hwnd, int state, int progress)
 {
     (void)native_hwnd;
@@ -514,6 +634,16 @@ bool desktop_signal_notify(bool allowed, const char *title, size_t title_length,
                            const char *body, size_t body_length)
 {
     (void)allowed; (void)title; (void)title_length; (void)body; (void)body_length;
+    return false;
+}
+void desktop_signal_set_click_event(uint32_t sdl_event_type, int32_t code)
+{
+    (void)sdl_event_type; (void)code;
+}
+bool desktop_signal_notify_tagged(bool allowed, const char *title, size_t title_length,
+                                  const char *body, size_t body_length, uint32_t tag)
+{
+    (void)allowed; (void)title; (void)title_length; (void)body; (void)body_length; (void)tag;
     return false;
 }
 bool desktop_signal_progress(void *native_hwnd, int state, int progress)

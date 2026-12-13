@@ -139,6 +139,9 @@ struct Term {
     /* OSC 133 command state. Some integrations omit C: in that case a
      * plain Enter at the marked prompt is an approximate start time. */
     bool     command_running;
+    /* Commands that have ended (OSC 133 D after C or typed input), so a
+     * start and end inside one output batch are not missed. */
+    uint32_t command_end_count;
     bool     last_command_known;
     bool     last_duration_known;
     bool     prompt_input_active;

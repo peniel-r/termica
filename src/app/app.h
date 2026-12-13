@@ -72,8 +72,27 @@ enum {
     APP_EVENT_LUA_ANIM   = 8,
     APP_EVENT_IPC        = 9,
     APP_EVENT_GLASS      = 10,
-    APP_EVENT_FS         = 11
+    APP_EVENT_FS         = 11,
+    APP_EVENT_NOTIFY_CLICK = 12   /* data1: the notification's tag (IP-108) */
 };
+
+/* IP-108: a desktop notification termica showed, and the pane it names. */
+#define APP_NOTIFICATIONS 16
+typedef struct AppNotification {
+    uint32_t tag;          /* nonzero; passed back when it is clicked */
+    uint32_t pane_id;
+    uint64_t shown_ms;
+    bool     clicked;
+    char     title[64];
+    char     body[320];
+} AppNotification;
+
+/* IP-108: a pane next_attention would visit, in order. */
+typedef struct AppPendingAttention {
+    uint32_t pane_id;
+    uint8_t  reason;       /* ATTENTION_* top reason; 0 when only blocked */
+    uint64_t waited_ms;
+} AppPendingAttention;
 
 /* Each visible bar owns its sampling, audio and renderer resources. */
 typedef struct StatusbarRuntime {
@@ -110,6 +129,10 @@ typedef struct App {
     ClosedTabs       closed_tabs;   /* reopen stack (IP-002)              */
     DropState        drop;          /* files being dropped (IP-004)       */
     uint64_t         attention_clock; /* orders attention raises (IP-006) */
+    AppNotification  notifications[APP_NOTIFICATIONS]; /* ring (IP-108)     */
+    uint32_t         notification_tag; /* last tag handed out             */
+    int8_t           focus_override;  /* automation: -1 real, 0 or 1 forced */
+    char             screenshot_path[512]; /* automation: save next frame */
     bool             appearance_light; /* system appearance last seen (IP-007) */
     bool             layout_ready;
     const char      *session_name;  /* borrowed from argv, or "default" */
@@ -279,6 +302,17 @@ bool app_tab_progress(const App *app, int index, GhosttyTerminalProgressState *s
 bool app_take_program_status(App *app, Pane *pane, uint32_t pane_id,
                              bool window_focused, uint8_t *reasons);
 bool app_next_attention(App *app);
+/* IP-108: whether the window has input focus (automation may force it). */
+bool app_window_focused(const App *app);
+/* IP-108: show a desktop notification for a pane and remember it, so a
+ * click on it focuses that pane. False when the desktop refused it. */
+bool app_notify_desktop(App *app, uint32_t pane_id, const char *title,
+                        const char *body);
+/* IP-108: a notification was clicked; raise the window and focus its pane.
+ * False when the tag is unknown or the pane has closed. */
+bool app_handle_notification_click(App *app, uint32_t tag);
+/* IP-108: the panes next_attention would visit, in order. */
+int app_pending_attention(App *app, AppPendingAttention *out, int cap);
 /* IP-008: the active pane's whole buffer to a file through the save dialog,
  * or to the clipboard (text, plus HTML on Windows). app_export_pane gives a
  * pane's scope as text or a standalone HTML page; the caller frees it. */

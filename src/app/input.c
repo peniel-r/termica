@@ -363,115 +363,90 @@ static void toast_active_tab(App *app)
     app->needs_redraw = true;
 }
 
-void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
+/* Run a bound action. Shared by key bindings, the command palette (IP-103)
+ * and automation, so each reaches the same confirmation paths. False when
+ * the action is not one this handles (the caller passes the key on). */
+bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
 {
     Session *s = app_active_session(app);
-    KeyBinding binding = {};
-    KeyAction action = KEY_ACTION_NONE;
 
-    if (keys_lookup_binding(&app->settings.keys, event->scancode,
-                            event->mod, &binding))
-        action = binding.action;
-
-    app->swallow_text = false;
     if (!s)
-        return;
-    if (action == KEY_ACTION_SEARCH) {
-        if (!event->repeat) {
-            s->search.open = true;
-            session_clear_composing(s);
-            search_invalidate(&s->search);
-            search_navigate(&s->search, &s->term, 0);
-            app->needs_redraw = true;
-        }
-        return;
-    }
-    if (s->search.open && action != KEY_ACTION_QUIT &&
-        action != KEY_ACTION_NEW_TAB && action != KEY_ACTION_CLOSE_TAB &&
-        action != KEY_ACTION_REOPEN_TAB && action != KEY_ACTION_DUPLICATE_TAB &&
-        action != KEY_ACTION_NEW_TAB_HERE && action != KEY_ACTION_NEXT_ATTENTION &&
-        action != KEY_ACTION_SAVE_SCROLLBACK && action != KEY_ACTION_COPY_SCROLLBACK &&
-        action != KEY_ACTION_THEME_PICKER &&
-        action != KEY_ACTION_NEXT_TAB && action != KEY_ACTION_PREV_TAB &&
-        action != KEY_ACTION_TOGGLE_TAB_BAR && action != KEY_ACTION_TOGGLE_ZEN_MODE) {
-        search_key(app, s, event, action);
-        return;
-    }
+        return false;
     switch (action) {
     case KEY_ACTION_QUIT:
-        if (!event->repeat)
+        if (!repeat)
             app_request_quit(app);
-        return;
+        return true;
     case KEY_ACTION_REOPEN_TAB:
-        if (!event->repeat) {
+        if (!repeat) {
             if (app_reopen_closed_tab(app))
                 toast_active_tab(app);
             else if (!app->closed_tabs.count)
                 toast_show(TOAST_INFO, "No closed tab to reopen");
             app->needs_redraw = true;
         }
-        return;
+        return true;
     case KEY_ACTION_NEW_TAB:
-        if (!event->repeat && app_new_tab(app))
+        if (!repeat && app_new_tab(app))
             toast_active_tab(app);
-        return;
+        return true;
     case KEY_ACTION_DUPLICATE_TAB:
-        if (!event->repeat && app_duplicate_tab(app))
+        if (!repeat && app_duplicate_tab(app))
             toast_active_tab(app);
-        return;
+        return true;
     case KEY_ACTION_NEW_TAB_HERE:
-        if (!event->repeat && app_new_tab_here(app))
+        if (!repeat && app_new_tab_here(app))
             toast_active_tab(app);
-        return;
+        return true;
     case KEY_ACTION_NEXT_ATTENTION:
-        if (!event->repeat) {
+        if (!repeat) {
             if (app_next_attention(app))
                 toast_active_tab(app);
             else
                 toast_show(TOAST_INFO, "No tab needs attention");
         }
-        return;
+        return true;
     case KEY_ACTION_SAVE_SCROLLBACK:
-        if (!event->repeat)
+        if (!repeat)
             app_save_scrollback(app);
         app->needs_redraw = true;
-        return;
+        return true;
     case KEY_ACTION_COPY_SCROLLBACK:
-        if (!event->repeat)
+        if (!repeat)
             app_copy_scrollback(app);
         app->needs_redraw = true;
-        return;
+        return true;
     case KEY_ACTION_THEME_PICKER:
-        if (!event->repeat) {
+        if (!repeat) {
             int w = 0, h = 0;
             SDL_GetWindowSizeInPixels(app->window, &w, &h);
             (void)lua_engine_open_theme_picker(app->lua, w, h, app->display_scale);
             app->needs_redraw = true;
         }
-        return;
+        return true;
     case KEY_ACTION_CLOSE_TAB:
-        if (!event->repeat) {
+        if (!repeat) {
             app_request_close_tab(app, app_tab_index(app));
             toast_active_tab(app);
         }
-        return;
+        return true;
     case KEY_ACTION_NEXT_TAB:
     case KEY_ACTION_PREV_TAB: {
         int previous = app_tab_index(app);
         app_next_tab(app, action == KEY_ACTION_NEXT_TAB ? 1 : -1);
         if (app_tab_index(app) != previous)
             toast_active_tab(app);
-        return;
+        return true;
     }
     case KEY_ACTION_SPLIT_RIGHT: case KEY_ACTION_SPLIT_DOWN:
-        if (!event->repeat && !app_split_pane(app, action == KEY_ACTION_SPLIT_RIGHT
+        if (!repeat && !app_split_pane(app, action == KEY_ACTION_SPLIT_RIGHT
                                               ? SPLIT_LEFT_RIGHT : SPLIT_TOP_BOTTOM))
             toast_show(TOAST_WARNING, "Could not split pane");
-        return;
+        return true;
     case KEY_ACTION_PANE_CLOSE:
-        if (!event->repeat)
+        if (!repeat)
             app_request_close_active_pane(app);
-        return;
+        return true;
     case KEY_ACTION_PANE_FOCUS_LEFT: case KEY_ACTION_PANE_FOCUS_RIGHT:
     case KEY_ACTION_PANE_FOCUS_UP: case KEY_ACTION_PANE_FOCUS_DOWN:
     case KEY_ACTION_PANE_RESIZE_LEFT: case KEY_ACTION_PANE_RESIZE_RIGHT:
@@ -480,58 +455,58 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
     case KEY_ACTION_PANE_ZOOM: case KEY_ACTION_WORKSPACE_NEW:
     case KEY_ACTION_WORKSPACE_NEXT: case KEY_ACTION_WORKSPACE_PREV:
     case KEY_ACTION_SESSION_SAVE: case KEY_ACTION_SESSION_RESTORE:
-        if (!event->repeat)
+        if (!repeat)
             app_pane_action(app, action);
-        return;
+        return true;
     case KEY_ACTION_TOGGLE_ZEN_MODE:
-        if (!event->repeat)
+        if (!repeat)
             app_toggle_zen_mode(app);
-        return;
+        return true;
     case KEY_ACTION_TOGGLE_TAB_BAR:
-        if (!event->repeat) {
+        if (!repeat) {
             app_toggle_tab_bar(app);
             toast_show(TOAST_INFO, app->settings.tab_bar ? "Tab bar enabled" : "Tab bar hidden");
             ui_settings_save(app, "tab_bar");
         }
-        return;
+        return true;
     case KEY_ACTION_COPY:
-        if (!event->repeat && session_copy_selection(s)) {
+        if (!repeat && session_copy_selection(s)) {
             toast_show(TOAST_INFO, "Copied to clipboard");
             app->needs_redraw = true;
         }
-        return;
+        return true;
     case KEY_ACTION_PASTE:
-        if (!event->repeat && session_paste(s, app->window))
+        if (!repeat && session_paste(s, app->window))
             app->needs_redraw = true;
-        return;
+        return true;
     case KEY_ACTION_SCROLL_UP:
         term_scroll_rows(&s->term, -1);
         app->needs_redraw = true;
-        return;
+        return true;
     case KEY_ACTION_SCROLL_DOWN:
         term_scroll_rows(&s->term, 1);
         app->needs_redraw = true;
-        return;
+        return true;
     case KEY_ACTION_SCROLL_PAGE_UP:
         term_scroll_rows(&s->term, -app->rows);
         app->needs_redraw = true;
-        return;
+        return true;
     case KEY_ACTION_SCROLL_PAGE_DOWN:
         term_scroll_rows(&s->term, app->rows);
         app->needs_redraw = true;
-        return;
+        return true;
     case KEY_ACTION_SCROLL_TOP:
-        if (!event->repeat) {
+        if (!repeat) {
             term_scroll_top(&s->term);
             app->needs_redraw = true;
         }
-        return;
+        return true;
     case KEY_ACTION_SCROLL_BOTTOM:
-        if (!event->repeat) {
+        if (!repeat) {
             term_scroll_bottom(&s->term);
             app->needs_redraw = true;
         }
-        return;
+        return true;
     case KEY_ACTION_OPACITY_DOWN:
     case KEY_ACTION_OPACITY_UP: {
         float old = app->panel_opacity;
@@ -549,10 +524,10 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
             ui_settings_save(app, "opacity");
         }
         app->needs_redraw = true;
-        return;
+        return true;
     }
     case KEY_ACTION_CYCLE_BACKDROP:
-        if (!event->repeat) {
+        if (!repeat) {
             static const char *const labels[] = {
                 "Panel", "Mica", "Mica Alt", "Acrylic", "Glass", "Glass Dark"
             };
@@ -593,36 +568,75 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
             }
             app->needs_redraw = true;
         }
-        return;
+        return true;
     case KEY_ACTION_CYCLE_THEME:
-        if (!event->repeat)
+        if (!repeat)
             app_cycle_theme(app, 1);
-        return;
+        return true;
     case KEY_ACTION_FONT_SIZE_UP:
         app_set_font_size(app, app->current_point_size + 1.0f);
-        return;
+        return true;
     case KEY_ACTION_FONT_SIZE_DOWN:
         app_set_font_size(app, app->current_point_size - 1.0f);
-        return;
+        return true;
     case KEY_ACTION_FONT_SIZE_RESET:
-        if (!event->repeat)
+        if (!repeat)
             app_set_font_size(app, app->base_point_size);
-        return;
+        return true;
     case KEY_ACTION_LUA_CALLBACK:
-        if (!event->repeat && app->lua) {
+        if (!repeat && app->lua) {
             char err[256] = "";
-            if (!lua_engine_call_key_action(app->lua, app, binding.lua_ref,
+            if (!lua_engine_call_key_action(app->lua, app, lua_ref,
                                             err, sizeof err)) {
                 fprintf(stderr, "lua key callback: %s\n", err);
                 toast_show(TOAST_ERROR, err[0] ? err : "Lua key callback failed");
             }
             app->needs_redraw = true;
         }
-        return;
+        return true;
     case KEY_ACTION_NONE:
     default:
         break;
     }
+    return false;
+}
+
+void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
+{
+    Session *s = app_active_session(app);
+    KeyBinding binding = {};
+    KeyAction action = KEY_ACTION_NONE;
+
+    if (keys_lookup_binding(&app->settings.keys, event->scancode,
+                            event->mod, &binding))
+        action = binding.action;
+
+    app->swallow_text = false;
+    if (!s)
+        return;
+    if (action == KEY_ACTION_SEARCH) {
+        if (!event->repeat) {
+            s->search.open = true;
+            session_clear_composing(s);
+            search_invalidate(&s->search);
+            search_navigate(&s->search, &s->term, 0);
+            app->needs_redraw = true;
+        }
+        return;
+    }
+    if (s->search.open && action != KEY_ACTION_QUIT &&
+        action != KEY_ACTION_NEW_TAB && action != KEY_ACTION_CLOSE_TAB &&
+        action != KEY_ACTION_REOPEN_TAB && action != KEY_ACTION_DUPLICATE_TAB &&
+        action != KEY_ACTION_NEW_TAB_HERE && action != KEY_ACTION_NEXT_ATTENTION &&
+        action != KEY_ACTION_SAVE_SCROLLBACK && action != KEY_ACTION_COPY_SCROLLBACK &&
+        action != KEY_ACTION_THEME_PICKER &&
+        action != KEY_ACTION_NEXT_TAB && action != KEY_ACTION_PREV_TAB &&
+        action != KEY_ACTION_TOGGLE_TAB_BAR && action != KEY_ACTION_TOGGLE_ZEN_MODE) {
+        search_key(app, s, event, action);
+        return;
+    }
+    if (input_run_action(app, action, binding.lua_ref, event->repeat))
+        return;
     if (app->ui_layout &&
         ui_layout_handle_key_down(app, app->ui_layout, event->key,
                                   (uint16_t)event->mod)) {

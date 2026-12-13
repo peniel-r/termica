@@ -2035,6 +2035,8 @@ static void dispatch_event(App *app, const SDL_Event *event)
         } else if (event->user.code == APP_EVENT_FS) {
             if (lua_ui_poll_fs(app))
                 app->needs_redraw = true;
+        } else if (event->user.code == APP_EVENT_NOTIFY_CLICK) {
+            app_handle_notification_click(app, (uint32_t)(uintptr_t)event->user.data1);
         }
         break;
     case SDL_EVENT_KEY_DOWN:
@@ -2188,6 +2190,13 @@ static bool pane_watched(App *app, const Pane *pane, bool window_focused)
            pane->session->tab_id == tab->id;
 }
 
+bool app_window_focused(const App *app)
+{
+    if (app->focus_override >= 0)
+        return app->focus_override != 0;
+    return (SDL_GetWindowFlags(app->window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+}
+
 static void update_attention(App *app, Pane *pane, uint8_t reasons,
                              bool window_focused)
 {
@@ -2199,6 +2208,8 @@ static void update_attention(App *app, Pane *pane, uint8_t reasons,
         attention_clear(&s->attention);
     else
         attention_raise(&s->attention, reasons, &app->attention_clock);
+    if (!before && s->attention.reasons)
+        s->attention_raised_ms = SDL_GetTicks();
     if (s->attention.reasons != before) {
         /* The tab's title shows its panes' combined attention. */
         invalidate_lua_tab_titles(app);
@@ -2241,15 +2252,126 @@ bool app_tab_progress(const App *app, int index, GhosttyTerminalProgressState *s
     return false;
 }
 
-bool app_next_attention(App *app)
+/* IP-108: whether a pane's most urgent OSC 7501 record is still blocked. */
+static bool pane_still_blocked(const Pane *pane)
+{
+    const ProgramStatus *ps;
+    int top;
+
+    if (!pane || !pane->session)
+        return false;
+    ps = &pane->session->term.program_status;
+    top = program_status_top(ps);
+    return top >= 0 && ps->records[top].state == PROGRAM_STATUS_BLOCKED;
+}
+
+static int active_pane_index(const App *app)
+{
+    const Session *active = app_active_session_const(app);
+
+    for (int i = 0; i < app->layout.pane_count; i++)
+        if (app->layout.panes[i]->session == active)
+            return i;
+    return -1;
+}
+
+/* The layout index next_attention visits: pending attention by urgency and
+ * age, else the next pane a program is still blocked on. -1 for none. */
+static int next_attention_index(App *app)
 {
     const Attention *items[LAYOUT_MAX_PANES];
+    bool pending[LAYOUT_MAX_PANES];
     int count = app->layout.pane_count;
+    int current = active_pane_index(app);
+    int best;
 
     for (int i = 0; i < count; i++)
         items[i] = app->layout.panes[i]->session
                  ? &app->layout.panes[i]->session->attention : NULL;
-    int best = attention_oldest(items, count);
+    best = attention_next(items, count);
+    if (best >= 0)
+        return best;
+    for (int i = 0; i < count; i++)
+        pending[i] = pane_still_blocked(app->layout.panes[i]);
+    best = attention_cycle(pending, count, current);
+    return best == current ? -1 : best;
+}
+
+int app_pending_attention(App *app, AppPendingAttention *out, int cap)
+{
+    const Attention *items[LAYOUT_MAX_PANES];
+    bool taken[LAYOUT_MAX_PANES] = { false };
+    int count = app->layout.pane_count;
+    int written = 0;
+    uint64_t now = SDL_GetTicks();
+
+    for (int i = 0; i < count; i++)
+        items[i] = app->layout.panes[i]->session
+                 ? &app->layout.panes[i]->session->attention : NULL;
+    for (;;) {
+        int best = attention_next(items, count);
+        if (best < 0 || written >= cap)
+            break;
+        out[written].pane_id = app->layout.panes[best]->id;
+        out[written].reason = attention_top(items[best]->reasons);
+        out[written].waited_ms = now - app->layout.panes[best]->session->attention_raised_ms;
+        written++;
+        taken[best] = true;
+        items[best] = NULL;
+    }
+    for (int i = 0; i < count && written < cap; i++) {
+        if (taken[i] || !pane_still_blocked(app->layout.panes[i]))
+            continue;
+        out[written].pane_id = app->layout.panes[i]->id;
+        out[written].reason = 0;
+        out[written].waited_ms = 0;
+        written++;
+    }
+    return written;
+}
+
+bool app_notify_desktop(App *app, uint32_t pane_id, const char *title,
+                        const char *body)
+{
+    AppNotification *n;
+
+    if (++app->notification_tag == 0)
+        app->notification_tag = 1;
+    n = &app->notifications[app->notification_tag % APP_NOTIFICATIONS];
+    memset(n, 0, sizeof *n);
+    n->tag = app->notification_tag;
+    n->pane_id = pane_id;
+    n->shown_ms = SDL_GetTicks();
+    SDL_strlcpy(n->title, title ? title : "", sizeof n->title);
+    SDL_strlcpy(n->body, body ? body : "", sizeof n->body);
+    return desktop_signal_notify_tagged(true, n->title, strlen(n->title), n->body,
+                                        strlen(n->body), n->tag);
+}
+
+bool app_handle_notification_click(App *app, uint32_t tag)
+{
+    AppNotification *n = &app->notifications[tag % APP_NOTIFICATIONS];
+    Pane *pane;
+
+    if (!tag || n->tag != tag)
+        return false;
+    n->clicked = true;
+    pane = layout_find_pane(&app->layout, n->pane_id);
+    if (!pane || !pane->session || !app_focus_tab_id(app, pane->session->tab_id))
+        return false;
+    app_focus_pane(app, pane->id);
+    attention_clear(&pane->session->attention);
+    pane->session->lua_tab_title_valid = false;
+    if (SDL_GetWindowFlags(app->window) & SDL_WINDOW_MINIMIZED)
+        SDL_RestoreWindow(app->window);
+    SDL_RaiseWindow(app->window);
+    app->needs_redraw = true;
+    return true;
+}
+
+bool app_next_attention(App *app)
+{
+    int best = next_attention_index(app);
     if (best < 0)
         return false;
     Pane *pane = app->layout.panes[best];
@@ -2276,14 +2398,37 @@ static int session_tab_number(const App *app, const Session *s)
 /* IP-101: a record just entered blocked or error while the window is not
  * focused. The text is the program's, already sanitised; the title says
  * which tab it came from, so a program cannot pass for another. */
-static void notify_program_status(App *app, Session *s)
+/* "app: message" for a pane's most urgent record, with a phrase for the
+ * kind when the program sent no text. False when there is no record. */
+static bool program_status_summary(const Session *s, char *out, size_t cap)
 {
+    const ProgramStatus *ps = &s->term.program_status;
+    const ProgramStatusRecord *r;
+    const char *app_name;
+    const char *text;
+    int top = program_status_top(ps);
+
+    if (top < 0)
+        return false;
+    r = &ps->records[top];
+    app_name = program_status_app(ps, top);
+    text = r->message[0] ? r->message : r->title[0] ? r->title
+         : r->state == PROGRAM_STATUS_ERROR ? "failed"
+         : r->kind == PROGRAM_STATUS_KIND_PERMISSION ? "needs your approval"
+         : r->kind == PROGRAM_STATUS_KIND_QUESTION ? "has a question"
+         : r->kind == PROGRAM_STATUS_KIND_AUTH ? "needs you to sign in"
+         : "needs you";
+    snprintf(out, cap, "%s%s%s", app_name, app_name[0] ? ": " : "", text);
+    return true;
+}
+
+static void notify_program_status(App *app, Pane *pane)
+{
+    Session *s = pane->session;
     const ProgramStatus *ps = &s->term.program_status;
     const ProgramStatusRecord *r;
     char title[64];
     char body[PROGRAM_STATUS_APP_MAX + PROGRAM_STATUS_MESSAGE_MAX + 32];
-    const char *app_name;
-    const char *text;
     uint64_t now = SDL_GetTicks();
     int top = program_status_top(ps);
 
@@ -2297,17 +2442,35 @@ static void notify_program_status(App *app, Session *s)
         return;
     s->status_notified_ms = now;
 
-    app_name = program_status_app(ps, top);
-    text = r->message[0] ? r->message : r->title[0] ? r->title
-         : r->state == PROGRAM_STATUS_ERROR ? "failed"
-         : r->kind == PROGRAM_STATUS_KIND_PERMISSION ? "needs your approval"
-         : r->kind == PROGRAM_STATUS_KIND_QUESTION ? "has a question"
-         : r->kind == PROGRAM_STATUS_KIND_AUTH ? "needs you to sign in"
-         : "needs you";
     snprintf(title, sizeof title, "termica \xC2\xB7 Tab %d", session_tab_number(app, s));
-    snprintf(body, sizeof body, "%s%s%s", app_name, app_name[0] ? ": " : "", text);
-    if (!desktop_signal_notify(true, title, strlen(title), body, strlen(body)))
+    program_status_summary(s, body, sizeof body);
+    if (!app_notify_desktop(app, pane->id, title, body))
         toast_show(TOAST_WARNING, "The desktop could not display the notification");
+}
+
+/* IP-108: a background pane became blocked while the window is focused. The
+ * tab dot is easy to miss (and absent with the tab bar hidden), so say where
+ * it is and how to get there. */
+static void route_program_status(App *app, Session *s)
+{
+    char summary[PROGRAM_STATUS_APP_MAX + PROGRAM_STATUS_MESSAGE_MAX + 32];
+    char chord[48];
+    char message[256];
+    uint64_t now = SDL_GetTicks();
+
+    if (s->status_routed_ms && now - s->status_routed_ms < 5000)
+        return;
+    if (!program_status_summary(s, summary, sizeof summary))
+        return;
+    s->status_routed_ms = now;
+    if (keys_chord_for_action(&app->settings.keys, KEY_ACTION_NEXT_ATTENTION,
+                              chord, sizeof chord))
+        snprintf(message, sizeof message, "Tab %d \xC2\xB7 %s \xE2\x80\x94 %s",
+                 session_tab_number(app, s), summary, chord);
+    else
+        snprintf(message, sizeof message, "Tab %d \xC2\xB7 %s",
+                 session_tab_number(app, s), summary);
+    toast_show(TOAST_WARNING, message);
 }
 
 /* IP-101: turn a pane's record changes since the last batch into attention
@@ -2338,7 +2501,10 @@ bool app_take_program_status(App *app, Pane *pane, uint32_t pane_id,
         if (!window_focused &&
             (raised & (PROGRAM_STATUS_RAISED(PROGRAM_STATUS_BLOCKED) |
                        PROGRAM_STATUS_RAISED(PROGRAM_STATUS_ERROR))))
-            notify_program_status(app, s);
+            notify_program_status(app, pane);
+        else if (window_focused && !watched &&
+                 (raised & PROGRAM_STATUS_RAISED(PROGRAM_STATUS_BLOCKED)))
+            route_program_status(app, s);
     }
     if (ps->changed) {
         ps->changed = false;
@@ -2360,7 +2526,7 @@ static bool sync_session_and_git(App *app)
     int count = app->layout.pane_count;
     for (int i = 0; i < count; i++)
         ids[i] = app->layout.panes[i]->id;
-    bool window_focused = (SDL_GetWindowFlags(app->window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    bool window_focused = app_window_focused(app);
     Session *active_before = app_active_session(app);
     for (int i = 0; i < count; i++) {
         Pane *pane = layout_find_pane(&app->layout, ids[i]);
@@ -2388,9 +2554,8 @@ static bool sync_session_and_git(App *app)
             while (term_take_notification(&s->term, &notification)) {
                 reasons |= ATTENTION_NOTIFICATION;
                 bool allowed = (!app->mux || app->mux_controller) && notification_allowed(app, &notification);
-                if (allowed && !desktop_signal_notify(true, notification.title,
-                        strlen(notification.title), notification.body,
-                        strlen(notification.body)))
+                if (allowed && !app_notify_desktop(app, ids[i], notification.title,
+                                                   notification.body))
                     toast_show(TOAST_WARNING, "The desktop could not display the notification");
             }
         }
@@ -2411,9 +2576,11 @@ static bool sync_session_and_git(App *app)
 
         if (!layout_find_pane(&app->layout, ids[i]))
             continue;
-        if (prev_running && !s->term.command_running)
+        if (s->term.command_end_count != s->seen_command_ends) {
+            s->seen_command_ends = s->term.command_end_count;
             reasons |= attention_for_command_end(s->term.last_command_known,
                                                  s->term.last_exit_code);
+        }
         if (s->term.bell_rang) {
             if (s != active_before) {
                 /* Consumed now: flashing later, when the pane is next
@@ -2487,8 +2654,7 @@ static bool sync_session_and_git(App *app)
             app->bell_flash_until_ms = SDL_GetTicks() + 120;
             app->needs_redraw = true;
         } else if (app->settings.bell == SETTINGS_BELL_TASKBAR &&
-                   (SDL_GetWindowFlags(app->window) &
-                    SDL_WINDOW_INPUT_FOCUS) == 0) {
+                   !app_window_focused(app)) {
             window_flash_taskbar(app->window);
         }
     }
@@ -2585,6 +2751,7 @@ int main(int argc, char **argv)
 
     char startup_lua_err[256] = "";
     memset(&app, 0, sizeof app);
+    app.focus_override = -1;
     layout_init(&app.layout);
     app.ui_layout = ui_layout_create();
     app.fs_worker = fs_worker_create(APP_EVENT_FS);
@@ -2667,6 +2834,7 @@ int main(int argc, char **argv)
         goto cleanup;
     }
     desktop_signal_init();
+    desktop_signal_set_click_event(SDL_EVENT_USER, APP_EVENT_NOTIFY_CLICK);
 
     app.window = window_create(APP_TITLE, 900, 480, app.decoration,
                                app.title_bar);

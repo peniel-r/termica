@@ -1,0 +1,496 @@
+/*
+ * termica - automation hooks over IPC. See automation.h.
+ *
+ * Strict C23.
+ */
+#include "automation.h"
+
+#include "attention.h"
+#include "input.h"
+#include "keys.h"
+#include "layout.h"
+#include "program_status.h"
+#include "session.h"
+#include "term.h"
+#include "toast.h"
+
+#include <SDL3/SDL.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+bool automation_enabled(void)
+{
+    static int cached = -1;
+
+    if (cached < 0) {
+        const char *value = SDL_getenv("TERMICA_AUTOMATION");
+        cached = value && strcmp(value, "1") == 0;
+    }
+    return cached == 1;
+}
+
+static void set_err(char *error, size_t cap, const char *message)
+{
+    if (error && cap)
+        SDL_strlcpy(error, message, cap);
+}
+
+static SDL_Keymod sdl_mods_from(uint8_t mods)
+{
+    SDL_Keymod out = SDL_KMOD_NONE;
+
+    if (mods & KEY_MOD_CTRL)  out |= SDL_KMOD_LCTRL;
+    if (mods & KEY_MOD_SHIFT) out |= SDL_KMOD_LSHIFT;
+    if (mods & KEY_MOD_ALT)   out |= SDL_KMOD_LALT;
+    if (mods & KEY_MOD_SUPER) out |= SDL_KMOD_LGUI;
+    return out;
+}
+
+static SDL_Keymod parse_mods(const char *text)
+{
+    SDL_Keymod out = SDL_KMOD_NONE;
+
+    if (!text)
+        return out;
+    if (SDL_strcasestr(text, "ctrl"))  out |= SDL_KMOD_LCTRL;
+    if (SDL_strcasestr(text, "shift")) out |= SDL_KMOD_LSHIFT;
+    if (SDL_strcasestr(text, "alt"))   out |= SDL_KMOD_LALT;
+    if (SDL_strcasestr(text, "win") || SDL_strcasestr(text, "super"))
+        out |= SDL_KMOD_LGUI;
+    return out;
+}
+
+static void type_text(App *app, const char *text)
+{
+    SDL_TextInputEvent ev;
+
+    SDL_zero(ev);
+    ev.type = SDL_EVENT_TEXT_INPUT;
+    ev.windowID = SDL_GetWindowID(app->window);
+    ev.text = text;
+    input_handle_text_input(app, &ev);
+}
+
+/* One chord, as SDL would deliver it: the key event and, for a printable
+ * key without a shortcut modifier, the text event that follows. */
+static bool press_key(App *app, const char *chord, char *error, size_t cap)
+{
+    SDL_Scancode scancode;
+    uint8_t mods;
+    SDL_KeyboardEvent ev;
+    SDL_Keymod saved = SDL_GetModState();
+
+    if (!keys_parse_chord(chord, &scancode, &mods)) {
+        char message[160];
+        snprintf(message, sizeof message, "unknown key '%.100s'", chord);
+        set_err(error, cap, message);
+        return false;
+    }
+    SDL_zero(ev);
+    ev.type = SDL_EVENT_KEY_DOWN;
+    ev.windowID = SDL_GetWindowID(app->window);
+    ev.scancode = scancode;
+    ev.mod = sdl_mods_from(mods);
+    ev.key = SDL_GetKeyFromScancode(scancode, ev.mod, false);
+    ev.down = true;
+    SDL_SetModState(ev.mod);
+    input_handle_key_down(app, &ev);
+    if (input_key_is_text(&ev) && ev.key >= 0x20 && ev.key < 0x7f) {
+        char text[2] = { (char)ev.key, '\0' };
+        type_text(app, text);
+    }
+    SDL_SetModState(saved);
+    app->needs_redraw = true;
+    return true;
+}
+
+typedef struct KeysCtx {
+    App   *app;
+    char  *error;
+    size_t cap;
+    int    count;
+} KeysCtx;
+
+static bool keys_each(const char *value, size_t length, void *userdata)
+{
+    KeysCtx *ctx = (KeysCtx *)userdata;
+    char item[1024];
+
+    if (!json_decode_string(value, length, item, sizeof item, nullptr)) {
+        set_err(ctx->error, ctx->cap, "keys must be strings");
+        return false;
+    }
+    ctx->count++;
+    if (strncmp(item, "text:", 5) == 0) {
+        type_text(ctx->app, item + 5);
+        return true;
+    }
+    return press_key(ctx->app, item, ctx->error, ctx->cap);
+}
+
+/* The window position of a cell's centre in the active pane. */
+static void cell_point(const App *app, int64_t col, int64_t row, float *x, float *y)
+{
+    *x = (float)app->grid_left + ((float)col + 0.5f) * (float)app->glyphs.cell_width;
+    *y = (float)app->grid_top + ((float)row + 0.5f) * (float)app->glyphs.cell_height;
+}
+
+static bool do_mouse(App *app, const char *params, size_t plen, char *error, size_t cap)
+{
+    char action[16] = "click";
+    char mods_text[64] = "";
+    int64_t col = 0, row = 0, button = 1, clicks = 1, delta = 1;
+    float x, y;
+    SDL_Keymod saved = SDL_GetModState();
+    SDL_Keymod mods;
+    SDL_WindowID window = SDL_GetWindowID(app->window);
+
+    (void)json_get_string(params, plen, "action", action, sizeof action, nullptr);
+    (void)json_get_string(params, plen, "mods", mods_text, sizeof mods_text, nullptr);
+    (void)json_get_int64(params, plen, "col", &col);
+    (void)json_get_int64(params, plen, "row", &row);
+    (void)json_get_int64(params, plen, "button", &button);
+    (void)json_get_int64(params, plen, "clicks", &clicks);
+    (void)json_get_int64(params, plen, "delta", &delta);
+    mods = parse_mods(mods_text);
+    cell_point(app, col, row, &x, &y);
+    SDL_SetModState(mods);
+
+    if (strcmp(action, "wheel") == 0) {
+        SDL_MouseWheelEvent ev;
+        SDL_zero(ev);
+        ev.type = SDL_EVENT_MOUSE_WHEEL;
+        ev.windowID = window;
+        ev.y = (float)delta;
+        ev.integer_y = (Sint32)delta;
+        ev.mouse_x = x;
+        ev.mouse_y = y;
+        input_handle_mouse_wheel(app, &ev);
+    } else {
+        SDL_MouseMotionEvent motion;
+        SDL_zero(motion);
+        motion.type = SDL_EVENT_MOUSE_MOTION;
+        motion.windowID = window;
+        motion.x = x;
+        motion.y = y;
+        input_handle_mouse_motion(app, &motion);
+        if (strcmp(action, "move") != 0) {
+            SDL_MouseButtonEvent ev;
+            SDL_zero(ev);
+            ev.windowID = window;
+            ev.button = (Uint8)button;
+            ev.clicks = (Uint8)clicks;
+            ev.x = x;
+            ev.y = y;
+            if (strcmp(action, "down") == 0 || strcmp(action, "click") == 0) {
+                ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+                ev.down = true;
+                input_handle_mouse_button(app, &ev);
+            }
+            if (strcmp(action, "up") == 0 || strcmp(action, "click") == 0) {
+                ev.type = SDL_EVENT_MOUSE_BUTTON_UP;
+                ev.down = false;
+                input_handle_mouse_button(app, &ev);
+            }
+            if (strcmp(action, "down") != 0 && strcmp(action, "up") != 0 &&
+                strcmp(action, "click") != 0) {
+                SDL_SetModState(saved);
+                set_err(error, cap, "action must be move, down, up, click or wheel");
+                return false;
+            }
+        }
+    }
+    SDL_SetModState(saved);
+    app->needs_redraw = true;
+    return true;
+}
+
+static void wake_pty(void)
+{
+    SDL_Event event;
+
+    SDL_zero(event);
+    event.type = SDL_EVENT_USER;
+    event.user.code = APP_EVENT_PTY;
+    SDL_PushEvent(&event);
+}
+
+/* A pane's command blocks (IP-102). */
+static void state_blocks(App *app, Session *s, JsonBuf *out)
+{
+    (void)app;
+    (void)s;
+    jbuf_append(out, "[]");
+}
+
+/* The palette, copy mode, hints and link hover (IP-103 to IP-105). */
+static void state_overlays(App *app, JsonBuf *out)
+{
+    (void)app;
+    (void)out;
+}
+
+static void state_panes(App *app, JsonBuf *out)
+{
+    const Session *active = app_active_session_const(app);
+
+    jbuf_append(out, "[");
+    for (int i = 0; i < app->layout.pane_count; i++) {
+        const Pane *pane = app->layout.panes[i];
+        const Session *s = pane->session;
+        const char *pwd;
+        const char *attention;
+        int top;
+
+        if (!s)
+            continue;
+        if (out->len && out->data[out->len - 1] != '[')
+            jbuf_append_ch(out, ',');
+        pwd = term_pwd(&s->term);
+        attention = attention_name(s->attention.reasons);
+        top = program_status_top(&s->term.program_status);
+        jbuf_append(out, "{\"id\":");
+        jbuf_append_uint(out, pane->id);
+        jbuf_append(out, ",\"tab_id\":");
+        jbuf_append_uint(out, s->tab_id);
+        jbuf_append(out, ",\"active\":");
+        jbuf_append_bool(out, s == active);
+        jbuf_append(out, ",\"visible\":");
+        jbuf_append_bool(out, pane->visible);
+        jbuf_append(out, ",\"title\":");
+        jbuf_append_cstr(out, s->term.title);
+        jbuf_append(out, ",\"cwd\":");
+        jbuf_append_cstr(out, pwd ? pwd : "");
+        jbuf_append(out, ",\"command_running\":");
+        jbuf_append_bool(out, s->term.command_running);
+        jbuf_append(out, ",\"attention\":");
+        if (attention)
+            jbuf_append_cstr(out, attention);
+        else
+            jbuf_append(out, "null");
+        jbuf_append(out, ",\"program_status\":");
+        if (top >= 0)
+            jbuf_append_cstr(out, program_status_state_name(
+                s->term.program_status.records[top].state));
+        else
+            jbuf_append(out, "null");
+        jbuf_append(out, ",\"columns\":");
+        jbuf_append_int(out, s->term.columns);
+        jbuf_append(out, ",\"rows\":");
+        jbuf_append_int(out, s->term.rows);
+        jbuf_append(out, ",\"viewport_at_bottom\":");
+        jbuf_append_bool(out, term_viewport_at_bottom((Term *)&s->term));
+        jbuf_append(out, ",\"blocks\":");
+        state_blocks(app, (Session *)s, out);
+        jbuf_append_ch(out, '}');
+    }
+    jbuf_append(out, "]");
+}
+
+static void state_json(App *app, JsonBuf *out)
+{
+    AppPendingAttention pending[LAYOUT_MAX_PANES];
+    int pending_count = app_pending_attention(app, pending, LAYOUT_MAX_PANES);
+    const Session *active = app_active_session_const(app);
+    char *clipboard = SDL_GetClipboardText();
+    ToastKind kind;
+    const char *message;
+    bool first = true;
+
+    jbuf_append(out, "{\"window_focused\":");
+    jbuf_append_bool(out, app_window_focused(app));
+    jbuf_append(out, ",\"tab_index\":");
+    jbuf_append_int(out, app_tab_index(app) + 1);
+    jbuf_append(out, ",\"tab_count\":");
+    jbuf_append_int(out, app_tab_count(app));
+    jbuf_append(out, ",\"active_pane\":");
+    {
+        Tab *tab = layout_active_tab(&app->layout);
+        jbuf_append_uint(out, tab ? tab->active_pane_id : 0u);
+    }
+    jbuf_append(out, ",\"columns\":");
+    jbuf_append_int(out, app->columns);
+    jbuf_append(out, ",\"rows\":");
+    jbuf_append_int(out, app->rows);
+    jbuf_append(out, ",\"search_open\":");
+    jbuf_append_bool(out, active && active->search.open);
+    jbuf_append(out, ",\"panes\":");
+    state_panes(app, out);
+
+    jbuf_append(out, ",\"pending_attention\":[");
+    for (int i = 0; i < pending_count; i++) {
+        if (i)
+            jbuf_append_ch(out, ',');
+        jbuf_append(out, "{\"pane\":");
+        jbuf_append_uint(out, pending[i].pane_id);
+        jbuf_append(out, ",\"reason\":");
+        jbuf_append_cstr(out, attention_name(pending[i].reason)
+                              ? attention_name(pending[i].reason) : "blocked");
+        jbuf_append(out, ",\"seen\":");
+        jbuf_append_bool(out, pending[i].reason == 0);
+        jbuf_append_ch(out, '}');
+    }
+    jbuf_append(out, "],\"notifications\":[");
+    for (uint32_t back = 0; back < APP_NOTIFICATIONS; back++) {
+        uint32_t tag = app->notification_tag - back;
+        const AppNotification *n = &app->notifications[tag % APP_NOTIFICATIONS];
+
+        if (tag == 0 || n->tag != tag)
+            break;
+        if (!first)
+            jbuf_append_ch(out, ',');
+        first = false;
+        jbuf_append(out, "{\"tag\":");
+        jbuf_append_uint(out, n->tag);
+        jbuf_append(out, ",\"pane\":");
+        jbuf_append_uint(out, n->pane_id);
+        jbuf_append(out, ",\"title\":");
+        jbuf_append_cstr(out, n->title);
+        jbuf_append(out, ",\"body\":");
+        jbuf_append_cstr(out, n->body);
+        jbuf_append(out, ",\"clicked\":");
+        jbuf_append_bool(out, n->clicked);
+        jbuf_append_ch(out, '}');
+    }
+    jbuf_append(out, "],\"toasts\":[");
+    for (int i = 0; toast_history(i, &kind, &message); i++) {
+        if (i)
+            jbuf_append_ch(out, ',');
+        jbuf_append(out, "{\"kind\":");
+        jbuf_append_cstr(out, kind == TOAST_ERROR ? "error"
+                            : kind == TOAST_WARNING ? "warning" : "info");
+        jbuf_append(out, ",\"text\":");
+        jbuf_append_cstr(out, message);
+        jbuf_append_ch(out, '}');
+    }
+    jbuf_append(out, "],\"clipboard\":");
+    jbuf_append_cstr(out, clipboard ? clipboard : "");
+    SDL_free(clipboard);
+    state_overlays(app, out);
+    jbuf_append_ch(out, '}');
+}
+
+bool automation_execute(App *app, const char *method, const char *params,
+                        size_t plen, JsonBuf *out, char *error, size_t cap)
+{
+    Session *s = app_active_session(app);
+
+    if (strcmp(method, "automation_state") == 0) {
+        state_json(app, out);
+        return true;
+    }
+    if (strcmp(method, "automation_keys") == 0) {
+        const char *keys = nullptr;
+        size_t keys_len = 0;
+        KeysCtx ctx = { app, error, cap, 0 };
+
+        if (!json_find_field(params, plen, "keys", &keys, &keys_len) ||
+            !json_array_each(keys, keys_len, keys_each, &ctx)) {
+            if (error && !error[0])
+                set_err(error, cap, "keys must be an array of strings");
+            return false;
+        }
+        jbuf_append(out, "{\"sent\":");
+        jbuf_append_int(out, ctx.count);
+        jbuf_append_ch(out, '}');
+        return true;
+    }
+    if (strcmp(method, "automation_mouse") == 0) {
+        if (!do_mouse(app, params, plen, error, cap))
+            return false;
+        jbuf_append(out, "{}");
+        return true;
+    }
+    if (strcmp(method, "automation_action") == 0) {
+        char name[64] = "";
+        KeyAction action;
+
+        if (!json_get_string(params, plen, "name", name, sizeof name, nullptr) ||
+            !keys_parse_action(name, &action) || action == KEY_ACTION_NONE) {
+            set_err(error, cap, "unknown action");
+            return false;
+        }
+        jbuf_append(out, "{\"handled\":");
+        jbuf_append_bool(out, input_run_action(app, action, KEY_LUA_REF_NONE, false));
+        jbuf_append_ch(out, '}');
+        app->needs_redraw = true;
+        return true;
+    }
+    if (strcmp(method, "automation_focus") == 0) {
+        bool focused = false;
+        int8_t before = app->focus_override;
+
+        if (json_get_bool(params, plen, "focused", &focused))
+            app->focus_override = focused ? 1 : 0;
+        else
+            app->focus_override = -1;
+        if (app->focus_override != before)
+            input_handle_focus(app, app_window_focused(app));
+        wake_pty();
+        app->needs_redraw = true;
+        jbuf_append(out, "{\"focused\":");
+        jbuf_append_bool(out, app_window_focused(app));
+        jbuf_append_ch(out, '}');
+        return true;
+    }
+    if (strcmp(method, "automation_feed") == 0) {
+        const char *v = nullptr;
+        size_t vlen = 0, n = 0;
+        int64_t pane_id = 0;
+        char *text;
+
+        if (json_get_int64(params, plen, "pane", &pane_id) && pane_id > 0) {
+            Pane *pane = layout_find_pane(&app->layout, (uint32_t)pane_id);
+            s = pane ? pane->session : nullptr;
+        }
+        if (!s || !json_find_field(params, plen, "text", &v, &vlen)) {
+            set_err(error, cap, "missing text");
+            return false;
+        }
+        text = (char *)malloc(vlen + 1);
+        if (!text || !json_decode_string(v, vlen, text, vlen + 1, &n)) {
+            free(text);
+            set_err(error, cap, "invalid text");
+            return false;
+        }
+        term_write(&s->term, text, n);
+        free(text);
+        wake_pty();
+        app->needs_redraw = true;
+        jbuf_append(out, "{\"bytes\":");
+        jbuf_append_uint(out, n);
+        jbuf_append_ch(out, '}');
+        return true;
+    }
+    if (strcmp(method, "automation_screenshot") == 0) {
+        if (!json_get_string(params, plen, "path", app->screenshot_path,
+                             sizeof app->screenshot_path, nullptr) ||
+            !app->screenshot_path[0]) {
+            app->screenshot_path[0] = '\0';
+            set_err(error, cap, "missing path");
+            return false;
+        }
+        app->needs_redraw = true;
+        jbuf_append(out, "{\"queued\":true}");
+        return true;
+    }
+    if (strcmp(method, "automation_click_notification") == 0) {
+        int64_t index = 0;
+        uint32_t tag;
+
+        (void)json_get_int64(params, plen, "index", &index);
+        if (index < 0 || index >= APP_NOTIFICATIONS) {
+            set_err(error, cap, "index out of range");
+            return false;
+        }
+        tag = app->notification_tag - (uint32_t)index;
+        jbuf_append(out, "{\"focused_pane\":");
+        jbuf_append_bool(out, app_handle_notification_click(app, tag));
+        jbuf_append_ch(out, '}');
+        return true;
+    }
+    set_err(error, cap, "unknown automation method");
+    return false;
+}

@@ -541,6 +541,96 @@ Acceptance:
 - Hint labels never overlap or leave the viewport.
 - Screen-reader focus order is defined for the overlay.
 
+### IP-108 — Agent attention routing
+
+IP-006 gives each pane attention reasons and `next_attention`; IP-101 adds
+`blocked`. This item makes a waiting program hard to miss and quick to reach.
+
+Design:
+
+- **Order.** `next_attention` (`Ctrl+Shift+A`) picks the most urgent reason
+  first (blocked > failed > notification > bell > done), then the pane that
+  has waited longest. When no pane has attention, it cycles through panes
+  whose most urgent OSC 7501 record is still `blocked` (pending work), in
+  layout order, starting after the active pane. A toast still says when
+  nothing is pending.
+- **In-window routing.** While the window is focused, a background pane
+  entering `blocked` shows an in-app toast, `Tab N · app: message —
+  Ctrl+Shift+A` (the chord is the current binding). The amber tab dot alone
+  is invisible when the tab bar is hidden.
+- **Notification click.** A desktop notification from OSC 7501 (and from
+  OSC 9/777) remembers its pane. Clicking it raises the window and focuses
+  that pane, through the toast's WinRT `Activated` event. A pane that has
+  closed since is ignored.
+- **Lua.** `window:pending_attention()` returns the panes `next_attention`
+  would visit, in order, as `{ pane, reason, waited_ms }`.
+
+Acceptance:
+
+- Self tests: ordering (blocked before an older failure), cycling through
+  still-blocked panes, and the click route for a live and a closed pane.
+- A background `blocked` record while focused shows the routing toast; while
+  unfocused it shows one desktop notification naming the tab.
+
+### v0.4 decisions (2026-12-13)
+
+The items above stay as written; these choices fill in what they left open.
+
+- **IP-102 blocks.** Each pane keeps a ring of the last 512 blocks. Every
+  OSC 133 step anchors a libghostty tracked grid reference at the cursor, so
+  rows follow scrolling, pruning and reflow without rescans; a block whose
+  anchors no longer resolve is dropped. The command text is the shell's
+  (`133;C;cmdline_url=`, now sent by `termica-pwsh.ps1`) or, without it, the
+  grid text between input start and output start, cut at 1 KiB. A block has
+  states prompt, input, running, done. Status shows as a 3 px bar left of the
+  rows (green success, red failure, grey unknown exit). Hovering a prompt row
+  shows *copy command*, *copy output*, *copy all*, *rerun* and *fold*.
+  Actions: `prev_prompt` / `next_prompt` (`Ctrl+Alt+PageUp` /
+  `Ctrl+Alt+PageDown`), and unbound `copy_last_command`,
+  `copy_last_output`, `copy_last_failure`, `rerun_last_command`,
+  `fold_successful` and `unfold_all` (all in the palette). Folding is per
+  block and never automatic: a folded block draws as one summary row
+  (`▸ 120 lines · exit 0 · 2.1 s`) and the rows above move down to fill the
+  space, read from scrollback. `fold_successful` leaves failures open. Lua:
+  `pane:blocks()` and the `command-finished` event.
+- **IP-103 palette.** Native C overlay (`Ctrl+Shift+P`) drawn like the find
+  bar; a pure `palette` module does the fuzzy scoring and MRU so it is unit
+  tested. Sources: every key action (with its chord), Lua entries
+  (`termica.palette.register`), themes, shells (`pwsh`, `powershell`,
+  `cmd` as "new tab with ..."), tabs, workspaces, recent directories (the
+  last 20 OSC 7 directories this run), and the session save/restore actions.
+  Prefixes: `>` actions, `#` themes, `@` tabs and workspaces, `/`
+  directories. The palette is the single launcher; the theme picker stays as
+  its own overlay and is listed in it.
+- **IP-104 paths.** A pure `pathlink` scanner reads the logical line under
+  the pointer (with wrapped rows) and proposes candidates, longest first;
+  `fs_worker` picks the first that exists. Forms: `C:\a\b.c`, `C:/a/b.c`,
+  `.\x`, `..\x`, `~\x`, `src\x.c`, `src/x.c`, bare `x.c` before `:line`,
+  each with `:line`, `:line:col` or MSVC `(line,col)`. `config.editor.command`
+  is an argv template with `{path}`, `{line}`, `{column}`; with none set,
+  `code --goto` when VS Code is on `PATH`, else the default app (never for
+  executables or scripts). Denied: UNC and device paths, control characters,
+  and executables without an editor; each says why in a toast.
+- **IP-105 copy mode and hints.** `copy_mode` (`Ctrl+Shift+X`): `h j k l`,
+  `w b e`, `0 ^ $`, `g G`, `H M L`, `Ctrl+U/D`, `v` / `V` / `Ctrl+V`
+  (character, line, block), `y` (copy and exit), `/` (find bar), `n N`,
+  `[ ]` (previous/next prompt), Escape. `hints` (`Ctrl+Shift+Space`) labels
+  visible URLs, paths, git hashes, UUIDs and IP addresses in reading order
+  with home-row labels; a label copies its item, Shift plus the label opens
+  it. The defined focus order is reading order (top to bottom, left to
+  right); the current item is also exposed to Lua and IPC.
+- **Automation.** With `TERMICA_AUTOMATION=1` in the environment (never by
+  default), IPC adds `automation_keys`, `automation_mouse`,
+  `automation_state`, `automation_focus`, `automation_screenshot` and
+  `automation_click_notification`. Keys and mouse go through the same
+  handlers as real input.
+- **Verification.** `tools/verify-v0.4.ps1` runs an isolated termica (its
+  own `APPDATA`, pipe and pwsh with shell integration, a recording editor),
+  drives every acceptance check above through the automation IPC, and writes
+  an HTML report with a screenshot per item. `-Perf` adds the throughput
+  budget: five interleaved `cat` and `yes` runs of the `v0.4` build and of
+  the pre-IP-102 build (`4887cb0`), compared by median.
+
 ### v0.4 exit criteria
 
 - OSC 7501 and OSC 133 self tests pass, including split writes and reflow.

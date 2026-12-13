@@ -1328,10 +1328,19 @@ static void test_terminal_effects(void)
               term.progress.progress == 42,
           "OSC 9;4 progress reaches the terminal callback");
     term.progress_changed = false;
-    term_write_text(&term, "\x1b]133;C\x07\x1b]133;D;0\x07");
-    check(term.progress_changed &&
-              term.progress.state == GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE,
-          "the end of a command clears the progress it left behind");
+    {
+        uint32_t ends = term.command_end_count;
+
+        term_write_text(&term, "\x1b]133;C\x07\x1b]133;D;0\x07");
+        check(term.progress_changed &&
+                  term.progress.state == GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE,
+              "the end of a command clears the progress it left behind");
+        check(term.command_end_count == ends + 1 && !term.command_running,
+              "a command that starts and ends in one batch is still counted");
+        term_write_text(&term, "\x1b]133;D;0\x07");
+        check(term.command_end_count == ends + 1,
+              "an end without a running command is not counted again");
+    }
     term_free(&term);
 }
 

@@ -22,9 +22,24 @@ comes from `.version` in `build.zig.zon`.
   `config.program_status.icons`), and messages longer than
   `config.program_status.width` (32 columns) scroll from right to left
   (`marquee = false` cuts them instead).
+- Agent attention routing (IP-108). `Ctrl+Shift+A` now goes to the most
+  urgent pane first (a program waiting for you, then a failure, then a
+  notification, a bell, a finished command), oldest first within each; with
+  nothing pending it cycles through panes whose program is still waiting.
+  While the window is focused, a program in another tab that starts waiting
+  shows a toast naming the tab and the chord. Clicking a desktop
+  notification brings termica forward on the pane that sent it. Lua:
+  `window:pending_attention()`.
+- Automation for testing (opt-in): with `TERMICA_AUTOMATION=1` in its
+  environment, termica accepts `automation_*` IPC methods that send keys and
+  pointer events through the normal input path, report UI state and save
+  screenshots. `tools/verify-v0.4.ps1` uses them to check every v0.4
+  feature in an isolated window and writes an HTML report.
 
 ### Fixed
 
+- A command that started and finished within one batch of output (a fast
+  command) raised no done or failed attention.
 - A self test of ConPTY output backpressure gave up after 5 s, which a cold
   CI runner can need just to start PowerShell; it now waits up to 20 s.
 
