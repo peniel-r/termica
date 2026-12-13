@@ -386,9 +386,10 @@ Design:
 
 - **Model.** A pure module `src/term/program_status.{h,c}` (no SDL, unit
   tested like `attention`). Each pane keeps up to **64** records, allocated on
-  the first report. A record holds `id` (127 bytes), `app` (63), `title`
-  (127), `message` (255), state, kind, progress and an update sequence. Text
-  is cut on a UTF-8 boundary.
+  the first report. A record holds `id` (128 bytes, the spec's limit), `app` (63), `title`
+  (127), `message` (255), state, kind, progress and an update sequence. Longer
+  titles and messages (the spec allows 192 and 2048 bytes) are cut on a UTF-8
+  boundary, which the spec permits.
 - **Rules** (from the libghostty header): a report replaces its record
   completely; `clear` removes the id and every `id/...` beneath it, and an
   empty id removes all; a record without `app` shows its nearest ancestor's;

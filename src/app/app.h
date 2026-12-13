@@ -270,6 +270,13 @@ bool app_new_tab_here(App *app);
 uint8_t app_tab_attention(const App *app, int index);
 bool app_tab_progress(const App *app, int index, GhosttyTerminalProgressState *state,
                       int8_t *progress);
+
+/* IP-101: take a pane's OSC 7501 changes since the last output batch: done
+ * and error records go once the pane becomes watched, entered states add
+ * attention reasons (and notify while the window is unfocused), and a change
+ * redraws and emits the Lua event. False when Lua closed the pane. */
+bool app_take_program_status(App *app, Pane *pane, uint32_t pane_id,
+                             bool window_focused, uint8_t *reasons);
 bool app_next_attention(App *app);
 /* IP-008: the active pane's whole buffer to a file through the save dialog,
  * or to the clipboard (text, plus HTML on Windows). app_export_pane gives a

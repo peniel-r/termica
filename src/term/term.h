@@ -20,6 +20,7 @@
 #include <ghostty/vt.h>
 
 #include "colors.h"
+#include "program_status.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -114,6 +115,10 @@ struct Term {
     bool progress_changed;
     GhosttyTerminalProgressReport progress;
 
+    /* OSC 7501 program status records (IP-101). progress_changed is also
+     * set when they change, since they feed the same progress display. */
+    ProgramStatus program_status;
+
     uint16_t columns;
     uint16_t rows;
     uint32_t cell_width;
@@ -176,6 +181,12 @@ void term_set_clipboard_read(Term *term, TermClipboardReadFn read,
 
 /* Configure retained history; Ghostty prunes in page-sized increments. */
 bool term_set_scrollback_lines(Term *term, size_t lines);
+
+/* The progress to show for this terminal: its OSC 9;4 report when it has
+ * one, otherwise its most urgent program status record (IP-101). False when
+ * there is nothing to show. */
+bool term_effective_progress(const Term *term, GhosttyTerminalProgressState *state,
+                             int8_t *progress);
 
 /* Retrieve one queued OSC 9/777 notification, if present. */
 bool term_take_notification(Term *term, TermNotification *out);

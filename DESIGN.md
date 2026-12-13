@@ -327,7 +327,7 @@ updates status but cannot supply a duration.
 ```toml
 format = "$directory"
 center_format = "$git_branch $git_status"
-right_format = "$cmd_duration $cmd_status $time  $busy"
+right_format = "$program_status $cmd_duration $cmd_status $time  $busy"
 
 [font]
 face = ""

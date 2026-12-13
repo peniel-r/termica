@@ -312,6 +312,12 @@ static void set_module_defaults(Statusbar *sb)
     m->warn_percent = 25;
     m->critical_percent = 10;
     m->path[0] = '\0';
+
+    /* IP-101: the active pane's most urgent OSC 7501 record. */
+    m = &sb->modules[STATUSBAR_PROGRAM_STATUS];
+    snprintf(m->style, sizeof m->style, "%s", "fg:#9ccfd8");
+    snprintf(m->style_warning, sizeof m->style_warning, "%s", "fg:#e0af68 bold");
+    snprintf(m->style_critical, sizeof m->style_critical, "%s", "fg:#f7768e bold");
 }
 
 void statusbar_default(Statusbar *sb)
@@ -323,7 +329,7 @@ void statusbar_default(Statusbar *sb)
     snprintf(sb->center_format, sizeof sb->center_format, "%s",
              "$git_branch $git_status");
     snprintf(sb->right_format, sizeof sb->right_format, "%s",
-             "$cmd_duration $cmd_status $time  $busy");
+             "$program_status $cmd_duration $cmd_status $time  $busy");
     set_module_defaults(sb);
 
     /* Resolve the style strings written above. */
@@ -340,6 +346,10 @@ void statusbar_default(Statusbar *sb)
                           &sb->modules[STATUSBAR_COPILOT].parsed_warning);
     statusbar_style_parse(sb->modules[STATUSBAR_COPILOT].style_critical,
                           &sb->modules[STATUSBAR_COPILOT].parsed_critical);
+    statusbar_style_parse(sb->modules[STATUSBAR_PROGRAM_STATUS].style_warning,
+                          &sb->modules[STATUSBAR_PROGRAM_STATUS].parsed_warning);
+    statusbar_style_parse(sb->modules[STATUSBAR_PROGRAM_STATUS].style_critical,
+                          &sb->modules[STATUSBAR_PROGRAM_STATUS].parsed_critical);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -403,6 +413,8 @@ static int module_id(const char *name)
         return STATUSBAR_DISK;
     if (key_is(name, "copilot"))
         return STATUSBAR_COPILOT;
+    if (key_is(name, "program_status"))
+        return STATUSBAR_PROGRAM_STATUS;
     return -1;
 }
 
@@ -452,7 +464,7 @@ static bool apply_module(Statusbar *sb, int id, toml_datum_t table)
             if (set_string(m->path, sizeof m->path, value.u.str.ptr,
                            value.u.str.len))
                 changed = true;
-        } else if (id == STATUSBAR_COPILOT) {
+        } else if (id == STATUSBAR_COPILOT || id == STATUSBAR_PROGRAM_STATUS) {
             if (key_is(key, "style_warning") && value.type == TOML_STRING) {
                 if (set_string(m->style_warning, sizeof m->style_warning,
                                value.u.str.ptr, value.u.str.len)) {
@@ -913,6 +925,8 @@ static bool statusbar_known_key(int id, const char *key)
         return key_is(key, "path") || key_is(key, "display") ||
                key_is(key, "style_warning") || key_is(key, "style_critical") ||
                key_is(key, "warn_percent") || key_is(key, "critical_percent");
+    if (id == STATUSBAR_PROGRAM_STATUS)
+        return key_is(key, "style_warning") || key_is(key, "style_critical");
     if (id == STATUSBAR_CAVA)
         return key_is(key, "bars") || key_is(key, "framerate") ||
                key_is(key, "hide_when_silent") || key_is(key, "bar_chars") ||
@@ -1364,6 +1378,12 @@ void statusbar_format(const Statusbar *sb, char *out, size_t capacity)
                   sb->modules[STATUSBAR_COPILOT].critical_percent);
     append_kv_string(out, capacity, &used, "path",
                      sb->modules[STATUSBAR_COPILOT].path);
+    append_module_table(out, capacity, &used, "program_status",
+                        &sb->modules[STATUSBAR_PROGRAM_STATUS], true);
+    append_kv_string(out, capacity, &used, "style_warning",
+                     sb->modules[STATUSBAR_PROGRAM_STATUS].style_warning);
+    append_kv_string(out, capacity, &used, "style_critical",
+                     sb->modules[STATUSBAR_PROGRAM_STATUS].style_critical);
     {
         int idx;
         for (idx = 0; idx < sb->image_count; idx++) {
@@ -2194,6 +2214,7 @@ static const StatusbarModuleValue *state_value(const StatusbarState *state,
     case STATUSBAR_CPU: return &state->cpu;
     case STATUSBAR_DISK: return &state->disk;
     case STATUSBAR_COPILOT: return &state->copilot;
+    case STATUSBAR_PROGRAM_STATUS: return &state->program_status;
     default: return NULL;
     }
 }

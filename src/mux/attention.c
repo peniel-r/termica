@@ -27,7 +27,7 @@ bool attention_clear(Attention *a)
 uint8_t attention_top(uint8_t reasons)
 {
     static const uint8_t order[] = {
-        ATTENTION_FAILED, ATTENTION_NOTIFICATION, ATTENTION_BELL,
+        ATTENTION_BLOCKED, ATTENTION_FAILED, ATTENTION_NOTIFICATION, ATTENTION_BELL,
         ATTENTION_DONE,
     };
 
@@ -40,6 +40,7 @@ uint8_t attention_top(uint8_t reasons)
 const char *attention_name(uint8_t reasons)
 {
     switch (attention_top(reasons)) {
+    case ATTENTION_BLOCKED:      return "blocked";
     case ATTENTION_FAILED:       return "failed";
     case ATTENTION_NOTIFICATION: return "notification";
     case ATTENTION_BELL:         return "bell";

@@ -62,7 +62,7 @@ def settings_reference(settings, lua_engine, header):
         'font': ['face', 'size', 'ligatures', 'fallback'],
         'window': ['opacity', 'corner_radius', 'backdrop', 'decoration', 'title_bar', 'tab_bar',
                    'pane_cards', 'pane_gap', 'pane_padding', 'pane_radius', 'panel_radius', 'statusbar', 'top_bar'],
-        'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines', 'ipc', 'ipc_path', 'copilot_host', 'copilot_poll_seconds'],
+        'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'program_status_notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines', 'ipc', 'ipc_path', 'copilot_host', 'copilot_poll_seconds'],
         'colors': ['scheme', 'palette', 'foreground', 'background', 'cursor', 'accent', 'selection_foreground', 'selection_fg', 'selection_background', 'selection_bg'],
     }
     extract_tbl = function(lua_engine, 'extract_config_table')
@@ -105,6 +105,7 @@ def settings_reference(settings, lua_engine, header):
         'terminal.shell': ('shell', '`auto` selects pwsh, then powershell, then cmd; or choose `pwsh`, `powershell`, or `cmd`.'),
         'terminal.osc52': ('osc52', '`ask`, `allow`, or `deny` for OSC 52 clipboard reads and writes.'),
         'terminal.notifications': ('notifications', '`ask`, `allow`, or `deny` for OSC 9/777 notifications.'),
+        'terminal.program_status_notifications': ('program_status_notifications', 'Boolean, default `true`. While the window is not focused, a program status report (OSC 7501) entering `blocked` or `error` shows a desktop notification naming the tab, at most one per pane every 5 seconds.'),
         'terminal.bell': ('bell', '`visual`, `taskbar`, or `none`.'),
         'terminal.cursor_shape': ('cursor_shape', '`auto` follows the program\'s DECSCUSR shape; otherwise `block`, `bar` (also `beam`), `underline` (also `underscore`), or `block_hollow` (also `hollow`, `outline`).'),
         'terminal.command': (None, 'Array of up to SETTINGS_MAX_ARGS argument strings; nonempty element `[1]`. Overrides `shell`; no shell string splitting.'),
@@ -306,6 +307,12 @@ def statusbar_reference(status, header):
             lines.extend([notes[name], ''])
         if name == 'copilot':
             lines.extend(['Remaining GitHub Enterprise / Copilot quota read from the local JSON snapshot written by `integrations/copilot/ghe-usage-poll.ps1` (or `.sh`) every 5 seconds when `$copilot` is present in a visible bar. Supports `$value`, `$free`, `$used`, `$total`, and `$percentage`, falling back to the active tab\'s `COPILOT_BUDGET` user variable. `path` defaults to `%APPDATA%\\termica\\integrations\\copilot\\copilot-usage.json` (or `~/.config/termica/integrations/copilot/copilot-usage.json`).', ''])
+        if name == 'program_status':
+            lines.extend(['The active pane\'s most urgent program status record (OSC 7501): blocked, then error, working, done and idle, newest first. `$value` is `app: message`, falling back to the title and then the state word. Empty when the pane has no records.', ''])
+        per_module = {
+            ('program_status', 'style_warning'): 'Style applied while the record is `blocked`.',
+            ('program_status', 'style_critical'): 'Style applied when the record is `error`.',
+        }
         rows = []
         for key in names:
             field = 'min_time_ms' if key == 'min_time' else key
@@ -314,7 +321,7 @@ def statusbar_reference(status, header):
                      field_default(generic, 'm', field))
             if value is None:
                 raise ValueError('missing default for ' + name + '.' + key)
-            rows.append((code(key), value, descriptions[key]))
+            rows.append((code(key), value, per_module.get((name, key), descriptions[key])))
         write_table(lines, ('Key', 'Default', 'Meaning'), rows)
     known_image = set(re.findall(r'key_is\(key,\s*"([^"]+)"\)', function(status, 'apply_image_entry')))
     if known_image != {'path', 'height', 'width', 'scale_mode'}:

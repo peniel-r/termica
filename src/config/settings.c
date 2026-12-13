@@ -35,6 +35,7 @@ void settings_default(Settings *settings)
         .statusbar        = true,
         .top_bar          = false,
         .copy_on_select   = false,
+    .program_status_notifications = true,
         .shell            = SETTINGS_SHELL_AUTO,
         .osc52            = SETTINGS_OSC52_DENY,
         .notifications    = SETTINGS_OSC52_DENY,
@@ -255,6 +256,7 @@ unsigned settings_diff(const Settings *old, const Settings *next)
         old->shell != next->shell ||
         old->osc52 != next->osc52 ||
         old->notifications != next->notifications ||
+        old->program_status_notifications != next->program_status_notifications ||
         old->bell != next->bell ||
         old->scrollback_lines != next->scrollback_lines ||
         old->cursor_shape != next->cursor_shape ||

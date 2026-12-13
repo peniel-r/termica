@@ -27,6 +27,7 @@ enum LuaHookKind : uint8_t {
     LUA_HOOK_USER_VAR_CHANGED,
     LUA_HOOK_PANE_FOCUS_CHANGED,
     LUA_HOOK_PANE_CWD_CHANGED,
+    LUA_HOOK_PROGRAM_STATUS_CHANGED,
     LUA_HOOK_COUNT
 };
 
@@ -117,6 +118,10 @@ void lua_engine_emit_user_var_changed(LuaEngine *engine, App *app,
 void lua_engine_emit_pane_focus_changed(LuaEngine *engine, App *app,
                                         Session *session);
 /* Invoke `pane-cwd-changed` hook with (window, pane, cwd). */
+/* IP-101: once per pane per output batch when its OSC 7501 records changed;
+ * the handler gets (window, pane, records). */
+void lua_engine_emit_program_status_changed(LuaEngine *engine, App *app,
+                                            Session *session);
 void lua_engine_emit_pane_cwd_changed(LuaEngine *engine, App *app,
                                       Session *session, const char *cwd);
 
