@@ -4,6 +4,34 @@ Release packages for Windows 11 (x64 and arm64) are attached to each
 [GitHub release](https://github.com/peniel-r/termica/releases). The version
 comes from `.version` in `build.zig.zon`.
 
+## 0.3.3 — 2026-12-12
+
+Completes the v0.3.x items of `docs/improvements-plan.md`.
+
+### Added
+
+- Save or copy a pane's scrollback (IP-008). `Ctrl+Shift+S` saves the whole
+  buffer as text or as an HTML page with colours; `Ctrl+Shift+Alt+C` copies
+  it, with an HTML version on Windows for rich editors. Lua:
+  `pane:export_text{format, scope}`, `act.SaveScrollback`,
+  `act.CopyScrollback`.
+- Follow the system appearance and pick themes (IP-007).
+  `config.theme = { light = "...", dark = "..." }` switches with the Windows
+  app mode, live. `Ctrl+Shift+Alt+P` opens a theme picker with colour
+  swatches that previews as you move. Lua: `termica.list_themes()`,
+  `termica.preview_theme(name)`, `termica.get_appearance()`,
+  `act.ThemePicker`.
+
+### Fixed
+
+- The PowerShell integration reported the previous program's exit code for
+  later commands, so a command after a failure showed as failed.
+- OSC 9;4 progress left behind by a finished command no longer stays on the
+  tab bar and taskbar.
+- A Lua callback that declared fewer parameters than termica passes (for
+  example a status-bar `update` function) could let termica write to freed
+  memory after the call.
+
 ## 0.3.2 — 2026-12-12
 
 First published release. Items refer to `docs/improvements-plan.md`.

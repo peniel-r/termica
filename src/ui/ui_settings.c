@@ -244,7 +244,8 @@ void ui_overrides_apply(const UiOverrides *ov, Settings *settings)
         settings->top_bar = ov->top_bar;
     if (ov->has_tab_bar)
         settings->tab_bar = ov->tab_bar;
-    if (ov->has_theme && ov->theme[0]) {
+    /* A light/dark pair follows the system; a saved pick would fight it. */
+    if (ov->has_theme && ov->theme[0] && !settings->theme_follow_system) {
         ColorScheme loaded = {};
         if (theme_load(ov->theme, &loaded, nullptr, nullptr, 0))
             settings->colors = loaded;
@@ -308,6 +309,10 @@ void ui_settings_save(App *app, const char *key)
         app->ui_overrides.has_tab_bar = true;
         app->ui_overrides.tab_bar = app->settings.tab_bar;
     } else if (strcmp(key, "theme") == 0) {
+        /* Following the system: the pick lasts until the next appearance
+         * change or restart, so it is not written. */
+        if (app->settings.theme_follow_system)
+            return;
         app->ui_overrides.has_theme = true;
         SDL_strlcpy(app->ui_overrides.theme, app->settings.colors.scheme_name,
                     sizeof app->ui_overrides.theme);

@@ -117,6 +117,11 @@ typedef struct Settings {
 
     /* Colour scheme. */
     ColorScheme    colors;
+    /* IP-007: config.theme = { light = ..., dark = ... } follows the system
+     * appearance. An empty name means the built-in "light" / "dark". */
+    bool           theme_follow_system;
+    char           theme_light[COLOR_SCHEME_NAME_MAX];
+    char           theme_dark[COLOR_SCHEME_NAME_MAX];
 
     /* Custom shell profile. When command_argc > 0 it wins over `shell`. */
     char           command[SETTINGS_MAX_ARGS][SETTINGS_ARG_MAX];
@@ -131,6 +136,9 @@ typedef struct Settings {
 
 void settings_default(Settings *settings);
 unsigned settings_diff(const Settings *old, const Settings *next);
+
+/* IP-007: the theme name a light/dark pair uses for an appearance. */
+const char *settings_appearance_theme(const Settings *settings, bool light);
 
 /* Shared string <-> enum parsers used by Lua config and UI overrides. */
 bool settings_parse_backdrop(const char *str, int *out);

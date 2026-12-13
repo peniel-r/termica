@@ -215,6 +215,14 @@ static void on_semantic_prompt(GhosttyTerminal terminal, void *userdata,
         } else {
             term->last_command_known = false;
         }
+        /* Progress belongs to the command that reported it. Many programs
+         * never send OSC 9;4;0, which would leave the tab bar and taskbar
+         * showing a finished job forever, so its end clears the report. */
+        if (term->progress.state != GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE) {
+            term->progress.state = GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE;
+            term->progress.progress = -1;
+            term->progress_changed = true;
+        }
         break;
     default:
         break;
@@ -1678,11 +1686,10 @@ char *term_selection_text(Term *term, size_t *out_length)
     return text;
 }
 
-static char *format_terminal_text(Term *term, const GhosttySelection *selection,
-                                  size_t *out_length)
+static char *format_terminal(Term *term, const GhosttySelection *selection,
+                             GhosttyFormatterFormat emit, size_t *out_length)
 {
     GhosttyFormatter formatter = NULL;
-    GhosttyFormatterFormat emit = GHOSTTY_FORMATTER_FORMAT_PLAIN;
     bool trim = true;
     uint8_t *buffer = NULL;
     size_t length = 0;
@@ -1722,6 +1729,13 @@ static char *format_terminal_text(Term *term, const GhosttySelection *selection,
     if (out_length)
         *out_length = length;
     return text;
+}
+
+static char *format_terminal_text(Term *term, const GhosttySelection *selection,
+                                  size_t *out_length)
+{
+    return format_terminal(term, selection, GHOSTTY_FORMATTER_FORMAT_PLAIN,
+                           out_length);
 }
 
 char *term_visible_text(Term *term, size_t *out_length)
@@ -1772,4 +1786,63 @@ char *term_screen_text(Term *term, int max_lines, size_t *out_length)
     if (out_length)
         *out_length = length;
     return text;
+}
+
+char *term_export(Term *term, TermExportScope scope, bool html,
+                  size_t *out_length)
+{
+    GhosttySelection selection = { 0 };
+    const GhosttySelection *range = NULL;
+    GhosttyFormatterFormat emit = html ? GHOSTTY_FORMATTER_FORMAT_HTML
+                                       : GHOSTTY_FORMATTER_FORMAT_PLAIN;
+    size_t length = 0;
+    char *out;
+
+    if (out_length)
+        *out_length = 0;
+    if (!term || !term->handle)
+        return NULL;
+    switch (scope) {
+    case TERM_EXPORT_ALL:
+        break;
+    case TERM_EXPORT_VISIBLE:
+        if (term->columns == 0 || term->rows == 0 ||
+            !viewport_ref(term, 0, 0, &selection.start) ||
+            !viewport_ref(term, (int)term->columns - 1, (int)term->rows - 1,
+                          &selection.end))
+            return NULL;
+        range = &selection;
+        break;
+    case TERM_EXPORT_SELECTION:
+        if (ghostty_terminal_get(term->handle, GHOSTTY_TERMINAL_DATA_SELECTION,
+                                 &selection) != GHOSTTY_SUCCESS)
+            return NULL;
+        range = &selection;
+        break;
+    default:
+        return NULL;
+    }
+    out = format_terminal(term, range, emit, &length);
+    if (out && length == 0) {
+        free(out);
+        return NULL;
+    }
+    if (out_length && out)
+        *out_length = length;
+    return out;
+}
+
+bool term_export_colors(Term *term, uint8_t foreground[3], uint8_t background[3])
+{
+    GhosttyColorRgb fg = { 0 }, bg = { 0 };
+
+    if (!term || !term->handle ||
+        ghostty_terminal_get(term->handle, GHOSTTY_TERMINAL_DATA_COLOR_FOREGROUND,
+                             &fg) != GHOSTTY_SUCCESS ||
+        ghostty_terminal_get(term->handle, GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND,
+                             &bg) != GHOSTTY_SUCCESS)
+        return false;
+    foreground[0] = fg.r; foreground[1] = fg.g; foreground[2] = fg.b;
+    background[0] = bg.r; background[1] = bg.g; background[2] = bg.b;
+    return true;
 }

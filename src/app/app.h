@@ -15,6 +15,7 @@
 #include "cava.h"
 #include "closed_tabs.h"
 #include "drop.h"
+#include "export.h"
 #include "git.h"
 #include "glass.h"
 #include "glyph.h"
@@ -109,6 +110,7 @@ typedef struct App {
     ClosedTabs       closed_tabs;   /* reopen stack (IP-002)              */
     DropState        drop;          /* files being dropped (IP-004)       */
     uint64_t         attention_clock; /* orders attention raises (IP-006) */
+    bool             appearance_light; /* system appearance last seen (IP-007) */
     bool             layout_ready;
     const char      *session_name;  /* borrowed from argv, or "default" */
     MuxClient       *mux;
@@ -269,6 +271,13 @@ uint8_t app_tab_attention(const App *app, int index);
 bool app_tab_progress(const App *app, int index, GhosttyTerminalProgressState *state,
                       int8_t *progress);
 bool app_next_attention(App *app);
+/* IP-008: the active pane's whole buffer to a file through the save dialog,
+ * or to the clipboard (text, plus HTML on Windows). app_export_pane gives a
+ * pane's scope as text or a standalone HTML page; the caller frees it. */
+void app_save_scrollback(App *app);
+void app_copy_scrollback(App *app);
+char *app_export_pane(App *app, Session *s, TermExportScope scope,
+                      ExportFormat format, size_t *out_length);
 Session *app_session_by_tab_id(const App *app, uint64_t id, int *index);
 bool app_focus_tab_id(App *app, uint64_t id);
 bool app_close_tab_id(App *app, uint64_t id);
@@ -301,6 +310,8 @@ void app_finish_divider_drag(App *app);
 /* Apply a named theme (TOML file or built-in preset) live across all tabs,
  * persist to ui_overrides.toml, and trigger redraw. */
 bool app_apply_theme(App *app, const char *name, char *error, size_t error_cap);
+/* Show a theme without saving it (theme picker preview, system appearance). */
+bool app_preview_theme(App *app, const char *name, char *error, size_t error_cap);
 
 /* Cycle through available themes (built-in + TOML files) by `delta`. */
 void app_cycle_theme(App *app, int delta);

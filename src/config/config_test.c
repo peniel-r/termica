@@ -1,5 +1,6 @@
 /* Self-test coverage for Lua configuration, transactional reload, UI overrides,
  * 2D render draw-list recording, and statusbar/top_bar TOML configuration. */
+#include "appearance.h"
 #include "cava.h"
 #include "geometry.h"
 #include "lua_engine.h"
@@ -863,6 +864,48 @@ int config_test(void)
                         }
                         lua_engine_destroy(perf_eng);
                     }
+
+                    /* A callback that declares no parameters lets Lua reuse
+                     * the argument slots; a collection inside it must not
+                     * free the window proxy the caller marks dead after the
+                     * call (the sanitizer run reports the use after free). */
+                    LuaEngine *gc_eng = lua_engine_create(base_dir, error, sizeof error);
+                    if (gc_eng) {
+                        Settings gs = {};
+                        Statusbar gsb;
+                        const char *gc_lua =
+                            "local t = require('termica')\n"
+                            "local cfg = t.config_builder()\n"
+                            "cfg.statusbar = t.load_toml('dev_preset.toml')\n"
+                            "t.statusbar.register('k8s', { interval_ms = 0, on_change = true,\n"
+                            "  update = function()\n"
+                            "    local junk = {}\n"
+                            "    for i = 1, 64 do junk[i] = { i } end\n"
+                            "    junk = nil\n"
+                            "    collectgarbage('collect')\n"
+                            "    return { value = 'ok' }\n"
+                            "  end })\n"
+                            "return cfg\n";
+                        bool gc_ok;
+                        settings_default(&gs);
+                        statusbar_default(&gsb);
+                        gc_ok = lua_engine_load_string(gc_eng, gc_lua, strlen(gc_lua),
+                                                       "=gc", &gs, error, sizeof error);
+                        if (gc_ok) {
+                            lua_engine_seed_bar_defaults(gc_eng, &gsb);
+                            (void)lua_engine_apply_bar_overlay(gc_eng, false, &gsb,
+                                                               error, sizeof error);
+                            for (int g = 0; g < 4; g++) {
+                                lua_engine_mark_statusbar_dirty(gc_eng);
+                                (void)lua_engine_tick_statusbar(gc_eng, nullptr, &gsb,
+                                                                true, nullptr, false);
+                            }
+                        }
+                        config_check(gc_ok,
+                                     "a collection inside a callback keeps its proxies alive",
+                                     &failures);
+                        lua_engine_destroy(gc_eng);
+                    }
                 }
 
             /* Non-blocking `termica.spawn_async` pushes `$custom.weather` updates
@@ -1161,6 +1204,146 @@ int config_test(void)
                          "ui_overrides_reconcile clears theme override when termica.lua changes it",
                          &failures);
             SDL_RemovePath(ov_path);
+        }
+
+        /* IP-007: config.theme = { light, dark } follows the system. */
+        {
+            Settings ps = {};
+            LuaEngine *peng = nullptr;
+            UiOverrides pov = {};
+            const char *pair =
+                "local termica = require('termica')\n"
+                "assert(termica.get_appearance() == 'light')\n"
+                "local seen\n"
+                "for _, t in ipairs(termica.list_themes()) do\n"
+                "  if t.id == 'light' then seen = t end\n"
+                "end\n"
+                "assert(seen and seen.variant == 'light' and #seen.colors == 16 and\n"
+                "       seen.background:match('^#%x%x%x%x%x%x$') and seen.name ~= '')\n"
+                "local cfg = termica.config_builder()\n"
+                "cfg.theme = { light = 'light', dark = 'dark' }\n"
+                "cfg.colors.accent = '#123456'\n"
+                "return cfg\n";
+            const char *dark_pair =
+                "local cfg = require('termica').config_builder()\n"
+                "cfg.theme = { light = 'light', dark = 'dark' }\n"
+                "return cfg\n";
+            const char *half =
+                "local cfg = require('termica').config_builder()\n"
+                "cfg.theme = { light = 'light' }\n"
+                "return cfg\n";
+            const char *unknown =
+                "local cfg = require('termica').config_builder()\n"
+                "cfg.theme = { light = '__no_such_theme__', dark = 'dark' }\n"
+                "return cfg\n";
+            const char *bad_key =
+                "local cfg = require('termica').config_builder()\n"
+                "cfg.theme = { lite = 'light' }\n"
+                "return cfg\n";
+            Settings dark_settings = {};
+
+            appearance_set_test_override(1);
+            settings_default(&ps);
+            config_check(reload_lua_string(&ps, &peng, pair, &diff, error, sizeof error) &&
+                             ps.theme_follow_system &&
+                             strcmp(ps.colors.scheme_name, "light") == 0 &&
+                             ps.colors.has_accent && ps.colors.accent.r == 0x12 &&
+                             strcmp(ps.theme_dark, "dark") == 0,
+                         "theme pair in light mode: light theme, config.colors on top, "
+                         "list_themes and get_appearance work", &failures);
+            appearance_set_test_override(0);
+            settings_default(&dark_settings);
+            config_check(reload_lua_string(&dark_settings, &peng, dark_pair, &diff,
+                                           error, sizeof error) &&
+                             strcmp(dark_settings.colors.scheme_name, "dark") == 0,
+                         "theme pair in dark mode: dark theme", &failures);
+            appearance_set_test_override(1);
+            config_check(reload_lua_string(&ps, &peng, half, &diff, error, sizeof error) &&
+                             ps.theme_dark[0] == '\0' &&
+                             strcmp(settings_appearance_theme(&ps, false), "dark") == 0 &&
+                             strcmp(settings_appearance_theme(&ps, true), "light") == 0,
+                         "a side left out of the theme pair uses the built-in theme",
+                         &failures);
+            config_check(!reload_lua_string(&ps, &peng, unknown, &diff, error, sizeof error),
+                         "an unknown theme in the pair is an error at load", &failures);
+            config_check(!reload_lua_string(&ps, &peng, bad_key, &diff, error, sizeof error) &&
+                             strstr(error, "light and dark") != nullptr,
+                         "the theme pair takes only light and dark", &failures);
+            pov.has_theme = true;
+            SDL_strlcpy(pov.theme, "light", sizeof pov.theme);
+            ui_overrides_apply(&pov, &dark_settings);
+            config_check(strcmp(dark_settings.colors.scheme_name, "dark") == 0,
+                         "following the system ignores a saved theme override", &failures);
+            appearance_set_test_override(-1);
+            lua_engine_destroy(peng);
+        }
+
+        /* IP-007: the bundled theme picker, driven through fakes for the
+         * panel and theme functions it calls. */
+        {
+            Settings ks = {};
+            LuaEngine *keng = nullptr;
+            const char *picker =
+                "local termica = require('termica')\n"
+                "local log, spec, hidden = {}, nil, 0\n"
+                "termica.panel = { register = function(s) spec = s end,\n"
+                "  show = function() end, focus = function() end,\n"
+                "  hide = function() hidden = hidden + 1 end, mark_dirty = function() end }\n"
+                "local function theme(id, name)\n"
+                "  local c = {} for i = 1, 16 do c[i] = '#102030' end\n"
+                "  return { id = id, name = name, variant = 'dark', background = '#000000',\n"
+                "           foreground = '#ffffff', colors = c }\n"
+                "end\n"
+                "termica.list_themes = function()\n"
+                "  return { theme('alpha', 'Alpha'), theme('beta', 'Beta'), theme('gamma', 'Gamma') }\n"
+                "end\n"
+                "termica.get_theme = function() return 'beta' end\n"
+                "termica.preview_theme = function(id) log[#log + 1] = 'preview:' .. id return true end\n"
+                "termica.set_theme = function(id) log[#log + 1] = 'set:' .. id return true end\n"
+                "termica.toast = function() end\n"
+                "local function last() return log[#log] end\n"
+                "local open = function() termica._open_theme_picker(1000, 800, 1) end\n"
+                "open()\n"
+                "assert(spec and spec.dock == 'floating' and spec.focusable, 'registered')\n"
+                "assert(spec.x == (1000 - spec.width) // 2, 'centred')\n"
+                "local texts = {}\n"
+                "local ui = setmetatable({}, { __index = function(_, k)\n"
+                "  return function(_, a, b, c)\n"
+                "    if k == 'text' then texts[#texts + 1] = a end\n"
+                "    local fn = type(b) == 'function' and b or (type(c) == 'function' and c)\n"
+                "    if fn then fn() end\n"
+                "  end end })\n"
+                "spec.on_build(ui, {})\n"
+                "assert(table.concat(texts, '|'):find('* Beta', 1, true), 'current marked')\n"
+                "spec.on_event({ type = 'key', key = 'Down' })\n"
+                "assert(last() == 'preview:gamma', 'down previews')\n"
+                "spec.on_event({ type = 'key', key = 'Escape' })\n"
+                "assert(last() == 'preview:beta' and hidden == 1, 'escape restores')\n"
+                "open()\n"
+                "spec.on_event({ type = 'key', key = 'A' })\n"
+                "spec.on_event({ type = 'key', key = 'L', mods = 0 })\n"
+                "spec.on_event({ type = 'key', key = 'Return' })\n"
+                "assert(last() == 'set:alpha', 'filter then enter keeps')\n"
+                "open()\n"
+                "spec.on_event({ type = 'key', key = 'Up' })\n"
+                "spec.on_event({ type = 'blur' })\n"
+                "assert(last() == 'preview:beta', 'blur restores')\n"
+                "open()\n"
+                "spec.on_event({ type = 'key', key = 'B', mods = 0x40 })\n"
+                "spec.on_event({ type = 'click', id = 'row3', clicks = 2 })\n"
+                "assert(last() == 'set:gamma', 'ctrl+letter does not filter; double-click keeps')\n"
+                "open()\n"
+                "open()\n"
+                "assert(last() == 'preview:beta' and hidden == 5, 'second press closes')\n"
+                "return termica.config_builder()\n";
+
+            settings_default(&ks);
+            bool picker_ok = reload_lua_string(&ks, &keng, picker, &diff, error, sizeof error);
+            if (!picker_ok)
+                printf("theme picker test: %s\n", error);
+            config_check(picker_ok,
+                         "theme picker: preview, filter, keep, restore and toggle", &failures);
+            lua_engine_destroy(keng);
         }
 
         /* Gogh catalog parser, slugify, TOML export round-trip, and install */

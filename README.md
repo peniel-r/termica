@@ -33,7 +33,7 @@
 #    Extract it and add its directory to PATH (Git is optional).
 zig version  # must print 0.17.1
 
-# 2. Native build (ReleaseFast, 0.3.2-dev; output: zig-out/bin)
+# 2. Native build (ReleaseFast, 0.3.3-dev; output: zig-out/bin)
 pwsh -File ./build.ps1
 
 # 3. Build and run (add -NoBuild to launch the existing build)
@@ -78,6 +78,9 @@ return config
 | `Ctrl+Shift+Alt+T` | Reopen the last closed tab (same splits and directories, new shells) |
 | `Ctrl+Shift+D` | Duplicate the tab: same program and folder, next to it |
 | `Ctrl+Shift+A` | Jump to the tab that needs attention (failed or finished command, bell, notification) |
+| `Ctrl+Shift+S` | Save the pane's scrollback as text or HTML |
+| `Ctrl+Shift+Alt+C` | Copy the pane's scrollback (with colours in rich editors) |
+| `Ctrl+Shift+Alt+P` | Theme picker: arrows preview, type to filter, Enter keeps, Esc restores |
 | `Ctrl+Shift+→` / `Ctrl+Shift+↓` | Split the pane right / down |
 | `Alt+Shift+Arrow` | Move focus to the pane in that direction |
 | `Ctrl+Alt+Shift+Arrow` | Resize the pane |

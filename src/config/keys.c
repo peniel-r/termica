@@ -139,6 +139,9 @@ static const NamedAction ACTION_NAMES[] = {
     { "duplicate_tab",    KEY_ACTION_DUPLICATE_TAB },
     { "new_tab_here",     KEY_ACTION_NEW_TAB_HERE },
     { "next_attention",   KEY_ACTION_NEXT_ATTENTION },
+    { "save_scrollback",  KEY_ACTION_SAVE_SCROLLBACK },
+    { "copy_scrollback",  KEY_ACTION_COPY_SCROLLBACK },
+    { "theme_picker",     KEY_ACTION_THEME_PICKER },
     { "next_tab",         KEY_ACTION_NEXT_TAB },
     { "prev_tab",         KEY_ACTION_PREV_TAB },
     { "toggle_tab_bar",   KEY_ACTION_TOGGLE_TAB_BAR },
@@ -477,6 +480,9 @@ void keys_default(KeyMap *map)
     keys_set(map, SDL_SCANCODE_T,        csa,           KEY_ACTION_REOPEN_TAB);
     keys_set(map, SDL_SCANCODE_D,        cs,            KEY_ACTION_DUPLICATE_TAB);
     keys_set(map, SDL_SCANCODE_A,        cs,            KEY_ACTION_NEXT_ATTENTION);
+    keys_set(map, SDL_SCANCODE_S,        cs,            KEY_ACTION_SAVE_SCROLLBACK);
+    keys_set(map, SDL_SCANCODE_C,        csa,           KEY_ACTION_COPY_SCROLLBACK);
+    keys_set(map, SDL_SCANCODE_P,        csa,           KEY_ACTION_THEME_PICKER);
     keys_set(map, SDL_SCANCODE_TAB,      KEY_MOD_CTRL,  KEY_ACTION_NEXT_TAB);
     keys_set(map, SDL_SCANCODE_TAB,      cs,            KEY_ACTION_PREV_TAB);
     keys_set(map, SDL_SCANCODE_H,        cs,            KEY_ACTION_TOGGLE_TAB_BAR);

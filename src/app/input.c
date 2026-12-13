@@ -390,6 +390,8 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
         action != KEY_ACTION_NEW_TAB && action != KEY_ACTION_CLOSE_TAB &&
         action != KEY_ACTION_REOPEN_TAB && action != KEY_ACTION_DUPLICATE_TAB &&
         action != KEY_ACTION_NEW_TAB_HERE && action != KEY_ACTION_NEXT_ATTENTION &&
+        action != KEY_ACTION_SAVE_SCROLLBACK && action != KEY_ACTION_COPY_SCROLLBACK &&
+        action != KEY_ACTION_THEME_PICKER &&
         action != KEY_ACTION_NEXT_TAB && action != KEY_ACTION_PREV_TAB &&
         action != KEY_ACTION_TOGGLE_TAB_BAR && action != KEY_ACTION_TOGGLE_ZEN_MODE) {
         search_key(app, s, event, action);
@@ -427,6 +429,24 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
                 toast_active_tab(app);
             else
                 toast_show(TOAST_INFO, "No tab needs attention");
+        }
+        return;
+    case KEY_ACTION_SAVE_SCROLLBACK:
+        if (!event->repeat)
+            app_save_scrollback(app);
+        app->needs_redraw = true;
+        return;
+    case KEY_ACTION_COPY_SCROLLBACK:
+        if (!event->repeat)
+            app_copy_scrollback(app);
+        app->needs_redraw = true;
+        return;
+    case KEY_ACTION_THEME_PICKER:
+        if (!event->repeat) {
+            int w = 0, h = 0;
+            SDL_GetWindowSizeInPixels(app->window, &w, &h);
+            (void)lua_engine_open_theme_picker(app->lua, w, h, app->display_scale);
+            app->needs_redraw = true;
         }
         return;
     case KEY_ACTION_CLOSE_TAB:
