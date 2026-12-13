@@ -6,6 +6,12 @@ comes from `.version` in `build.zig.zon`.
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-13
+
+The v0.4 (agents and navigation) and v0.5 (workspaces) items of the
+improvements plan. 0.4 was not released on its own. Multi-window tabs
+(IP-206) and remote observers (IP-207) are not in this release.
+
 ### Added
 
 - Program status (IP-101, OSC 7501). Build tools and coding agents can
@@ -52,18 +58,21 @@ comes from `.version` in `build.zig.zon`.
   `Ctrl+Shift+Alt+S` (`save_screen`) saves the visible screen as text,
   HTML or a PNG. Before a recording or an export is written, likely
   secrets (API keys, tokens, private keys, passwords) are listed and can
-  be redacted. See [docs/troubleshooting.md](docs/troubleshooting.md).- Notification inbox (IP-203). `Ctrl+Shift+I` (`notification_inbox`)
+  be redacted. See [docs/troubleshooting.md](docs/troubleshooting.md).
+- Notification inbox (IP-203). `Ctrl+Shift+I` (`notification_inbox`)
   lists the notifications panes raised (OSC 9 / OSC 777, and blocked or
   failed program status), newest first, with read/unread state per tab.
   Enter goes to the pane that sent one; Delete, `Ctrl+R` and
   `Ctrl+Delete` dismiss, mark all read and clear. Viewing a pane marks
-  its entries read. See [docs/troubleshooting.md](docs/troubleshooting.md).- Layout autosave and attach on launch (IP-204), both opt-in. With
+  its entries read. See [docs/troubleshooting.md](docs/troubleshooting.md).
+- Layout autosave and attach on launch (IP-204), both opt-in. With
   `terminal.autosave = true`, termica saves the window's layout while it
   runs and when it closes, and the next plain launch restores it with new
   shells; closing the last tab deletes the save, and only one window saves
   at a time. `terminal.attach = "name"` attaches to that mux session on
   launch when it is running. `termica --fresh` skips both once. See
-  [docs/multiplexer.md](docs/multiplexer.md#autosave-and-attach-on-launch).- Tab and pane UX (IP-202). Tabs can be renamed in place (double-click or
+  [docs/multiplexer.md](docs/multiplexer.md#autosave-and-attach-on-launch).
+- Tab and pane UX (IP-202). Tabs can be renamed in place (double-click or
   `rename_tab`), coloured, given an icon, pinned (compact, at the left,
   kept by *Close other tabs*), reordered by dragging or
   `move_tab_left`/`move_tab_right`, and moved to another workspace, from a
@@ -74,7 +83,8 @@ comes from `.version` in `build.zig.zon`.
   and `save_layout_preset` saves your own to `layout_presets.toml`. A tab
   running a command shows a ring. Tab names, colours, icons and pins are
   kept by saved sessions, reopened tabs and mux sessions. See
-  [docs/tabs-and-panes.md](docs/tabs-and-panes.md).- Project workspaces (IP-201). A `.termica.toml` in a project folder
+  [docs/tabs-and-panes.md](docs/tabs-and-panes.md).
+- Project workspaces (IP-201). A `.termica.toml` in a project folder
   describes its tabs and splits (each with a folder and an optional startup
   command), environment variables and a theme. When a pane enters the
   folder, termica shows everything the file would do and asks first; a
@@ -83,7 +93,8 @@ comes from `.version` in `build.zig.zon`.
   asks again; "Trust folder and below" covers subfolders. Mistakes in the
   file show as a notification and never block anything. Answers live in
   `trusted_projects.toml`; `revoke_project_trust` forgets the current
-  project's. See [docs/projects.md](docs/projects.md).- Command blocks (IP-102). With shell integration, every command becomes a
+  project's. See [docs/projects.md](docs/projects.md).
+- Command blocks (IP-102). With shell integration, every command becomes a
   block: a thin bar left of the prompt shows whether it is running (blue),
   succeeded (green) or failed (red). Hovering a block shows buttons to copy
   its command, its output or both, run it again, or fold its output into
