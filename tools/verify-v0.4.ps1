@@ -1177,6 +1177,154 @@ cwd = "sub"
         Set-Focus $null
     }
 
+    # ------------------------------------------------------------- IP-205 --
+    if (Want 'IP-205') {
+        Start-Section 'IP-205' 'recording and export'
+        $Out205 = Join-Path $OutDir 'ip205'
+        $null = New-Item -ItemType Directory -Force $Out205
+        # Checks a cast the way a player reads it: a v2 header, then
+        # [time, code, data] lines with times that never go back.
+        $CastCheck = Join-Path $Out205 'check_cast.py'
+        Set-Content -Encoding utf8 $CastCheck @'
+import json, sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+head = json.loads(lines[0])
+assert head["version"] == 2 and head["width"] > 0 and head["height"] > 0, head
+last, out, codes = 0.0, [], set()
+for raw in lines[1:]:
+    t, code, data = json.loads(raw)
+    assert isinstance(t, float) and t >= last, (t, last)
+    assert code in ("o", "i", "r") and isinstance(data, str), raw
+    last = t
+    codes.add(code)
+    if code == "o":
+        out.append(data)
+sys.stdout.reconfigure(encoding="utf-8")
+print(json.dumps({"events": len(lines) - 1, "codes": sorted(codes), "output": "".join(out)}))
+'@
+        function Read-Cast([string] $Path) {
+            $json = (& python -I $CastCheck $Path | Out-String)
+            if ($LASTEXITCODE -ne 0) { throw "invalid cast $Path" }
+            $json | ConvertFrom-Json
+        }
+        function Get-Rec { (Get-State).recording }
+        function Set-Dialog([string] $Answer = '', [string] $SavePath = '') {
+            $null = Invoke-Termica 'automation_dialog' @{ answer = $Answer; save_path = $SavePath }
+        }
+        $null = New-TestTab
+
+        Test-Case 'toggle_recording records the active pane and shows a REC badge' {
+            $null = Invoke-Action 'toggle_recording'
+            $r = Get-Rec
+            Send-Shell 'Write-Output ("rec-marker-" + 205); Write-Output "wide: $([char]0x6F22)$([char]0x5B57) done"'
+            Wait-Until { (Read-Screen) -match 'rec-marker-205' } 8000 'the marker' | Out-Null
+            Wait-Prompt
+            Start-Sleep -Milliseconds 1200
+            Add-Shot 'ip205-recording' 'Recording: the REC badge'
+            @(($r.active -and $r.pane_id -eq (Get-ActivePane).id -and $r.path -match 'recordings[\\/]termica-\d{8}-\d{6}\.cast$'),
+              "path $($r.path)")
+        }
+        Test-Case 'stopping saves a valid asciinema v2 cast with the output, wide characters and no keystrokes' {
+            $dest = Join-Path $Out205 'rec.cast'
+            $working = (Get-Rec).path
+            Set-Dialog -SavePath $dest
+            $null = Invoke-Action 'toggle_recording'
+            $cast = Read-Cast $dest
+            $wide = "wide: $([char]0x6F22)$([char]0x5B57) done"
+            @((-not (Get-Rec).active -and $cast.output -match 'rec-marker-205' -and $cast.output.Contains($wide) -and
+               ($cast.codes -notcontains 'i') -and -not (Test-Path $working)),
+              "$($cast.events) events, codes $($cast.codes -join ','); working file removed $(-not (Test-Path $working))")
+        }
+        Test-Case 'a recording with a secret in it offers redaction; Redact and save masks it' {
+            $null = Invoke-Action 'toggle_recording'
+            Send-Shell ('Write-Output ("GITHUB_TOKEN=" + "ghp_" + "0123456789abcdefghijklmnopqrstuvwxyz")')
+            Wait-Until { (Read-Screen) -match 'GITHUB_TOKEN=ghp_' } 8000 'the token' | Out-Null
+            Wait-Prompt
+            $dest = Join-Path $Out205 'redacted.cast'
+            Set-Dialog -Answer 'Redact and save' -SavePath $dest
+            $null = Invoke-Action 'toggle_recording'
+            $raw = Get-Content -Raw $dest
+            $cast = Read-Cast $dest
+            @(($raw -notmatch 'ghp_0123456789' -and $cast.output -match 'GITHUB_TOKEN=\[REDACTED\]'), "events $($cast.events)")
+        }
+        Test-Case '"Keep in folder" leaves the recording in the recordings folder' {
+            $null = Invoke-Action 'toggle_recording'
+            Send-Shell 'Write-Output "password=correct-horse-battery"'
+            Wait-Prompt
+            $working = (Get-Rec).path
+            Set-Dialog -Answer 'Keep in folder'
+            $null = Invoke-Action 'toggle_recording'
+            $ok = (Test-Path $working) -and ((Get-Content -Raw $working) -match 'correct-horse-battery')
+            if (Test-Path $working) { [IO.File]::Delete($working) }
+            @($ok, "kept $working")
+        }
+        Test-Case 'recording a burst of output loses nothing and the window keeps answering' {
+            $dest = Join-Path $Out205 'burst.cast'
+            $null = Invoke-Action 'toggle_recording'
+            Send-Shell '1..20000 | ForEach-Object { "burst line $_ abcdefghijklmnopqrstuvwxyz" }'
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $slowest = 0
+            while (-not ((Read-Screen) -match 'burst line 20000') -and $sw.ElapsedMilliseconds -lt 60000) {
+                $t = [Diagnostics.Stopwatch]::StartNew(); $null = Invoke-Termica 'ping'; $slowest = [Math]::Max($slowest, $t.ElapsedMilliseconds)
+                Start-Sleep -Milliseconds 100
+            }
+            Wait-Prompt
+            Set-Dialog -SavePath $dest
+            $null = Invoke-Action 'toggle_recording'
+            $cast = Read-Cast $dest
+            $missing = @(1, 5000, 10000, 15000, 20000 | Where-Object { -not $cast.output.Contains("burst line $_ abc") })
+            @(($missing.Count -eq 0 -and $slowest -lt 1000), "$($cast.events) events, $([Math]::Round((Get-Item $dest).Length / 1MB, 1)) MB; slowest ping $slowest ms; missing $($missing -join ',')")
+        }
+        Test-Case 'save_screen saves the visible pane as a PNG of the pane''s size' {
+            $dest = Join-Path $Out205 'screen.png'
+            Send-Feed "$Esc[2J$Esc[H$Esc[1;31mred bold$Esc[0m plain"
+            Set-Dialog -SavePath $dest
+            $null = Invoke-Action 'save_screen'
+            $pane = Get-ActivePane
+            $b = [IO.File]::ReadAllBytes($dest)
+            $w = ([int]$b[16] -shl 24) -bor ([int]$b[17] -shl 16) -bor ([int]$b[18] -shl 8) -bor $b[19]
+            $h = ([int]$b[20] -shl 24) -bor ([int]$b[21] -shl 16) -bor ([int]$b[22] -shl 8) -bor $b[23]
+            @(($b[1] -eq 0x50 -and $b[2] -eq 0x4E -and $b[3] -eq 0x47 -and $w -eq $pane.w -and $h -eq $pane.h),
+              "PNG ${w}x$h; pane $($pane.w)x$($pane.h)")
+        }
+        Test-Case 'save_screen as HTML keeps colours, underline styles and wide characters' {
+            $dest = Join-Path $Out205 'screen.html'
+            Send-Feed "$Esc[2J$Esc[H$Esc[38;2;255;0;0mtrue-red$Esc[0m $Esc[4:3mcurly$Esc[0m $Esc[21mdouble$Esc[0m $Esc[4mstraight$Esc[0m $([char]0x6F22)$([char]0x5B57)|"
+            Set-Dialog -SavePath $dest
+            $null = Invoke-Action 'save_screen'
+            $html = Get-Content -Raw -Encoding utf8 $dest
+            $checks = [ordered]@{
+                colour   = $html -match '(?i)#ff0000|rgb\(255, ?0, ?0\)'
+                curly    = $html -match '(?i)wavy'
+                double   = $html -match '(?i)double'
+                straight = $html -match '(?i)underline'
+                wide     = [Net.WebUtility]::HtmlDecode($html).Contains("$([char]0x6F22)$([char]0x5B57)|")   # entities or literal, no spacer
+            }
+            @((@($checks.Values | Where-Object { -not $_ }).Count -eq 0), (($checks.GetEnumerator() | ForEach-Object { "$($_.Key) $($_.Value)" }) -join '; '))
+        }
+        Test-Case 'save_scrollback with a secret: Redact and save masks it; Cancel writes nothing' {
+            Send-Feed "AWS key AKIAIOSFODNN7EXAMPLE here`r`n"
+            $dest = Join-Path $Out205 'scroll.txt'
+            Set-Dialog -Answer 'Redact and save' -SavePath $dest
+            $null = Invoke-Action 'save_scrollback'
+            $text = Get-Content -Raw $dest
+            $none = Join-Path $Out205 'cancelled.txt'
+            Set-Dialog -Answer 'Cancel' -SavePath $none
+            $null = Invoke-Action 'save_scrollback'
+            @(($text -match 'AWS key \[REDACTED\] here' -and $text -notmatch 'AKIAIOSFODNN7EXAMPLE' -and -not (Test-Path $none)),
+              "masked $($text -match '\[REDACTED\]'); cancelled file absent $(-not (Test-Path $none))")
+        }
+        Test-Case 'a PNG with a visible secret warns first, since it cannot be redacted' {
+            $none = Join-Path $Out205 'secret.png'
+            Set-Dialog -Answer 'Cancel' -SavePath $none
+            $null = Invoke-Action 'save_screen'
+            $dest = Join-Path $Out205 'secret-anyway.png'
+            Set-Dialog -Answer 'Save anyway' -SavePath $dest
+            $null = Invoke-Action 'save_screen'
+            @((-not (Test-Path $none) -and (Test-Path $dest)), "cancel wrote nothing; save anyway wrote $(Test-Path $dest)")
+        }
+    }
+
     # ------------------------------------------------------------- IP-204 --
     if (Want 'IP-204') {
         Start-Section 'IP-204' 'layout autosave and attach on launch'

@@ -6,6 +6,9 @@
 
 #include "paste_guard.h"
 #include "settings.h"
+#include "cast.h"
+
+#include <SDL3/SDL.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +54,8 @@ void session_send(Session *s, const void *data, size_t length)
 {
     if (!length)
         return;
+    if (s->cast)
+        cast_input(s->cast, SDL_GetTicksNS(), data, length);
     if (s->remote_send)
         s->remote_send(s->remote_ctx, s->remote_id, data, length);
     else if (s->pty)
@@ -285,6 +290,8 @@ void session_resize(Session *s, uint16_t columns, uint16_t rows,
 {
     term_resize(&s->term, columns, rows, cell_width, cell_height);
     search_invalidate(&s->search);
+    if (s->cast)
+        cast_resize(s->cast, SDL_GetTicksNS(), columns, rows);
     /* The console follows the grid, so full-screen programs see the new
      * size and reflow. */
     if (s->pty)
@@ -334,6 +341,8 @@ bool session_pump(Session *s, bool *exited_now, bool *more)
             break;
         }
         term_write(&s->term, buffer, got);
+        if (s->cast)
+            cast_output(s->cast, SDL_GetTicksNS(), buffer, got);
         bytes += got;
         parsed = true;
     }

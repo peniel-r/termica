@@ -31,6 +31,8 @@
 #include "project.h"
 #include "layout_presets.h"
 #include "inbox.h"
+#include "cast.h"
+#include "redact.h"
 #include "tab_style.h"
 #include "close_guard.h"
 #include "doctor.h"
@@ -3996,6 +3998,8 @@ int term_selftest(void)
     failure_count += tab_style_selftest();
     failure_count += layout_presets_selftest();
     failure_count += inbox_selftest();
+    failure_count += cast_selftest();
+    failure_count += redact_selftest();
     failure_count += desktop_signal_selftest();
     failure_count += hyperlink_selftest();
     failure_count += search_selftest();

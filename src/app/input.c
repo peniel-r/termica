@@ -639,6 +639,14 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
         if (!repeat)
             inbox_ui_clear(app);
         return true;
+    case KEY_ACTION_TOGGLE_RECORDING:
+        if (!repeat)
+            recording_toggle(app);
+        return true;
+    case KEY_ACTION_SAVE_SCREEN:
+        if (!repeat)
+            app_save_screen(app);
+        return true;
     case KEY_ACTION_RENAME_TAB: case KEY_ACTION_RESET_TAB_NAME: case KEY_ACTION_TAB_MENU:
     case KEY_ACTION_PIN_TAB: case KEY_ACTION_MOVE_TAB_LEFT: case KEY_ACTION_MOVE_TAB_RIGHT:
     case KEY_ACTION_CLOSE_OTHER_TABS: case KEY_ACTION_MOVE_PANE_TO_NEW_TAB:

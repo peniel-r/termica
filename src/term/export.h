@@ -12,10 +12,11 @@
 typedef enum ExportFormat {
     EXPORT_FORMAT_TEXT,
     EXPORT_FORMAT_HTML,
+    EXPORT_FORMAT_PNG,      /* IP-205: a snapshot of the visible screen */
 } ExportFormat;
 
 /* Save-dialog filter indexes, in the order the dialog lists them. */
-enum { EXPORT_FILTER_TEXT = 0, EXPORT_FILTER_HTML = 1 };
+enum { EXPORT_FILTER_TEXT = 0, EXPORT_FILTER_HTML = 1, EXPORT_FILTER_PNG = 2 };
 
 typedef struct ExportStyle {
     const char *title;        /* page title; NULL or "" for "termica" */

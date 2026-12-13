@@ -203,6 +203,8 @@ static const NamedAction ACTION_NAMES[] = {
     { "notification_inbox", KEY_ACTION_NOTIFICATION_INBOX, "Open the notification inbox" },
     { "mark_notifications_read", KEY_ACTION_MARK_NOTIFICATIONS_READ, "Mark all notifications read" },
     { "clear_notifications", KEY_ACTION_CLEAR_NOTIFICATIONS, "Clear the notification inbox" },
+    { "toggle_recording", KEY_ACTION_TOGGLE_RECORDING, "Start or stop recording the pane (asciinema)" },
+    { "save_screen",      KEY_ACTION_SAVE_SCREEN, "Save the visible screen as text, HTML or PNG" },
 };
 static void fold_token(const char *text, size_t length, char *out,
                        size_t capacity)
@@ -567,6 +569,8 @@ void keys_default(KeyMap *map)
     keys_set(map, SDL_SCANCODE_A,        cs,            KEY_ACTION_NEXT_ATTENTION);
     keys_set(map, SDL_SCANCODE_S,        cs,            KEY_ACTION_SAVE_SCROLLBACK);
     keys_set(map, SDL_SCANCODE_C,        csa,           KEY_ACTION_COPY_SCROLLBACK);
+    keys_set(map, SDL_SCANCODE_R,        csa,           KEY_ACTION_TOGGLE_RECORDING);
+    keys_set(map, SDL_SCANCODE_S,        csa,           KEY_ACTION_SAVE_SCREEN);
     keys_set(map, SDL_SCANCODE_P,        csa,           KEY_ACTION_THEME_PICKER);
     keys_set(map, SDL_SCANCODE_TAB,      KEY_MOD_CTRL,  KEY_ACTION_NEXT_TAB);
     keys_set(map, SDL_SCANCODE_TAB,      cs,            KEY_ACTION_PREV_TAB);

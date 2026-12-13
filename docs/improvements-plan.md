@@ -866,6 +866,30 @@ Acceptance:
 - HTML export preserves colors, underline styles, and wide characters.
 - Recording and export do not drop input or block the UI on large buffers.
 
+### IP-205 decisions (2026-12-13)
+
+- `toggle_recording` records the active pane (one recording per window)
+  as asciinema v2: output, resizes and timing; keystrokes only with
+  `terminal.record_input = true`. No environment or clipboard is written.
+  The cast streams to `<config>/recordings` through a 64 KiB buffer
+  flushed each second; stopping offers redaction, then a save dialog.
+  Cancelling, closing the pane or quitting keeps the file there.
+- `save_screen` saves the visible pane as text, HTML (the IP-008
+  exporter) or a PNG captured from the next frame before overlays. SVG is
+  not offered: the PNG covers the snapshot need.
+- Redaction is a pattern scanner (`src/term/redact.c`): prefixed API keys,
+  JWTs, private key blocks, Bearer tokens and secret assignments. Text and
+  HTML exports and casts can be redacted (casts in JSON mode, so the file
+  stays valid); PNGs only warn. The preview never shows a whole secret.
+- Message boxes and save dialogs go through `app_ask` /
+  `app_save_dialog`, which automation can answer, so the verifier covers
+  them end to end.
+
+**Status: Done** (`feat/ip-205-recording-export`; `tools/verify-v0.4.ps1`
+IP-205 section 11/11, with casts checked as asciinema v2 by a parser;
+cast and redaction checks in `--selftest`; user check pending). User
+guide: [docs/troubleshooting.md](troubleshooting.md).
+
 ### v0.5 exit criteria
 
 - Project trust is covered by tests for accept, decline, revoke, and malformed
@@ -874,6 +898,13 @@ Acceptance:
   and keyboard paths.
 - Autosave is opt-in, bounded, and disabled when the config says so.
 - Recording is off by default and visibly indicated when on.
+
+**v0.5 status (2026-12-13):** IP-201 to IP-205 are done. Project trust,
+the layout model, autosave and recording have `--selftest` coverage, and
+`tools/verify-v0.4.ps1` drives every item's mouse and keyboard paths in a
+real window. IP-206 (multi-window) and IP-207 (remote observers, which
+needs the IP-304 transport) were moved out of v0.5 by the user and stay
+open.
 
 ---
 
