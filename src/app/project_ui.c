@@ -312,7 +312,7 @@ static bool open_tab(App *app, const char *root, const ProjectTab *tab)
         return false;
     first_id = pane->id;
     if (tab && tab->title[0])
-        snprintf(pane->title_override, sizeof pane->title_override, "%s", tab->title);
+        snprintf(made->title, sizeof made->title, "%s", tab->title);
     queue_run(pane->session, first->run);
     for (int k = 1; tab && k < tab->pane_count; k++) {
         const ProjectPane *spec = &tab->panes[k];

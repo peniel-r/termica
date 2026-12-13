@@ -1381,6 +1381,7 @@ void render_frame(App *app)
     copy_mode_draw(app);
     hints_draw(app);
     palette_ui_draw(app);
+    tab_ui_draw(app);
     toast_render(app);
 
     /* Automation (TERMICA_AUTOMATION=1): save this frame before it is

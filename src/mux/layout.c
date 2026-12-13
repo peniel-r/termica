@@ -307,13 +307,30 @@ Tab *layout_add_tab(Layout *l, Workspace *ws, Pane *initial_pane)
     return tab;
 }
 
+int layout_pinned_count(const Workspace *ws)
+{
+    int n = 0;
+
+    while (ws && n < ws->tab_count && ws->tabs[n]->pinned)
+        n++;
+    return n;
+}
+
 bool layout_move_tab(Workspace *ws, int from, int to)
 {
     Tab *moving;
     Tab *active;
+    int pinned;
 
     if (!ws || from < 0 || from >= ws->tab_count)
         return false;
+    pinned = layout_pinned_count(ws);
+    if (ws->tabs[from]->pinned && from < pinned) {
+        if (to >= pinned)
+            to = pinned - 1;
+    } else if (to < pinned) {
+        to = pinned;
+    }
     if (to < 0)
         to = 0;
     if (to >= ws->tab_count)
@@ -334,6 +351,64 @@ bool layout_move_tab(Workspace *ws, int from, int to)
         if (ws->tabs[i] == active)
             ws->active_tab = i;
     return true;
+}
+
+int layout_set_tab_pinned(Workspace *ws, int index, bool pinned)
+{
+    Tab *tab;
+    int target;
+
+    if (!ws || index < 0 || index >= ws->tab_count)
+        return -1;
+    tab = ws->tabs[index];
+    if (tab->pinned == pinned)
+        return index;
+    /* Unpinned first, so the tab is outside the pinned run while it moves. */
+    target = pinned ? layout_pinned_count(ws) : layout_pinned_count(ws) - 1;
+    tab->pinned = false;
+    if (pinned) {
+        layout_move_tab(ws, index, target);
+        for (int i = 0; i < ws->tab_count; i++)
+            if (ws->tabs[i] == tab)
+                index = i;
+        tab->pinned = true;
+        return index;
+    }
+    /* Leaving the pinned run: shift it to just after the other pins. */
+    {
+        Tab *active = ws->active_tab >= 0 && ws->active_tab < ws->tab_count
+                    ? ws->tabs[ws->active_tab] : NULL;
+
+        memmove(&ws->tabs[index], &ws->tabs[index + 1],
+                (size_t)(target - index) * sizeof ws->tabs[0]);
+        ws->tabs[target] = tab;
+        for (int i = 0; active && i < ws->tab_count; i++)
+            if (ws->tabs[i] == active)
+                ws->active_tab = i;
+    }
+    return target;
+}
+
+void layout_normalize_pins(Workspace *ws)
+{
+    Tab *order[LAYOUT_MAX_TABS];
+    Tab *active;
+    int n = 0;
+
+    if (!ws)
+        return;
+    active = ws->active_tab >= 0 && ws->active_tab < ws->tab_count
+           ? ws->tabs[ws->active_tab] : NULL;
+    for (int i = 0; i < ws->tab_count; i++)
+        if (ws->tabs[i]->pinned)
+            order[n++] = ws->tabs[i];
+    for (int i = 0; i < ws->tab_count; i++)
+        if (!ws->tabs[i]->pinned)
+            order[n++] = ws->tabs[i];
+    memcpy(ws->tabs, order, (size_t)n * sizeof order[0]);
+    for (int i = 0; active && i < n; i++)
+        if (ws->tabs[i] == active)
+            ws->active_tab = i;
 }
 
 bool layout_remove_tab(Layout *l, Workspace *ws, int tab_index,
@@ -397,21 +472,13 @@ bool layout_split_pane(Layout *l, Tab *tab, uint32_t target_pane_id,
     return true;
 }
 
-bool layout_close_pane(Layout *l, Tab *tab, uint32_t pane_id,
-                       LayoutPaneFreeFn free_pane_session, void *ctx)
+/* Unlink `leaf` from `tab`'s tree. Returns false when the tab is now empty. */
+static bool unlink_leaf(Tab *tab, SplitNode *leaf, uint32_t pane_id)
 {
-    SplitNode *leaf;
     SplitNode *parent;
     SplitNode *sibling;
     SplitNode *grand;
 
-    if (!l || !tab || !tab->root)
-        return false;
-    leaf = find_leaf(tab->root, pane_id);
-    if (!leaf)
-        return layout_tab_pane_count(tab) > 0;
-
-    free_pane_record(l, pane_id, free_pane_session, ctx);
     parent = leaf->parent;
     if (!parent) {
         free(leaf);
@@ -441,6 +508,363 @@ bool layout_close_pane(Layout *l, Tab *tab, uint32_t pane_id,
     if (tab->zoomed_pane_id == pane_id || layout_tab_pane_count(tab) <= 1)
         tab->zoomed_pane_id = 0;
     return true;
+}
+
+bool layout_close_pane(Layout *l, Tab *tab, uint32_t pane_id,
+                       LayoutPaneFreeFn free_pane_session, void *ctx)
+{
+    SplitNode *leaf;
+
+    if (!l || !tab || !tab->root)
+        return false;
+    leaf = find_leaf(tab->root, pane_id);
+    if (!leaf)
+        return layout_tab_pane_count(tab) > 0;
+    free_pane_record(l, pane_id, free_pane_session, ctx);
+    return unlink_leaf(tab, leaf, pane_id);
+}
+
+bool layout_detach_pane(Layout *l, Tab *tab, uint32_t pane_id)
+{
+    SplitNode *leaf;
+
+    if (!l || !tab || !tab->root || !layout_find_pane(l, pane_id))
+        return false;
+    leaf = find_leaf(tab->root, pane_id);
+    if (!leaf)
+        return false;
+    (void)unlink_leaf(tab, leaf, pane_id);
+    return true;
+}
+
+/* ---- IP-202: equalize, rotate, presets and shapes ------------------------ */
+
+static int axis_weight(const SplitNode *node, SplitDir dir)
+{
+    if (node->kind == SPLIT_NODE_LEAF || node->dir != dir)
+        return 1;
+    return axis_weight(node->first, dir) + axis_weight(node->second, dir);
+}
+
+static void equalize_node(SplitNode *node)
+{
+    if (!node || node->kind == SPLIT_NODE_LEAF)
+        return;
+    int a = axis_weight(node->first, node->dir);
+    int b = axis_weight(node->second, node->dir);
+    node->ratio = clamp_ratio((float)a / (float)(a + b));
+    equalize_node(node->first);
+    equalize_node(node->second);
+}
+
+bool layout_equalize(Tab *tab)
+{
+    if (!tab || !tab->root || tab->root->kind == SPLIT_NODE_LEAF)
+        return false;
+    equalize_node(tab->root);
+    return true;
+}
+
+static void collect_leaf_nodes(SplitNode *node, SplitNode **out, int *count, int max)
+{
+    if (!node)
+        return;
+    if (node->kind == SPLIT_NODE_LEAF) {
+        if (*count < max)
+            out[(*count)++] = node;
+        return;
+    }
+    collect_leaf_nodes(node->first, out, count, max);
+    collect_leaf_nodes(node->second, out, count, max);
+}
+
+bool layout_rotate_panes(Tab *tab, int delta)
+{
+    SplitNode *leaves[LAYOUT_MAX_PANES];
+    uint32_t ids[LAYOUT_MAX_PANES];
+    int n = 0;
+
+    if (!tab || !tab->root)
+        return false;
+    collect_leaf_nodes(tab->root, leaves, &n, LAYOUT_MAX_PANES);
+    if (n < 2)
+        return false;
+    delta %= n;
+    if (delta < 0)
+        delta += n;
+    for (int i = 0; i < n; i++)
+        ids[(i + delta) % n] = leaves[i]->pane_id;
+    for (int i = 0; i < n; i++)
+        leaves[i]->pane_id = ids[i];
+    return true;
+}
+
+int layout_preset_min_panes(LayoutPreset preset)
+{
+    switch (preset) {
+    case LAYOUT_PRESET_GRID:       return 4;
+    case LAYOUT_PRESET_MAIN_STACK: return 2;
+    case LAYOUT_PRESET_COLUMNS:    return 3;
+    default:                       return 1;
+    }
+}
+
+static SplitNode *branch(SplitDir dir, float ratio, SplitNode *a, SplitNode *b)
+{
+    SplitNode *node;
+
+    if (!a || !b || !(node = (SplitNode *)calloc(1, sizeof *node))) {
+        layout_free_tree(a);
+        layout_free_tree(b);
+        return NULL;
+    }
+    node->kind = SPLIT_NODE_BRANCH;
+    node->dir = dir;
+    node->ratio = clamp_ratio(ratio);
+    node->first = a;
+    node->second = b;
+    a->parent = node;
+    b->parent = node;
+    return node;
+}
+
+/* `count` panes in a row (or column) with equal shares, slots from `slot`. */
+static SplitNode *chain(SplitDir dir, int slot, int count)
+{
+    if (count <= 1)
+        return alloc_leaf((uint32_t)slot, NULL);
+    return branch(dir, 1.0f / (float)count, alloc_leaf((uint32_t)slot, NULL),
+                  chain(dir, slot + 1, count - 1));
+}
+
+/* Rows of `per_row` panes; the last row takes what is left. */
+static SplitNode *rows_of(int slot, int remaining, int per_row)
+{
+    int here = remaining < per_row ? remaining : per_row;
+    int rows_left = (remaining + per_row - 1) / per_row;
+
+    if (rows_left <= 1)
+        return chain(SPLIT_LEFT_RIGHT, slot, here);
+    return branch(SPLIT_TOP_BOTTOM, 1.0f / (float)rows_left,
+                  chain(SPLIT_LEFT_RIGHT, slot, here),
+                  rows_of(slot + here, remaining - here, per_row));
+}
+
+SplitNode *layout_preset_shape(LayoutPreset preset, int panes)
+{
+    int cols = 1;
+
+    if (panes < 1 || panes > LAYOUT_MAX_PANES)
+        return NULL;
+    switch (preset) {
+    case LAYOUT_PRESET_GRID:
+        while (cols * cols < panes)
+            cols++;
+        return rows_of(0, panes, cols);
+    case LAYOUT_PRESET_MAIN_STACK:
+        if (panes == 1)
+            return alloc_leaf(0, NULL);
+        return branch(SPLIT_LEFT_RIGHT, 0.6f, alloc_leaf(0, NULL),
+                      chain(SPLIT_TOP_BOTTOM, 1, panes - 1));
+    case LAYOUT_PRESET_COLUMNS:
+        return chain(SPLIT_LEFT_RIGHT, 0, panes);
+    default:
+        return NULL;
+    }
+}
+
+int layout_shape_leaves(const SplitNode *shape)
+{
+    if (!shape)
+        return 0;
+    if (shape->kind == SPLIT_NODE_LEAF)
+        return 1;
+    return layout_shape_leaves(shape->first) + layout_shape_leaves(shape->second);
+}
+
+SplitNode *layout_tree_clone(const SplitNode *node, SplitNode *parent)
+{
+    SplitNode *copy;
+
+    if (!node || !(copy = (SplitNode *)calloc(1, sizeof *copy)))
+        return NULL;
+    copy->kind = node->kind;
+    copy->dir = node->dir;
+    copy->ratio = node->ratio;
+    copy->pane_id = node->pane_id;
+    copy->parent = parent;
+    if (node->kind == SPLIT_NODE_BRANCH) {
+        copy->first = layout_tree_clone(node->first, copy);
+        copy->second = layout_tree_clone(node->second, copy);
+        if (!copy->first || !copy->second) {
+            layout_free_tree(copy);
+            return NULL;
+        }
+    }
+    return copy;
+}
+
+bool layout_apply_shape(Tab *tab, const SplitNode *shape)
+{
+    SplitNode *old[LAYOUT_MAX_PANES];
+    SplitNode *slots[LAYOUT_MAX_PANES];
+    uint32_t ids[LAYOUT_MAX_PANES];
+    SplitNode *next;
+    int n = 0, m = 0, k = 0;
+
+    if (!tab || !tab->root || !shape)
+        return false;
+    collect_leaf_nodes(tab->root, old, &n, LAYOUT_MAX_PANES);
+    if (layout_shape_leaves(shape) != n || !(next = layout_tree_clone(shape, NULL)))
+        return false;
+    collect_leaf_nodes(next, slots, &m, LAYOUT_MAX_PANES);
+    ids[k++] = tab->active_pane_id;
+    for (int i = 0; i < n; i++)
+        if (old[i]->pane_id != tab->active_pane_id && k < n)
+            ids[k++] = old[i]->pane_id;
+    if (k != n) {
+        layout_free_tree(next);
+        return false;
+    }
+    for (int i = 0; i < m; i++)
+        slots[i]->pane_id = ids[i];
+    layout_free_tree(tab->root);
+    tab->root = next;
+    tab->zoomed_pane_id = 0;
+    return true;
+}
+
+static bool format_node(const SplitNode *node, char *out, size_t cap, size_t *len)
+{
+    int n;
+
+    if (node->kind == SPLIT_NODE_LEAF)
+        n = snprintf(out + *len, cap - *len, "p");
+    else
+        n = snprintf(out + *len, cap - *len, "%c(%.2f,",
+                     node->dir == SPLIT_LEFT_RIGHT ? 'h' : 'v', (double)node->ratio);
+    if (n < 0 || (size_t)n >= cap - *len)
+        return false;
+    *len += (size_t)n;
+    if (node->kind == SPLIT_NODE_LEAF)
+        return true;
+    if (!format_node(node->first, out, cap, len) || *len + 2 >= cap)
+        return false;
+    out[(*len)++] = ',';
+    if (!format_node(node->second, out, cap, len) || *len + 2 >= cap)
+        return false;
+    out[(*len)++] = ')';
+    out[*len] = '\0';
+    return true;
+}
+
+bool layout_shape_format(const SplitNode *shape, char *out, size_t cap)
+{
+    size_t len = 0;
+
+    if (!shape || !out || cap < 2)
+        return false;
+    out[0] = '\0';
+    return format_node(shape, out, cap, &len);
+}
+
+typedef struct ShapeParser {
+    const char *p;
+    int         leaves;
+    char       *error;
+    size_t      error_cap;
+} ShapeParser;
+
+static void skip_space(ShapeParser *s)
+{
+    while (*s->p == ' ' || *s->p == '\t')
+        s->p++;
+}
+
+static SplitNode *shape_fail(ShapeParser *s, const char *what)
+{
+    if (s->error && s->error_cap && !s->error[0])
+        snprintf(s->error, s->error_cap, "%s", what);
+    return NULL;
+}
+
+static SplitNode *parse_node(ShapeParser *s, int depth)
+{
+    char kind;
+    char *end;
+    double ratio;
+    SplitNode *a, *b;
+
+    skip_space(s);
+    kind = *s->p;
+    if (depth > 32)
+        return shape_fail(s, "the layout is nested too deeply");
+    if (kind == 'p') {
+        s->p++;
+        if (++s->leaves > LAYOUT_MAX_PANES)
+            return shape_fail(s, "the layout has too many panes");
+        return alloc_leaf(0, NULL);
+    }
+    if (kind != 'h' && kind != 'v')
+        return shape_fail(s, "expected p, h( or v(");
+    s->p++;
+    skip_space(s);
+    if (*s->p++ != '(')
+        return shape_fail(s, "expected ( after h or v");
+    ratio = strtod(s->p, &end);
+    if (end == s->p || !(ratio >= LAYOUT_MIN_RATIO - 1e-6 && ratio <= LAYOUT_MAX_RATIO + 1e-6))
+        return shape_fail(s, "a split share must be between 0.1 and 0.9");
+    s->p = end;
+    skip_space(s);
+    if (*s->p++ != ',')
+        return shape_fail(s, "expected , after the share");
+    if (!(a = parse_node(s, depth + 1)))
+        return NULL;
+    skip_space(s);
+    if (*s->p++ != ',') {
+        layout_free_tree(a);
+        return shape_fail(s, "expected , between the two sides");
+    }
+    if (!(b = parse_node(s, depth + 1))) {
+        layout_free_tree(a);
+        return NULL;
+    }
+    skip_space(s);
+    if (*s->p++ != ')') {
+        layout_free_tree(a);
+        layout_free_tree(b);
+        return shape_fail(s, "expected )");
+    }
+    return branch(kind == 'h' ? SPLIT_LEFT_RIGHT : SPLIT_TOP_BOTTOM, (float)ratio, a, b);
+}
+
+SplitNode *layout_shape_parse(const char *text, char *error, size_t error_cap)
+{
+    ShapeParser s = { text, 0, error, error_cap };
+    SplitNode *root;
+
+    if (error && error_cap)
+        error[0] = '\0';
+    if (!text)
+        return shape_fail(&s, "empty layout");
+    root = parse_node(&s, 0);
+    if (!root)
+        return NULL;
+    skip_space(&s);
+    if (*s.p) {
+        layout_free_tree(root);
+        return shape_fail(&s, "unexpected text after the layout");
+    }
+    /* Slots in tree order. */
+    {
+        SplitNode *leaves[LAYOUT_MAX_PANES];
+        int n = 0;
+
+        collect_leaf_nodes(root, leaves, &n, LAYOUT_MAX_PANES);
+        for (int i = 0; i < n; i++)
+            leaves[i]->pane_id = (uint32_t)i;
+    }
+    return root;
 }
 
 static void assign_pane_rect(Pane *p, int x, int y, int w, int h,

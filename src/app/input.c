@@ -627,6 +627,18 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
         if (!repeat)
             project_ui_revoke(app);
         return true;
+    case KEY_ACTION_RENAME_TAB: case KEY_ACTION_RESET_TAB_NAME: case KEY_ACTION_TAB_MENU:
+    case KEY_ACTION_PIN_TAB: case KEY_ACTION_MOVE_TAB_LEFT: case KEY_ACTION_MOVE_TAB_RIGHT:
+    case KEY_ACTION_CLOSE_OTHER_TABS: case KEY_ACTION_MOVE_PANE_TO_NEW_TAB:
+    case KEY_ACTION_MOVE_PANE_TO_NEXT_TAB: case KEY_ACTION_MOVE_PANE_TO_PREV_TAB:
+    case KEY_ACTION_MOVE_PANE_TO_NEXT_WORKSPACE: case KEY_ACTION_ROTATE_PANES:
+    case KEY_ACTION_ROTATE_PANES_REVERSE: case KEY_ACTION_EQUALIZE_PANES:
+    case KEY_ACTION_LAYOUT_GRID: case KEY_ACTION_LAYOUT_MAIN_STACK: case KEY_ACTION_LAYOUT_COLUMNS:
+    case KEY_ACTION_SAVE_LAYOUT_PRESET:
+        /* Moving a tab repeats while the chord is held; the rest do not. */
+        if (!repeat || action == KEY_ACTION_MOVE_TAB_LEFT || action == KEY_ACTION_MOVE_TAB_RIGHT)
+            tab_ui_action(app, action);
+        return true;
     case KEY_ACTION_LUA_CALLBACK:
         if (!repeat && app->lua) {
             char err[256] = "";
@@ -662,6 +674,8 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
         palette_ui_key(app, event);
         return;
     }
+    if (tab_ui_key(app, event))
+        return;
     if (action == KEY_ACTION_SEARCH) {
         input_run_action(app, action, binding.lua_ref, event->repeat);
         return;
@@ -710,6 +724,11 @@ void input_handle_text_input(App *app, const SDL_TextInputEvent *event)
         return;
     if (app->palette.open) {
         palette_ui_text(app, event->text);
+        session_clear_composing(s);
+        app->swallow_text = false;
+        return;
+    }
+    if (tab_ui_text(app, event->text)) {
         session_clear_composing(s);
         app->swallow_text = false;
         return;
@@ -1095,6 +1114,8 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
     if (!s)
         return;
     if (!event->down) {
+        if (tab_ui_mouse_up(app, event))
+            return;
         mouse_button_up(app, s, event, modifiers);
         return;
     }
@@ -1110,21 +1131,13 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
         return;
     }
 
-    /* Tab strip clicks (switch, close, or '+' new tab). */
-    if ((event->button == SDL_BUTTON_LEFT ||
-         event->button == SDL_BUTTON_MIDDLE) &&
-        chrome_tab_hit(app, event->x, event->y, &tab_index, &tab_close,
-                       &tab_new)) {
-        if (tab_new && event->button == SDL_BUTTON_LEFT)
-            app_new_tab(app);
-        else if (tab_index >= 0) {
-            if (tab_close || event->button == SDL_BUTTON_MIDDLE)
-                app_request_close_tab(app, tab_index);
-            else
-                app_switch_tab(app, tab_index);
-        }
+    /* Tab strip clicks (switch, close, '+', drag, rename, the menu) and the
+     * open tab menu (IP-202). */
+    (void)tab_index;
+    (void)tab_close;
+    (void)tab_new;
+    if (tab_ui_mouse_down(app, event))
         return;
-    }
     if (!s->mouse_held && !s->select.dragging && !s->bar_drag) {
         int hit = chrome_search_hit(app, event->x, event->y);
         if (hit != CHROME_SEARCH_NONE) {
@@ -1258,6 +1271,9 @@ void input_handle_mouse_motion(App *app, const SDL_MouseMotionEvent *event)
     bool inside;
 
     if (!s)
+        return;
+    tab_ui_mouse_motion(app, event->x, event->y);
+    if (app->tab_ui.dragging)
         return;
     if (app->drag_divider) {
         SplitNode *divider = app->drag_divider;

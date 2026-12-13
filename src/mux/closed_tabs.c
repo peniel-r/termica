@@ -83,6 +83,10 @@ bool closed_tabs_push(ClosedTabs *stack, const Layout *layout,
     tab->index = tab_index;
     memcpy(tab->title, source->title, sizeof tab->title);
     tab->title[sizeof tab->title - 1] = '\0';
+    tab->color = source->color;
+    tab->pinned = source->pinned;
+    memcpy(tab->icon, source->icon, sizeof tab->icon);
+    tab->icon[sizeof tab->icon - 1] = '\0';
     tab->pane_count = count;
     tab->active_slot = slot_of(members, count, source->active_pane_id);
     if (tab->active_slot < 0)

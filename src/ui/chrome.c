@@ -4,6 +4,7 @@
  */
 #include "chrome.h"
 #include "lua_engine.h"
+#include "tab_style.h"
 #include "ui_render.h"
 
 #include <ctype.h>
@@ -328,15 +329,32 @@ void chrome_draw_scrollbar(App *app)
 #define TAB_NEW_WIDTH   28
 #define TAB_CLOSE_WIDTH 20
 
+#define TAB_PINNED_WIDTH 40
+
 typedef struct TabLayout {
     int start_x;
     int strip_height;
-    int tab_width;
+    int tab_width;      /* unpinned tabs                       */
+    int pinned;         /* pinned tabs, which come first        */
+    int pinned_width;
     int close_width;
     int new_width;
     int new_x;
     int right_edge;
 } TabLayout;
+
+static int tab_left(const TabLayout *layout, int index)
+{
+    if (index < layout->pinned)
+        return layout->start_x + index * layout->pinned_width;
+    return layout->start_x + layout->pinned * layout->pinned_width +
+           (index - layout->pinned) * layout->tab_width;
+}
+
+static int tab_span(const TabLayout *layout, int index)
+{
+    return index < layout->pinned ? layout->pinned_width : layout->tab_width;
+}
 
 static bool compute_tab_layout(const App *app, TabLayout *out)
 {
@@ -370,17 +388,22 @@ static bool compute_tab_layout(const App *app, TabLayout *out)
 
     out->close_width = (int)(TAB_CLOSE_WIDTH * scale + 0.5f);
     out->new_width = (int)(TAB_NEW_WIDTH * scale + 0.5f);
-    available = win_w - out->start_x - right_reserved - out->new_width;
+    out->pinned = layout_pinned_count(layout_active_workspace(&app->layout));
+    if (out->pinned > tab_count)
+        out->pinned = tab_count;
+    out->pinned_width = (int)(TAB_PINNED_WIDTH * scale + 0.5f);
+    available = win_w - out->start_x - right_reserved - out->new_width -
+                out->pinned * out->pinned_width;
     if (available < min_width)
         available = min_width;
-    tab_w = available / tab_count;
+    tab_w = tab_count > out->pinned ? available / (tab_count - out->pinned) : max_width;
     if (tab_w > max_width)
         tab_w = max_width;
     if (tab_w < min_width)
         tab_w = min_width;
 
     out->tab_width = tab_w;
-    out->new_x = out->start_x + tab_count * tab_w;
+    out->new_x = tab_left(out, tab_count);
     out->right_edge = out->new_x + out->new_width;
     return true;
 }
@@ -491,19 +514,90 @@ bool chrome_tab_hit(const App *app, float x, float y, int *out_tab,
             *out_new = true;
         return true;
     }
-    if (ix >= layout.start_x && ix < layout.new_x) {
-        int index = (ix - layout.start_x) / layout.tab_width;
-        int local_x = (ix - layout.start_x) % layout.tab_width;
+    for (int index = 0; index < app_tab_count(app); index++) {
+        int x0 = tab_left(&layout, index);
+        int w = tab_span(&layout, index);
 
-        if (index >= 0 && index < app_tab_count(app)) {
-            if (out_tab)
-                *out_tab = index;
-            if (out_close && local_x >= layout.tab_width - layout.close_width)
-                *out_close = true;
-            return true;
-        }
+        if (ix < x0 || ix >= x0 + w)
+            continue;
+        if (out_tab)
+            *out_tab = index;
+        /* Pinned tabs have no close button. */
+        if (out_close && index >= layout.pinned && ix - x0 >= w - layout.close_width)
+            *out_close = true;
+        return true;
     }
     return false;
+}
+
+void chrome_pointer_to_pixels(const App *app, float *x, float *y)
+{
+    pointer_pixels(app, x, y);
+}
+
+bool chrome_tab_rect(const App *app, int index, SDL_FRect *out)
+{
+    TabLayout layout;
+
+    if (!compute_tab_layout(app, &layout) || index < 0 || index >= app_tab_count(app))
+        return false;
+    out->x = (float)tab_left(&layout, index);
+    out->y = 0.0f;
+    out->w = (float)tab_span(&layout, index);
+    out->h = (float)layout.strip_height;
+    return true;
+}
+
+int chrome_tab_drop_index(const App *app, float px)
+{
+    TabLayout layout;
+    int count = app_tab_count(app);
+
+    if (!compute_tab_layout(app, &layout) || count == 0)
+        return -1;
+    for (int i = 0; i < count; i++)
+        if (px < (float)(tab_left(&layout, i) + tab_span(&layout, i)))
+            return i;
+    return count - 1;
+}
+
+/* What the tab strip shows: the tab's name, then format-tab-title, then a
+ * pane's given name, then the shell's title or folder. */
+void chrome_tab_title(App *app, int index, char *out, size_t cap)
+{
+    const Workspace *ws = layout_active_workspace(&app->layout);
+    const Tab *tab = ws && index >= 0 && index < ws->tab_count ? ws->tabs[index] : NULL;
+    Session *s = app_tab_session(app, index);
+    const char *name;
+
+    if (!out || !cap)
+        return;
+    if (tab && tab->title[0]) {
+        SDL_strlcpy(out, tab->title, cap);
+        return;
+    }
+    if (s && app->lua && lua_engine_has_hook(app->lua, LUA_HOOK_FORMAT_TAB_TITLE)) {
+        if (!s->lua_tab_title_valid) {
+            int active = index == app_tab_index(app);
+            if (!lua_engine_format_tab_title(app->lua, s, index, active,
+                                             app_tab_attention(app, index),
+                                             s->lua_tab_title, sizeof s->lua_tab_title)) {
+                name = tab_name(app, index);
+                if (name)
+                    SDL_strlcpy(s->lua_tab_title, name, sizeof s->lua_tab_title);
+                else
+                    chrome_tab_label(s, index, s->lua_tab_title, sizeof s->lua_tab_title);
+            }
+            s->lua_tab_title_valid = true;
+        }
+        SDL_strlcpy(out, s->lua_tab_title, cap);
+        return;
+    }
+    name = tab_name(app, index);
+    if (name)
+        SDL_strlcpy(out, name, cap);
+    else
+        chrome_tab_label(s, index, out, cap);
 }
 
 void chrome_update_tab_hover(App *app, float x, float y)
@@ -519,13 +613,24 @@ void chrome_update_tab_hover(App *app, float x, float y)
     }
 }
 
+/* A circle outline, for the "running" tab activity. */
+static void chrome_draw_ring(SDL_Renderer *renderer, float cx, float cy, float r, SDL_Color c)
+{
+    SDL_FPoint points[17];
+
+    for (int k = 0; k <= 16; k++) {
+        float a = (float)k * (2.0f * SDL_PI_F / 16.0f);
+        points[k] = (SDL_FPoint){ cx + r * SDL_cosf(a), cy + r * SDL_sinf(a) };
+    }
+    SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
+    SDL_RenderLines(renderer, points, 17);
+}
+
 static void draw_tab_strip_items(App *app, const TabLayout *layout)
 {
     SDL_Renderer *renderer = app->renderer;
     float s = app->display_scale;
     int strip_h = layout->strip_height;
-    int tab_w = layout->tab_width;
-    int start_x = layout->start_x;
     int new_w = layout->new_width;
     int close_w = layout->close_width;
     int pad_x = (int)(8.0f * s + 0.5f);
@@ -537,18 +642,27 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
     int active_tab = app_tab_index(app);
     int i;
 
+    const Workspace *strip_ws = layout_active_workspace(&app->layout);
+
     for (i = 0; i < tab_count; i++) {
         Session *s_item = app_tab_session(app, i);
-        int tx = start_x + i * tab_w;
+        const Tab *tab = strip_ws && i < strip_ws->tab_count ? strip_ws->tabs[i] : NULL;
+        int tx = tab_left(layout, i);
+        int tab_w = tab_span(layout, i);
+        bool pinned = i < layout->pinned;
         bool active = (i == active_tab);
         bool hovered = (i == app->tab_hover);
-        SDL_Color bg = { 255, 255, 255, active ? 32 : (hovered ? 18 : 6) };
+        bool renaming = tab && app->tab_ui.renaming && app->tab_ui.rename_tab == tab->id;
+        bool dragged = tab && app->tab_ui.dragging && app->tab_ui.drag_tab == tab->id;
+        SDL_Color bg = { 255, 255, 255, active ? 32 : (hovered || dragged ? 18 : 6) };
         SDL_Color accent = app->settings.colors.has_accent
             ? (SDL_Color){ app->settings.colors.accent.r,
                            app->settings.colors.accent.g,
                            app->settings.colors.accent.b, 220 }
             : (SDL_Color){ 136, 192, 208, 220 };
         SDL_Color fg = active ? CHROME_TITLE_TEXT : CHROME_STATUS_TEXT;
+        TabRgb tint;
+        bool tinted = tab && tab_color_rgb(tab->color, &tint);
         char label[128];
         const char *p;
         SDL_Rect clip;
@@ -560,7 +674,7 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
                         : (SDL_Color){ 88, 98, 112, 255 };
         }
         if (glass_mode) {
-            if (active || hovered) {
+            if (active || hovered || dragged) {
                 SDL_Color pill_bg = light_bg
                     ? (SDL_Color){ 255, 255, 255, active ? 138 : 76 }
                     : (SDL_Color){ 235, 244, 255, active ? 44 : 22 };
@@ -574,57 +688,134 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
         } else {
             chrome_fill_rect(renderer, (float)tx + 1.0f, 2.0f, (float)tab_w - 2.0f,
                              (float)strip_h - 3.0f, bg);
-            if (active)
+            if (active && !tinted)
                 chrome_fill_rect(renderer, (float)tx + 1.0f, (float)strip_h - 3.0f,
                                  (float)tab_w - 2.0f, 2.0f, accent);
         }
-
-        if (app->lua && lua_engine_has_hook(app->lua, LUA_HOOK_FORMAT_TAB_TITLE)) {
-            if (!s_item->lua_tab_title_valid) {
-                if (!lua_engine_format_tab_title(app->lua, s_item, i, active,
-                                                 app_tab_attention(app, i),
-                                                 s_item->lua_tab_title,
-                                                 sizeof s_item->lua_tab_title)) {
-                    const char *name = tab_name(app, i);
-                    if (name)
-                        SDL_strlcpy(s_item->lua_tab_title, name, sizeof s_item->lua_tab_title);
-                    else
-                        chrome_tab_label(s_item, i, s_item->lua_tab_title,
-                                         sizeof s_item->lua_tab_title);
-                }
-                s_item->lua_tab_title_valid = true;
-            }
-            SDL_strlcpy(label, s_item->lua_tab_title, sizeof label);
-        } else {
-            const char *name = tab_name(app, i);
-            if (name)
-                SDL_strlcpy(label, name, sizeof label);
-            else
-                chrome_tab_label(s_item, i, label, sizeof label);
+        /* IP-202: a coloured tab is tinted and underlined in its colour. */
+        if (tinted) {
+            chrome_fill_rect(renderer, (float)tx + 3.0f * s, 4.0f * s, (float)tab_w - 6.0f * s,
+                             (float)strip_h - 8.0f * s,
+                             (SDL_Color){ tint.r, tint.g, tint.b, active ? 46 : 26 });
+            chrome_fill_rect(renderer, (float)tx + 4.0f * s, (float)strip_h - 4.0f * s,
+                             (float)tab_w - 8.0f * s, (active ? 3.0f : 2.0f) * s,
+                             (SDL_Color){ tint.r, tint.g, tint.b, 235 });
         }
+
         if (text_y < 0)
             text_y = 0;
-        /* IP-006: a dot before the title for the tab's highest attention
-         * reason. */
-        int badge_w = 0;
+        /* IP-006: a dot for the tab's highest attention reason; IP-202: a
+         * ring while a command runs and there is nothing else to say. */
         uint8_t badge = attention_top(app_tab_attention(app, i));
-        if (badge) {
-            SDL_Color dot = badge == ATTENTION_BLOCKED ? (SDL_Color){ 224, 175, 104, 255 }
-                          : badge == ATTENTION_FAILED ? (SDL_Color){ 247, 118, 142, 255 }
-                          : badge == ATTENTION_DONE   ? (SDL_Color){ 158, 206, 106, 255 }
-                          : (SDL_Color){ accent.r, accent.g, accent.b, 255 };
-            float d = 7.0f * s;
+        bool running = !badge && app_tab_running(app, i);
+        SDL_Color dot = badge == ATTENTION_BLOCKED ? (SDL_Color){ 224, 175, 104, 255 }
+                      : badge == ATTENTION_FAILED ? (SDL_Color){ 247, 118, 142, 255 }
+                      : badge == ATTENTION_DONE   ? (SDL_Color){ 158, 206, 106, 255 }
+                      : (SDL_Color){ accent.r, accent.g, accent.b, 255 };
+        float d = 7.0f * s;
 
+        if (pinned) {
+            /* Compact: the icon, or the name's first letter, centred. */
+            char glyph[LAYOUT_TAB_ICON_MAX];
+            float gx;
+
+            if (tab && tab->icon[0]) {
+                SDL_strlcpy(glyph, tab->icon, sizeof glyph);
+            } else {
+                const char *q = label;
+                char *end;
+                Uint32 cp;
+
+                chrome_tab_title(app, i, label, sizeof label);
+                cp = SDL_StepUTF8(&q, NULL);
+                end = SDL_UCS4ToUTF8(cp ? (Uint32)SDL_toupper((int)cp) : '?', glyph);
+                *end = '\0';
+            }
+            gx = (float)tx + ((float)tab_w - (float)app->glyphs.cell_width) * 0.5f;
+            glyphs_draw_text(&app->glyphs, glyph, strlen(glyph), gx, (float)text_y, false,
+                             false, tinted ? (SDL_Color){ tint.r, tint.g, tint.b, 255 } : fg);
+            if (badge || running) {
+                float bx = (float)(tx + tab_w) - d - 3.0f * s;
+                float by = 4.0f * s;
+                if (badge)
+                    ui_render_fill_rounded_rect(renderer, bx, by, d, d, d * 0.5f, dot);
+                else
+                    chrome_draw_ring(renderer, bx + d * 0.5f, by + d * 0.5f, d * 0.5f,
+                                     (SDL_Color){ fg.r, fg.g, fg.b, 200 });
+            }
+            continue;
+        }
+
+        int badge_w = 0;
+        if (badge) {
             ui_render_fill_rounded_rect(renderer, (float)(tx + pad_x),
                                         (float)strip_h * 0.5f - d * 0.5f, d, d,
                                         d * 0.5f, dot);
             badge_w = (int)(d + 5.0f * s + 0.5f);
+        } else if (running) {
+            chrome_draw_ring(renderer, (float)(tx + pad_x) + d * 0.5f, (float)strip_h * 0.5f,
+                             d * 0.5f, (SDL_Color){ fg.r, fg.g, fg.b, 200 });
+            badge_w = (int)(d + 5.0f * s + 0.5f);
+        }
+        if (tab && tab->icon[0] && !renaming) {
+            glyphs_draw_text(&app->glyphs, tab->icon, strlen(tab->icon),
+                             (float)(tx + pad_x + badge_w), (float)text_y, false, false,
+                             tinted ? (SDL_Color){ tint.r, tint.g, tint.b, 255 } : fg);
+            badge_w += 2 * app->glyphs.cell_width;
         }
         clip.x = tx + pad_x + badge_w;
         clip.y = 0;
         clip.w = tab_w - pad_x - badge_w - close_w;
         clip.h = strip_h;
-        if (clip.w > 0) {
+        if (renaming) {
+            /* IP-202: the name being edited, with its caret. */
+            const TabUiState *r = &app->tab_ui;
+            SDL_Color field = light_bg ? (SDL_Color){ 255, 255, 255, 230 }
+                                       : (SDL_Color){ 20, 24, 31, 235 };
+            SDL_Color text = light_bg ? (SDL_Color){ 24, 30, 38, 255 }
+                                      : (SDL_Color){ 230, 235, 242, 255 };
+            float caret_x = (float)clip.x;
+            size_t offset;
+
+            chrome_fill_rect(renderer, (float)clip.x - 3.0f * s, 5.0f * s,
+                             (float)clip.w + 3.0f * s, (float)strip_h - 10.0f * s, field);
+            SDL_SetRenderClipRect(renderer, &clip);
+            p = r->rename_text;
+            offset = 0;
+            while (*p) {
+                char utf8[8];
+                char *end;
+                Uint32 cp = SDL_StepUTF8(&p, NULL);
+                float cx = (float)(clip.x + col * app->glyphs.cell_width);
+
+                if (!cp)
+                    break;
+                if (r->rename_all)
+                    chrome_fill_rect(renderer, cx, (float)text_y, (float)app->glyphs.cell_width,
+                                     (float)app->glyphs.cell_height,
+                                     (SDL_Color){ accent.r, accent.g, accent.b, 110 });
+                if (offset == r->rename_cursor)
+                    caret_x = cx;
+                end = SDL_UCS4ToUTF8(cp, utf8);
+                *end = '\0';
+                glyphs_draw_text(&app->glyphs, utf8, (size_t)(end - utf8), cx, (float)text_y,
+                                 false, false, text);
+                col++;
+                offset = (size_t)(p - r->rename_text);
+            }
+            if (r->rename_cursor >= r->rename_len)
+                caret_x = (float)(clip.x + col * app->glyphs.cell_width);
+            chrome_fill_rect(renderer, caret_x, (float)text_y, 1.0f * s,
+                             (float)app->glyphs.cell_height, accent);
+            SDL_SetRenderClipRect(renderer, NULL);
+            {
+                SDL_Rect area = { (int)(caret_x / s), (int)((float)text_y / s),
+                                  (int)((float)app->glyphs.cell_width / s),
+                                  (int)((float)app->glyphs.cell_height / s) };
+                SDL_SetTextInputArea(app->window, &area, 0);
+            }
+        } else if (clip.w > 0) {
+            chrome_tab_title(app, i, label, sizeof label);
             SDL_SetRenderClipRect(renderer, &clip);
             p = label;
             while (*p) {
@@ -643,7 +834,6 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
             }
             SDL_SetRenderClipRect(renderer, NULL);
         }
-
         /* IP-006: OSC 9;4 progress as a thin bar along the tab's bottom. */
         {
             GhosttyTerminalProgressState state;

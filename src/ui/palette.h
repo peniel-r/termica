@@ -33,6 +33,10 @@ typedef enum PaletteKind : uint8_t {
     PALETTE_TAB,          /* value = tab id                       */
     PALETTE_WORKSPACE,    /* value = workspace index              */
     PALETTE_DIRECTORY,    /* key holds the path                   */
+    PALETTE_TAB_COLOR,    /* value = colour index (IP-202)        */
+    PALETTE_TAB_ICON,     /* value = icon index + 1, 0 = none     */
+    PALETTE_LAYOUT,       /* key holds "layout:<name>"            */
+    PALETTE_LAYOUT_DELETE,/* key holds "layout-delete:<name>"     */
     PALETTE_KIND_COUNT
 } PaletteKind;
 

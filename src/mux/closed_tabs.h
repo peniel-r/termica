@@ -24,6 +24,9 @@ typedef struct ClosedTab {
     uint32_t   workspace_id;     /* where it was; may no longer exist      */
     int        index;            /* its position in that workspace         */
     char       title[128];
+    uint8_t    color;            /* IP-202 tab state                       */
+    bool       pinned;
+    char       icon[LAYOUT_TAB_ICON_MAX];
     SplitNode *root;             /* owned; leaf pane_id is a slot below    */
     int        pane_count;
     int        active_slot;

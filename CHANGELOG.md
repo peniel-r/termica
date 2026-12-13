@@ -46,7 +46,18 @@ comes from `.version` in `build.zig.zon`.
   the line when it is installed, else in their default app. Folders open in
   the file manager. Network (`\\server\share`) and device paths are refused,
   and so are programs and scripts unless an editor is set; a toast says why.
-- Project workspaces (IP-201). A `.termica.toml` in a project folder
+- Tab and pane UX (IP-202). Tabs can be renamed in place (double-click or
+  `rename_tab`), coloured, given an icon, pinned (compact, at the left,
+  kept by *Close other tabs*), reordered by dragging or
+  `move_tab_left`/`move_tab_right`, and moved to another workspace, from a
+  right-click menu that also works from the keyboard (`tab_menu`). Panes
+  can move to a new tab, the next or previous tab, or the next workspace,
+  keeping their shell; `rotate_panes` and `equalize_panes` rearrange them;
+  `layout_grid`, `layout_main_stack` and `layout_columns` apply presets,
+  and `save_layout_preset` saves your own to `layout_presets.toml`. A tab
+  running a command shows a ring. Tab names, colours, icons and pins are
+  kept by saved sessions, reopened tabs and mux sessions. See
+  [docs/tabs-and-panes.md](docs/tabs-and-panes.md).- Project workspaces (IP-201). A `.termica.toml` in a project folder
   describes its tabs and splits (each with a folder and an optional startup
   command), environment variables and a theme. When a pane enters the
   folder, termica shows everything the file would do and asks first; a
@@ -84,6 +95,12 @@ comes from `.version` in `build.zig.zon`.
   pointer events through the normal input path, report UI state and save
   screenshots. `tools/verify-v0.4.ps1` uses them to check every v0.4
   feature in an isolated window and writes an HTML report.
+
+### Changed
+
+- The mux protocol is now version 3 (IP-202). A mux daemon started by an
+  older termica must be stopped (`termica mux kill <name>`) before a new
+  client can attach to it. Saved sessions from older versions still load.
 
 ### Fixed
 

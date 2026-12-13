@@ -19,7 +19,8 @@
 typedef enum CloseGuardScope {
     CLOSE_GUARD_PANE = 0,
     CLOSE_GUARD_TAB,
-    CLOSE_GUARD_WINDOW
+    CLOSE_GUARD_WINDOW,
+    CLOSE_GUARD_OTHER_TABS    /* IP-202 close_other_tabs */
 } CloseGuardScope;
 
 /* Copy a program-supplied title into out with control and bidi characters

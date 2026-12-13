@@ -90,14 +90,18 @@ static bool collect_leaves(StateSnapshot *snapshot, const SplitNode *node, uint3
 
 static bool read_tab(StateSnapshot *snapshot, Workspace *ws, MuxReader *r)
 {
+    uint8_t pinned = 0;
     Tab *tab = calloc(1, sizeof *tab);
     if (!tab)
         return false;
     ws->tabs[ws->tab_count++] = tab;
     if (!mux_read_u32(r, &tab->id) || !register_id(snapshot, tab->id) ||
         !mux_read_str(r, tab->title, sizeof tab->title) ||
+        !mux_read_u8(r, &tab->color) || !mux_read_u8(r, &pinned) || pinned > 1 ||
+        !mux_read_str(r, tab->icon, sizeof tab->icon) ||
         !mux_read_u32(r, &tab->active_pane_id) || !mux_read_u32(r, &tab->zoomed_pane_id))
         return false;
+    tab->pinned = pinned != 0;
     tab->root = mux_server_read_tree(r);
     size_t start = snapshot->leaf_count;
     if (!tab->root || !collect_leaves(snapshot, tab->root, tab->id))

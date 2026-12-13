@@ -15,6 +15,9 @@
 
 void palette_ui_open(App *app, const char *query);
 void palette_ui_close(App *app);
+/* IP-202: ask for a line of text instead of a command; Enter hands it to
+ * tab_ui_prompt_done. */
+void palette_ui_prompt(App *app, const char *hint);
 
 /* Keys while the palette is open; true when consumed (always while open). */
 bool palette_ui_key(App *app, const SDL_KeyboardEvent *event);

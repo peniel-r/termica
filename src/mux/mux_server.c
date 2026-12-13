@@ -571,6 +571,9 @@ static void encode_state(const Layout *l, MuxBuf *b)
             Tab *tab = ws->tabs[t];
             mux_buf_u32(b, tab->id);
             mux_buf_str(b, tab->title);
+            mux_buf_u8(b, tab->color);
+            mux_buf_u8(b, tab->pinned ? 1 : 0);
+            mux_buf_str(b, tab->icon);
             mux_buf_u32(b, tab->active_pane_id);
             mux_buf_u32(b, tab->zoomed_pane_id);
             if (!mux_server_write_tree(b, tab->root)) {
@@ -649,82 +652,165 @@ static void announce_pane(Server *s, const Pane *p)
     broadcast_buf(s, NULL, MUX_MSG_PANE_SNAPSHOT, &b);
 }
 
+/* IP-202 (protocol v3): LAYOUT_SYNC carries the whole structure, so tabs can
+ * be reordered, restyled and pinned, panes can move between tabs and
+ * workspaces, and a tab id of 0 asks for a new tab. Every pane must appear
+ * exactly once, and the workspaces stay as they are. */
 typedef struct TabUpdate {
-    Tab *tab;
+    Tab       *tab;        /* existing tab, or a fresh one for id 0 */
+    bool       fresh;
     SplitNode *root;
-    uint32_t active, zoom;
+    uint32_t   active, zoom;
+    char       title[sizeof ((Tab *)0)->title];
+    char       icon[LAYOUT_TAB_ICON_MAX];
+    uint8_t    color, pinned;
 } TabUpdate;
 
-static bool check_leaves(const SplitNode *root, Pane *const *panes, int count,
-                         bool *seen)
+typedef struct SyncCheck {
+    const Layout *l;
+    uint32_t      seen[LAYOUT_MAX_PANES];
+    int           seen_count;
+} SyncCheck;
+
+static bool take_leaves(SyncCheck *c, const SplitNode *node, uint32_t active, uint32_t zoom,
+                        bool *has_active, bool *has_zoom)
 {
-    if (root->kind == SPLIT_NODE_BRANCH)
-        return check_leaves(root->first, panes, count, seen) &&
-               check_leaves(root->second, panes, count, seen);
-    for (int i = 0; i < count; ++i) {
-        if (panes[i]->id == root->pane_id && !seen[i]) {
-            seen[i] = true;
-            return true;
-        }
+    if (node->kind == SPLIT_NODE_BRANCH)
+        return take_leaves(c, node->first, active, zoom, has_active, has_zoom) &&
+               take_leaves(c, node->second, active, zoom, has_active, has_zoom);
+    if (!layout_find_pane(c->l, node->pane_id) || c->seen_count == LAYOUT_MAX_PANES)
+        return false;
+    for (int i = 0; i < c->seen_count; ++i)
+        if (c->seen[i] == node->pane_id)
+            return false;
+    c->seen[c->seen_count++] = node->pane_id;
+    *has_active |= node->pane_id == active;
+    *has_zoom |= node->pane_id == zoom;
+    return true;
+}
+
+static Tab *find_tab(Layout *l, uint32_t id)
+{
+    for (int w = 0; w < l->workspace_count; ++w)
+        for (int t = 0; t < l->workspaces[w]->tab_count; ++t)
+            if (l->workspaces[w]->tabs[t]->id == id)
+                return l->workspaces[w]->tabs[t];
+    return NULL;
+}
+
+static void set_tab_ids(Layout *l, const SplitNode *node, uint32_t tab_id)
+{
+    if (node->kind == SPLIT_NODE_BRANCH) {
+        set_tab_ids(l, node->first, tab_id);
+        set_tab_ids(l, node->second, tab_id);
+        return;
     }
-    return false;
+    Pane *pane = layout_find_pane(l, node->pane_id);
+    if (pane && pane->session)
+        pane->session->tab_id = tab_id;
 }
 
 static bool apply_layout_sync(Layout *l, MuxReader *r)
 {
+    enum { MAX_UPDATES = LAYOUT_MAX_WORKSPACES * LAYOUT_MAX_TABS };
+    static TabUpdate updates[MAX_UPDATES];
     uint32_t active_ws, count;
+    uint32_t active_tabs[LAYOUT_MAX_WORKSPACES], tab_counts[LAYOUT_MAX_WORKSPACES];
+    SyncCheck check = {.l = l};
+    unsigned total = 0;
+    bool valid = false;
+
     if (!mux_read_u32(r, &active_ws) || !mux_read_u32(r, &count) ||
         count != (uint32_t)l->workspace_count || active_ws >= count)
         return false;
-    uint32_t active_tabs[LAYOUT_MAX_WORKSPACES];
-    TabUpdate updates[LAYOUT_MAX_PANES];
-    unsigned total = 0;
-    bool valid = false;
     for (unsigned w = 0; w < count; ++w) {
-        Workspace *ws = l->workspaces[w];
-        uint32_t tabs;
-        if (!mux_read_u32(r, &active_tabs[w]) || !mux_read_u32(r, &tabs) ||
-            tabs != (uint32_t)ws->tab_count || active_tabs[w] >= tabs)
+        uint32_t id;
+        if (!mux_read_u32(r, &id) || id != l->workspaces[w]->id ||
+            !mux_read_u32(r, &active_tabs[w]) || !mux_read_u32(r, &tab_counts[w]) ||
+            tab_counts[w] == 0 || tab_counts[w] > LAYOUT_MAX_TABS ||
+            active_tabs[w] >= tab_counts[w])
             goto cleanup;
-        for (unsigned t = 0; t < tabs; ++t) {
+        for (unsigned t = 0; t < tab_counts[w]; ++t) {
             TabUpdate *u = &updates[total++];
-            *u = (TabUpdate){.tab = ws->tabs[t]};
-            if (!mux_read_u32(r, &u->active) || !mux_read_u32(r, &u->zoom) ||
+            uint32_t tab_id;
+            bool has_active = false, has_zoom = false;
+            *u = (TabUpdate){0};
+            if (!mux_read_u32(r, &tab_id) || !mux_read_str(r, u->title, sizeof u->title) ||
+                !mux_read_u8(r, &u->color) || !mux_read_u8(r, &u->pinned) || u->pinned > 1 ||
+                !mux_read_str(r, u->icon, sizeof u->icon) ||
+                !mux_read_u32(r, &u->active) || !mux_read_u32(r, &u->zoom) ||
                 !(u->root = mux_server_read_tree(r)))
                 goto cleanup;
-            Pane *panes[LAYOUT_MAX_PANES];
-            int n = layout_collect_tab_panes(l, u->tab, panes, LAYOUT_MAX_PANES);
-            bool seen[LAYOUT_MAX_PANES] = {0};
-            if (!check_leaves(u->root, panes, n, seen))
-                goto cleanup;
-            bool active = false, zoom = !u->zoom;
-            for (int i = 0; i < n; ++i) {
-                if (!seen[i])
+            if (tab_id) {
+                u->tab = find_tab(l, tab_id);
+                if (!u->tab)
                     goto cleanup;
-                active |= panes[i]->id == u->active;
-                zoom |= panes[i]->id == u->zoom;
+                for (unsigned k = 0; k + 1 < total; ++k)
+                    if (updates[k].tab == u->tab)
+                        goto cleanup;
+            } else {
+                if (l->next_id == UINT32_MAX || !(u->tab = calloc(1, sizeof *u->tab)))
+                    goto cleanup;
+                u->fresh = true;
             }
-            if (!active || !zoom)
+            if (!take_leaves(&check, u->root, u->active, u->zoom ? u->zoom : u->active,
+                             &has_active, &has_zoom) || !has_active || !has_zoom)
                 goto cleanup;
         }
     }
-    if (r->pos != r->len)
+    if (r->pos != r->len || check.seen_count != l->pane_count)
         goto cleanup;
+
+    /* Valid: nothing below can fail. Tabs left out are now empty. */
     valid = true;
-    l->active_workspace = (int)active_ws;
-    for (unsigned w = 0; w < count; ++w)
-        l->workspaces[w]->active_tab = (int)active_tabs[w];
-    for (unsigned i = 0; i < total; ++i) {
-        TabUpdate *u = &updates[i];
-        layout_free_tree(u->tab->root);
-        u->tab->root = u->root;
-        u->root = NULL;
-        u->tab->active_pane_id = u->active;
-        u->tab->zoomed_pane_id = u->zoom;
+    for (int w = 0; w < l->workspace_count; ++w) {
+        Workspace *ws = l->workspaces[w];
+        for (int t = 0; t < ws->tab_count; ++t) {
+            bool kept = false;
+            for (unsigned k = 0; k < total && !kept; ++k)
+                kept = updates[k].tab == ws->tabs[t];
+            if (!kept) {
+                layout_free_tree(ws->tabs[t]->root);
+                free(ws->tabs[t]);
+            }
+        }
     }
+    total = 0;
+    for (unsigned w = 0; w < count; ++w) {
+        Workspace *ws = l->workspaces[w];
+        ws->tab_count = (int)tab_counts[w];
+        ws->active_tab = (int)active_tabs[w];
+        for (unsigned t = 0; t < tab_counts[w]; ++t) {
+            TabUpdate *u = &updates[total++];
+            Tab *tab = u->tab;
+            if (u->fresh)
+                tab->id = l->next_id++;
+            else
+                layout_free_tree(tab->root);
+            tab->root = u->root;
+            u->root = NULL;
+            u->fresh = false;
+            tab->active_pane_id = u->active;
+            tab->zoomed_pane_id = u->zoom;
+            tab->color = u->color;
+            tab->pinned = u->pinned != 0;
+            memcpy(tab->title, u->title, sizeof tab->title);
+            memcpy(tab->icon, u->icon, sizeof tab->icon);
+            ws->tabs[t] = tab;
+            set_tab_ids(l, tab->root, tab->id);
+        }
+        for (int t = ws->tab_count; t < LAYOUT_MAX_TABS; ++t)
+            ws->tabs[t] = NULL;
+        layout_normalize_pins(ws);
+    }
+    l->active_workspace = (int)active_ws;
+    total = 0;
 cleanup:
-    for (unsigned i = 0; i < total; ++i)
+    for (unsigned i = 0; i < total; ++i) {
         layout_free_tree(updates[i].root);
+        if (updates[i].fresh)
+            free(updates[i].tab);
+    }
     return valid;
 }
 
