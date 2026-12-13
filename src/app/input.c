@@ -8,6 +8,7 @@
 #include "hyperlink.h"
 #include "lua_engine.h"
 #include "lua_render.h"
+#include "copy_mode.h"
 #include "palette_ui.h"
 #include "pathlink_open.h"
 #include "toast.h"
@@ -601,6 +602,14 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
         if (!repeat)
             palette_ui_open(app, nullptr);
         return true;
+    case KEY_ACTION_COPY_MODE:
+        if (!repeat)
+            copy_mode_toggle(app);
+        return true;
+    case KEY_ACTION_HINTS:
+        if (!repeat)
+            hints_toggle(app);
+        return true;
     case KEY_ACTION_LUA_CALLBACK:
         if (!repeat && app->lua) {
             char err[256] = "";
@@ -651,6 +660,8 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
         search_key(app, s, event, action);
         return;
     }
+    if (hints_key(app, event, action) || copy_mode_key(app, event, action))
+        return;
     if (input_run_action(app, action, binding.lua_ref, event->repeat))
         return;
     if (app->ui_layout &&
@@ -703,6 +714,11 @@ void input_handle_text_input(App *app, const SDL_TextInputEvent *event)
         session_clear_composing(s);
         app->swallow_text = false;
         app->needs_redraw = true;
+        return;
+    }
+    if (hints_text(app, event->text) || copy_mode_text(app, event->text)) {
+        session_clear_composing(s);
+        app->swallow_text = false;
         return;
     }
     if (app->swallow_text) {

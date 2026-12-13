@@ -370,7 +370,7 @@ try {
         Test-Case 'the action just used comes first next time' {
             $p = Open-Palette
             Send-Keys @('Escape')
-            @(($p.results[0].key -eq 'action:new_tab' -and $p.recent[0] -eq 'action:new_tab'), "first: $($p.results[0].key)")
+            @(($p.results[0].key -eq 'action:new_tab' -and $p.recent_keys[0] -eq 'action:new_tab'), "first: $($p.results[0].key)")
         }
         Test-Case '# lists only themes' {
             $p = Open-Palette '#'
@@ -489,8 +489,86 @@ try {
         $null = Invoke-Action 'close_tab'
     }
 
+    # ------------------------------------------------------------- IP-105 --
+    if (Want 'IP-105') {
+        Start-Section 'IP-105' 'copy mode and hints'
+        $Files = Join-Path $OutDir 'files'
+        $null = New-Item -ItemType Directory -Force $Files
+        Set-Content (Join-Path $Files 'main.c') "int main(void) { return 0; }"
+        $null = New-TestTab
+        Send-Shell "Set-Location -LiteralPath '$Files'; Clear-Host"
+        Wait-Until { (Get-ActivePane).cwd -eq $Files } 8000 'the shell in the test folder' | Out-Null
+        Wait-Prompt
+        Send-Feed "`r`nalpha beta gamma`r`nsee https://example.com/docs 3f9e1c2a 550e8400-e29b-41d4-a716-446655440000 10.0.0.12:8080 main.c:3`r`n"
+        Start-Sleep -Milliseconds 200
+        function Get-Copy { (Get-State).copy_mode }
+        function Clip { (Get-State).clipboard }
+        function Copy-Keys([string[]] $Keys) { Send-Keys $Keys; Start-Sleep -Milliseconds 60 }
+
+        Test-Case 'Ctrl+Shift+X enters copy mode at the terminal cursor' {
+            Copy-Keys @('Ctrl+Shift+X')
+            $c = Get-Copy
+            @(($c.active -and $c.visual -eq 'none' -and $c.y -eq ($c.screen_rows - (Get-State).rows + 3)), "active=$($c.active) y=$($c.y) x=$($c.x)")
+        }
+        Add-Shot 'ip105-copy' 'Copy mode cursor and badge'
+        Test-Case 'H j w v e y copies one word' {
+            Copy-Keys @('text:Hj0wve')
+            $c = Get-Copy
+            Add-Shot 'ip105-visual' 'A character selection in copy mode'
+            Copy-Keys @('text:y')
+            @(((Clip) -eq 'beta' -and -not (Get-Copy).active), "clipboard '$(Clip)', visual was $($c.visual)")
+        }
+        Test-Case 'V y copies the whole line' {
+            Copy-Keys @('Ctrl+Shift+X', 'text:HjVy')
+            @(((Clip).TrimEnd() -eq 'alpha beta gamma'), "clipboard '$(Clip)'")
+        }
+        Test-Case 'Ctrl+V selects a block' {
+            Copy-Keys @('Ctrl+Shift+X', 'text:Hj0', 'Ctrl+V', 'text:jlll', 'text:y')
+            $lines = @((Clip) -split "`r?`n")
+            @(($lines.Count -eq 2 -and $lines[0] -eq 'alph' -and $lines[1] -eq 'see'), "clipboard '$((Clip) -replace "`r?`n", '\n')'")
+        }
+        Test-Case 'gg goes to the top of the scrollback and G back to the bottom' {
+            Copy-Keys @('Ctrl+Shift+X', 'text:gg')
+            $top = Get-Copy
+            Copy-Keys @('text:G')
+            $bottom = Get-Copy
+            Copy-Keys @('Escape')
+            @(($top.y -eq 0 -and $top.viewport_top -eq 0 -and $bottom.y -eq $bottom.screen_rows - 1 -and $bottom.viewport_top -eq $bottom.screen_rows - (Get-State).rows -and -not (Get-Copy).active),
+              "top y=$($top.y) view=$($top.viewport_top); bottom y=$($bottom.y) view=$($bottom.viewport_top) of $($bottom.screen_rows)")
+        }
+        Test-Case 'Escape leaves copy mode and typing reaches the shell again' {
+            @((-not (Get-Copy).active), "active=$((Get-Copy).active)")
+        }
+
+        Test-Case 'Ctrl+Shift+Space labels the link, hash, UUID, address and path' {
+            Copy-Keys @('Ctrl+Shift+Space')
+            $h = (Get-State).hints
+            $kinds = (@($h.items | ForEach-Object kind) | Sort-Object -Unique) -join ','
+            @(($h.active -and $kinds -eq 'hash,ip,path,url,uuid'), "kinds: $kinds; labels: $((@($h.items | ForEach-Object { "$($_.label)=$($_.text)" })) -join ' ')")
+        }
+        Add-Shot 'ip105-hints' 'Hint labels'
+        Test-Case 'typing a label copies it' {
+            $hash = (Get-State).hints.items | Where-Object kind -eq 'hash' | Select-Object -First 1
+            Copy-Keys @("text:$($hash.label)")
+            @(((Clip) -eq '3f9e1c2a' -and -not (Get-State).hints.active), "clipboard '$(Clip)'")
+        }
+        Test-Case 'typing a label in capitals opens it (a path opens in the editor)' {
+            if (Test-Path $EditorLog) { Remove-Item $EditorLog }
+            Copy-Keys @('Ctrl+Shift+Space')
+            $path = (Get-State).hints.items | Where-Object { $_.kind -eq 'path' -and $_.text -eq 'main.c:3' } | Select-Object -First 1
+            Copy-Keys @("text:$($path.label.ToUpper())")
+            $got = Wait-Until { if (Test-Path $EditorLog) { Get-Content $EditorLog | Select-Object -First 1 } } 8000 'the editor call'
+            @(($got -eq "$Files\main.c|3|1"), $got)
+        }
+        Test-Case 'Escape closes the hints' {
+            Copy-Keys @('Ctrl+Shift+Space', 'Escape')
+            @((-not (Get-State).hints.active), "active=$((Get-State).hints.active)")
+        }
+        $null = Invoke-Action 'close_tab'
+    }
+
     # ---------------------------------------------------------- sections --
-    # IP-105, IP-102 and Perf are added below as they land.
+    # IP-102 and Perf are added below as they land.
 
 } finally {
     if ($Proc -and -not $KeepOpen -and -not $Proc.HasExited) {

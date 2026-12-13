@@ -46,6 +46,15 @@ comes from `.version` in `build.zig.zon`.
   the line when it is installed, else in their default app. Folders open in
   the file manager. Network (`\\server\share`) and device paths are refused,
   and so are programs and scripts unless an editor is set; a toast says why.
+- Copy mode and hints (IP-105). `Ctrl+Shift+X` (`copy_mode`) puts a cursor
+  on the screen, scrollback included, that moves with vi keys: `h j k l`,
+  `w b e`, `0 ^ $`, `gg G`, `H M L`, `Ctrl+U`/`Ctrl+D`, a count prefix,
+  `[` `]` for the previous and next prompt, `/` to search and `n` `N` to
+  move between matches. `v`, `V` and `Ctrl+V` select characters, lines or a
+  block; `y` or Enter copies and leaves (`y` alone copies the line);
+  Escape leaves. `Ctrl+Shift+Space` (`hints`) labels the links, file paths,
+  git hashes, UUIDs and IP addresses on screen with home-row letters: type
+  a label to copy it, or type it in capitals to open the link or file.
 - Automation for testing (opt-in): with `TERMICA_AUTOMATION=1` in its
   environment, termica accepts `automation_*` IPC methods that send keys and
   pointer events through the normal input path, report UI state and save

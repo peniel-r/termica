@@ -1479,6 +1479,69 @@ void term_scroll_row(Term *term, uint32_t row)
     scroll_viewport(term, scroll);
 }
 
+void term_scroll_prompt(Term *term, intptr_t delta)
+{
+    GhosttyTerminalScrollViewport scroll = { 0 };
+
+    scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT;
+    scroll.value.delta_prompt = delta;
+    scroll_viewport(term, scroll);
+}
+
+static bool install_selection(Term *term, const GhosttySelection *selection);
+
+static bool screen_ref(Term *term, int x, uint64_t y, GhosttyGridRef *out_ref)
+{
+    GhosttyPoint point = { 0 };
+
+    if (!term->handle || x < 0 || y > UINT32_MAX)
+        return false;
+    point.tag = GHOSTTY_POINT_TAG_SCREEN;
+    point.value.coordinate.x = (uint16_t)x;
+    point.value.coordinate.y = (uint32_t)y;
+    return ghostty_terminal_grid_ref(term->handle, point, out_ref) == GHOSTTY_SUCCESS;
+}
+
+bool term_selection_screen(Term *term, int ax, uint64_t ay, int fx, uint64_t fy,
+                           bool rectangle)
+{
+    GhosttySelection selection = { 0 };
+
+    if (!screen_ref(term, ax, ay, &selection.start) ||
+        !screen_ref(term, fx, fy, &selection.end))
+        return false;
+    selection.rectangle = rectangle;
+    return install_selection(term, &selection);
+}
+
+int term_screen_row_cells(Term *term, uint64_t y, uint32_t *cells, int max, bool *wraps)
+{
+    int n = 0;
+
+    if (wraps)
+        *wraps = false;
+    for (int x = 0; x < term->columns && x < max; x++) {
+        GhosttyGridRef ref = { 0 };
+        GhosttyCell cell;
+        uint32_t cp = 0;
+
+        if (!screen_ref(term, x, y, &ref))
+            return n;
+        if (x == 0 && wraps) {
+            GhosttyRow row;
+            bool wrap = false;
+
+            if (ghostty_grid_ref_row(&ref, &row) == GHOSTTY_SUCCESS &&
+                ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP, &wrap) == GHOSTTY_SUCCESS)
+                *wraps = wrap;
+        }
+        if (ghostty_grid_ref_cell(&ref, &cell) == GHOSTTY_SUCCESS)
+            (void)ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
+        cells[n++] = cp;
+    }
+    return n;
+}
+
 bool term_viewport_at_bottom(Term *term)
 {
     bool active = true;
