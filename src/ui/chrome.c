@@ -1425,6 +1425,36 @@ static void statusbar_draw_runs(App *app, const StatusbarView *view,
 /* Turn the app's current state into the module values the renderer needs.
  * The strings point into the caller's buffers, which must outlive the
  * render calls that follow. */
+/* What $program_status says for a record: its message, else its title,
+ * else the state word. */
+static const char *chrome_program_status_text(const ProgramStatusRecord *r)
+{
+    return r->message[0] ? r->message
+         : r->title[0] ? r->title
+         : program_status_state_name(r->state);
+}
+
+/* The marquee position of the active pane's $program_status text, or -1
+ * when it is not scrolling. The bar redraws only when this changes. */
+static int program_status_scroll_offset(const App *app, const Session *s)
+{
+    const ProgramStatus *ps;
+    int top, columns;
+
+    if (!s || !app->settings.program_status_marquee ||
+        app->settings.program_status_width <= 0)
+        return -1;
+    ps = &s->term.program_status;
+    top = program_status_top(ps);
+    if (top < 0)
+        return -1;
+    columns = program_status_columns(chrome_program_status_text(&ps->records[top]));
+    if (columns <= app->settings.program_status_width)
+        return -1;
+    return program_status_marquee_offset(SDL_GetTicks() - ps->records[top].message_since_ms,
+                                         columns);
+}
+
 static void statusbar_fill_state(App *app, const StatusbarView *view,
                                  StatusbarState *state,
                                  char *dir_buf, size_t dir_cap,
@@ -1510,8 +1540,9 @@ static void statusbar_fill_state(App *app, const StatusbarView *view,
                               time_buf, time_cap))
         state->time.value = time_buf;
 
-    /* IP-101: the most urgent OSC 7501 record, as "app: message". The text
-     * was sanitised when stored and is drawn as plain text. */
+    /* IP-101: the most urgent OSC 7501 record: the app's icon (or name) and
+     * its message, fitted to program_status.width. The text was sanitised
+     * when stored and is drawn as plain text. */
     {
         const ProgramStatus *ps = &term->program_status;
         int top = program_status_top(ps);
@@ -1520,13 +1551,25 @@ static void statusbar_fill_state(App *app, const StatusbarView *view,
             const ProgramStatusRecord *r = &ps->records[top];
             const StatusbarModule *m = &sb->modules[STATUSBAR_PROGRAM_STATUS];
             const char *app_name = program_status_app(ps, top);
-            const char *text = r->message[0] ? r->message
-                             : r->title[0] ? r->title
-                             : program_status_state_name(r->state);
+            const char *icon = settings_program_status_icon(&app->settings, app_name);
+            char fitted[1024];
 
-            snprintf(status_buf, status_cap, "%s%s%s", app_name,
-                     app_name[0] ? ": " : "", text);
-            state->program_status.value = status_buf;
+            program_status_fit(fitted, sizeof fitted, chrome_program_status_text(r),
+                               app->settings.program_status_width,
+                               app->settings.program_status_marquee,
+                               SDL_GetTicks() - r->message_since_ms);
+            if (icon) {
+                /* "icon " for $symbol, then the message for $value. */
+                int n = snprintf(status_buf, status_cap, "%s ", icon);
+
+                state->program_status.symbol = status_buf;
+                snprintf(status_buf + n + 1, status_cap - (size_t)n - 1, "%s", fitted);
+                state->program_status.value = status_buf + n + 1;
+            } else {
+                snprintf(status_buf, status_cap, "%s%s%s", app_name,
+                         app_name[0] ? ": " : "", fitted);
+                state->program_status.value = status_buf;
+            }
             if (r->state == PROGRAM_STATUS_BLOCKED)
                 state->program_status.style = &m->parsed_warning;
             else if (r->state == PROGRAM_STATUS_ERROR)
@@ -1628,7 +1671,7 @@ static void statusbar_draw_bar(App *app, const StatusbarView *view,
     char dur_buf[64];
     char time_buf[64];
     char cava_buf[512];
-    char status_buf[PROGRAM_STATUS_APP_MAX + PROGRAM_STATUS_MESSAGE_MAX + 8];
+    char status_buf[1280];
     SDL_Rect old_clip;
     SDL_Rect clip = { 0, top, pixel_width, height };
     bool had_clip;
@@ -1835,6 +1878,17 @@ void chrome_statusbar_tick(App *app)
             app->busy_frame_index =
                 (app->busy_frame_index + 1) % app->busy_frame_count;
             redraw = true;
+        }
+        /* IP-101: a long $program_status message scrolls; redraw only when
+         * it moves (every PROGRAM_STATUS_STEP_MS, never while it holds). */
+        if ((bottom && statusbar_uses_module(&app->statusbar, STATUSBAR_PROGRAM_STATUS)) ||
+            (top && statusbar_uses_module(&app->top_bar, STATUSBAR_PROGRAM_STATUS))) {
+            int offset = program_status_scroll_offset(app, s);
+
+            if (offset != app->program_status_offset) {
+                app->program_status_offset = offset;
+                redraw = true;
+            }
         }
 
         now = time(NULL);

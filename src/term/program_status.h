@@ -55,6 +55,7 @@ typedef struct ProgramStatusRecord {
     int8_t   progress;                        /* 0..100, or -1             */
     uint64_t updated;                         /* sequence, for eviction    */
     uint64_t updated_ms;                      /* caller's clock            */
+    uint64_t message_since_ms;                /* when message last changed */
 } ProgramStatusRecord;
 
 typedef struct ProgramStatus {
@@ -106,6 +107,23 @@ const char *program_status_kind_name(uint8_t kind);
  * control, bidi and zero-width characters and invalid bytes, and cutting on
  * a character boundary. Returns the bytes written. */
 size_t program_status_sanitize(char *dst, size_t cap, const char *src, size_t len);
+
+/* Display helpers for $program_status. A long message either scrolls right
+ * to left (marquee): it holds still for PROGRAM_STATUS_HOLD_MS, then moves
+ * one column every PROGRAM_STATUS_STEP_MS, with a gap before it repeats; or
+ * it is cut with an ellipsis. Columns are counted per character. */
+#define PROGRAM_STATUS_HOLD_MS 1500
+#define PROGRAM_STATUS_STEP_MS 180
+#define PROGRAM_STATUS_GAP     3
+
+int program_status_columns(const char *text);
+
+/* The scroll offset in columns after `elapsed_ms`, 0 while holding. */
+int program_status_marquee_offset(uint64_t elapsed_ms, int text_columns);
+
+/* Write `text` fitted to `width` columns (0 = no limit) into `dst`. */
+void program_status_fit(char *dst, size_t cap, const char *text, int width,
+                        bool marquee, uint64_t elapsed_ms);
 
 /* Self tests; returns the failure count. */
 int program_status_selftest(void);

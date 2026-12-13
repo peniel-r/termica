@@ -127,6 +127,9 @@ bool program_status_put(ProgramStatus *ps, const char *id, size_t id_len,
     next.updated_ms = now_ms;
 
     index = find_record(ps, next.id);
+    next.message_since_ms = index >= 0 &&
+            strcmp(ps->records[index].message, next.message) == 0
+        ? ps->records[index].message_since_ms : now_ms;
     if (index < 0 || ps->records[index].state != state) {
         if (state == PROGRAM_STATUS_DONE || state == PROGRAM_STATUS_BLOCKED ||
             state == PROGRAM_STATUS_ERROR)
@@ -288,5 +291,88 @@ const char *program_status_kind_name(uint8_t kind)
     case PROGRAM_STATUS_KIND_QUESTION:   return "question";
     case PROGRAM_STATUS_KIND_AUTH:       return "auth";
     default:                             return nullptr;
+    }
+}
+
+int program_status_columns(const char *text)
+{
+    int columns = 0;
+
+    for (const unsigned char *p = (const unsigned char *)text; p && *p; p++)
+        if ((*p & 0xC0) != 0x80)
+            columns++;
+    return columns;
+}
+
+int program_status_marquee_offset(uint64_t elapsed_ms, int text_columns)
+{
+    uint64_t loop = (uint64_t)text_columns + PROGRAM_STATUS_GAP;
+    uint64_t cycle = PROGRAM_STATUS_HOLD_MS + loop * PROGRAM_STATUS_STEP_MS;
+    uint64_t t = elapsed_ms % cycle;
+
+    if (t < PROGRAM_STATUS_HOLD_MS)
+        return 0;
+    return (int)((t - PROGRAM_STATUS_HOLD_MS) / PROGRAM_STATUS_STEP_MS);
+}
+
+/* Byte offset of character `n` in `text` (the end when it is shorter). */
+static size_t char_offset(const char *text, int n)
+{
+    size_t i = 0;
+
+    while (text[i] && n > 0) {
+        i++;
+        while ((text[i] & 0xC0) == 0x80)
+            i++;
+        n--;
+    }
+    return i;
+}
+
+static void append(char *dst, size_t cap, size_t *used, const char *src, size_t len)
+{
+    if (*used + len >= cap)
+        len = cap - 1 - *used;
+    memcpy(dst + *used, src, len);
+    *used += len;
+    dst[*used] = '\0';
+}
+
+void program_status_fit(char *dst, size_t cap, const char *text, int width,
+                        bool marquee, uint64_t elapsed_ms)
+{
+    int columns = program_status_columns(text);
+    size_t used = 0;
+
+    if (!dst || cap == 0)
+        return;
+    dst[0] = '\0';
+    if (!text)
+        return;
+    if (width <= 0 || columns <= width) {
+        append(dst, cap, &used, text, strlen(text));
+        return;
+    }
+    if (!marquee) {
+        append(dst, cap, &used, text, char_offset(text, width - 1));
+        append(dst, cap, &used, "\xE2\x80\xA6", 3);   /* … */
+        return;
+    }
+    /* A window of `width` characters over text, gap, text, ... */
+    {
+        int loop = columns + PROGRAM_STATUS_GAP;
+        int start = program_status_marquee_offset(elapsed_ms, columns) % loop;
+
+        for (int k = 0; k < width; k++) {
+            int pos = (start + k) % loop;
+
+            if (pos >= columns) {
+                append(dst, cap, &used, " ", 1);
+            } else {
+                size_t from = char_offset(text, pos);
+                size_t to = char_offset(text, pos + 1);
+                append(dst, cap, &used, text + from, to - from);
+            }
+        }
     }
 }

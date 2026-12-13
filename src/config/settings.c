@@ -36,6 +36,8 @@ void settings_default(Settings *settings)
         .top_bar          = false,
         .copy_on_select   = false,
     .program_status_notifications = true,
+    .program_status_width = 32,
+    .program_status_marquee = true,
         .shell            = SETTINGS_SHELL_AUTO,
         .osc52            = SETTINGS_OSC52_DENY,
         .notifications    = SETTINGS_OSC52_DENY,
@@ -250,7 +252,12 @@ unsigned settings_diff(const Settings *old, const Settings *next)
         old->pane_radius != next->pane_radius ||
         old->panel_radius != next->panel_radius ||
         old->statusbar != next->statusbar ||
-        old->top_bar != next->top_bar)
+        old->top_bar != next->top_bar ||
+        old->program_status_width != next->program_status_width ||
+        old->program_status_marquee != next->program_status_marquee ||
+        old->program_status_icon_count != next->program_status_icon_count ||
+        memcmp(old->program_status_icons, next->program_status_icons,
+               sizeof old->program_status_icons) != 0)
         diff |= SETTINGS_DIFF_WINDOW;
     if (old->copy_on_select != next->copy_on_select ||
         old->shell != next->shell ||
@@ -478,4 +485,42 @@ const char *settings_appearance_theme(const Settings *settings, bool light)
 {
     const char *name = light ? settings->theme_light : settings->theme_dark;
     return name[0] ? name : (light ? "light" : "dark");
+}
+
+/* Nerd Font icons for common programs that report OSC 7501 status. Every
+ * glyph is present in the bundled Lilex Nerd Font. */
+static const struct { const char *app; const char *icon; } builtin_app_icons[] = {
+    { "cargo",       "" }, { "rustc",      "" },
+    { "npm",         "" }, { "pnpm",       "" },
+    { "node",        "" }, { "yarn",       "" },
+    { "docker",      "" }, { "podman",     "" },
+    { "git",         "" }, { "go",         "" },
+    { "python",      "" }, { "pip",        "" },
+    { "uv",          "" }, { "pytest",     "" },
+    { "java",        "" }, { "gradle",     "" },
+    { "mvn",         "" }, { "zig",        "" },
+    { "brew",        "" }, { "terraform",  "\U000F1062" },
+    { "tofu",        "\U000F1062" }, { "kubectl", "\U000F10FE" },
+    { "helm",        "\U000F10FE" }, { "dotnet",  "\U000F0AAE" },
+    { "msbuild",     "\U000F0AAE" }, { "code",    "" },
+    { "make",        "" }, { "cmake",      "" },
+    { "ninja",       "" }, { "just",       "" },
+    { "claude-code", "\U000F06A9" }, { "claude", "\U000F06A9" },
+    { "codex",       "\U000F06A9" }, { "gemini", "\U000F06A9" },
+    { "aider",       "\U000F06A9" }, { "opencode", "\U000F06A9" },
+    { "copilot",     "" }, { "demo",       "\U000F0093" },
+};
+
+const char *settings_program_status_icon(const Settings *settings, const char *app)
+{
+    if (!app || !app[0])
+        return nullptr;
+    for (int i = 0; settings && i < settings->program_status_icon_count; i++)
+        if (strcmp(settings->program_status_icons[i].app, app) == 0)
+            return settings->program_status_icons[i].icon[0]
+                 ? settings->program_status_icons[i].icon : nullptr;
+    for (size_t i = 0; i < SDL_arraysize(builtin_app_icons); i++)
+        if (strcmp(builtin_app_icons[i].app, app) == 0)
+            return builtin_app_icons[i].icon;
+    return nullptr;
 }

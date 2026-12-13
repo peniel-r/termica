@@ -37,6 +37,13 @@ function termica.config_builder()
       cwd = "",
       env = {},
     },
+    -- $program_status in the bars: icons replace app names, long messages
+    -- scroll within width columns (0 = no limit).
+    program_status = {
+      icons = {},
+      width = 32,
+      marquee = true,
+    },
     theme = "",
     colors = {
       scheme = "dark",

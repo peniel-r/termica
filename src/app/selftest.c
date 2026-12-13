@@ -1060,6 +1060,33 @@ static void test_settings(void)
               !eval_lua_settings(&settings,
                   "return { terminal = { program_status_notifications = 1 } }\n"),
               "program status notifications default on, parse, and need a boolean");
+        check(defaults.program_status_width == 32 && defaults.program_status_marquee &&
+              strcmp(settings_program_status_icon(&defaults, "cargo"), "") == 0 &&
+              settings_program_status_icon(&defaults, "unknown-tool") == nullptr,
+              "program status display defaults: 32 columns, marquee, built-in icons");
+        check(eval_lua_settings(&settings,
+                  "local c = require('termica').config_builder()\n"
+                  "c.program_status.icons.cargo = 'R'\n"
+                  "c.program_status.icons['my-agent'] = 'A'\n"
+                  "c.program_status.icons.docker = ''\n"
+                  "c.program_status.width = 20\n"
+                  "c.program_status.marquee = false\n"
+                  "return c\n") &&
+              settings.program_status_width == 20 && !settings.program_status_marquee &&
+              strcmp(settings_program_status_icon(&settings, "cargo"), "R") == 0 &&
+              strcmp(settings_program_status_icon(&settings, "my-agent"), "A") == 0 &&
+              settings_program_status_icon(&settings, "docker") == nullptr &&
+              strcmp(settings_program_status_icon(&settings, "git"), "") == 0,
+              "program_status icons override the built-ins; an empty icon shows the name");
+        check(!eval_lua_settings(&settings, "return { program_status = { width = -1 } }\n") &&
+              !eval_lua_settings(&settings, "return { program_status = { width = 2.5 } }\n") &&
+              !eval_lua_settings(&settings, "return { program_status = { marquee = 'yes' } }\n") &&
+              !eval_lua_settings(&settings,
+                  "return { program_status = { icons = { ['bad name'] = 'x' } } }\n") &&
+              !eval_lua_settings(&settings,
+                  "return { program_status = { icons = { cargo = 7 } } }\n") &&
+              !eval_lua_settings(&settings, "return { program_status = { speed = 1 } }\n"),
+              "bad program_status settings are refused");
     }
 
     check(eval_lua_settings(&settings,

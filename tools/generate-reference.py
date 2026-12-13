@@ -63,10 +63,11 @@ def settings_reference(settings, lua_engine, header):
         'window': ['opacity', 'corner_radius', 'backdrop', 'decoration', 'title_bar', 'tab_bar',
                    'pane_cards', 'pane_gap', 'pane_padding', 'pane_radius', 'panel_radius', 'statusbar', 'top_bar'],
         'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'program_status_notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines', 'ipc', 'ipc_path', 'copilot_host', 'copilot_poll_seconds'],
+        'program_status': ['icons', 'width', 'marquee'],
         'colors': ['scheme', 'palette', 'foreground', 'background', 'cursor', 'accent', 'selection_foreground', 'selection_fg', 'selection_background', 'selection_bg'],
     }
     extract_tbl = function(lua_engine, 'extract_config_table')
-    dispatched = set(re.findall(r'"(font|window|terminal|colors|keys)"', extract_tbl))
+    dispatched = set(re.findall(r'"(font|window|terminal|program_status|colors|keys)"', extract_tbl))
     if dispatched != set(tables) | {'keys'}:
         raise ValueError('settings table dispatch changed; update reference')
     for sec, expected in tables.items():
@@ -116,6 +117,9 @@ def settings_reference(settings, lua_engine, header):
         'terminal.ipc_path': (None, 'Optional custom IPC pipe/socket path; empty uses a per-instance default and writes the discovery file.'),
         'terminal.copilot_host': (None, 'GitHub Enterprise or GitHub.com hostname (e.g. `aptv.ghe.com`) to auto-run the background Copilot usage poller; empty disables auto-polling.'),
         'terminal.copilot_poll_seconds': ('copilot_poll_seconds', 'Integer from 15 to 86400; refresh interval in seconds for the managed Copilot usage poller.'),
+        'program_status.icons': ('icons', 'Table of up to 32 `app = "icon"` entries, usually one Nerd Font glyph each, shown before the message in place of the app name. They override the built-in icons (cargo, npm, node, docker, git, go, python, java, zig, brew, terraform, kubectl, dotnet, make, claude-code, codex, copilot and others); `""` shows the name instead. App names are the OSC 7501 `app` value: letters, digits, `_ . + -`, at most 32.'),
+        'program_status.width': ('program_status_width', 'Integer from 0 to 200: the most columns the message takes in `$program_status`; `0` means no limit.'),
+        'program_status.marquee': ('program_status_marquee', 'Boolean; a longer message scrolls from right to left (holding 1.5 s at the start). `false` cuts it with an ellipsis instead.'),
         'colors.scheme': ('preset', 'Theme name (from `themes/*.toml`) or built-in preset (`dark`, `default`, `light`); applied before individual overrides.'),
         'colors.palette': ('preset', 'Array of up to 16 `#RRGGBB` strings in ANSI order; entries override the scheme.'),
         'colors.foreground': ('preset', 'Default foreground; `#RRGGBB`.'),
@@ -150,6 +154,8 @@ def settings_reference(settings, lua_engine, header):
             return code(preset + ' preset')
         if field == 'font':
             return code('""')
+        if field == 'icons':
+            return code('{}') + ' (built-in icons)'
         assignment = require(r'\.' + field + r'\s*=\s*([^,\n]+)', init, 'default ' + field).group(1).strip()
         if assignment in constants:
             assignment = constants[assignment]
@@ -308,7 +314,7 @@ def statusbar_reference(status, header):
         if name == 'copilot':
             lines.extend(['Remaining GitHub Enterprise / Copilot quota read from the local JSON snapshot written by `integrations/copilot/ghe-usage-poll.ps1` (or `.sh`) every 5 seconds when `$copilot` is present in a visible bar. Supports `$value`, `$free`, `$used`, `$total`, and `$percentage`, falling back to the active tab\'s `COPILOT_BUDGET` user variable. `path` defaults to `%APPDATA%\\termica\\integrations\\copilot\\copilot-usage.json` (or `~/.config/termica/integrations/copilot/copilot-usage.json`).', ''])
         if name == 'program_status':
-            lines.extend(['The active pane\'s most urgent program status record (OSC 7501): blocked, then error, working, done and idle, newest first. `$value` is `app: message`, falling back to the title and then the state word. Empty when the pane has no records.', ''])
+            lines.extend(['The active pane\'s most urgent program status record (OSC 7501): blocked, then error, working, done and idle, newest first. `$symbol` is the app\'s icon followed by a space (see `config.program_status.icons`) and `$value` the message, falling back to the title and then the state word; an app without an icon shows as `app: message`. The message is fitted to `config.program_status.width` columns and scrolls when longer. Empty when the pane has no records.', ''])
         per_module = {
             ('program_status', 'style_warning'): 'Style applied while the record is `blocked`.',
             ('program_status', 'style_critical'): 'Style applied when the record is `error`.',

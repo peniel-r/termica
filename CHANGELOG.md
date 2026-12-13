@@ -17,7 +17,11 @@ comes from `.version` in `build.zig.zon`.
   focused, blocked and error reports show a desktop notification naming the
   tab (`terminal.program_status_notifications = false` turns it off). Lua:
   `termica.on("program-status-changed", ...)` and `pane:program_status()`.
-  `tools/program-status-demo.ps1` shows every state.
+  `tools/program-status-demo.ps1` shows every state. Common programs show a
+  Nerd Font icon instead of their name (set your own with
+  `config.program_status.icons`), and messages longer than
+  `config.program_status.width` (32 columns) scroll from right to left
+  (`marquee = false` cuts them instead).
 
 ### Fixed
 

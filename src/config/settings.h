@@ -84,6 +84,14 @@ typedef enum SettingsDecoration : uint8_t {
     SETTINGS_DECORATION_NATIVE        /* the Windows title bar     */
 } SettingsDecoration;
 
+/* A per-app icon for program status reports (IP-101), from
+ * config.program_status.icons. An empty icon shows the app's name. */
+#define SETTINGS_APP_ICONS_MAX 32
+typedef struct SettingsAppIcon {
+    char app[33];      /* the OSC 7501 app, [A-Za-z0-9_.+-]{1,32} */
+    char icon[16];     /* UTF-8, usually one Nerd Font glyph      */
+} SettingsAppIcon;
+
 typedef struct Settings {
     char           font[512];        /* empty = the built-in Lilex Nerd Font     */
     float          point_size;       /* default 11                               */
@@ -108,6 +116,12 @@ typedef struct Settings {
     SettingsOsc52  osc52;            /* default deny                             */
     SettingsOsc52  notifications;    /* OSC 9/777 policy, default deny           */
     bool           program_status_notifications; /* OSC 7501, default true */
+    /* $program_status display: icons over the built-in table, message width
+     * in columns (0 = no limit) and whether longer text scrolls. */
+    SettingsAppIcon program_status_icons[SETTINGS_APP_ICONS_MAX];
+    int            program_status_icon_count;
+    int            program_status_width;     /* default 32 */
+    bool           program_status_marquee;   /* default true */
     SettingsBell   bell;             /* default visual                           */
     SettingsCursor cursor_shape;     /* default auto: follow the program         */
     int            scrollback_lines; /* 0..SETTINGS_SCROLLBACK_MAX               */
@@ -140,6 +154,10 @@ unsigned settings_diff(const Settings *old, const Settings *next);
 
 /* IP-007: the theme name a light/dark pair uses for an appearance. */
 const char *settings_appearance_theme(const Settings *settings, bool light);
+
+/* IP-101: the icon for a program status app: config.program_status.icons
+ * first, then the built-in table. nullptr shows the name instead. */
+const char *settings_program_status_icon(const Settings *settings, const char *app);
 
 /* Shared string <-> enum parsers used by Lua config and UI overrides. */
 bool settings_parse_backdrop(const char *str, int *out);
