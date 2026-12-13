@@ -46,7 +46,16 @@ comes from `.version` in `build.zig.zon`.
   the line when it is installed, else in their default app. Folders open in
   the file manager. Network (`\\server\share`) and device paths are refused,
   and so are programs and scripts unless an editor is set; a toast says why.
-- Command blocks (IP-102). With shell integration, every command becomes a
+- Project workspaces (IP-201). A `.termica.toml` in a project folder
+  describes its tabs and splits (each with a folder and an optional startup
+  command), environment variables and a theme. When a pane enters the
+  folder, termica shows everything the file would do and asks first; a
+  trusted project opens as its own workspace, and entering it again
+  switches back. Trust is tied to the file's content, so a changed file
+  asks again; "Trust folder and below" covers subfolders. Mistakes in the
+  file show as a notification and never block anything. Answers live in
+  `trusted_projects.toml`; `revoke_project_trust` forgets the current
+  project's. See [docs/projects.md](docs/projects.md).- Command blocks (IP-102). With shell integration, every command becomes a
   block: a thin bar left of the prompt shows whether it is running (blue),
   succeeded (green) or failed (red). Hovering a block shows buttons to copy
   its command, its output or both, run it again, or fold its output into

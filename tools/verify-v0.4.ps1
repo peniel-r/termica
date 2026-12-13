@@ -711,6 +711,155 @@ try {
         $null = Invoke-Action 'close_tab'
     }
 
+    # ------------------------------------------------------------- IP-201 --
+    if (Want 'IP-201') {
+        Start-Section 'IP-201' 'project workspaces'
+        $Projects = Join-Path $OutDir 'projects'
+        $Proj = Join-Path $Projects 'proj'
+        $Bad = Join-Path $Projects 'bad'
+        $Never = Join-Path $Projects 'never'
+        $Outside = Join-Path $Projects 'outside'
+        foreach ($d in $Proj, (Join-Path $Proj 'sub'), $Bad, $Never, $Outside) { $null = New-Item -ItemType Directory -Force $d }
+        $TrustFile = Join-Path $ConfigDir 'trusted_projects.toml'
+        $null = New-TestTab
+        $startScheme = (Get-State).project.scheme
+        $theme = if ($startScheme -eq 'dark') { 'light' } else { 'dark' }
+        $ProjFile = Join-Path $Proj '.termica.toml'
+        Set-Content -Encoding utf8 $ProjFile @"
+version = 1
+name = "verify-proj"
+theme = "$theme"
+[env]
+VERIFY_PROJECT = "yes"
+[[tabs]]
+title = "main"
+run = "Write-Output started-`$env:VERIFY_PROJECT"
+[[tabs.panes]]
+split = "down"
+cwd = "sub"
+[[tabs]]
+title = "second"
+cwd = "sub"
+"@
+        Set-Content -Encoding utf8 (Join-Path $Bad '.termica.toml') "version = 1`nbogus = 1"
+        Set-Content -Encoding utf8 (Join-Path $Never '.termica.toml') "version = 1`nname = `"never-proj`""
+        function Get-Project { (Get-State).project }
+        function Get-Workspaces { @((Get-State).workspaces) }
+        function Enter-Dir([string] $Dir) {
+            Send-Shell "Set-Location -LiteralPath '$Dir'"
+            Wait-Until { (Get-ActivePane).cwd -eq $Dir -or (Get-Project).prompt_count -gt $script:prompts } 10000 "the shell in $Dir" | Out-Null
+            Start-Sleep -Milliseconds 400
+        }
+        function Leave-Project {
+            Send-Shell "Set-Location -LiteralPath '$Outside'"
+            Wait-Until { (Get-ActivePane).cwd -eq $Outside } 10000 'the shell outside' | Out-Null
+            Start-Sleep -Milliseconds 200
+        }
+        $script:prompts = (Get-Project).prompt_count
+        $wsBefore = (Get-Workspaces).Count
+
+        Test-Case 'entering a project asks first, showing the folder, variables and commands' {
+            $null = Invoke-Termica 'automation_project_answer' @{ answer = 'not_now' }
+            Enter-Dir $Proj
+            $p = Get-Project
+            $text = $p.last_prompt
+            @(($p.prompt_count -eq $script:prompts + 1 -and $text.Contains($Proj) -and $text.Contains('VERIFY_PROJECT=yes') -and
+                $text.Contains('runs: Write-Output started-$env:VERIFY_PROJECT') -and $text.Contains('split down, in sub')),
+              "prompts $($p.prompt_count); text: $($text -replace "`n", ' | ')")
+        }
+        Test-Case 'declining leaves the current shell and workspace unchanged' {
+            $ws = Get-Workspaces
+            @(($ws.Count -eq $wsBefore -and (Get-ActivePane).cwd -eq $Proj), "workspaces $($ws.Count), was $wsBefore")
+        }
+        Test-Case '"not now" does not ask again for the same file' {
+            $script:prompts = (Get-Project).prompt_count
+            Leave-Project
+            Enter-Dir $Proj
+            @(((Get-Project).prompt_count -eq $script:prompts), "prompts $((Get-Project).prompt_count)")
+        }
+        Test-Case 'trusting opens the project as its own workspace with its tabs and splits' {
+            Leave-Project
+            Add-Content -Encoding utf8 $ProjFile '# edited'
+            $script:prompts = (Get-Project).prompt_count
+            $null = Invoke-Termica 'automation_project_answer' @{ answer = 'trust' }
+            Send-Shell "Set-Location -LiteralPath '$Proj'"
+            $ws = Wait-Until { Get-Workspaces | Where-Object { $_.name -eq 'verify-proj' } } 10000 'the project workspace'
+            Start-Sleep -Milliseconds 300
+            $state = Get-State
+            $panes = @($state.panes | Where-Object { $_.tab_id -eq (Get-ActivePane).tab_id })
+            @(($ws.active -and $ws.tab_count -eq 2 -and $ws.project -eq $Proj -and $panes.Count -eq 2),
+              "active=$($ws.active) tabs=$($ws.tab_count) project='$($ws.project)' panes in tab=$($panes.Count)")
+        }
+        Test-Case 'the startup command runs at the first prompt with the project environment' {
+            $text = Wait-Until { $t = Read-Screen; if ($t -match 'started-yes') { $t } } 15000 'started-yes on screen'
+            $true
+        }
+        Test-Case 'a split pane starts in its folder inside the project' {
+            $sub = Join-Path $Proj 'sub'
+            $p = Wait-Until { (Get-State).panes | Where-Object { $_.cwd -eq $sub } | Select-Object -First 1 } 15000 'a pane in sub'
+            @([bool]$p, "pane $($p.id) in $($p.cwd)")
+        }
+        Test-Case 'the project theme shows in its workspace and is restored outside it' {
+            $inside = Get-Project
+            $null = Invoke-Action 'prev_workspace'
+            Start-Sleep -Milliseconds 200
+            $outside = Get-Project
+            @(($inside.theme_active -and $inside.scheme -eq $theme -and -not $outside.theme_active -and $outside.scheme -eq $startScheme),
+              "inside '$($inside.scheme)' active=$($inside.theme_active); outside '$($outside.scheme)' active=$($outside.theme_active)")
+        }
+        Add-Shot 'ip201-outside' 'Back in the first workspace: the original theme'
+        Test-Case 'entering the project again switches to its workspace without asking' {
+            $script:prompts = (Get-Project).prompt_count
+            $count = (Get-Workspaces).Count
+            Send-Shell "Set-Location -LiteralPath '$(Join-Path $Proj 'sub')'"
+            $ws = Wait-Until { Get-Workspaces | Where-Object { $_.name -eq 'verify-proj' -and $_.active } } 10000 'the switch'
+            @(((Get-Project).prompt_count -eq $script:prompts -and (Get-Workspaces).Count -eq $count), "workspaces $((Get-Workspaces).Count), prompts $((Get-Project).prompt_count)")
+        }
+        Add-Shot 'ip201-project' 'The project workspace with its theme'
+        Test-Case 'the trust store records the folder and the file hash' {
+            $t = Get-Content -Raw $TrustFile
+            $hash = (Get-FileHash $ProjFile -Algorithm SHA256).Hash.ToLowerInvariant()
+            @(($t.Contains($Proj.Replace('\', '\\')) -and $t.Contains($hash) -and $t.Contains('decision = "trust"')), $t)
+        }
+        Test-Case 'a changed file asks again before applying' {
+            $null = Invoke-Action 'prev_workspace'
+            Leave-Project
+            Add-Content -Encoding utf8 $ProjFile '# changed again'
+            $script:prompts = (Get-Project).prompt_count
+            $null = Invoke-Termica 'automation_project_answer' @{ answer = 'not_now' }
+            Enter-Dir $Proj
+            $p = Get-Project
+            @(($p.prompt_count -eq $script:prompts + 1 -and $p.last_prompt.Contains('has changed')), "prompts $($p.prompt_count): $(($p.last_prompt -split "`n")[0])")
+        }
+        Test-Case 'revoke_project_trust forgets the folder and releases its workspace' {
+            $null = Invoke-Action 'next_workspace'
+            Start-Sleep -Milliseconds 200
+            $null = Invoke-Action 'revoke_project_trust'
+            Start-Sleep -Milliseconds 200
+            $ws = Get-Workspaces | Where-Object name -eq 'verify-proj'
+            $t = Get-Content -Raw $TrustFile
+            @((-not $t.Contains($Proj.Replace('\', '\\')) -and $ws.project -eq '' -and -not (Get-Project).theme_active),
+              "project='$($ws.project)' theme_active=$((Get-Project).theme_active)")
+        }
+        Test-Case 'a malformed file shows a toast naming the problem and applies nothing' {
+            $null = Invoke-Action 'prev_workspace'
+            $script:prompts = (Get-Project).prompt_count
+            Enter-Dir $Bad
+            $toast = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match 'bogus' } | Select-Object -First 1 } 4000 'the toast'
+            @(($toast.text -match "line 2: unknown key 'bogus'" -and (Get-Project).prompt_count -eq $script:prompts), $toast.text)
+        }
+        Test-Case '"never" is remembered and the folder is not asked about again' {
+            $null = Invoke-Termica 'automation_project_answer' @{ answer = 'never' }
+            Enter-Dir $Never
+            $after = (Get-Project).prompt_count
+            Leave-Project
+            Enter-Dir $Never
+            $t = Get-Content -Raw $TrustFile
+            @(((Get-Project).prompt_count -eq $after -and $t.Contains('decision = "never"') -and -not (Get-Workspaces | Where-Object name -eq 'never-proj')),
+              "prompts $after -> $((Get-Project).prompt_count)")
+        }
+    }
+
 } finally {
     if ($Proc -and -not $KeepOpen -and -not $Proc.HasExited) {
         Stop-Process -Id $Proc.Id -Force -ErrorAction SilentlyContinue

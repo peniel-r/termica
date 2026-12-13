@@ -355,10 +355,42 @@ static Session *create_session(App *app, uint16_t cols, uint16_t rows)
 static void spawn_session(App *app, Pane *pane, const SessionSpawnOptions *opts)
 {
     SessionSpawnOptions effective = {0};
+    SettingsEnv merged[SETTINGS_MAX_ENV];
     if (opts)
         effective = *opts;
     if (!effective.ipc_path && app->ipc)
         effective.ipc_path = ipc_path(app->ipc);
+    /* IP-201: a pane in a project's workspace gets the project's env, under
+     * any env of its own (a duplicated tab's profile). */
+    {
+        uint32_t ws_id = 0;
+        for (int w = 0; w < app->layout.workspace_count && !ws_id; w++) {
+            Workspace *ws = app->layout.workspaces[w];
+            for (int t = 0; t < ws->tab_count && !ws_id; t++) {
+                Pane *members[LAYOUT_MAX_PANES];
+                int n = layout_collect_tab_panes(&app->layout, ws->tabs[t], members,
+                                                 LAYOUT_MAX_PANES);
+                for (int i = 0; i < n; i++)
+                    if (members[i] == pane)
+                        ws_id = ws->id;
+            }
+        }
+        int count = ws_id ? project_ui_env(app, ws_id, merged, SETTINGS_MAX_ENV) : 0;
+        if (count > 0) {
+            for (int i = 0; i < effective.env_count; i++) {
+                int j = 0;
+                while (j < count && strcmp(merged[j].key, effective.env[i].key) != 0)
+                    j++;
+                if (j == count && count == SETTINGS_MAX_ENV)
+                    continue;
+                merged[j] = effective.env[i];
+                if (j == count)
+                    count++;
+            }
+            effective.env = merged;
+            effective.env_count = count;
+        }
+    }
     session_spawn_shell_ex(pane->session, &app->settings, &effective,
                            pane->session->term.columns, pane->session->term.rows,
                            on_pty_output, app);
@@ -374,7 +406,19 @@ static void focus_changed(App *app)
     invalidate_lua_tab_titles(app);
     app_refit_layout(app);
     refresh_git_for_active(app);
+    project_ui_workspace_changed(app);
     lua_engine_emit_pane_focus_changed(app->lua, app, s);
+}
+
+static void send_mux_layout(App *app);
+
+void app_refresh_focus(App *app)
+{
+    app->drag_divider = NULL;
+    app->tab_hover = -1;
+    input_autoscroll_start(app, 0);
+    focus_changed(app);
+    send_mux_layout(app);
 }
 
 static void poll_mux(App *app);
@@ -701,7 +745,7 @@ void app_next_tab(App *app, int delta)
     app_switch_tab(app, next);
 }
 
-bool app_split_pane(App *app, SplitDir direction)
+bool app_split_pane_ex(App *app, SplitDir direction, const SessionSpawnOptions *with)
 {
     Tab *tab = layout_active_tab(&app->layout);
     Session *current = app_active_session(app);
@@ -729,8 +773,15 @@ bool app_split_pane(App *app, SplitDir direction)
     s->tab_id = tab->id;
     focus_changed(app);
     SessionSpawnOptions opts = { .cwd = term_pwd(&current->term) };
+    if (with)
+        opts = *with;
     spawn_session(app, pane, &opts);
     return true;
+}
+
+bool app_split_pane(App *app, SplitDir direction)
+{
+    return app_split_pane_ex(app, direction, NULL);
 }
 
 static void close_pane(App *app, uint32_t id)
@@ -1181,16 +1232,24 @@ static bool load_and_show_theme(App *app, const char *name, bool save,
     if (!theme_load(name, &next_colors, &meta, error, error_cap))
         return false;
 
-    app->settings.colors = next_colors;
-    for (i = 0; i < app->layout.pane_count; i++)
+    (void)i;
+    app_show_colors(app, &next_colors);
+    if (save) {
+        ui_settings_save(app, "theme");
+        project_ui_theme_chosen(app);
+    }
+    return true;
+}
+
+void app_show_colors(App *app, const ColorScheme *colors)
+{
+    app->settings.colors = *colors;
+    for (int i = 0; i < app->layout.pane_count; i++)
         term_set_colors(&app->layout.panes[i]->session->term, &app->settings.colors);
     render_invalidate(app);
     if (app->lua_render)
         lua_render_invalidate(app->lua_render);
-    if (save)
-        ui_settings_save(app, "theme");
     app->needs_redraw = true;
-    return true;
 }
 
 bool app_apply_theme(App *app, const char *name, char *error, size_t error_cap)
@@ -2709,6 +2768,7 @@ static bool sync_session_and_git(App *app)
         lua_engine_emit_pane_cwd_changed(app->lua, app, active,
                                          term_pwd(&active->term));
         palette_ui_note_directory(app, term_pwd(&active->term));
+        project_ui_directory(app, active, term_pwd(&active->term));
     }
     if (app->command_was_running && !active->term.command_running) {
         app->git_refresh_pending = true;
@@ -3015,6 +3075,7 @@ int main(int argc, char **argv)
         if (app.mux && !app.mux_ready)
             continue;
         (void)sync_session_and_git(&app);
+        project_ui_tick(&app);
         ipc_pump(app.ipc, &app);
         {
             unsigned changes = config_watch_take(watch);
@@ -3176,6 +3237,7 @@ cleanup:
     resources_close(app.statusbar_runtime.resources);
     resources_close(app.top_bar_runtime.resources);
     SDL_free(app.resource_startup_directory);
+    project_ui_free(&app);
     layout_free(&app.layout, release_pane, NULL);
     closed_tabs_clear(&app.closed_tabs);
     drop_reset(&app.drop);

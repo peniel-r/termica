@@ -23,6 +23,7 @@
 #include "blocks_ui.h"
 #include "copy_motion.h"
 #include "palette.h"
+#include "project_ui.h"
 #include "panel.h"
 #include "session.h"
 #include "settings.h"
@@ -138,6 +139,7 @@ typedef struct App {
     int8_t           focus_override;  /* automation: -1 real, 0 or 1 forced */
     char             screenshot_path[512]; /* automation: save next frame */
     Palette          palette;              /* IP-103 command palette      */
+    ProjectUiState   project;              /* IP-201 project workspaces   */
     CopyModeState    copy_mode;            /* IP-105                      */
     HintState        hints;                /* IP-105                      */
     BlocksUiState    blocks_ui;            /* IP-102                      */
@@ -341,6 +343,12 @@ void app_next_tab(App *app, int delta);
 void app_toggle_tab_bar(App *app);
 void app_toggle_zen_mode(App *app);
 bool app_split_pane(App *app, SplitDir direction);
+/* The same, starting the new pane with `opts` (its folder, program, env). */
+bool app_split_pane_ex(App *app, SplitDir direction, const SessionSpawnOptions *opts);
+/* Show these colours without saving them (IP-201 project themes). */
+void app_show_colors(App *app, const ColorScheme *colors);
+/* After changing the active workspace, tab or pane directly. */
+void app_refresh_focus(App *app);
 void app_close_active_pane(App *app);
 
 /* User-initiated closes (IP-002). Each asks first when the panes it would

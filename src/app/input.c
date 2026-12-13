@@ -623,6 +623,10 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
         if (!repeat)
             blocks_ui_action(app, action);
         return true;
+    case KEY_ACTION_REVOKE_PROJECT_TRUST:
+        if (!repeat)
+            project_ui_revoke(app);
+        return true;
     case KEY_ACTION_LUA_CALLBACK:
         if (!repeat && app->lua) {
             char err[256] = "";

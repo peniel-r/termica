@@ -181,6 +181,7 @@ static const NamedAction ACTION_NAMES[] = {
     { "rerun_last_command", KEY_ACTION_RERUN_LAST_COMMAND, "Run the last command again" },
     { "fold_successful",  KEY_ACTION_FOLD_SUCCESSFUL, "Fold the output of successful commands" },
     { "unfold_all",       KEY_ACTION_UNFOLD_ALL, "Unfold all command output" },
+    { "revoke_project_trust", KEY_ACTION_REVOKE_PROJECT_TRUST, "Forget the trust answer for this project folder" },
 };
 static void fold_token(const char *text, size_t length, char *out,
                        size_t capacity)

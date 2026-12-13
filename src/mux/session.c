@@ -42,6 +42,8 @@ void session_free(Session *s)
     s->pty = NULL;
     search_free(&s->search);
     spawn_profile_free(&s->profile);
+    free(s->startup_input);
+    s->startup_input = NULL;
     term_free(&s->term);
 }
 
