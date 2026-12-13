@@ -38,6 +38,14 @@ comes from `.version` in `build.zig.zon`.
   query with `>` for actions, `#` for themes, `@` for tabs, workspaces and
   shells, or `/` for folders. Lua: `termica.palette.register{ label = ...,
   detail = ..., action = function(window, pane) ... end }`.
+- File path links (IP-104). Ctrl+click a file path in the terminal to open
+  it: `src/main.c:12:5`, `main.c(7,3)` (MSVC), `"C:\a b\run.py", line 9`
+  (Python), `~/x`, `.\x` and paths with spaces. Relative paths are read from
+  the shell's folder (OSC 7). Files open in `config.editor.command` (an
+  argument list with `{path}`, `{line}` and `{column}`), else in VS Code at
+  the line when it is installed, else in their default app. Folders open in
+  the file manager. Network (`\\server\share`) and device paths are refused,
+  and so are programs and scripts unless an editor is set; a toast says why.
 - Automation for testing (opt-in): with `TERMICA_AUTOMATION=1` in its
   environment, termica accepts `automation_*` IPC methods that send keys and
   pointer events through the normal input path, report UI state and save

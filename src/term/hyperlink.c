@@ -501,3 +501,98 @@ bool hyperlink_at(Term *term, int x, int y, Hyperlink *out)
     set_range(&grid, out, first, last);
     return true;
 }
+
+bool hyperlink_line_at(Term *term, int x, int y, LinkLine *out)
+{
+    GhosttyGridRef ref = { 0 };
+    GhosttyPoint point = { 0 };
+    GhosttyPointCoordinate screen;
+    GhosttyTerminalScrollbar bar;
+    LinkGrid grid;
+    LinkPosition pos;
+    size_t cells = 0, max_cells;
+    bool hover_set = false;
+
+    if (!term || !term->handle || !out || term->columns == 0 ||
+        x < 0 || y < 0 || x >= term->columns || y >= term->rows)
+        return false;
+    point.tag = GHOSTTY_POINT_TAG_VIEWPORT;
+    point.value.coordinate.x = (uint16_t)x;
+    point.value.coordinate.y = (uint32_t)y;
+    if (ghostty_terminal_grid_ref(term->handle, point, &ref) != GHOSTTY_SUCCESS ||
+        ghostty_terminal_point_from_grid_ref(term->handle, &ref,
+            GHOSTTY_POINT_TAG_SCREEN, &screen) != GHOSTTY_SUCCESS ||
+        ghostty_terminal_get(term->handle, GHOSTTY_TERMINAL_DATA_SCROLLBAR,
+                             &bar) != GHOSTTY_SUCCESS ||
+        bar.offset > UINT32_MAX || bar.total > UINT32_MAX)
+        return false;
+    grid.term = term;
+    grid.top = (uint32_t)bar.offset;
+    grid.total = (uint32_t)bar.total;
+    max_cells = LINK_LINE_MAX < UINT16_MAX ? LINK_LINE_MAX : UINT16_MAX;
+
+    /* Back to the first row of the wrapped line, within the cell budget. */
+    pos.x = 0;
+    pos.y = screen.y;
+    while (pos.y > 0 && row_wraps(&grid, pos.y - 1) &&
+           (size_t)(screen.y - pos.y + 2) * term->columns <= max_cells)
+        pos.y--;
+    out->start_y = (int)((int64_t)pos.y - grid.top);
+    out->columns = term->columns;
+    out->length = 0;
+    out->hover_byte = 0;
+
+    for (;;) {
+        GhosttyCellWide wide;
+        uint32_t cp;
+        uint32_t graphemes[32];
+        size_t grapheme_count = 0;
+
+        if (cells >= max_cells || !cell_info(&grid, pos, &ref, &cp, &wide))
+            break;
+        if (pos.x == screen.x && pos.y == screen.y) {
+            out->hover_byte = out->length;
+            hover_set = true;
+            /* A wide glyph's spacer belongs to the glyph before it. */
+            if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL && out->length) {
+                size_t b = out->length - 1;
+                while (b > 0 && ((unsigned char)out->text[b] & 0xC0) == 0x80)
+                    b--;
+                out->hover_byte = b;
+            }
+        }
+        if (wide != GHOSTTY_CELL_WIDE_SPACER_TAIL &&
+            wide != GHOSTTY_CELL_WIDE_SPACER_HEAD) {
+            if (cp == 0) {
+                graphemes[0] = ' ';
+                grapheme_count = 1;
+            } else if (ghostty_grid_ref_graphemes(&ref, graphemes,
+                           sizeof graphemes / sizeof graphemes[0],
+                           &grapheme_count) != GHOSTTY_SUCCESS || !grapheme_count) {
+                graphemes[0] = cp;
+                grapheme_count = 1;
+            }
+            for (size_t j = 0; j < grapheme_count; j++) {
+                char encoded[4];
+                size_t n = encode_utf8(graphemes[j], encoded);
+
+                if (out->length + n > LINK_LINE_MAX)
+                    goto done;
+                for (size_t k = 0; k < n; k++) {
+                    out->text[out->length] = encoded[k];
+                    out->byte_cell[out->length++] = (uint16_t)cells;
+                }
+            }
+        }
+        cells++;
+        if (!next(&grid, &pos))
+            break;
+    }
+done:
+    /* Trailing blanks are not text. */
+    while (out->length > 0 && out->text[out->length - 1] == ' ' &&
+           (!hover_set || out->length - 1 > out->hover_byte))
+        out->length--;
+    out->text[out->length] = '\0';
+    return hover_set && out->hover_byte < out->length;
+}

@@ -23,6 +23,22 @@ typedef struct Hyperlink {
  * switch. Does not change terminal selection or mouse tracking. */
 bool hyperlink_at(Term *term, int x, int y, Hyperlink *out);
 
+/* IP-104: the logical (soft-wrapped) line through viewport cell (x, y) as
+ * UTF-8, with each byte's cell offset from the line's first cell. Cell n is
+ * at column n % columns of viewport row start_y + n / columns. Empty cells
+ * read as spaces. */
+#define LINK_LINE_MAX 4096
+typedef struct LinkLine {
+    char     text[LINK_LINE_MAX + 1];
+    uint16_t byte_cell[LINK_LINE_MAX];
+    size_t   length;
+    size_t   hover_byte;
+    int      start_y;
+    int      columns;
+} LinkLine;
+
+bool hyperlink_line_at(Term *term, int x, int y, LinkLine *out);
+
 /* Test a viewport cell against the inclusive link range. */
 bool hyperlink_contains(const Hyperlink *link, int x, int y);
 

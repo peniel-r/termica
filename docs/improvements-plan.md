@@ -604,7 +604,10 @@ The items above stay as written; these choices fill in what they left open.
   its own overlay and is listed in it.
 - **IP-104 paths.** A pure `pathlink` scanner reads the logical line under
   the pointer (with wrapped rows) and proposes candidates, longest first;
-  `fs_worker` picks the first that exists. Forms: `C:\a\b.c`, `C:/a/b.c`,
+  a short-lived background thread picks the first that exists (built: the
+  Lua-owned `fs_worker` queue only lists folders, so the check runs on its
+  own thread and posts `APP_EVENT_PATH_PROBE`). Ctrl+click only; hover does
+  not probe. Forms: `C:\a\b.c`, `C:/a/b.c`,
   `.\x`, `..\x`, `~\x`, `src\x.c`, `src/x.c`, bare `x.c` before `:line`,
   each with `:line`, `:line:col` or MSVC `(line,col)`. `config.editor.command`
   is an argv template with `{path}`, `{line}`, `{column}`; with none set,

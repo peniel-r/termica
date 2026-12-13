@@ -3556,6 +3556,59 @@ static bool extract_program_status(lua_State *L, int table_idx, Settings *s,
     return true;
 }
 
+/* IP-104: config.editor = { command = { "code", "--goto", "{path}:{line}:{column}" } }. */
+static bool extract_editor(lua_State *L, int table_idx, Settings *s,
+                           char *err, size_t cap)
+{
+    lua_pushnil(L);
+    while (lua_next(L, table_idx) != 0) {
+        const char *key = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : "";
+
+        if (strcmp(key, "command") == 0) {
+            lua_Integer len;
+            bool has_path = false;
+
+            if (!lua_istable(L, -1) || (len = (lua_Integer)lua_rawlen(L, -1)) < 1 ||
+                len > (lua_Integer)SDL_arraysize(s->editor_command)) {
+                set_error(err, cap, "editor.command must be a list of 1 to 16 strings");
+                lua_pop(L, 2);
+                return false;
+            }
+            s->editor_command_argc = 0;
+            for (lua_Integer i = 1; i <= len; i++) {
+                const char *arg = nullptr;
+                size_t arg_len = 0;
+
+                lua_rawgeti(L, -1, i);
+                if (!read_strict_string(L, -1, &arg, &arg_len) ||
+                    arg_len >= sizeof s->editor_command[0] || (i == 1 && !arg[0])) {
+                    set_error(err, cap, "editor.command entries must be strings under 256 bytes");
+                    lua_pop(L, 3);
+                    return false;
+                }
+                has_path = has_path || strstr(arg, "{path}") != nullptr;
+                SDL_strlcpy(s->editor_command[s->editor_command_argc++], arg,
+                            sizeof s->editor_command[0]);
+                lua_pop(L, 1);
+            }
+            if (!has_path) {
+                s->editor_command_argc = 0;
+                set_error(err, cap, "editor.command needs a {path} placeholder");
+                lua_pop(L, 2);
+                return false;
+            }
+        } else {
+            char msg[96];
+            snprintf(msg, sizeof msg, "unknown editor key '%.40s'", key);
+            set_error(err, cap, msg);
+            lua_pop(L, 2);
+            return false;
+        }
+        lua_pop(L, 1);
+    }
+    return true;
+}
+
 static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
                                  char *err, size_t cap)
 {
@@ -3564,7 +3617,7 @@ static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
     const char *top_theme = nullptr;
     bool colors_seen = false;
     static const char *const sections[] = {
-        "font", "window", "terminal", "colors", "keys", "program_status"
+        "font", "window", "terminal", "colors", "keys", "program_status", "editor"
     };
 
     lua_getfield(L, cfg_idx, "theme");
@@ -3660,6 +3713,8 @@ static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
                 ok = extract_keys(L, abs_idx, s, err, cap);
             else if (strcmp(name, "program_status") == 0)
                 ok = extract_program_status(L, abs_idx, s, err, cap);
+            else if (strcmp(name, "editor") == 0)
+                ok = extract_editor(L, abs_idx, s, err, cap);
             if (!ok) {
                 lua_pop(L, 1);
                 return false;

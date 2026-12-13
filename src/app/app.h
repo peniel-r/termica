@@ -74,7 +74,8 @@ enum {
     APP_EVENT_IPC        = 9,
     APP_EVENT_GLASS      = 10,
     APP_EVENT_FS         = 11,
-    APP_EVENT_NOTIFY_CLICK = 12   /* data1: the notification's tag (IP-108) */
+    APP_EVENT_NOTIFY_CLICK = 12,  /* data1: the notification's tag (IP-108) */
+    APP_EVENT_PATH_PROBE   = 13   /* data1: a finished path check (IP-104)  */
 };
 
 /* IP-108: a desktop notification termica showed, and the pane it names. */

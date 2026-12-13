@@ -64,10 +64,11 @@ def settings_reference(settings, lua_engine, header):
                    'pane_cards', 'pane_gap', 'pane_padding', 'pane_radius', 'panel_radius', 'statusbar', 'top_bar'],
         'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'program_status_notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines', 'ipc', 'ipc_path', 'copilot_host', 'copilot_poll_seconds'],
         'program_status': ['icons', 'width', 'marquee'],
+        'editor': ['command'],
         'colors': ['scheme', 'palette', 'foreground', 'background', 'cursor', 'accent', 'selection_foreground', 'selection_fg', 'selection_background', 'selection_bg'],
     }
     extract_tbl = function(lua_engine, 'extract_config_table')
-    dispatched = set(re.findall(r'"(font|window|terminal|program_status|colors|keys)"', extract_tbl))
+    dispatched = set(re.findall(r'"(font|window|terminal|program_status|editor|colors|keys)"', extract_tbl))
     if dispatched != set(tables) | {'keys'}:
         raise ValueError('settings table dispatch changed; update reference')
     for sec, expected in tables.items():
@@ -120,6 +121,7 @@ def settings_reference(settings, lua_engine, header):
         'program_status.icons': ('icons', 'Table of up to 32 `app = "icon"` entries, usually one Nerd Font glyph each, shown before the message in place of the app name. They override the built-in icons (cargo, npm, node, docker, git, go, python, java, zig, brew, terraform, kubectl, dotnet, make, claude-code, codex, copilot and others); `""` shows the name instead. App names are the OSC 7501 `app` value: letters, digits, `_ . + -`, at most 32.'),
         'program_status.width': ('program_status_width', 'Integer from 0 to 200: the most columns the message takes in `$program_status`; `0` means no limit.'),
         'program_status.marquee': ('program_status_marquee', 'Boolean; a longer message scrolls from right to left (holding 1.5 s at the start). `false` cuts it with an ellipsis instead.'),
+        'editor.command': ('editor_command', 'List of strings: the program and arguments that open a file path you Ctrl+click in the terminal. `{path}`, `{line}` and `{column}` are replaced (line and column are `1` when the text has none); `{path}` is required. Not set: `code --goto` when VS Code is on PATH, otherwise the file\'s default app (never for programs and scripts, which are refused). Example: `{ "nvim-qt", "+{line}", "{path}" }`.'),
         'colors.scheme': ('preset', 'Theme name (from `themes/*.toml`) or built-in preset (`dark`, `default`, `light`); applied before individual overrides.'),
         'colors.palette': ('preset', 'Array of up to 16 `#RRGGBB` strings in ANSI order; entries override the scheme.'),
         'colors.foreground': ('preset', 'Default foreground; `#RRGGBB`.'),
@@ -156,6 +158,8 @@ def settings_reference(settings, lua_engine, header):
             return code('""')
         if field == 'icons':
             return code('{}') + ' (built-in icons)'
+        if field == 'editor_command':
+            return code('{}') + ' (VS Code or the default app)'
         assignment = require(r'\.' + field + r'\s*=\s*([^,\n]+)', init, 'default ' + field).group(1).strip()
         if assignment in constants:
             assignment = constants[assignment]

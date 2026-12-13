@@ -9,6 +9,7 @@
 #include "lua_engine.h"
 #include "lua_render.h"
 #include "palette_ui.h"
+#include "pathlink_open.h"
 #include "toast.h"
 #include "ui_layout.h"
 #include "ui_settings.h"
@@ -1154,6 +1155,10 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
         if (hyperlink_at(&s->term, cx, cy, &link)) {
             app->link_click_consumed = true;
             hyperlink_open(link.uri);
+            return;
+        }
+        if (pathlink_open_at(app, s, cx, cy)) {
+            app->link_click_consumed = true;
             return;
         }
     }
