@@ -4,7 +4,9 @@ Release packages for Windows 11 (x64 and arm64) are attached to each
 [GitHub release](https://github.com/peniel-r/termica/releases). The version
 comes from `.version` in `build.zig.zon`.
 
-## Unreleased
+## 0.3.3 — 2026-12-12
+
+Completes the v0.3.x items of `docs/improvements-plan.md`.
 
 ### Added
 
@@ -26,6 +28,9 @@ comes from `.version` in `build.zig.zon`.
   later commands, so a command after a failure showed as failed.
 - OSC 9;4 progress left behind by a finished command no longer stays on the
   tab bar and taskbar.
+- A Lua callback that declared fewer parameters than termica passes (for
+  example a status-bar `update` function) could let termica write to freed
+  memory after the call.
 
 ## 0.3.2 — 2026-12-12
 
