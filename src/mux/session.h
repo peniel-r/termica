@@ -95,6 +95,7 @@ typedef struct Session {
     uint64_t      status_notified_ms;
     uint64_t      status_routed_ms;    /* in-window routing toast (IP-108) */
     uint64_t      attention_raised_ms; /* when attention became pending     */
+    struct CastWriter *cast;           /* IP-205: recording; not owned     */
 } Session;
 
 typedef struct SessionSpawnOptions {

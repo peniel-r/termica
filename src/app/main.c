@@ -3147,6 +3147,7 @@ int main(int argc, char **argv)
         (void)sync_session_and_git(&app);
         project_ui_tick(&app);
         autosave_tick(&app);
+        recording_tick(&app);
         ipc_pump(app.ipc, &app);
         {
             unsigned changes = config_watch_take(watch);
@@ -3312,6 +3313,9 @@ cleanup:
     project_ui_free(&app);
     tab_ui_free(&app);
     autosave_free(&app);
+    recording_free(&app);
+    if (app.snapshot)
+        SDL_DestroySurface(app.snapshot);
     layout_free(&app.layout, release_pane, NULL);
     closed_tabs_clear(&app.closed_tabs);
     drop_reset(&app.drop);

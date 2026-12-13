@@ -1376,6 +1376,18 @@ void render_frame(App *app)
         panel_draw(&app->panel, renderer, pixel_width, pixel_height,
                    chrome_corner_radius(app), flash, no_border);
     }
+    /* IP-205: the pane as it is, before overlays, for save_screen's PNG. */
+    if (app->snapshot_pane) {
+        Pane *shot_pane = layout_find_pane(&app->layout, app->snapshot_pane);
+        app->snapshot_pane = 0;
+        if (shot_pane && shot_pane->w > 0 && shot_pane->h > 0) {
+            SDL_Rect r = { shot_pane->x, shot_pane->y, shot_pane->w, shot_pane->h };
+            if (app->snapshot)
+                SDL_DestroySurface(app->snapshot);
+            app->snapshot = SDL_RenderReadPixels(renderer, &r);
+        }
+    }
+    recording_draw(app);
     lua_render_draw_overlay(app);
     chrome_draw_search(app);
     copy_mode_draw(app);

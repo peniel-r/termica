@@ -48,6 +48,7 @@ void settings_default(Settings *settings)
         .copilot_poll_seconds = 60,
         .autosave         = false,
         .autosave_seconds = 60,
+        .record_input     = false,
     };
     colors_preset(&settings->colors, "dark");
     keys_default(&settings->keys);

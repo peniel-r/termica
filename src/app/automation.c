@@ -529,6 +529,19 @@ static void state_overlays(App *app, JsonBuf *out)
     jbuf_append_int(out, app->autosave.failures);
     jbuf_append(out, "}");
 
+    /* IP-205 */
+    jbuf_append(out, ",\"recording\":{\"active\":");
+    jbuf_append_bool(out, app->recording.active);
+    jbuf_append(out, ",\"pane_id\":");
+    jbuf_append_int(out, app->recording.active ? app->recording.pane_id : 0);
+    jbuf_append(out, ",\"path\":");
+    jbuf_append_cstr(out, app->recording.path);
+    jbuf_append(out, ",\"events\":");
+    jbuf_append_int(out, (int64_t)app->recording.cast.events);
+    jbuf_append(out, ",\"output_bytes\":");
+    jbuf_append_int(out, (int64_t)app->recording.cast.output_bytes);
+    jbuf_append(out, "}");
+
     /* IP-203: newest first, as the inbox lists them. */
     jbuf_append(out, ",\"inbox\":{\"open\":");
     jbuf_append_bool(out, app->palette.open && app->palette_inbox);
@@ -904,6 +917,16 @@ bool automation_execute(App *app, const char *method, const char *params,
         jbuf_append(out, "{\"focused_pane\":");
         jbuf_append_bool(out, app_handle_notification_click(app, tag));
         jbuf_append_ch(out, '}');
+        return true;
+    }
+    if (strcmp(method, "automation_dialog") == 0) {
+        /* IP-205: the next message box answer (a button label) and the
+         * next save dialog's path, instead of native dialogs. */
+        (void)json_get_string(params, plen, "answer", app->automation_answer,
+                              sizeof app->automation_answer, nullptr);
+        (void)json_get_string(params, plen, "save_path", app->automation_save_path,
+                              sizeof app->automation_save_path, nullptr);
+        jbuf_append(out, "{}");
         return true;
     }
     if (strcmp(method, "automation_project_answer") == 0) {

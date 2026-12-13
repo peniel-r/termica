@@ -2,6 +2,9 @@
 
 #include "mux_server.h"
 #include "session.h"
+#include "cast.h"
+
+#include <SDL3/SDL.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -319,6 +322,8 @@ bool mux_view_apply(Layout *layout, MuxClient *client, const MuxEvent *event)
             return false;
         bool running = session->term.command_running;
         term_write(&session->term, r.data + r.pos, r.len - r.pos);
+        if (session->cast)
+            cast_output(session->cast, SDL_GetTicksNS(), r.data + r.pos, r.len - r.pos);
         search_output_changed(&session->search, &session->term);
         if (running != session->term.command_running || session->term.title_changed || session->term.pwd_changed)
             session->lua_tab_title_valid = false;

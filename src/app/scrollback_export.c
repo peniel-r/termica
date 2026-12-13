@@ -8,6 +8,9 @@
 #include "export.h"
 #include "term.h"
 #include "toast.h"
+#include "dialogs.h"
+#include "redact.h"
+#include "render.h"
 
 #include <SDL3/SDL.h>
 #include <limits.h>
@@ -27,13 +30,8 @@ typedef struct SaveJob {
     char  *html;
     size_t html_length;
     int    lines;
-    char  *path;      /* chosen file, or NULL when cancelled or failed */
-    int    filter;
-    char   error[256];
+    bool   screen;    /* IP-205: the visible screen, which can also be a PNG */
 } SaveJob;
-
-/* Main thread only. */
-static bool save_dialog_open;
 
 static void save_job_free(SaveJob *job)
 {
@@ -41,7 +39,6 @@ static void save_job_free(SaveJob *job)
         return;
     free(job->text);
     free(job->html);
-    SDL_free(job->path);
     free(job);
 }
 
@@ -112,93 +109,196 @@ char *app_export_pane(App *app, Session *s, TermExportScope scope,
     return page;
 }
 
-static void SDLCALL finish_save(void *userdata)
+/* The snapshot taken at the next frame, as PNG bytes in memory. */
+static bool png_bytes(App *app, void **data, size_t *length, char *error, size_t cap)
 {
-    SaveJob *job = (SaveJob *)userdata;
-    char error[256];
-    char message[512];
+    if (!app->snapshot && app->snapshot_pane)
+        render_frame(app);   /* no frame since the keys were pressed */
+    SDL_Surface *shot = app->snapshot;
+    app->snapshot = NULL;
+    *data = NULL;
+    *length = 0;
+    if (!shot) {
+        snprintf(error, cap, "the screen was not captured");
+        return false;
+    }
+    SDL_Surface *opaque = SDL_ConvertSurface(shot, SDL_PIXELFORMAT_RGB24);
+    SDL_DestroySurface(shot);
+    SDL_IOStream *io = opaque ? SDL_IOFromDynamicMem() : NULL;
+    bool ok = io && SDL_SavePNG_IO(opaque, io, false);
+    if (ok) {
+        Sint64 size = SDL_GetIOSize(io);
+        void *bytes = SDL_GetPointerProperty(SDL_GetIOProperties(io),
+                                             SDL_PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER, NULL);
+        *data = size > 0 && bytes ? malloc((size_t)size) : NULL;
+        if (*data) {
+            memcpy(*data, bytes, (size_t)size);
+            *length = (size_t)size;
+        }
+        ok = *data != NULL;
+    }
+    if (!ok)
+        snprintf(error, cap, "%s", SDL_GetError());
+    if (io)
+        SDL_CloseIO(io);
+    SDL_DestroySurface(opaque);
+    return ok;
+}
 
-    save_dialog_open = false;
-    if (!job->path) {
-        if (job->error[0]) {
-            snprintf(message, sizeof message, "The save dialog failed: %s", job->error);
+/* IP-205: likely secrets are shown, and masked, before anything is written.
+ * Returns false when the user cancelled. *masked is the redacted copy. */
+static bool review_secrets(App *app, const SaveJob *job, ExportFormat format,
+                           const char *data, size_t length, char **masked,
+                           size_t *masked_length, int *redacted)
+{
+    RedactFinding found[16];
+    int n = redact_scan(job->text, job->text_length, NULL, found, 16);
+    char preview[1024], message[1400];
+
+    *masked = NULL;
+    *redacted = 0;
+    if (n == 0)
+        return true;
+    redact_preview(job->text, found, n < 16 ? n : 16, 6, preview, sizeof preview);
+    if (format == EXPORT_FORMAT_PNG) {
+        static const char *const buttons[] = { "Cancel", "Save anyway" };
+        snprintf(message, sizeof message,
+                 "%d possible secret%s %s visible in this snapshot:\n\n%s\nA PNG cannot be redacted.",
+                 n, n == 1 ? "" : "s", n == 1 ? "is" : "are", preview);
+        return app_ask(app, "Possible secrets", message, buttons, 2) == 1;
+    }
+    static const char *const buttons[] = { "Cancel", "Save as is", "Redact and save" };
+    snprintf(message, sizeof message,
+             "Found %d possible secret%s:\n\n%s\nRedact replaces each with [REDACTED].",
+             n, n == 1 ? "" : "s", preview);
+    int choice = app_ask(app, "Possible secrets", message, buttons, 3);
+    if (choice == 0)
+        return false;
+    if (choice == 2) {
+        *masked = redact_apply(data, length, NULL, masked_length, redacted);
+        if (!*masked)
+            return false;
+    }
+    return true;
+}
+
+static void save_done(App *app, void *userdata, const char *chosen, int filter,
+                      const char *dialog_error)
+{
+    SaveJob *job = userdata;
+    char error[256] = "", message[512];
+
+    if (!chosen) {
+        if (dialog_error) {
+            snprintf(message, sizeof message, "The save dialog failed: %s", dialog_error);
             toast_show(TOAST_ERROR, message);
+        }
+        if (job->screen && app->snapshot) {
+            SDL_DestroySurface(app->snapshot);
+            app->snapshot = NULL;
         }
         save_job_free(job);
         return;
     }
-    {
-        ExportFormat format = export_format_for_path(job->path, job->filter);
-        char *path = export_path_with_extension(job->path, format);
-        const char *data = format == EXPORT_FORMAT_HTML ? job->html : job->text;
-        size_t length = format == EXPORT_FORMAT_HTML ? job->html_length : job->text_length;
+    ExportFormat format = export_format_for_path(chosen, filter);
+    if (format == EXPORT_FORMAT_PNG && !job->screen) {
+        toast_show(TOAST_INFO, "PNG snapshots are of the visible screen: use save_screen");
+        save_job_free(job);
+        return;
+    }
+    char *path = export_path_with_extension(chosen, format);
+    const char *data = format == EXPORT_FORMAT_HTML ? job->html : job->text;
+    size_t length = format == EXPORT_FORMAT_HTML ? job->html_length : job->text_length;
+    char *masked = NULL;
+    size_t masked_length = 0;
+    int redacted = 0;
+    void *png = NULL;
+    size_t png_length = 0;
 
-        if (!path) {
-            toast_show(TOAST_ERROR, "Could not save the scrollback: out of memory");
-        } else if (!data) {
-            toast_show(TOAST_ERROR, "Could not save the scrollback: export failed");
-        } else if (export_write_file(path, data, length, error, sizeof error)) {
-            snprintf(message, sizeof message, "Saved %d line%s to %s", job->lines,
-                     job->lines == 1 ? "" : "s", path);
+    if (!path) {
+        toast_show(TOAST_ERROR, "Could not save: out of memory");
+    } else if (format != EXPORT_FORMAT_PNG && !data) {
+        toast_show(TOAST_ERROR, "Could not save: export failed");
+    } else if (!review_secrets(app, job, format, data, length, &masked, &masked_length,
+                               &redacted)) {
+        toast_show(TOAST_INFO, "Not saved");
+    } else if (format == EXPORT_FORMAT_PNG && !png_bytes(app, &png, &png_length, error, sizeof error)) {
+        snprintf(message, sizeof message, "Could not save %s: %s", path, error);
+        toast_show(TOAST_ERROR, message);
+    } else {
+        if (format == EXPORT_FORMAT_PNG) {
+            data = png;
+            length = png_length;
+        } else if (masked) {
+            data = masked;
+            length = masked_length;
+        }
+        if (export_write_file(path, data, length, error, sizeof error)) {
+            if (format == EXPORT_FORMAT_PNG)
+                snprintf(message, sizeof message, "Saved a snapshot to %s", path);
+            else if (redacted)
+                snprintf(message, sizeof message, "Saved %d line%s to %s (%d redacted)", job->lines,
+                         job->lines == 1 ? "" : "s", path, redacted);
+            else
+                snprintf(message, sizeof message, "Saved %d line%s to %s", job->lines,
+                         job->lines == 1 ? "" : "s", path);
             toast_show(TOAST_INFO, message);
         } else {
             snprintf(message, sizeof message, "Could not save %s: %s", path, error);
             toast_show(TOAST_ERROR, message);
         }
-        free(path);
     }
+    if (app->snapshot) {
+        SDL_DestroySurface(app->snapshot);
+        app->snapshot = NULL;
+    }
+    free(png);
+    free(masked);
+    free(path);
     save_job_free(job);
 }
 
-/* Called by SDL on any thread. */
-static void SDLCALL save_dialog_done(void *userdata, const char *const *files,
-                                     int filter)
-{
-    SaveJob *job = (SaveJob *)userdata;
-
-    if (!files)
-        snprintf(job->error, sizeof job->error, "%s", SDL_GetError());
-    else if (files[0])
-        job->path = SDL_strdup(files[0]);
-    job->filter = filter;
-    if (!SDL_RunOnMainThread(finish_save, job, false))
-        save_job_free(job); /* the app is shutting down */
-}
-
-void app_save_scrollback(App *app)
+static void start_save(App *app, TermExportScope scope)
 {
     static const SDL_DialogFileFilter filters[] = {
         { "Text", "txt" },
         { "HTML", "html;htm" },
+        { "PNG image", "png" },
     };
     Session *s = app_active_session(app);
+    Pane *pane = layout_active_pane(&app->layout);
     SaveJob *job;
-    char name[64], *location = NULL;
-    const char *documents;
+    char name[64];
     time_t now = time(NULL);
     struct tm local;
+    bool screen = scope == TERM_EXPORT_VISIBLE;
 
-    if (!s)
+    if (!s || !pane)
         return;
-    if (save_dialog_open) {
+    if (app_save_dialog_open()) {
         toast_show(TOAST_INFO, "A save dialog is already open");
         return;
     }
     job = (SaveJob *)calloc(1, sizeof *job);
     if (!job) {
-        toast_show(TOAST_ERROR, "Could not save the scrollback: out of memory");
+        toast_show(TOAST_ERROR, "Could not save: out of memory");
         return;
     }
-    job->text = app_export_pane(app, s, TERM_EXPORT_ALL, EXPORT_FORMAT_TEXT,
-                                &job->text_length);
+    job->screen = screen;
+    job->text = app_export_pane(app, s, scope, EXPORT_FORMAT_TEXT, &job->text_length);
     if (!job->text) {
         save_job_free(job);
         toast_show(TOAST_INFO, "The pane has no text to save");
         return;
     }
-    job->html = app_export_pane(app, s, TERM_EXPORT_ALL, EXPORT_FORMAT_HTML,
-                                &job->html_length);
+    job->html = app_export_pane(app, s, scope, EXPORT_FORMAT_HTML, &job->html_length);
     job->lines = export_count_lines(job->text, job->text_length);
+    if (screen) {
+        /* The PNG is what is on screen now: taken at the next frame, before
+         * the dialog opens over it. */
+        app->snapshot_pane = pane->id;
+        app->needs_redraw = true;
+    }
 
 #ifdef _WIN32
     localtime_s(&local, &now);
@@ -207,16 +307,18 @@ void app_save_scrollback(App *app)
 #endif
     export_default_name(name, sizeof name, local.tm_year + 1900, local.tm_mon + 1,
                         local.tm_mday, local.tm_hour, local.tm_min, local.tm_sec);
-    documents = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS);
-    if (documents && SDL_asprintf(&location, "%s%s", documents, name) < 0)
-        location = NULL;
-
-    save_dialog_open = true;
-    SDL_ShowSaveFileDialog(save_dialog_done, job, app->window, filters,
-                           (int)SDL_arraysize(filters), location ? location : name);
-    SDL_free(location);
+    app_save_dialog(app, filters, screen ? 3 : 2, name, save_done, job);
 }
 
+void app_save_scrollback(App *app)
+{
+    start_save(app, TERM_EXPORT_ALL);
+}
+
+void app_save_screen(App *app)
+{
+    start_save(app, TERM_EXPORT_VISIBLE);
+}
 #ifdef _WIN32
 /* Text as UTF-16 with CRLF line ends, in a movable global block. */
 static HGLOBAL clipboard_text(const char *text, size_t length)

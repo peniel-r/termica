@@ -2933,6 +2933,13 @@ static bool extract_terminal(lua_State *L, int table_idx, Settings *s,
                     return false;
                 }
                 s->copilot_poll_seconds = (int)v;
+            } else if (strcmp(key, "record_input") == 0) {
+                if (lua_type(L, -1) != LUA_TBOOLEAN) {
+                    set_error(err, cap, "invalid terminal.record_input");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->record_input = lua_toboolean(L, -1) != 0;
             } else if (strcmp(key, "autosave") == 0) {
                 if (lua_type(L, -1) != LUA_TBOOLEAN) {
                     set_error(err, cap, "invalid terminal.autosave");

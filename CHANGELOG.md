@@ -46,7 +46,13 @@ comes from `.version` in `build.zig.zon`.
   the line when it is installed, else in their default app. Folders open in
   the file manager. Network (`\\server\share`) and device paths are refused,
   and so are programs and scripts unless an editor is set; a toast says why.
-- Notification inbox (IP-203). `Ctrl+Shift+I` (`notification_inbox`)
+- Recording and export (IP-205). `Ctrl+Shift+Alt+R` (`toggle_recording`)
+  records the active pane as an asciinema v2 cast, with a REC badge on the
+  pane; keystrokes only with `terminal.record_input = true`.
+  `Ctrl+Shift+Alt+S` (`save_screen`) saves the visible screen as text,
+  HTML or a PNG. Before a recording or an export is written, likely
+  secrets (API keys, tokens, private keys, passwords) are listed and can
+  be redacted. See [docs/troubleshooting.md](docs/troubleshooting.md).- Notification inbox (IP-203). `Ctrl+Shift+I` (`notification_inbox`)
   lists the notifications panes raised (OSC 9 / OSC 777, and blocked or
   failed program status), newest first, with read/unread state per tab.
   Enter goes to the pane that sent one; Delete, `Ctrl+R` and

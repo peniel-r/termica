@@ -27,6 +27,8 @@
 #include "tab_ui.h"
 #include "autosave.h"
 #include "inbox_ui.h"
+#include "recording.h"
+#include "dialogs.h"
 #include "close_guard.h"
 #include "panel.h"
 #include "session.h"
@@ -149,6 +151,11 @@ typedef struct App {
     int              palette_prompt;       /* IP-202: the palette asks for text */
     bool             palette_inbox;        /* IP-203: the palette shows the inbox */
     Inbox            inbox;                /* IP-203 notification inbox   */
+    Recording        recording;            /* IP-205 asciinema recording  */
+    uint32_t         snapshot_pane;        /* IP-205: capture this pane next frame */
+    SDL_Surface     *snapshot;             /* ...here, for save_screen's PNG */
+    char             automation_answer[64];    /* next app_ask answer (tests) */
+    char             automation_save_path[1024]; /* next save dialog path (tests) */
     CopyModeState    copy_mode;            /* IP-105                      */
     HintState        hints;                /* IP-105                      */
     BlocksUiState    blocks_ui;            /* IP-102                      */
@@ -344,6 +351,8 @@ int app_pending_attention(App *app, AppPendingAttention *out, int cap);
  * or to the clipboard (text, plus HTML on Windows). app_export_pane gives a
  * pane's scope as text or a standalone HTML page; the caller frees it. */
 void app_save_scrollback(App *app);
+/* IP-205: the visible screen as text, HTML or a PNG snapshot. */
+void app_save_screen(App *app);
 void app_copy_scrollback(App *app);
 char *app_export_pane(App *app, Session *s, TermExportScope scope,
                       ExportFormat format, size_t *out_length);
