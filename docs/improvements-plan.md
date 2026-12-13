@@ -139,7 +139,7 @@ and no user has to change their configuration.
 | IP-004 | P1 | **Drag-and-drop path insertion** | Dropping files inserts shell-quoted absolute paths at the prompt; modifier chooses new tab. | S | — | **Done** (`7c96619`; Explorer drop verified on Windows 11) |
 | IP-005 | P1 | **Duplicate tab and "new tab here"** | New/duplicate tab preserves the active pane's CWD and shell profile. Owns "duplicate" for IP-202 too. | S | — | **Done** (`2e15b11`; verified on Windows 11) |
 | IP-006 | P1 | **Tab attention badges** | Bell, OSC 9 notification, OSC 9;4 progress, and "command finished while unfocused" show a per-tab badge; next-attention chord jumps there. Defines the per-tab attention model that IP-101, IP-108 and IP-203 extend. | S–M | — | **Done** (`0e5caaa`; manual check passed; fixes `17f3238` pwsh exit code, `6258b97` progress clears at command end) |
-| IP-007 | P2 | **System appearance and theme picker** | Follow OS light/dark automatically; a picker shows theme swatches and applies live. | S | — | Next |
+| IP-007 | P2 | **System appearance and theme picker** | Follow OS light/dark automatically; a picker shows theme swatches and applies live. | S | — | In progress |
 | IP-008 | P1 | **Scrollback save/copy** | Save the active pane's scrollback as text or styled HTML; copy uses the same options. Its exporter is reused by IP-205. | S–M | — | **Done** (`6a3c602`; manual check passed; fix `91fe376` save filter) |
 
 Status values: **Planned**, **Next**, **In progress**, **Done** (with the
@@ -301,6 +301,47 @@ Acceptance:
   log` output as `.txt` and `.html` (the HTML opens in a browser with
   colours); `Ctrl+Shift+Alt+C` then paste into Notepad gives text and into
   Word gives colours.
+
+### IP-007 — System appearance and theme picker
+
+Design:
+
+- **Follow the system.** `config.theme` also accepts a pair,
+  `{ light = "<theme>", dark = "<theme>" }`. With a pair, termica uses the
+  Windows app mode (light or dark) at start-up and switches every pane live
+  when it changes. An unknown mode counts as dark. A side left out uses the
+  built-in `light` or `dark` theme. A plain string keeps today's behaviour.
+- While following, a theme chosen at runtime (cycle, picker, Lua
+  `set_theme`) lasts until the next appearance change or restart and is not
+  saved to `ui_overrides.toml`; a theme saved there earlier is ignored.
+  Individual `config.colors` entries still apply on top of the theme picked
+  at start-up and after a reload; an appearance change loads the other theme
+  as it is.
+- Lua: `termica.get_appearance()` returns `"light"` or `"dark"`.
+- **Theme picker** (`theme_picker`, default `Ctrl+Shift+Alt+P`): a centred
+  floating panel listing every theme (built-in and the themes folders),
+  each with a swatch of its background, foreground and eight normal colours,
+  its light/dark kind, and a mark on the current one.
+  - Up/Down, PageUp/PageDown and Home/End move and preview the theme live,
+    without saving. Typing filters by name; Backspace edits the filter.
+  - Enter keeps the theme (saved like `cycle_theme`, unless following the
+    system). Escape, or focus leaving the panel, restores the theme that
+    was active when it opened.
+  - A click previews a row; a double-click keeps it.
+- The picker is a bundled Lua module built on the panel API. C adds
+  `termica.list_themes()` (id, name, light/dark kind, background,
+  foreground, 16 colours) and `termica.preview_theme(id)` (apply, not save).
+
+Acceptance:
+
+- Self tests: `config.theme` as a pair parses, a side left out falls back
+  and an unknown theme is an error; the theme for each appearance; following
+  ignores and does not write the saved theme override; `list_themes` gives
+  the built-ins with their colours; the default key.
+- Manual check on Windows 11: with a pair configured, switching *Settings >
+  Personalization > Colors > Choose your app mode* changes the theme live;
+  the picker previews while moving, Enter keeps the theme across a restart,
+  Escape restores the previous one.
 
 ### v0.3.x exit criteria
 
