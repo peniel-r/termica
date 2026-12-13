@@ -4,6 +4,13 @@ Release packages for Windows 11 (x64 and arm64) are attached to each
 [GitHub release](https://github.com/peniel-r/termica/releases). The version
 comes from `.version` in `build.zig.zon`.
 
+## Unreleased
+
+### Fixed
+
+- A self test of ConPTY output backpressure gave up after 5 s, which a cold
+  CI runner can need just to start PowerShell; it now waits up to 20 s.
+
 ## 0.3.3 — 2026-12-12
 
 Completes the v0.3.x items of `docs/improvements-plan.md`.
