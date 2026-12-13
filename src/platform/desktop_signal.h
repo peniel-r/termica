@@ -66,5 +66,8 @@ bool desktop_signal_progress(void *native_hwnd, int state, int progress);
 
 /* Called by --selftest; prints checks and returns the number of failures. */
 int desktop_signal_selftest(void);
+/* The Windows notification shortcut rules, checked in a temporary folder;
+ * 0 elsewhere. Called by desktop_signal_selftest. */
+int desktop_signal_shortcut_selftest(void);
 
 #endif

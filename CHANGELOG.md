@@ -6,6 +6,17 @@ comes from `.version` in `build.zig.zon`.
 
 ## Unreleased
 
+### Fixed
+
+- Windows showed termica as "termica notifications" in the taskbar and
+  Task Manager. Desktop notifications need a Start menu shortcut that
+  carries termica's app ID, and termica created a second one with that
+  name. It now gives the app ID to the `termica` shortcut instead (the
+  installer's, keeping its target, or a new one) and removes the old
+  "termica notifications" shortcut. A shortcut that points at another
+  termica.exe is only retargeted once that exe is gone, so a second build
+  no longer takes over the installed one's shortcut.
+
 ## 0.5.0 — 2026-12-13
 
 The v0.4 (agents and navigation) and v0.5 (workspaces) items of the
