@@ -51,6 +51,7 @@
 #include "font_lookup.h"
 #include "input.h"
 #include "palette_ui.h"
+#include "pathlink_open.h"
 #include "image.h"
 #include "lua_engine.h"
 #include "theme.h"
@@ -2053,6 +2054,8 @@ static void dispatch_event(App *app, const SDL_Event *event)
                 app->needs_redraw = true;
         } else if (event->user.code == APP_EVENT_NOTIFY_CLICK) {
             app_handle_notification_click(app, (uint32_t)(uintptr_t)event->user.data1);
+        } else if (event->user.code == APP_EVENT_PATH_PROBE) {
+            pathlink_open_finish(app, event->user.data1);
         }
         break;
     case SDL_EVENT_KEY_DOWN:

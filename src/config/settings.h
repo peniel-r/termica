@@ -122,6 +122,10 @@ typedef struct Settings {
     int            program_status_icon_count;
     int            program_status_width;     /* default 32 */
     bool           program_status_marquee;   /* default true */
+    /* IP-104: argv template for opening file paths; {path} {line} {column}
+     * are replaced. Empty: `code --goto` when on PATH, else the default app. */
+    char           editor_command[16][SETTINGS_ARG_MAX];
+    int            editor_command_argc;
     SettingsBell   bell;             /* default visual                           */
     SettingsCursor cursor_shape;     /* default auto: follow the program         */
     int            scrollback_lines; /* 0..SETTINGS_SCROLLBACK_MAX               */

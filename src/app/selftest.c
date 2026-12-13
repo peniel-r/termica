@@ -35,6 +35,7 @@
 #include "attention.h"
 #include "program_status.h"
 #include "palette.h"
+#include "pathlink.h"
 #include "export.h"
 #include "copilot_poll.h"
 #include "settings.h"
@@ -3848,6 +3849,7 @@ int term_selftest(void)
     failure_count += attention_selftest();
     failure_count += program_status_selftest();
     failure_count += palette_selftest();
+    failure_count += pathlink_selftest();
     failure_count += export_selftest();
     failure_count += diagnostics_selftest();
     failure_count += glyph_atlas_selftest();

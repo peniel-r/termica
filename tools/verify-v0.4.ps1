@@ -220,7 +220,7 @@ config.terminal.ipc_path = $(Lua-String "\\.\pipe\$Pipe")
 config.terminal.command = { "pwsh", "-NoLogo", "-NoProfile", "-NoExit", "-Command", $(Lua-String ". '$Integration'") }
 config.terminal.notifications = "allow"
 config.terminal.program_status_notifications = true
-config.editor = { command = { "pwsh", "-NoLogo", "-NoProfile", "-File", $(Lua-String $Recorder), "{path}", "{line}", "{column}" } }
+config.editor = { command = { "pwsh", "-NoLogo", "-NoProfile", "-WindowStyle", "Hidden", "-File", $(Lua-String $Recorder), "{path}", "{line}", "{column}" } }
 config.window.statusbar = true
 config.font.size = 11
 termica.palette.register{ label = "Verify: palette Lua command", detail = "verify",
@@ -416,8 +416,81 @@ try {
         if ((Get-State).tab_count -gt 1) { $null = Invoke-Termica 'focus_tab' @{ tab_index = 1 }; $null = Invoke-Termica 'close_tab' @{ } }
     }
 
+    # ------------------------------------------------------------- IP-104 --
+    if (Want 'IP-104') {
+        Start-Section 'IP-104' 'file path links'
+        $Files = Join-Path $OutDir 'files'
+        $Spaced = Join-Path $Files 'spaced dir'
+        $null = New-Item -ItemType Directory -Force $Spaced
+        Set-Content (Join-Path $Files 'main.c') "int main(void) { return 0; }"
+        Set-Content (Join-Path $Spaced 'notes.txt') "notes"
+        if (Test-Path $EditorLog) { Remove-Item $EditorLog }
+        $null = New-TestTab
+        Send-Shell "Set-Location -LiteralPath '$Files'; Clear-Host"
+        Wait-Until { (Get-ActivePane).cwd -eq $Files } 8000 'the shell in the test folder' | Out-Null
+        Wait-Prompt
+
+        # Print a line straight into the pane, then Ctrl+click on `$At` in it.
+        function Click-PathText([string] $Line, [string] $At) {
+            Send-Feed "`r`n$Line`r`n"
+            Start-Sleep -Milliseconds 150
+            $rows = @((Read-Screen) -split "`n")
+            for ($r = $rows.Count - 1; $r -ge 0; $r--) {
+                $c = $rows[$r].IndexOf($At)
+                if ($c -ge 0 -and $rows[$r].Contains($Line.Substring(0, [Math]::Min(12, $Line.Length)))) {
+                    Send-Mouse 'click' ($c + 1) $r 'ctrl'
+                    return $true
+                }
+            }
+            throw "'$At' not found on screen"
+        }
+        function Wait-EditorCall([int] $Count) {
+            Wait-Until { if (Test-Path $EditorLog) { $l = @(Get-Content $EditorLog); if ($l.Count -ge $Count) { $l[$Count - 1] } } } 8000 'the editor call'
+        }
+        $calls = 0
+        Test-Case 'compiler form path:line:col opens the editor at the line (relative to the shell folder)' {
+            $null = Click-PathText 'main.c:12:5: error: expected ;' 'main'
+            $script:calls++
+            $got = Wait-EditorCall $calls
+            @(($got -eq "$Files\main.c|12|5"), $got)
+        }
+        Test-Case 'MSVC form path(line,col) with an absolute path' {
+            $null = Click-PathText "$Files\main.c(7,3): warning C4100" 'main.c'
+            $script:calls++
+            $got = Wait-EditorCall $calls
+            @(($got -eq "$Files\main.c|7|3"), $got)
+        }
+        Test-Case 'a path with a space opens as one file' {
+            $null = Click-PathText "edited $Spaced\notes.txt today" 'notes'
+            $script:calls++
+            $got = Wait-EditorCall $calls
+            @(($got -eq "$Spaced\notes.txt|1|1"), $got)
+        }
+        Test-Case 'a missing file shows a toast and opens nothing' {
+            $null = Click-PathText 'nothere.c:3: error' 'nothere'
+            $toast = Wait-Until { (Get-State).toasts | Where-Object text -match '^No such file: nothere\.c' } 5000 'the toast'
+            Start-Sleep -Milliseconds 300
+            $lines = @(Get-Content $EditorLog).Count
+            @(($toast -and $lines -eq $calls), "toast: $($toast.text); editor calls $lines")
+        }
+        Test-Case 'a network path is refused with a toast' {
+            $null = Click-PathText 'copy \\fileserver\share\report.txt' 'report'
+            $toast = Wait-Until { (Get-State).toasts | Where-Object text -eq 'Not opening a network or device path' } 4000 'the toast'
+            [bool] $toast
+        }
+        Test-Case 'Ctrl+click on an ordinary word does nothing' {
+            $before = @((Get-State).toasts).Count
+            $null = Click-PathText 'just some words here' 'some'
+            Start-Sleep -Milliseconds 500
+            $after = @((Get-State).toasts).Count
+            @(($after -eq $before -and @(Get-Content $EditorLog).Count -eq $calls), "toasts $before -> $after")
+        }
+        Add-Shot 'ip104-lines' 'The lines used for the path tests'
+        $null = Invoke-Action 'close_tab'
+    }
+
     # ---------------------------------------------------------- sections --
-    # IP-104, IP-105, IP-102 and Perf are added below as they land.
+    # IP-105, IP-102 and Perf are added below as they land.
 
 } finally {
     if ($Proc -and -not $KeepOpen -and -not $Proc.HasExited) {
