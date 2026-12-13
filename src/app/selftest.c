@@ -2946,7 +2946,9 @@ static void test_pty_close_with_backpressure(void)
         check(false, "start child for ConPTY shutdown under backpressure");
         return;
     }
-    deadline = SDL_GetTicks() + 5000;
+    /* A cold CI runner can take over 5 s just to start powershell.exe. The
+     * loop stops as soon as the ring is full; the child sleeps for 30 s. */
+    deadline = SDL_GetTicks() + 20000;
     while (pty_pending(pty) < ring_size && SDL_GetTicks() < deadline)
         SDL_Delay(5);
     check(pty_pending(pty) == ring_size, "ConPTY output backs up before close");
