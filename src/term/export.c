@@ -376,7 +376,7 @@ void export_default_name(char *out, size_t cap, int year, int month, int day,
 {
     if (!out || cap == 0)
         return;
-    snprintf(out, cap, "termica-%04d%02d%02d-%02d%02d%02d.txt", year, month, day,
+    snprintf(out, cap, "termica-%04d%02d%02d-%02d%02d%02d", year, month, day,
              hour, minute, second);
 }
 
