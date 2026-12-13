@@ -364,7 +364,7 @@ visible, navigable, and shareable.
 
 | ID | P | Item | Acceptance signal | Effort | Depends on | Status |
 |---|---|---|---|---|---|---|
-| IP-101 | P0 | **Program status (OSC 7501)** | Per-pane status records drive tab badges, progress rings, taskbar progress, and "needs attention" notifications. | M | IP-006 | **Done** (`01fd32d`; manual check pending) |
+| IP-101 | P0 | **Program status (OSC 7501)** | Per-pane status records drive tab badges, progress rings, taskbar progress, and "needs attention" notifications. | M | IP-006 | **Done** (`01fd32d`; manual check passed; icons and scrolling `bb8e0ee` pending) |
 | IP-102 | P0 | **Command blocks (OSC 133)** | Each command becomes a block with prompt, command, output, exit status, error, and duration; jump, copy, collapse, and rerun work. | M–L | IP-001 (rerun confirmation) | — |
 | IP-103 | P1 | **Command palette** | `Ctrl+Shift+P` opens a fuzzy palette over actions, themes, profiles, sessions, workspaces, tabs, recent CWDs, and Lua commands. | M | — | — |
 | IP-104 | P1 | **File-path hyperlinks and editor jump** | `path:line:column` under the pointer is linkable and opens the configured editor at the right location. | S–M | Shell integration (OSC 7) for relative paths | — |
