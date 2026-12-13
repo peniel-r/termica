@@ -24,6 +24,8 @@
 #include "copy_motion.h"
 #include "palette.h"
 #include "project_ui.h"
+#include "tab_ui.h"
+#include "close_guard.h"
 #include "panel.h"
 #include "session.h"
 #include "settings.h"
@@ -140,6 +142,8 @@ typedef struct App {
     char             screenshot_path[512]; /* automation: save next frame */
     Palette          palette;              /* IP-103 command palette      */
     ProjectUiState   project;              /* IP-201 project workspaces   */
+    TabUiState       tab_ui;               /* IP-202 tab and pane UX      */
+    int              palette_prompt;       /* IP-202: the palette asks for text */
     CopyModeState    copy_mode;            /* IP-105                      */
     HintState        hints;                /* IP-105                      */
     BlocksUiState    blocks_ui;            /* IP-102                      */
@@ -304,6 +308,10 @@ bool app_new_tab_here(App *app);
  * workspace; the OSC 9;4 progress one of them reports (false when none);
  * and a jump to the pane that has waited longest (false when none waits). */
 uint8_t app_tab_attention(const App *app, int index);
+/* IP-202: a pane in the tab is running a command. */
+bool app_tab_running(const App *app, int index);
+/* Ask before closing panes with running programs (IP-002). */
+bool app_confirm_close_panes(App *app, CloseGuardScope scope, Pane *const *panes, int count);
 bool app_tab_progress(const App *app, int index, GhosttyTerminalProgressState *state,
                       int8_t *progress);
 

@@ -29,6 +29,8 @@
 #include "ipc.h"
 #include "paste_guard.h"
 #include "project.h"
+#include "layout_presets.h"
+#include "tab_style.h"
 #include "close_guard.h"
 #include "doctor.h"
 #include "shell_path.h"
@@ -3989,6 +3991,9 @@ int term_selftest(void)
     test_statusbar_copilot();
     failure_count += config_test();
     failure_count += project_selftest();
+    failure_count += layout_selftest();
+    failure_count += tab_style_selftest();
+    failure_count += layout_presets_selftest();
     failure_count += desktop_signal_selftest();
     failure_count += hyperlink_selftest();
     failure_count += search_selftest();

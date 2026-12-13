@@ -837,7 +837,7 @@ void app_close_active_pane(App *app)
  * cancels; Return confirms, since the dialog itself is the deliberate step.
  * If no dialog can be shown at all, closing proceeds rather than trapping
  * the user in a window they cannot close. */
-static bool confirm_close_panes(App *app, CloseGuardScope scope,
+bool app_confirm_close_panes(App *app, CloseGuardScope scope,
                                 Pane *const *panes, int count)
 {
     const char *titles[CLOSE_GUARD_NAMED_MAX];
@@ -888,7 +888,7 @@ void app_request_close_tab(App *app, int index)
     target = ws->tabs[index];
     count = layout_collect_tab_panes(&app->layout, target, members,
                                      LAYOUT_MAX_PANES);
-    if (!confirm_close_panes(app, CLOSE_GUARD_TAB, members, count))
+    if (!app_confirm_close_panes(app, CLOSE_GUARD_TAB, members, count))
         return;
     /* The dialog is modal, but find the tab again rather than trust the
      * index across it. */
@@ -903,7 +903,7 @@ void app_request_close_active_pane(App *app)
 {
     Pane *pane = layout_active_pane(&app->layout);
 
-    if (!pane || !confirm_close_panes(app, CLOSE_GUARD_PANE, &pane, 1))
+    if (!pane || !app_confirm_close_panes(app, CLOSE_GUARD_PANE, &pane, 1))
         return;
     app_close_active_pane(app);
 }
@@ -912,7 +912,7 @@ void app_request_quit(App *app)
 {
     /* A mux client only detaches; its shells keep running in the daemon. */
     if (!app->mux &&
-        !confirm_close_panes(app, CLOSE_GUARD_WINDOW, app->layout.panes,
+        !app_confirm_close_panes(app, CLOSE_GUARD_WINDOW, app->layout.panes,
                              app->layout.pane_count))
         return;
     app->running = false;
@@ -1003,6 +1003,8 @@ bool app_reopen_closed_tab(App *app)
     }
     s->tab_id = tab->id;
     SDL_strlcpy(tab->title, closed->title, sizeof tab->title);
+    SDL_strlcpy(tab->icon, closed->icon, sizeof tab->icon);
+    tab->color = closed->color;
 
     bool complete = replay_closed_tree(app, tab, closed->root, first, slots,
                                        closed->pane_count);
@@ -1015,7 +1017,13 @@ bool app_reopen_closed_tab(App *app)
                         ? slots[closed->active_slot]->id : first->id;
     tab->zoomed_pane_id = closed->zoomed_slot >= 0 && slots[closed->zoomed_slot]
                         ? slots[closed->zoomed_slot]->id : 0;
-    layout_move_tab(ws, ws->tab_count - 1, closed->index);
+    if (closed->pinned)
+        layout_set_tab_pinned(ws, ws->tab_count - 1, true);
+    for (int i = 0; i < ws->tab_count; i++)
+        if (ws->tabs[i] == tab) {
+            layout_move_tab(ws, i, closed->index);
+            break;
+        }
     layout->active_workspace = workspace;
 
     input_autoscroll_start(app, 0);
@@ -1360,10 +1368,24 @@ static bool apply_mux_event(App *app, const MuxEvent *event)
     switch (event->type) {
     case MUX_EVENT_DISCONNECTED:
         fprintf(stderr, "Mux disconnected: %s\n", event->payload ? (const char *)event->payload : "connection closed");
+        if (!app->mux_ready && !app->mux_controller) {
+            /* Dropped before the first state: most likely a daemon from
+             * another termica version (the protocol changed in IP-202). */
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "termica",
+                "Could not attach to the mux session.\n\n"
+                "If it was started by a different version of termica, stop it with\n"
+                "    termica mux kill <name>\n"
+                "and attach again. Its shells end when it stops.", app->window);
+        }
         return false;
     case MUX_MSG_WELCOME: {
         uint32_t version;
         uint8_t controller;
+        if (mux_read_u32(&r, &version) && version != MUX_PROTO_VERSION)
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "termica",
+                "This mux session was started by a different version of termica.\n\n"
+                "Stop it with\n    termica mux kill <name>\nand attach again.", app->window);
+        r.pos = 0;
         if (!mux_read_u32(&r, &version) || version != MUX_PROTO_VERSION ||
             !mux_read_str(&r, NULL, 0) || !mux_read_u8(&r, &controller) ||
             controller > 1 || r.pos != r.len)
@@ -1411,6 +1433,8 @@ static bool apply_mux_event(App *app, const MuxEvent *event)
                 app->mux_ready = false;
         if (app->mux_ready)
             focus_changed(app);
+        if (app->mux_ready && event->type == MUX_MSG_STATE_SNAPSHOT)
+            tab_ui_layout_changed(app);
     }
     app->needs_redraw = true;
     return true;
@@ -2310,6 +2334,21 @@ uint8_t app_tab_attention(const App *app, int index)
         if (members[i]->session)
             reasons |= members[i]->session->attention.reasons;
     return reasons;
+}
+
+bool app_tab_running(const App *app, int index)
+{
+    const Workspace *ws = layout_active_workspace(&app->layout);
+    Pane *members[LAYOUT_MAX_PANES];
+    int n;
+
+    if (!ws || index < 0 || index >= ws->tab_count)
+        return false;
+    n = layout_collect_tab_panes(&app->layout, ws->tabs[index], members, LAYOUT_MAX_PANES);
+    for (int i = 0; i < n; i++)
+        if (members[i]->session && members[i]->session->term.command_running)
+            return true;
+    return false;
 }
 
 bool app_tab_progress(const App *app, int index, GhosttyTerminalProgressState *state,
@@ -3238,6 +3277,7 @@ cleanup:
     resources_close(app.top_bar_runtime.resources);
     SDL_free(app.resource_startup_directory);
     project_ui_free(&app);
+    tab_ui_free(&app);
     layout_free(&app.layout, release_pane, NULL);
     closed_tabs_clear(&app.closed_tabs);
     drop_reset(&app.drop);

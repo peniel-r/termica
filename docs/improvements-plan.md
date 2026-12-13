@@ -752,6 +752,60 @@ Acceptance:
 - Tab state stays consistent across workspaces and mux attach/detach.
 - Keyboard equivalents exist for every mouse operation.
 
+### IP-202 decisions (2026-12-13)
+
+The user chose: build it all at once, full mux support, a drawn tab menu,
+and compact pinned tabs. The rest fills in what the section leaves open.
+
+- **Tab state** lives on the layout `Tab`: a name (the existing `title`,
+  empty = automatic), a colour (none or one of 8), an icon (none or one of
+  a built-in Nerd Font set), and a pinned flag. It travels everywhere a
+  tab does: saved sessions (store v2, v1 still loads), reopen closed tab,
+  and the mux daemon (protocol v3).
+- **Names.** Double-click a tab, the menu's *Rename*, or `rename_tab`
+  edits the name in place: Enter commits, Escape cancels, an empty name
+  goes back to automatic (also *Reset name* / `reset_tab_name`). A name
+  wins over `format-tab-title`.
+- **Tab menu.** Right-click a tab, or `tab_menu` for the active one,
+  opens a menu drawn in the window's style: Rename, Reset name, a colour
+  row, an icon row, Pin/Unpin, Duplicate, Move to workspace (each other
+  workspace), Close others, Close. Arrows, Enter and Escape drive it.
+- **Pinned tabs** sit at the left as compact squares showing the icon (or
+  the name's first letter) tinted by the colour. Tabs never cross the
+  pinned/unpinned boundary when moved. *Close others* (`close_other_tabs`)
+  closes every other unpinned tab in the workspace, through the IP-002
+  guard and into the reopen stack. Pinned tabs come back pinned from a
+  saved session.
+- **Reorder** by dragging a tab, or `move_tab_left` / `move_tab_right`.
+- **Panes.** `move_pane_to_new_tab`, `move_pane_to_next_tab` /
+  `move_pane_to_prev_tab` (joins that tab beside its focused pane),
+  `move_pane_to_next_workspace` (as a new tab there), `rotate_panes` /
+  `rotate_panes_reverse` (panes cycle positions), and `equalize_panes`.
+  The pane's shell, scrollback and selection move with it. An operation
+  that would leave a workspace empty is refused.
+- **Presets.** `layout_grid` (2x2, then a grid for more panes),
+  `layout_main_stack` (main left, the rest stacked right) and
+  `layout_columns` (three columns, or one per pane) rearrange the current
+  tab, adding panes in the focused pane's folder to reach 4 / 2 / 3.
+  `save_layout_preset` asks for a name and saves the tab's split shape to
+  `layout_presets.toml` in the config folder; the palette lists saved
+  presets as *Layout: name*. A saved preset needs the tab to have at most
+  its number of panes, adding panes to reach it.
+- **Activity.** The tab dot keeps the IP-006 order (blocked, failed,
+  notification, bell, done); a tab with a running command and nothing
+  else to report shows a ring; the progress bar stays. Automation reports
+  each tab's activity.
+- **Mux v3.** `LAYOUT_SYNC` carries the whole structure (tab order, tab
+  state, pane trees across tabs and workspaces, new tabs); the daemon
+  checks that every pane appears exactly once before applying it.
+  Attaching to a daemon from another version fails with a dialog that
+  says to stop it with `termica mux kill <name>`.
+
+**Status: Done** (`feat/ip-202-tab-pane-ux`; `tools/verify-v0.4.ps1`
+IP-202 section 20/20; layout, store v2, preset and mux v3 checks in
+`--selftest`; user check pending). User guide:
+[docs/tabs-and-panes.md](tabs-and-panes.md).
+
 ### IP-205 — Recording and export
 
 - Record output, input, resize, and timing as an asciinema v2 cast.

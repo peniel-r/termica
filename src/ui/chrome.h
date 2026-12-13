@@ -57,6 +57,15 @@ void chrome_tab_label(const Session *s, int index, char *out, size_t capacity);
 bool chrome_tab_hit(const App *app, float x, float y, int *out_tab,
                     bool *out_close, bool *out_new);
 void chrome_update_tab_hover(App *app, float x, float y);
+/* IP-202: window coordinates to the pixels the strip is laid out in. */
+void chrome_pointer_to_pixels(const App *app, float *x, float *y);
+/* A tab's rectangle in pixels; false without a tab strip. */
+bool chrome_tab_rect(const App *app, int index, SDL_FRect *out);
+/* The tab position a drag at `px` (pixels) lands on. */
+int chrome_tab_drop_index(const App *app, float px);
+/* The text the strip shows for a tab: its name, format-tab-title, a pane's
+ * name, or the shell's title or folder. */
+void chrome_tab_title(App *app, int index, char *out, size_t cap);
 bool chrome_title_button_at(const App *app, float x, float y, int *index);
 void chrome_title_button_action(App *app, int index);
 void chrome_update_title_hover(App *app, float x, float y);

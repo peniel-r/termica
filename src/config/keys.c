@@ -182,6 +182,24 @@ static const NamedAction ACTION_NAMES[] = {
     { "fold_successful",  KEY_ACTION_FOLD_SUCCESSFUL, "Fold the output of successful commands" },
     { "unfold_all",       KEY_ACTION_UNFOLD_ALL, "Unfold all command output" },
     { "revoke_project_trust", KEY_ACTION_REVOKE_PROJECT_TRUST, "Forget the trust answer for this project folder" },
+    { "rename_tab",       KEY_ACTION_RENAME_TAB, "Rename tab" },
+    { "reset_tab_name",   KEY_ACTION_RESET_TAB_NAME, "Reset tab name to automatic" },
+    { "tab_menu",         KEY_ACTION_TAB_MENU, "Tab menu" },
+    { "pin_tab",          KEY_ACTION_PIN_TAB, "Pin or unpin tab" },
+    { "move_tab_left",    KEY_ACTION_MOVE_TAB_LEFT, "Move tab left" },
+    { "move_tab_right",   KEY_ACTION_MOVE_TAB_RIGHT, "Move tab right" },
+    { "close_other_tabs", KEY_ACTION_CLOSE_OTHER_TABS, "Close other tabs" },
+    { "move_pane_to_new_tab", KEY_ACTION_MOVE_PANE_TO_NEW_TAB, "Move pane to a new tab" },
+    { "move_pane_to_next_tab", KEY_ACTION_MOVE_PANE_TO_NEXT_TAB, "Move pane to the next tab" },
+    { "move_pane_to_prev_tab", KEY_ACTION_MOVE_PANE_TO_PREV_TAB, "Move pane to the previous tab" },
+    { "move_pane_to_next_workspace", KEY_ACTION_MOVE_PANE_TO_NEXT_WORKSPACE, "Move pane to the next workspace" },
+    { "rotate_panes",     KEY_ACTION_ROTATE_PANES, "Rotate panes" },
+    { "rotate_panes_reverse", KEY_ACTION_ROTATE_PANES_REVERSE, "Rotate panes backwards" },
+    { "equalize_panes",   KEY_ACTION_EQUALIZE_PANES, "Equalize pane sizes" },
+    { "layout_grid",      KEY_ACTION_LAYOUT_GRID, "Layout: 2x2 grid" },
+    { "layout_main_stack", KEY_ACTION_LAYOUT_MAIN_STACK, "Layout: main and stack" },
+    { "layout_columns",   KEY_ACTION_LAYOUT_COLUMNS, "Layout: three columns" },
+    { "save_layout_preset", KEY_ACTION_SAVE_LAYOUT_PRESET, "Save this tab's layout as a preset" },
 };
 static void fold_token(const char *text, size_t length, char *out,
                        size_t capacity)
@@ -559,6 +577,12 @@ void keys_default(KeyMap *map)
     keys_set(map, SDL_SCANCODE_SPACE,    cs,            KEY_ACTION_HINTS);
     keys_set(map, SDL_SCANCODE_PAGEUP,   ca,            KEY_ACTION_PREV_PROMPT);
     keys_set(map, SDL_SCANCODE_PAGEDOWN, ca,            KEY_ACTION_NEXT_PROMPT);
+    /* v0.5: tabs and panes (IP-202). */
+    keys_set(map, SDL_SCANCODE_R,        cs,            KEY_ACTION_RENAME_TAB);
+    keys_set(map, SDL_SCANCODE_M,        cs,            KEY_ACTION_TAB_MENU);
+    keys_set(map, SDL_SCANCODE_PAGEUP,   csa,           KEY_ACTION_MOVE_TAB_LEFT);
+    keys_set(map, SDL_SCANCODE_PAGEDOWN, csa,           KEY_ACTION_MOVE_TAB_RIGHT);
+    keys_set(map, SDL_SCANCODE_E,        cs,            KEY_ACTION_EQUALIZE_PANES);
 
     /* Panes: Ctrl+Shift+Arrow splits, Alt+Shift+Arrow moves focus,
      * Ctrl+Alt+Shift+Arrow resizes. */

@@ -8,6 +8,8 @@
 #include "chrome.h"
 #include "input.h"
 #include "keys.h"
+#include "tab_style.h"
+#include <ctype.h>
 #include "lua_engine.h"
 #include "theme.h"
 #include "toast.h"
@@ -162,7 +164,7 @@ static void add_tabs_and_workspaces(App *app, Palette *p)
 
         if (!s)
             continue;
-        chrome_tab_label(s, i, title, sizeof title);
+        chrome_tab_title(app, i, title, sizeof title);
         snprintf(label, sizeof label, "Tab %d: %s", i + 1, title);
         snprintf(key, sizeof key, "tab:%u", (unsigned)ws->tabs[i]->id);
         cwd = term_pwd(&s->term);
@@ -178,6 +180,37 @@ static void add_tabs_and_workspaces(App *app, Palette *p)
             palette_add(p, PALETTE_WORKSPACE, i, label,
                         i == layout->active_workspace ? "current" : "", key);
         }
+    }
+}
+
+/* IP-202: tab colours and icons for the active tab, and saved layouts. */
+static void add_tab_style_and_layouts(App *app, Palette *p)
+{
+    char label[PALETTE_LABEL_MAX], key[PALETTE_KEY_MAX];
+    const LayoutPresets *presets;
+
+    if (app->mux && !app->mux_controller)
+        return;
+    for (int i = 0; i <= TAB_COLOR_COUNT; i++) {
+        const char *name = tab_color_name(i);
+
+        snprintf(label, sizeof label, "Tab colour: %c%s", toupper((unsigned char)name[0]), name + 1);
+        snprintf(key, sizeof key, "tab-color:%s", name);
+        palette_add(p, PALETTE_TAB_COLOR, i, label, "", key);
+    }
+    for (int i = 0; i <= tab_icon_count(); i++) {
+        snprintf(label, sizeof label, "Tab icon: %s", i ? tab_icon_name(i - 1) : "none");
+        snprintf(key, sizeof key, "tab-icon:%s", i ? tab_icon_name(i - 1) : "none");
+        palette_add(p, PALETTE_TAB_ICON, i, label, i ? tab_icon_glyph(i - 1) : "", key);
+    }
+    presets = tab_ui_presets(app);
+    for (int i = 0; presets && i < presets->count; i++) {
+        snprintf(label, sizeof label, "Layout: %s", presets->items[i].name);
+        snprintf(key, sizeof key, "layout:%s", presets->items[i].name);
+        palette_add(p, PALETTE_LAYOUT, presets->items[i].panes, label, "saved layout", key);
+        snprintf(label, sizeof label, "Delete layout: %s", presets->items[i].name);
+        snprintf(key, sizeof key, "layout-delete:%s", presets->items[i].name);
+        palette_add(p, PALETTE_LAYOUT_DELETE, i, label, "", key);
     }
 }
 
@@ -217,7 +250,9 @@ void palette_ui_open(App *app, const char *query)
     add_shells(p);
     add_tabs_and_workspaces(app, p);
     add_directories(app, p);
+    add_tab_style_and_layouts(app, p);
     add_themes(p);
+    app->palette_prompt = 0;
     if (s) {
         s->search.open = false;
         session_clear_composing(s);
@@ -230,6 +265,26 @@ void palette_ui_open(App *app, const char *query)
 void palette_ui_close(App *app)
 {
     app->palette.open = false;
+    app->palette_prompt = 0;
+    app->tab_ui.prompt_save = false;
+    app->needs_redraw = true;
+}
+
+static char prompt_hint[128];
+
+void palette_ui_prompt(App *app, const char *hint)
+{
+    Session *s = app_active_session(app);
+
+    palette_clear(&app->palette);
+    snprintf(prompt_hint, sizeof prompt_hint, "%s", hint ? hint : "");
+    if (s) {
+        s->search.open = false;
+        session_clear_composing(s);
+    }
+    app->palette.open = true;
+    palette_set_query(&app->palette, "");
+    app->palette_prompt = 1;
     app->needs_redraw = true;
 }
 
@@ -273,6 +328,26 @@ static void run_entry(App *app, const PaletteEntry *chosen)
         app_new_tab_ex(app, &opts, true, nullptr);
         break;
     }
+    case PALETTE_TAB_COLOR: {
+        Tab *tab = layout_active_tab(&app->layout);
+
+        if (tab)
+            tab_ui_set_color(app, tab->id, (int)entry.value);
+        break;
+    }
+    case PALETTE_TAB_ICON: {
+        Tab *tab = layout_active_tab(&app->layout);
+
+        if (tab)
+            tab_ui_set_icon(app, tab->id, entry.value > 0 ? tab_icon_glyph((int)entry.value - 1) : "");
+        break;
+    }
+    case PALETTE_LAYOUT:
+        tab_ui_apply_preset_name(app, entry.key + strlen("layout:"));
+        break;
+    case PALETTE_LAYOUT_DELETE:
+        tab_ui_delete_preset(app, entry.key + strlen("layout-delete:"));
+        break;
     default:
         break;
     }
@@ -307,6 +382,16 @@ bool palette_ui_key(App *app, const SDL_KeyboardEvent *event)
     case SDLK_KP_ENTER: {
         const PaletteEntry *e = palette_selected(p);
 
+        if (app->palette_prompt) {
+            char text[PALETTE_QUERY_MAX];
+
+            snprintf(text, sizeof text, "%s", p->query);
+            app->palette.open = false;
+            app->palette_prompt = 0;
+            app->needs_redraw = true;
+            tab_ui_prompt_done(app, text);
+            return true;
+        }
         if (e)
             run_entry(app, e);
         break;
@@ -470,7 +555,9 @@ void palette_ui_draw(App *app)
     SDL_SetRenderClipRect(app->renderer, &clip);
     y = g.box.y + g.pad + 2.0f * app->display_scale;
     x = (float)clip.x;
-    if (!p->length)
+    if (!p->length && app->palette_prompt)
+        draw_text(app, prompt_hint, strlen(prompt_hint), x + cw, y, dim, nullptr, 0, dim);
+    else if (!p->length)
         draw_text(app, "Type a command  > actions  # themes  @ tabs  / folders", 54,
                   x + cw, y, dim, nullptr, 0, dim);
     x = draw_text(app, p->query, p->cursor, x, y, fg, nullptr, 0, fg);
@@ -489,7 +576,10 @@ void palette_ui_draw(App *app)
     clip.y = (int)g.list_y;
     clip.h = (int)((float)g.rows * g.row_h);
     SDL_SetRenderClipRect(app->renderer, &clip);
-    if (p->result_count == 0)
+    if (app->palette_prompt)
+        draw_text(app, "Enter: save   Escape: cancel", 28, (float)clip.x,
+                  g.list_y + 2.0f * app->display_scale, dim, nullptr, 0, dim);
+    else if (p->result_count == 0)
         draw_text(app, "No matches", 10, (float)clip.x, g.list_y + 2.0f * app->display_scale,
                   dim, nullptr, 0, dim);
     for (int row = 0; row < g.rows && p->scroll + row < p->result_count; row++) {

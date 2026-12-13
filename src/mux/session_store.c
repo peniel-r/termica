@@ -23,7 +23,7 @@
 #include <unistd.h>
 #endif
 
-#define STORE_VERSION 1u
+#define STORE_VERSION 2u   /* 2: tab colour, pin and icon (IP-202) */
 #define STORE_DIR_CAP 512
 #define STORE_PATH_CAP (STORE_DIR_CAP + SESSION_STORE_NAME_MAX + 64)
 #define STORE_CWD_CAP 4096
@@ -266,6 +266,8 @@ static bool write_snapshot(FILE *file, const Layout *layout)
             uint64_t before = topology.panes_seen;
             if (!tab || !take_id(&topology, tab->id) || !write_u32(file, tab->id) ||
                 !write_string(file, tab->title, sizeof tab->title) ||
+                !write_u32(file, (uint32_t)tab->color | (tab->pinned ? 0x100u : 0u)) ||
+                !write_string(file, tab->icon, sizeof tab->icon) ||
                 !write_u32(file, tab->active_pane_id) || !write_u32(file, tab->zoomed_pane_id) ||
                 !write_tree(file, &topology, tab->root, nullptr, 0) ||
                 !valid_tab_selection(layout, tab, topology.panes_seen ^ before))
@@ -281,7 +283,7 @@ static bool read_snapshot(FILE *file, SavedSession *snapshot)
     uint32_t version, next_id, workspaces, active_workspace, panes;
     if (fread(magic, 1, sizeof magic, file) != sizeof magic ||
         memcmp(magic, store_magic, sizeof magic) != 0 ||
-        !read_u32(file, &version) || version != STORE_VERSION ||
+        !read_u32(file, &version) || version < 1u || version > STORE_VERSION ||
         !read_u32(file, &next_id) || !read_u32(file, &workspaces) ||
         !read_u32(file, &active_workspace) || !read_u32(file, &panes) ||
         !valid_header(next_id, workspaces, active_workspace, panes))
@@ -327,12 +329,18 @@ static bool read_snapshot(FILE *file, SavedSession *snapshot)
                 return false;
             tab->id = id;
             ws->tabs[ws->tab_count++] = tab;
+            uint32_t style = 0;
             if (!read_string(file, tab->title, sizeof tab->title) ||
+                (version >= 2u && (!read_u32(file, &style) || style > 0x1FFu ||
+                                   !read_string(file, tab->icon, sizeof tab->icon))) ||
                 !read_u32(file, &tab->active_pane_id) || !read_u32(file, &tab->zoomed_pane_id) ||
                 !read_tree(file, &topology, &tab->root, nullptr, 0) ||
                 !valid_tab_selection(layout, tab, topology.panes_seen ^ before))
                 return false;
+            tab->color = (uint8_t)(style & 0xFFu);
+            tab->pinned = (style & 0x100u) != 0;
         }
+        layout_normalize_pins(ws);
     }
     return all_panes_seen(&topology) && fgetc(file) == EOF && !ferror(file);
 }

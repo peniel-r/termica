@@ -6,6 +6,8 @@
 #include "automation.h"
 
 #include "attention.h"
+#include "chrome.h"
+#include "tab_style.h"
 #include "input.h"
 #include "keys.h"
 #include "layout.h"
@@ -156,6 +158,14 @@ static bool do_mouse(App *app, const char *params, size_t plen, char *error, siz
     (void)json_get_int64(params, plen, "delta", &delta);
     mods = parse_mods(mods_text);
     cell_point(app, col, row, &x, &y);
+    {
+        /* IP-202: window coordinates, for the tab strip and menus. */
+        int64_t wx, wy;
+        if (json_get_int64(params, plen, "x", &wx) && json_get_int64(params, plen, "y", &wy)) {
+            x = (float)wx;
+            y = (float)wy;
+        }
+    }
     SDL_SetModState(mods);
 
     if (strcmp(action, "wheel") == 0) {
@@ -320,6 +330,140 @@ static void state_block_ui(App *app, JsonBuf *out)
     jbuf_append(out, "]}");
 }
 
+/* A rectangle in pixels, reported in window coordinates (what
+ * automation_mouse's x and y take). */
+static void rect_json(App *app, JsonBuf *out, SDL_FRect r)
+{
+    int w = 0, h = 0, pw = 0, ph = 0;
+    float sx = 1.0f, sy = 1.0f;
+
+    SDL_GetWindowSize(app->window, &w, &h);
+    SDL_GetWindowSizeInPixels(app->window, &pw, &ph);
+    if (pw > 0 && ph > 0) {
+        sx = (float)w / (float)pw;
+        sy = (float)h / (float)ph;
+    }
+    jbuf_append(out, "{\"x\":");
+    jbuf_append_int(out, (int)(r.x * sx));
+    jbuf_append(out, ",\"y\":");
+    jbuf_append_int(out, (int)(r.y * sy));
+    jbuf_append(out, ",\"w\":");
+    jbuf_append_int(out, (int)(r.w * sx));
+    jbuf_append(out, ",\"h\":");
+    jbuf_append_int(out, (int)(r.h * sy));
+    jbuf_append_ch(out, '}');
+}
+
+/* Tabs of the active workspace with their IP-202 state, the tab menu and
+ * the rename field. */
+static void state_tabs(App *app, JsonBuf *out)
+{
+    const Workspace *ws = layout_active_workspace(&app->layout);
+    const TabUiState *t = &app->tab_ui;
+    static const char *const kinds[] = { "rename", "reset_name", "colors", "icons", "pin",
+                                         "duplicate", "move_workspace", "close_others", "close" };
+
+    jbuf_append(out, ",\"tabs\":[");
+    for (int i = 0; ws && i < ws->tab_count; i++) {
+        const Tab *tab = ws->tabs[i];
+        char label[128];
+        uint8_t badge = attention_top(app_tab_attention(app, i));
+        GhosttyTerminalProgressState pstate;
+        int8_t progress = -1;
+        int icon = tab_icon_find(tab->icon);
+        SDL_FRect r;
+
+        chrome_tab_title(app, i, label, sizeof label);
+        if (i)
+            jbuf_append_ch(out, ',');
+        jbuf_append(out, "{\"index\":");
+        jbuf_append_int(out, i);
+        jbuf_append(out, ",\"id\":");
+        jbuf_append_uint(out, tab->id);
+        jbuf_append(out, ",\"name\":");
+        jbuf_append_cstr(out, tab->title);
+        jbuf_append(out, ",\"label\":");
+        jbuf_append_cstr(out, label);
+        jbuf_append(out, ",\"color\":");
+        jbuf_append_cstr(out, tab_color_name(tab->color) ? tab_color_name(tab->color) : "none");
+        jbuf_append(out, ",\"icon\":");
+        jbuf_append_cstr(out, icon >= 0 ? tab_icon_name(icon) : tab->icon);
+        jbuf_append(out, ",\"pinned\":");
+        jbuf_append_bool(out, tab->pinned);
+        jbuf_append(out, ",\"active\":");
+        jbuf_append_bool(out, i == ws->active_tab);
+        jbuf_append(out, ",\"pane_count\":");
+        jbuf_append_int(out, layout_tab_pane_count(tab));
+        jbuf_append(out, ",\"activity\":");
+        jbuf_append_cstr(out, badge ? attention_name(badge)
+                              : app_tab_running(app, i) ? "running" : "idle");
+        jbuf_append(out, ",\"progress\":");
+        if (app_tab_progress(app, i, &pstate, &progress))
+            jbuf_append_int(out, progress);
+        else
+            jbuf_append(out, "null");
+        jbuf_append(out, ",\"rect\":");
+        if (chrome_tab_rect(app, i, &r))
+            rect_json(app, out, r);
+        else
+            jbuf_append(out, "null");
+        jbuf_append_ch(out, '}');
+    }
+    jbuf_append(out, "],\"tab_menu\":{\"open\":");
+    jbuf_append_bool(out, t->menu_open);
+    jbuf_append(out, ",\"tab_id\":");
+    jbuf_append_uint(out, t->menu_open ? t->menu_tab : 0);
+    jbuf_append(out, ",\"selected\":");
+    jbuf_append_int(out, t->selected);
+    jbuf_append(out, ",\"column\":");
+    jbuf_append_int(out, t->column);
+    jbuf_append(out, ",\"rows\":[");
+    for (int r = 0; t->menu_open && r < t->row_count; r++) {
+        SDL_FRect rect;
+
+        if (r)
+            jbuf_append_ch(out, ',');
+        jbuf_append(out, "{\"label\":");
+        jbuf_append_cstr(out, t->rows[r].label);
+        jbuf_append(out, ",\"kind\":");
+        jbuf_append_cstr(out, kinds[t->rows[r].kind]);
+        jbuf_append(out, ",\"rect\":");
+        if (tab_ui_menu_rect(app, r, -1, &rect))
+            rect_json(app, out, rect);
+        else
+            jbuf_append(out, "null");
+        if (t->rows[r].kind == TAB_MENU_COLORS || t->rows[r].kind == TAB_MENU_ICONS) {
+            jbuf_append(out, ",\"cells\":[");
+            for (int c = 0; tab_ui_menu_rect(app, r, c, &rect); c++) {
+                if (c)
+                    jbuf_append_ch(out, ',');
+                rect_json(app, out, rect);
+            }
+            jbuf_append_ch(out, ']');
+        }
+        jbuf_append_ch(out, '}');
+    }
+    jbuf_append(out, "]},\"rename\":{\"active\":");
+    jbuf_append_bool(out, t->renaming);
+    jbuf_append(out, ",\"text\":");
+    jbuf_append_cstr(out, t->renaming ? t->rename_text : "");
+    jbuf_append(out, "},\"layout_presets\":[");
+    {
+        const LayoutPresets *p = t->presets_loaded ? t->presets : nullptr;
+        for (int i = 0; p && i < p->count; i++) {
+            if (i)
+                jbuf_append_ch(out, ',');
+            jbuf_append(out, "{\"name\":");
+            jbuf_append_cstr(out, p->items[i].name);
+            jbuf_append(out, ",\"shape\":");
+            jbuf_append_cstr(out, p->items[i].shape);
+            jbuf_append_ch(out, '}');
+        }
+    }
+    jbuf_append(out, "],\"palette_prompt\":");
+    jbuf_append_bool(out, app->palette_prompt != 0);
+}
+
 /* Workspaces and the project opened in each (IP-201). */
 static void state_projects(App *app, JsonBuf *out)
 {
@@ -361,6 +505,7 @@ static void state_overlays(App *app, JsonBuf *out)
 
     state_block_ui(app, out);
     state_projects(app, out);
+    state_tabs(app, out);
 
     jbuf_append(out, ",\"palette\":{\"open\":");
     jbuf_append_bool(out, p->open);
@@ -471,6 +616,14 @@ static void state_panes(App *app, JsonBuf *out)
         jbuf_append_bool(out, s == active);
         jbuf_append(out, ",\"visible\":");
         jbuf_append_bool(out, pane->visible);
+        jbuf_append(out, ",\"x\":");
+        jbuf_append_int(out, pane->x);
+        jbuf_append(out, ",\"y\":");
+        jbuf_append_int(out, pane->y);
+        jbuf_append(out, ",\"w\":");
+        jbuf_append_int(out, pane->w);
+        jbuf_append(out, ",\"h\":");
+        jbuf_append_int(out, pane->h);
         jbuf_append(out, ",\"title\":");
         jbuf_append_cstr(out, s->term.title);
         jbuf_append(out, ",\"cwd\":");

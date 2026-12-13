@@ -860,6 +860,228 @@ cwd = "sub"
         }
     }
 
+    # ------------------------------------------------------------- IP-202 --
+    if (Want 'IP-202') {
+        Start-Section 'IP-202' 'tab and pane UX'
+        function Get-Tabs { @((Get-State).tabs) }
+        function Get-TabById([int] $Id) { Get-Tabs | Where-Object id -eq $Id | Select-Object -First 1 }
+        function Get-Menu { (Get-State).tab_menu }
+        function Click-At($Rect, [int] $Button = 1, [int] $Clicks = 1, [string] $Action = 'click', [int] $Dx = 0) {
+            $x = [int]($Rect.x + $Rect.w / 2) + $Dx
+            $y = [int]($Rect.y + $Rect.h / 2)
+            $null = Invoke-Termica 'automation_mouse' @{ action = $Action; x = $x; y = $y; button = $Button; clicks = $Clicks }
+        }
+        function Get-TabPanes([int] $TabId) { @((Get-State).panes | Where-Object { $_.tab_id -eq $TabId }) }
+        function Get-Row([string] $Kind) { (Get-Menu).rows | Where-Object kind -eq $Kind | Select-Object -First 1 }
+
+        # A workspace of its own with three tabs.
+        $null = Invoke-Action 'new_workspace'
+        Wait-Until { (Get-ActivePane).cwd } 15000 'the new workspace''s shell' | Out-Null
+        Wait-Prompt
+        $null = New-TestTab
+        $null = New-TestTab
+        $ids = @((Get-Tabs).id)
+
+        Test-Case 'double-clicking a tab edits its name in place; Enter keeps it' {
+            Click-At (Get-Tabs)[0].rect -Clicks 2
+            $editing = (Get-State).rename.active
+            Send-Keys @('text:build')
+            Send-Keys @('Return')
+            $t = Get-TabById $ids[0]
+            @(($editing -and $t.name -eq 'build' -and $t.label -eq 'build' -and -not (Get-State).rename.active),
+              "editing=$editing name='$($t.name)' label='$($t.label)'")
+        }
+        Test-Case 'Escape cancels a rename (rename_tab), and an empty name goes back to automatic' {
+            $null = Invoke-Action 'rename_tab'
+            Send-Keys @('text:nope')
+            Send-Keys @('Escape')
+            $kept = (Get-TabById $ids[0]).name
+            $null = Invoke-Action 'rename_tab'
+            Send-Keys @('Backspace')
+            Send-Keys @('Return')
+            $t = Get-TabById $ids[0]
+            @(($kept -eq 'build' -and $t.name -eq '' -and $t.label -ne ''), "after Escape '$kept'; after empty '$($t.name)' label '$($t.label)'")
+        }
+        Test-Case 'right-clicking a tab opens its menu; a colour swatch colours the tab' {
+            $null = Invoke-Action 'rename_tab'; Send-Keys @('text:build'); Send-Keys @('Return')
+            Click-At (Get-TabById $ids[1]).rect -Button 3
+            $menu = Get-Menu
+            $row = Get-Row 'colors'
+            $labels = ($menu.rows | ForEach-Object label) -join ', '
+            $null = Add-Shot 'ip202-menu' 'The tab menu'
+            Click-At $row.cells[6]
+            $t = Get-TabById $ids[1]
+            @(($menu.open -and $menu.tab_id -eq $ids[1] -and $t.color -eq 'blue' -and -not (Get-Menu).open),
+              "rows: $labels; colour '$($t.color)'")
+        }
+        Test-Case 'the tab menu works from the keyboard (tab_menu, arrows, Enter) and sets an icon' {
+            $null = Invoke-Action 'tab_menu'
+            $menu = Get-Menu
+            $iconRow = [array]::IndexOf(@($menu.rows.kind), 'icons')
+            for ($i = 0; $i -lt $iconRow; $i++) { Send-Keys @('Down') }
+            Send-Keys @('Right'); Send-Keys @('Right'); Send-Keys @('Right')
+            Send-Keys @('Return')
+            $t = (Get-Tabs) | Where-Object active
+            @(($menu.open -and $t.icon -eq 'server' -and -not (Get-Menu).open), "icon '$($t.icon)' (row $iconRow)")
+        }
+        Add-Shot 'ip202-styled' 'Named, coloured and iconed tabs'
+        Test-Case 'pinning moves a tab to the left as a compact tab and keeps its shell' {
+            $pane = @(Get-TabPanes $ids[2])[0].id
+            $null = Invoke-Action 'next_tab'
+            $null = Invoke-Action 'next_tab'
+            $active = (Get-Tabs | Where-Object active).id
+            $null = Invoke-Action 'pin_tab'
+            $tabs = Get-Tabs
+            @(($active -eq $ids[2] -and $tabs[0].id -eq $ids[2] -and $tabs[0].pinned -and
+               $tabs[0].rect.w -lt $tabs[1].rect.w -and (Get-TabPanes $ids[2])[0].id -eq $pane),
+              "order $(($tabs.id) -join ','); widths $($tabs[0].rect.w) / $($tabs[1].rect.w)")
+        }
+        Add-Shot 'ip202-pinned' 'A pinned tab at the left'
+        Test-Case 'dragging a tab reorders it, and the pane keeps its shell' {
+            $before = @((Get-Tabs).id)            # pinned, build, blue
+            $panes = @((Get-State).panes | ForEach-Object id)
+            $from = (Get-Tabs)[2].rect
+            $to = (Get-Tabs)[1].rect
+            Click-At $from -Action 'down'
+            Click-At $from -Action 'move' -Dx -20
+            Click-At $to -Action 'move'
+            Click-At $to -Action 'up'
+            $after = @((Get-Tabs).id)
+            $panesAfter = @((Get-State).panes | ForEach-Object id)
+            @(($after[1] -eq $before[2] -and $after[2] -eq $before[1] -and
+               (Compare-Object $panes $panesAfter) -eq $null), "before $($before -join ','); after $($after -join ',')")
+        }
+        Test-Case 'a tab cannot be dragged into the pinned group' {
+            $from = (Get-Tabs)[1].rect
+            $to = (Get-Tabs)[0].rect
+            Click-At $from -Action 'down'
+            Click-At $from -Action 'move' -Dx -20
+            Click-At $to -Action 'move'
+            Click-At $to -Action 'up'
+            $tabs = Get-Tabs
+            @(($tabs[0].pinned -and $tabs[0].id -eq $ids[2]), "order $(($tabs.id) -join ',')")
+        }
+        Test-Case 'move_tab_left / move_tab_right reorder from the keyboard' {
+            $null = Invoke-Action 'next_tab'   # select the last tab
+            $last = (Get-Tabs | Where-Object active)
+            $null = Invoke-Action 'move_tab_left'
+            $moved = (Get-Tabs | Where-Object active)
+            $null = Invoke-Action 'move_tab_right'
+            $back = (Get-Tabs | Where-Object active)
+            @(($moved.id -eq $last.id -and $moved.index -eq $last.index - 1 -and $back.index -eq $last.index),
+              "index $($last.index) -> $($moved.index) -> $($back.index)")
+        }
+        Test-Case 'Close other tabs keeps the pinned tab, and the closed ones can be reopened' {
+            $keep = (Get-Tabs | Where-Object { -not $_.pinned } | Select-Object -First 1).id
+            # Open the menu on $keep and use its "Close other tabs".
+            Click-At (Get-TabById $keep).rect -Button 3
+            Click-At (Get-Row 'close_others').rect
+            $tabs = Get-Tabs
+            $ok = $tabs.Count -eq 2 -and ($tabs.id -contains $ids[2]) -and ($tabs.id -contains $keep)
+            $null = Invoke-Action 'reopen_tab'
+            $reopened = (Get-Tabs).Count
+            @(($ok -and $reopened -eq 3), "left $(($tabs.id) -join ','); after reopen $reopened tabs")
+        }
+        Test-Case 'move_pane_to_new_tab gives a pane its own tab with the same shell' {
+            $null = Invoke-Action 'split_right'
+            Wait-Until { @(Get-TabPanes (Get-Tabs | Where-Object active).id).Count -eq 2 } 8000 'the split' | Out-Null
+            Wait-Prompt
+            Send-Shell 'Write-Output moved-pane-marker'
+            Wait-Until { (Read-Screen) -match 'moved-pane-marker' } 8000 'the marker' | Out-Null
+            $pane = (Get-ActivePane).id
+            $tabsBefore = (Get-Tabs).Count
+            $null = Invoke-Action 'move_pane_to_new_tab'
+            $tab = Get-Tabs | Where-Object active
+            Start-Sleep -Milliseconds 200
+            @(((Get-Tabs).Count -eq $tabsBefore + 1 -and (Get-ActivePane).id -eq $pane -and $tab.pane_count -eq 1 -and
+               (Read-Screen) -match 'moved-pane-marker'), "tabs $tabsBefore -> $((Get-Tabs).Count); pane $pane in tab $($tab.id)")
+        }
+        Test-Case 'move_pane_to_prev_tab joins the previous tab and removes the emptied one' {
+            $pane = (Get-ActivePane).id
+            $count = (Get-Tabs).Count
+            $null = Invoke-Action 'move_pane_to_prev_tab'
+            $tab = Get-Tabs | Where-Object active
+            @(((Get-Tabs).Count -eq $count - 1 -and $tab.pane_count -eq 2 -and (Get-ActivePane).id -eq $pane),
+              "tabs $count -> $((Get-Tabs).Count); active tab has $($tab.pane_count) panes")
+        }
+        Test-Case 'equalize_panes gives side-by-side panes equal widths' {
+            $null = Invoke-Action 'split_right'
+            Wait-Until { (Get-Tabs | Where-Object active).pane_count -eq 3 } 8000 'the third pane' | Out-Null
+            $null = Invoke-Action 'equalize_panes'
+            $tabId = (Get-Tabs | Where-Object active).id
+            $w = @(Get-TabPanes $tabId | ForEach-Object w)
+            $spread = ($w | Measure-Object -Maximum -Minimum)
+            @(($w.Count -eq 3 -and ($spread.Maximum - $spread.Minimum) -le 10), "widths $($w -join ', ')")
+        }
+        Test-Case 'rotate_panes moves each pane one position on; rotate_panes_reverse undoes it' {
+            $tabId = (Get-Tabs | Where-Object active).id
+            $order = { @(Get-TabPanes $tabId | Sort-Object x | ForEach-Object id) }
+            $before = & $order
+            $null = Invoke-Action 'rotate_panes'
+            $after = & $order
+            $null = Invoke-Action 'rotate_panes_reverse'
+            $back = & $order
+            @(($after[1] -eq $before[0] -and $after[2] -eq $before[1] -and $after[0] -eq $before[2] -and
+               ($back -join ',') -eq ($before -join ',')), "before $($before -join ','); after $($after -join ','); back $($back -join ',')")
+        }
+        Test-Case 'layout_grid makes a 2x2 grid, adding a pane in the same folder' {
+            $cwd = (Get-ActivePane).cwd
+            $null = Invoke-Action 'layout_grid'
+            $tabId = (Get-Tabs | Where-Object active).id
+            $panes = Wait-Until { $p = @(Get-TabPanes $tabId); if ($p.Count -eq 4 -and ($p | Where-Object cwd)) { $p } } 15000 'four panes'
+            $xs = @($panes | ForEach-Object x | Sort-Object -Unique)
+            $ys = @($panes | ForEach-Object y | Sort-Object -Unique)
+            $new = $panes | Sort-Object id | Select-Object -Last 1
+            @(($xs.Count -eq 2 -and $ys.Count -eq 2 -and $new.cwd -eq $cwd), "x $($xs -join ','); y $($ys -join ','); new pane in '$($new.cwd)'")
+        }
+        Add-Shot 'ip202-grid' 'layout_grid: a 2x2 grid'
+        Test-Case 'layout_main_stack puts the focused pane large on the left and stacks the rest' {
+            $focus = (Get-ActivePane).id
+            $null = Invoke-Action 'layout_main_stack'
+            $tabId = (Get-Tabs | Where-Object active).id
+            $panes = @(Get-TabPanes $tabId)
+            $main = $panes | Where-Object id -eq $focus
+            $rest = @($panes | Where-Object id -ne $focus)
+            $xs = @($rest | ForEach-Object x | Sort-Object -Unique)
+            @(($main.x -lt $rest[0].x -and $xs.Count -eq 1 -and $main.w -gt $rest[0].w -and (Get-ActivePane).id -eq $focus),
+              "main x=$($main.x) w=$($main.w); stack x=$($xs -join ',') w=$($rest[0].w)")
+        }
+        Test-Case 'save_layout_preset asks for a name and saves the shape; the palette applies it in another tab' {
+            $null = Invoke-Action 'save_layout_preset'
+            $prompt = (Get-State).palette_prompt
+            Send-Keys @('text:verify-four')
+            Send-Keys @('Return')
+            $file = Join-Path $ConfigDir 'layout_presets.toml'
+            $saved = (Test-Path $file) -and ((Get-Content -Raw $file) -match 'verify-four')
+            $null = New-TestTab
+            $null = Invoke-Action 'command_palette'
+            Send-Keys @('text:Layout: verify-four')
+            Send-Keys @('Return')
+            $tabId = (Get-Tabs | Where-Object active).id
+            $count = Wait-Until { $n = @(Get-TabPanes $tabId).Count; if ($n -eq 4) { $n } } 15000 'four panes from the preset'
+            @(($prompt -and $saved -and $count -eq 4), "prompt=$prompt saved=$saved panes=$count")
+        }
+        Test-Case 'a tab with a running command reports running activity' {
+            $tabId = (Get-Tabs | Where-Object active).id
+            Send-Shell 'Start-Sleep -Seconds 4'
+            $null = Invoke-Action 'prev_tab'
+            $t = Wait-Until { $x = Get-TabById $tabId; if ($x.activity -eq 'running') { $x } } 4000 'running activity'
+            Wait-Until { (Get-TabById $tabId).activity -ne 'running' } 8000 'the command to end' | Out-Null
+            @(($t.activity -eq 'running'), "activity '$($t.activity)', then '$((Get-TabById $tabId).activity)'")
+        }
+        Test-Case 'the tab menu moves a tab to another workspace' {
+            $tab = (Get-Tabs | Where-Object active).id
+            $count = (Get-Tabs).Count
+            Click-At (Get-TabById $tab).rect -Button 3
+            $row = (Get-Menu).rows | Where-Object { $_.kind -eq 'move_workspace' } | Select-Object -First 1
+            Click-At $row.rect
+            $ws = @((Get-State).workspaces) | Where-Object active
+            @(($row -and (Get-TabById $tab) -and $ws.tab_count -ge 2 -and
+               ((@((Get-State).workspaces) | Where-Object { -not $_.active } | Select-Object -Last 1).tab_count -eq $count - 1)),
+              "row '$($row.label)'; now in '$($ws.name)' with $($ws.tab_count) tabs")
+        }
+    }
+
 } finally {
     if ($Proc -and -not $KeepOpen -and -not $Proc.HasExited) {
         Stop-Process -Id $Proc.Id -Force -ErrorAction SilentlyContinue
