@@ -20,6 +20,7 @@
 #include "glass.h"
 #include "glyph.h"
 #include "layout.h"
+#include "blocks_ui.h"
 #include "copy_motion.h"
 #include "palette.h"
 #include "panel.h"
@@ -139,6 +140,7 @@ typedef struct App {
     Palette          palette;              /* IP-103 command palette      */
     CopyModeState    copy_mode;            /* IP-105                      */
     HintState        hints;                /* IP-105                      */
+    BlocksUiState    blocks_ui;            /* IP-102                      */
     char             recent_dirs[20][512]; /* OSC 7 folders, newest first */
     int              recent_dir_count;
     bool             appearance_light; /* system appearance last seen (IP-007) */

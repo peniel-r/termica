@@ -2600,6 +2600,26 @@ static bool sync_session_and_git(App *app)
             reasons |= attention_for_command_end(s->term.last_command_known,
                                                  s->term.last_exit_code);
         }
+        if (s->term.blocks.finished != s->seen_block_finishes) {
+            /* D and the next prompt usually arrive together, so the newest
+             * block is often a fresh prompt: report every block that has
+             * finished since the last report, oldest first. */
+            TermBlocks *tb = &s->term.blocks;
+            uint64_t from = s->reported_block_id;
+
+            s->seen_block_finishes = tb->finished;
+            for (int k = tb->count - 1; k >= 0; k--) {
+                const Block *block = blocks_newest(tb, k);
+
+                if (block->id <= from || block->state != BLOCK_DONE)
+                    continue;
+                s->reported_block_id = block->id;
+                lua_engine_emit_command_finished(app->lua, app, s, block);
+                if (!layout_find_pane(&app->layout, ids[i]))
+                    break;
+            }
+            app->needs_redraw = true;
+        }
         if (s->term.bell_rang) {
             if (s != active_before) {
                 /* Consumed now: flashing later, when the pane is next

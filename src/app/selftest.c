@@ -1347,6 +1347,153 @@ static void test_terminal_effects(void)
     term_free(&term);
 }
 
+/* IP-102: command blocks from OSC 133. */
+static char *block_output(Term *term, const Block *block)
+{
+    GhosttyTerminalScrollbar bar = { 0 };
+    BlockRows rows;
+
+    if (!block || !term_scrollbar(term, &bar) || !blocks_rows(block, bar.total, &rows) ||
+        rows.last < rows.output_first)
+        return NULL;
+    return term_screen_range_text(term, rows.output_first, 0, rows.last, 1u << 20);
+}
+
+static bool block_output_is(Term *term, const Block *block, const char *want)
+{
+    char *text = block_output(term, block);
+    bool same = text ? strcmp(text, want) == 0 : want[0] == '\0';
+
+    if (!same)
+        fprintf(stderr, "  block output: [%s], want [%s]\n", text ? text : "(none)", want);
+    free(text);
+    return same;
+}
+
+static void test_command_blocks(void)
+{
+    static const char pwsh[] =
+        "\x1b]133;A\x07PS> \x1b]133;B\x07" "echo hi\x1b]133;C;cmdline_url=echo%20hi\x07"
+        "\r\nhi\r\nthere\r\n\x1b]133;D;3\x07";
+    Term term;
+    Block *b;
+    int count;
+
+    if (!term_init(&term, 40, 6)) {
+        check(false, "term_init for command blocks");
+        return;
+    }
+
+    /* PowerShell style: C at the end of the input line, with the command. */
+    term_write_text(&term, pwsh);
+    b = blocks_newest(&term.blocks, 0);
+    check(b && b->state == BLOCK_DONE && b->has_exit && b->exit_code == 3,
+          "a block records the exit code from 133;D");
+    check(b && strcmp(b->command, "echo hi") == 0 && b->command_from_shell,
+          "a block takes the command from cmdline_url");
+    check(block_output_is(&term, b, "hi\nthere"),
+          "copy output excludes the prompt and the command line");
+
+    /* No exit code, no command line: C at the start of the output. */
+    term_write_text(&term, "\x1b]133;A\x07$ \x1b]133;B\x07ls -la\r\n\x1b]133;C\x07"
+                           "file1\r\nfile2\r\n\x1b]133;D\x07");
+    b = blocks_newest(&term.blocks, 0);
+    check(b && b->state == BLOCK_DONE && !b->has_exit,
+          "an end without an exit code leaves the exit unknown");
+    check(b && strcmp(b->command, "ls -la") == 0 && !b->command_from_shell,
+          "without cmdline_url the command comes from the input on screen");
+    check(block_output_is(&term, b, "file1\nfile2"),
+          "output starts on the row where C was sent at column 0");
+
+    /* The same sequence split at every byte. */
+    count = term.blocks.count;
+    for (size_t i = 0; pwsh[i]; i++)
+        term_write(&term, &pwsh[i], 1);
+    b = blocks_newest(&term.blocks, 0);
+    check(term.blocks.count == count + 1 && b && b->state == BLOCK_DONE &&
+              b->exit_code == 3 && strcmp(b->command, "echo hi") == 0 &&
+              block_output_is(&term, b, "hi\nthere"),
+          "OSC 133 split into single bytes builds the same block");
+
+    /* A prompt that never ran a command does not leave an empty block. */
+    count = term.blocks.count;
+    term_write_text(&term, "\x1b]133;A\x07$ \x1b]133;B\x07\r\n");
+    term_write_text(&term, "\x1b]133;A\x07$ \x1b]133;B\x07");
+    check(term.blocks.count == count + 1,
+          "an empty prompt is reused, not kept as a block");
+
+    /* A command whose shell never sends D ends at the next prompt. */
+    term_write_text(&term, "x\x1b]133;C\x07\r\nout\r\n\x1b]133;A\x07$ ");
+    b = blocks_newest(&term.blocks, 1);
+    check(b && b->state == BLOCK_DONE && !b->has_exit && strcmp(b->command, "x") == 0,
+          "a command without 133;D is finished by the next prompt");
+
+    /* Truncation stays on a UTF-8 boundary. */
+    {
+        char *seq = (char *)malloc(8192);
+        size_t n = 0;
+
+        if (seq) {
+            /* libghostty drops an OSC over ~2 KiB, so the command is 1,034
+             * bytes: 1,022 ASCII, then é across the 1 KiB cut, then more. */
+            n += (size_t)sprintf(seq + n, "\x1b]133;A\x07$ \x1b]133;B\x07\x1b]133;C;cmdline_url=");
+            for (int i = 0; i < 1022; i++)
+                seq[n++] = 'a';
+            n += (size_t)sprintf(seq + n, "%%C3%%A9bbbbbbbbbb");
+            n += (size_t)sprintf(seq + n, "\x07\r\n\x1b]133;D;0\x07");
+            term_write(&term, seq, n);
+            free(seq);
+        }
+        b = blocks_newest(&term.blocks, 0);
+        check(b && b->state == BLOCK_DONE && strlen(b->command) == 1022 &&
+                  b->command[1021] == 'a' && b->command_truncated,
+              "a long command is cut at 1 KiB on a character boundary");
+    }
+
+    /* Reflow: a wrapped output line keeps its block and its text. */
+    term_write_text(&term, "\x1b]133;A\x07$ \x1b]133;B\x07\x1b]133;C;cmdline_url=w\x07\r\n"
+                           "abcdefghijklmnopqrstuvwxyz0123456789\r\n\x1b]133;D;0\x07");
+    b = blocks_newest(&term.blocks, 0);
+    term_resize(&term, 20, 6, 8, 16);
+    check(b && block_output_is(&term, b, "abcdefghijklmnopqrstuvwxyz0123456789"),
+          "after a narrowing resize the block's output text is unchanged");
+    term_resize(&term, 40, 8, 8, 16);
+    check(b && block_output_is(&term, b, "abcdefghijklmnopqrstuvwxyz0123456789"),
+          "after widening again the block still maps to its output");
+
+    /* The ring keeps the newest 512 blocks. */
+    for (int i = 0; i < 520; i++)
+        term_write_text(&term, "\x1b]133;A\x07$ \x1b]133;B\x07\x1b]133;C;cmdline_url=r\x07"
+                               "\r\n\x1b]133;D;0\x07");
+    check(term.blocks.count == BLOCKS_MAX && blocks_newest(&term.blocks, 0)->state == BLOCK_DONE,
+          "the block ring is capped at 512");
+    term_free(&term);
+
+    /* Folding: rows 11-12 of a 5-row viewport at row 10 are one summary;
+     * row 9 slides into view. */
+    {
+        static FoldView view;
+        FoldRange range = { .first = 11, .last = 12, .block_id = 7 };
+
+        fold_layout(&view, 10, 5, &range, 1);
+        check(view.active && view.slot[0].kind == FOLD_SLOT_SCREEN && view.slot[0].screen_row == 9 &&
+                  view.slot[1].kind == FOLD_SLOT_VIEWPORT && view.slot[1].viewport_row == 0 &&
+                  view.slot[2].kind == FOLD_SLOT_SUMMARY && view.slot[2].block_id == 7 &&
+                  view.slot[3].viewport_row == 3 && view.slot[4].viewport_row == 4,
+              "a fold shows a summary and pulls the row above into view");
+        check(view.display_of[0] == 1 && view.display_of[1] == -1 &&
+                  view.display_of[2] == -1 && view.display_of[4] == 4,
+              "folded viewport rows map to no display row");
+        range.first = 2;
+        range.last = 8;
+        fold_layout(&view, 0, 5, &range, 1);
+        check(view.slot[4].kind == FOLD_SLOT_SUMMARY && view.slot[3].viewport_row == 1 &&
+                  view.slot[2].viewport_row == 0 && view.slot[1].kind == FOLD_SLOT_EMPTY &&
+                  view.slot[0].kind == FOLD_SLOT_EMPTY,
+              "a fold near the top of the scrollback leaves empty rows above");
+    }
+}
+
 /* Kitty graphics: the library parses the protocol, stores the pixels and
  * reports where to draw them. This checks the path the app depends on,
  * including the PNG decoder that term_init installs. */
@@ -3835,6 +3982,7 @@ int term_selftest(void)
     test_clipboard_write();
     test_terminal_effects();
     test_kitty_graphics();
+    test_command_blocks();
     test_image_draw();
     test_user_vars_and_readback();
     test_statusbar_copilot();

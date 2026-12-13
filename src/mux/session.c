@@ -551,12 +551,23 @@ static bool paste_text(Session *s, const char *text, size_t length,
 bool session_paste(Session *s, SDL_Window *window)
 {
     char *clipboard = SDL_GetClipboardText();
+    bool ok;
+
+    if (!clipboard)
+        return false;
+    ok = session_paste_guarded(s, window, clipboard);
+    SDL_free(clipboard);
+    return ok;
+}
+
+bool session_paste_guarded(Session *s, SDL_Window *window, const char *clipboard)
+{
     PasteGuardInfo info;
     size_t length;
     bool bracketed;
     bool rejected = false;
 
-    if (!clipboard)
+    if (!s || !clipboard)
         return false;
     length = strlen(clipboard);
     session_jump_to_bottom(s);
@@ -564,10 +575,8 @@ bool session_paste(Session *s, SDL_Window *window)
     bracketed = term_bracketed_paste(&s->term);
 
     if (!paste_guard_needs_confirm(&info, bracketed) &&
-        (paste_text(s, clipboard, length, false, &rejected) || !rejected)) {
-        SDL_free(clipboard);
+        (paste_text(s, clipboard, length, false, &rejected) || !rejected))
         return true;
-    }
 
     switch (confirm_paste(window, clipboard, length, &info, bracketed)) {
     case PASTE_CHOICE_RUN:
@@ -582,7 +591,6 @@ bool session_paste(Session *s, SDL_Window *window)
     case PASTE_CHOICE_CANCEL:
         break;
     }
-    SDL_free(clipboard);
     return true;
 }
 

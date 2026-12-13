@@ -610,6 +610,19 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
         if (!repeat)
             hints_toggle(app);
         return true;
+    case KEY_ACTION_PREV_PROMPT:
+    case KEY_ACTION_NEXT_PROMPT:
+        blocks_ui_action(app, action);
+        return true;
+    case KEY_ACTION_COPY_LAST_COMMAND:
+    case KEY_ACTION_COPY_LAST_OUTPUT:
+    case KEY_ACTION_COPY_LAST_FAILURE:
+    case KEY_ACTION_RERUN_LAST_COMMAND:
+    case KEY_ACTION_FOLD_SUCCESSFUL:
+    case KEY_ACTION_UNFOLD_ALL:
+        if (!repeat)
+            blocks_ui_action(app, action);
+        return true;
     case KEY_ACTION_LUA_CALLBACK:
         if (!repeat && app->lua) {
             char err[256] = "";
@@ -763,6 +776,10 @@ static bool cell_at(const App *app, float x, float y, int *out_x, int *out_y)
     row = (int)((y - app->grid_top) / (float)app->glyphs.cell_height);
     if (column < 0 || row < 0 || column >= app->columns || row >= app->rows)
         return false;
+    /* IP-102: folded output moves rows; map what is seen to the grid. */
+    row = blocks_ui_viewport_row(app, row);
+    if (row < 0)
+        return false;
     *out_x = column;
     *out_y = row;
     return true;
@@ -784,6 +801,12 @@ static void cell_clamped(const App *app, float x, float y, int *out_x,
         column = app->columns - 1;
     if (row > app->rows - 1)
         row = app->rows - 1;
+    {
+        int mapped = blocks_ui_viewport_row(app, row);
+
+        if (mapped >= 0)
+            row = mapped;
+    }
     *out_x = column;
     *out_y = row;
 }
@@ -1073,6 +1096,8 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
     }
     if (palette_ui_mouse_down(app, event->x, event->y))
         return;
+    if (event->button == SDL_BUTTON_LEFT && blocks_ui_mouse_down(app, event->x, event->y))
+        return;
 
     /* The title bar is above the grid and owns its own clicks. */
     if (event->button == SDL_BUTTON_LEFT &&
@@ -1290,6 +1315,9 @@ void input_handle_mouse_motion(App *app, const SDL_MouseMotionEvent *event)
                 app->needs_redraw = true;
             }
         }
+        /* IP-102: the hover buttons follow the block under the pointer. */
+        if (s->term.blocks.count > 0 && (old_inside != new_inside || old_y != new_y))
+            app->needs_redraw = true;
         app->link_pointer_x = event->x;
         app->link_pointer_y = event->y;
         app->link_pointer_valid = true;

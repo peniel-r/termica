@@ -13,6 +13,7 @@
 
 typedef struct App App;
 typedef struct Session Session;
+typedef struct Block Block;
 typedef struct Settings Settings;
 typedef struct Statusbar Statusbar;
 typedef struct StatusbarCustomValue StatusbarCustomValue;
@@ -28,6 +29,7 @@ enum LuaHookKind : uint8_t {
     LUA_HOOK_PANE_FOCUS_CHANGED,
     LUA_HOOK_PANE_CWD_CHANGED,
     LUA_HOOK_PROGRAM_STATUS_CHANGED,
+    LUA_HOOK_COMMAND_FINISHED,
     LUA_HOOK_COUNT
 };
 
@@ -124,6 +126,10 @@ void lua_engine_emit_user_var_changed(LuaEngine *engine, App *app,
 /* Invoke `pane-focus-changed` hook with (window, pane). */
 void lua_engine_emit_pane_focus_changed(LuaEngine *engine, App *app,
                                         Session *session);
+/* IP-102: invoke `command-finished` with (window, pane, block). */
+void lua_engine_emit_command_finished(LuaEngine *engine, App *app, Session *session,
+                                      const Block *block);
+
 /* Invoke `pane-cwd-changed` hook with (window, pane, cwd). */
 /* IP-101: once per pane per output batch when its OSC 7501 records changed;
  * the handler gets (window, pane, records). */
