@@ -87,8 +87,9 @@ Source the matching snippet from [`shell/`](../shell/) **after** your prompt ini
 - **PowerShell** (`$PROFILE`):
   ```powershell
   Invoke-Expression (&starship init powershell)
-  . C:\path\to\termica\shell\termica-pwsh.ps1
+  . "$env:LOCALAPPDATA\Programs\termica\shell\termica-pwsh.ps1"
   ```
+  That is where `install.ps1` puts it; the release zip and a source checkout have the same script in their `shell\` folder.
 - **Bash** (`~/.bashrc`): `source /path/to/termica/shell/termica-bash.sh`
 - **Zsh** (`~/.zshrc`): `source /path/to/termica/shell/termica-zsh.sh`
 

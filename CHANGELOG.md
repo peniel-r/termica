@@ -78,6 +78,10 @@ comes from `.version` in `build.zig.zon`.
 
 ### Fixed
 
+- The release zip and the installed folder now include the shell integration
+  scripts (`shell\termica-pwsh.ps1`, bash and zsh). After installing, add
+  `. "$env:LOCALAPPDATA\Programs\termica\shell\termica-pwsh.ps1"` to your
+  PowerShell profile; before, the scripts were only in the source tree.
 - A command that started and finished within one batch of output (a fast
   command) raised no done or failed attention.
 - A self test of ConPTY output backpressure gave up after 5 s, which a cold
