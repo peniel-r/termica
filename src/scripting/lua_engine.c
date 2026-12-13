@@ -3927,6 +3927,9 @@ static LuaPaneProxy *push_pane_proxy(lua_State *L, App *app, Session *session)
     return p;
 }
 
+static bool call_with_window_pane(LuaEngine *engine, App *app, char *error,
+                                  size_t error_cap);
+
 bool lua_engine_call_key_action(LuaEngine *engine, App *app, int lua_ref,
                                 char *error, size_t error_cap)
 {
@@ -3944,7 +3947,94 @@ bool lua_engine_call_key_action(LuaEngine *engine, App *app, int lua_ref,
         set_error(error, error_cap, "key action is not a function");
         return false;
     }
+    return call_with_window_pane(engine, app, error, error_cap);
+}
 
+/* Push termica.palette._items[index + 1] (a table) and return true. */
+static bool push_palette_item(lua_State *L, int index)
+{
+    int base = lua_gettop(L);
+
+    luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+    if (lua_getfield(L, -1, "termica") != LUA_TTABLE ||
+        lua_getfield(L, -1, "palette") != LUA_TTABLE ||
+        lua_getfield(L, -1, "_items") != LUA_TTABLE ||
+        lua_rawgeti(L, -1, index + 1) != LUA_TTABLE) {
+        lua_settop(L, base);
+        return false;
+    }
+    lua_replace(L, base + 1);
+    lua_settop(L, base + 1);
+    return true;
+}
+
+int lua_engine_palette_count(LuaEngine *engine)
+{
+    lua_State *L;
+    int base, count = 0;
+
+    if (!engine || !engine->L)
+        return 0;
+    L = engine->L;
+    base = lua_gettop(L);
+    luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+    if (lua_getfield(L, -1, "termica") == LUA_TTABLE &&
+        lua_getfield(L, -1, "palette") == LUA_TTABLE &&
+        lua_getfield(L, -1, "_items") == LUA_TTABLE)
+        count = (int)lua_rawlen(L, -1);
+    lua_settop(L, base);
+    return count;
+}
+
+bool lua_engine_palette_item(LuaEngine *engine, int index, char *label,
+                             size_t label_cap, char *detail, size_t detail_cap)
+{
+    lua_State *L;
+    const char *text;
+
+    if (!engine || !engine->L)
+        return false;
+    L = engine->L;
+    if (!push_palette_item(L, index))
+        return false;
+    lua_getfield(L, -1, "label");
+    text = lua_tostring(L, -1);
+    snprintf(label, label_cap, "%s", text ? text : "");
+    lua_pop(L, 1);
+    lua_getfield(L, -1, "detail");
+    text = lua_tostring(L, -1);
+    snprintf(detail, detail_cap, "%s", text ? text : "Lua");
+    lua_pop(L, 2);
+    return label[0] != '\0';
+}
+
+bool lua_engine_palette_run(LuaEngine *engine, App *app, int index,
+                            char *error, size_t error_cap)
+{
+    lua_State *L;
+
+    if (error && error_cap)
+        error[0] = '\0';
+    if (!engine || !engine->L || !push_palette_item(engine->L, index)) {
+        set_error(error, error_cap, "the palette entry is gone");
+        return false;
+    }
+    L = engine->L;
+    lua_getfield(L, -1, "action");
+    lua_remove(L, -2);
+    if (lua_type(L, -1) != LUA_TFUNCTION) {
+        lua_pop(L, 1);
+        set_error(error, error_cap, "palette entry has no action function");
+        return false;
+    }
+    return call_with_window_pane(engine, app, error, error_cap);
+}
+
+/* Call the function on the stack top with (window, active pane). */
+static bool call_with_window_pane(LuaEngine *engine, App *app, char *error,
+                                  size_t error_cap)
+{
+    lua_State *L = engine->L;
     LuaWindowProxy *win = push_window_proxy(L, app, engine);
     LuaPaneProxy *pane = nullptr;
     Session *active = app ? app_active_session(app) : nullptr;

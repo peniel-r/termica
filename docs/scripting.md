@@ -75,6 +75,25 @@ Callbacks receive short-lived `(window, pane)` proxies that become invalid as so
 
 - **`window` methods:** `toast(level, msg)`, `set_opacity(0..1)`, `set_backdrop(name)`, `set_font_size(pt)`, `new_tab([opts])` (accepts optional `{ command, cwd, env, user_vars, activate }`; returns `tab_id` or `false`), `close_tab([tab_index])`, `activate_tab(tab_index)` / `switch_tab(tab_index)`, `focus_tab_by_id(tab_id)`, `get_tabs()`, `pending_attention()` (the panes `next_attention` would visit, in order: `{ pane, reason, seen, waited_ms }`; `seen` marks a pane whose program is still blocked after its attention was cleared), `send_text_to_tab(tab_id, text)`, `next_tab()`, `prev_tab()`, `toggle_tab_bar()`, `reload_config()`, `request_redraw()`, `get_dimensions()` (`{ pixel_width, pixel_height, columns, rows, display_scale, active_tab, tab_count }`).
 - **`pane` methods:** `send_text(str)`, `get_title()`, `get_cwd()`, `is_command_running()`, `attention()` (`"blocked"`, `"failed"`, `"notification"`, `"bell"`, `"done"` or `nil`), `program_status()` (the pane's OSC 7501 records, see `program-status-changed`), `get_dimensions()` (`{ columns, rows }`), `get_tab_id()`, `get_user_vars()`, `get_user_var(name)`, `set_user_var(name, value)`, `get_selection()`, `get_visible_text()`, `get_screen_text([max_lines])`, `export_text{ format = "text" | "html", scope = "all" | "visible" | "selection" }` (defaults `"text"` and `"all"`; HTML is a standalone page with the theme colours; `nil` when the scope is empty).
+### Command palette entries (`termica.palette.register`)
+
+`Ctrl+Shift+P` opens the command palette. Add your own commands to it:
+
+```lua
+termica.palette.register{
+  label = "Deploy staging",            -- what the palette lists and matches
+  detail = "make deploy",              -- optional, shown on the right
+  action = function(window, pane)      -- runs with the active window and pane
+    pane:send_text("make deploy ENV=staging\r")
+  end,
+}
+-- or: termica.palette.register("Deploy staging", function(window, pane) ... end)
+```
+
+Registering a label again replaces the earlier entry. Lua commands are
+listed with the actions under the `>` prefix and run under the same time
+budget as key-binding callbacks.
+
 ## Events (`termica.on`)
 
 | Event | Signature | Caching / behavior |

@@ -226,10 +226,45 @@ static void state_blocks(App *app, Session *s, JsonBuf *out)
 }
 
 /* The palette, copy mode, hints and link hover (IP-103 to IP-105). */
+static const char *const PALETTE_KIND_NAMES[] = {
+    "action", "lua", "theme", "shell", "tab", "workspace", "directory"
+};
+
 static void state_overlays(App *app, JsonBuf *out)
 {
-    (void)app;
-    (void)out;
+    const Palette *p = &app->palette;
+
+    jbuf_append(out, ",\"palette\":{\"open\":");
+    jbuf_append_bool(out, p->open);
+    jbuf_append(out, ",\"query\":");
+    jbuf_append_cstr(out, p->query);
+    jbuf_append(out, ",\"selected\":");
+    jbuf_append_int(out, p->selected);
+    jbuf_append(out, ",\"result_count\":");
+    jbuf_append_int(out, p->open ? p->result_count : 0);
+    jbuf_append(out, ",\"results\":[");
+    for (int i = 0; p->open && i < p->result_count && i < 40; i++) {
+        const PaletteEntry *e = &p->entries[p->results[i]];
+
+        if (i)
+            jbuf_append_ch(out, ',');
+        jbuf_append(out, "{\"kind\":");
+        jbuf_append_cstr(out, PALETTE_KIND_NAMES[e->kind]);
+        jbuf_append(out, ",\"label\":");
+        jbuf_append_cstr(out, e->label);
+        jbuf_append(out, ",\"detail\":");
+        jbuf_append_cstr(out, e->detail);
+        jbuf_append(out, ",\"key\":");
+        jbuf_append_cstr(out, e->key);
+        jbuf_append_ch(out, '}');
+    }
+    jbuf_append(out, "],\"recent\":[");
+    for (int i = 0; i < p->mru_count; i++) {
+        if (i)
+            jbuf_append_ch(out, ',');
+        jbuf_append_cstr(out, p->mru[i]);
+    }
+    jbuf_append(out, "]}");
 }
 
 static void state_panes(App *app, JsonBuf *out)

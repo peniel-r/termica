@@ -20,6 +20,7 @@
 #include "glass.h"
 #include "glyph.h"
 #include "layout.h"
+#include "palette.h"
 #include "panel.h"
 #include "session.h"
 #include "settings.h"
@@ -133,6 +134,9 @@ typedef struct App {
     uint32_t         notification_tag; /* last tag handed out             */
     int8_t           focus_override;  /* automation: -1 real, 0 or 1 forced */
     char             screenshot_path[512]; /* automation: save next frame */
+    Palette          palette;              /* IP-103 command palette      */
+    char             recent_dirs[20][512]; /* OSC 7 folders, newest first */
+    int              recent_dir_count;
     bool             appearance_light; /* system appearance last seen (IP-007) */
     bool             layout_ready;
     const char      *session_name;  /* borrowed from argv, or "default" */
@@ -326,6 +330,7 @@ bool app_close_tab_id(App *app, uint64_t id);
 bool app_set_session_user_var(App *app, Session *s, const char *key, const char *value);
 void app_close_tab(App *app, int index);
 void app_switch_tab(App *app, int index);
+void app_switch_workspace(App *app, int index);
 void app_next_tab(App *app, int delta);
 void app_toggle_tab_bar(App *app);
 void app_toggle_zen_mode(App *app);
