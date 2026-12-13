@@ -1082,6 +1082,101 @@ cwd = "sub"
         }
     }
 
+    # ------------------------------------------------------------- IP-203 --
+    if (Want 'IP-203') {
+        Start-Section 'IP-203' 'notification inbox'
+        function Get-Inbox { (Get-State).inbox }
+        function Get-TabOfPane([int] $PaneId) { ((Get-State).panes | Where-Object id -eq $PaneId).tab_id }
+        Set-Focus $true
+        $home203 = New-TestTab
+        $src = New-TestTab
+        $srcTab = Get-TabOfPane $src
+        $null = Invoke-Action 'prev_tab'
+        $before = @((Get-Inbox).entries).Count
+
+        Test-Case 'a notification from a background tab stays in the inbox, unread, on its tab' {
+            Send-Feed "$Esc]9;Build finished in 42s$Bel" $src
+            Send-Feed "$Esc]777;notify;Tests;3 failed$Bel" $src
+            $inbox = Wait-Until { $x = Get-Inbox; if (@($x.entries).Count -ge $before + 2) { $x } } 5000 'two inbox entries'
+            $e = @($inbox.entries)[0..1]
+            $tab = (Get-State).tabs | Where-Object id -eq $srcTab
+            @(($e[0].title -eq 'Tests' -and $e[0].body -eq '3 failed' -and $e[1].body -match 'Build finished' -and
+               -not $e[0].read -and -not $e[1].read -and $e[0].pane_id -eq $src -and $tab.unread -eq 2),
+              "newest '$($e[0].title): $($e[0].body)'; tab unread $($tab.unread); total unread $($inbox.unread)")
+        }
+        Test-Case 'a blocked program goes in the inbox too' {
+            Send-Feed (Format-Status blocked 'agent' 'Apply 2 changes?' -Kind permission) $src
+            $e = Wait-Until { $x = @((Get-Inbox).entries)[0]; if ($x.kind -eq 'blocked') { $x } } 5000 'the blocked entry'
+            Send-Feed (Format-Status idle 'agent') $src
+            @(($e.title -eq 'Blocked' -and $e.body -match 'Apply 2 changes' -and -not $e.read), "'$($e.title): $($e.body)'")
+        }
+        Test-Case 'notification_inbox lists them newest first; Enter goes to the source pane and marks it read' {
+            $null = Invoke-Action 'notification_inbox'
+            $st = Get-State
+            $first = @($st.palette.results)[0]
+            Add-Shot 'ip203-inbox' 'The notification inbox'
+            $id = @($st.inbox.entries)[0].id
+            Send-Keys @('Return')
+            $after = Get-State
+            $entry = @($after.inbox.entries) | Where-Object id -eq $id
+            @(($st.inbox.open -and $first.label -match '^\u25CF Blocked' -and $first.detail -match '^Tab \d+  \d\d:\d\d$' -and
+               (Get-ActivePane).id -eq $src -and $entry.read -and -not $after.inbox.open),
+              "first row '$($first.label)' / '$($first.detail)'; active pane $((Get-ActivePane).id)")
+        }
+        Test-Case 'looking at the pane marks the rest of its notifications read' {
+            $tab = (Get-State).tabs | Where-Object id -eq $srcTab
+            @(($tab.unread -eq 0 -and @((Get-Inbox).entries | Where-Object { $_.pane_id -eq $src -and -not $_.read }).Count -eq 0),
+              "tab unread $($tab.unread)")
+        }
+        Test-Case 'a notification in the pane you are looking at arrives already read' {
+            Send-Feed "$Esc]9;Seen here$Bel" $src
+            $e = Wait-Until { $x = @((Get-Inbox).entries)[0]; if ($x.body -eq 'Seen here') { $x } } 5000 'the entry'
+            @(($e.read), "read $($e.read)")
+        }
+        Test-Case 'Delete dismisses an entry; Ctrl+R marks all read' {
+            $null = Invoke-Action 'prev_tab'
+            Send-Feed "$Esc]9;one$Bel" $src
+            Send-Feed "$Esc]9;two$Bel" $src
+            Wait-Until { @((Get-Inbox).entries)[0].body -eq 'two' } 5000 'two entries' | Out-Null
+            $count = @((Get-Inbox).entries).Count
+            $null = Invoke-Action 'notification_inbox'
+            Send-Keys @('Delete')
+            $afterDelete = Get-Inbox
+            Send-Keys @('Ctrl+R')
+            $afterRead = Get-Inbox
+            Send-Keys @('Escape')
+            @((@($afterDelete.entries).Count -eq $count - 1 -and @($afterDelete.entries)[0].body -eq 'one' -and
+               $afterDelete.unread -ge 1 -and $afterRead.unread -eq 0),
+              "entries $count -> $(@($afterDelete.entries).Count); unread after Ctrl+R $($afterRead.unread)")
+        }
+        Test-Case 'notifications from a closed tab stay; going to one says the pane was closed' {
+            $gone = New-TestTab
+            $null = Invoke-Action 'prev_tab'
+            Send-Feed "$Esc]9;from a closed tab$Bel" $gone
+            Wait-Until { @((Get-Inbox).entries)[0].body -eq 'from a closed tab' } 5000 'the entry' | Out-Null
+            $null = Invoke-Action 'next_tab'
+            $null = Invoke-Action 'close_tab'
+            $active = (Get-ActivePane).id
+            $null = Invoke-Action 'notification_inbox'
+            $row = @((Get-State).palette.results)[0]
+            Send-Keys @('Return')
+            $e = @((Get-Inbox).entries)[0]
+            @(($row.detail -match '^closed' -and $e.body -eq 'from a closed tab' -and $e.read -and (Get-ActivePane).id -eq $active),
+              "row detail '$($row.detail)'; active pane unchanged $((Get-ActivePane).id -eq $active)")
+        }
+        Test-Case 'mark_notifications_read and clear_notifications' {
+            $null = Invoke-Action 'prev_tab'
+            Send-Feed "$Esc]9;again$Bel" $src
+            Wait-Until { (Get-Inbox).unread -ge 1 } 5000 'an unread entry' | Out-Null
+            $null = Invoke-Action 'mark_notifications_read'
+            $unread = (Get-Inbox).unread
+            $null = Invoke-Action 'clear_notifications'
+            $left = @((Get-Inbox).entries).Count
+            @(($unread -eq 0 -and $left -eq 0), "unread $unread; entries left $left")
+        }
+        Set-Focus $null
+    }
+
     # ------------------------------------------------------------- IP-204 --
     if (Want 'IP-204') {
         Start-Section 'IP-204' 'layout autosave and attach on launch'

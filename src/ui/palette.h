@@ -37,6 +37,7 @@ typedef enum PaletteKind : uint8_t {
     PALETTE_TAB_ICON,     /* value = icon index + 1, 0 = none     */
     PALETTE_LAYOUT,       /* key holds "layout:<name>"            */
     PALETTE_LAYOUT_DELETE,/* key holds "layout-delete:<name>"     */
+    PALETTE_NOTIFICATION, /* value = inbox entry id (IP-203)      */
     PALETTE_KIND_COUNT
 } PaletteKind;
 

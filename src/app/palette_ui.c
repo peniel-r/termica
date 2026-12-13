@@ -253,6 +253,7 @@ void palette_ui_open(App *app, const char *query)
     add_tab_style_and_layouts(app, p);
     add_themes(p);
     app->palette_prompt = 0;
+    app->palette_inbox = false;
     if (s) {
         s->search.open = false;
         session_clear_composing(s);
@@ -266,6 +267,7 @@ void palette_ui_close(App *app)
 {
     app->palette.open = false;
     app->palette_prompt = 0;
+    app->palette_inbox = false;
     app->tab_ui.prompt_save = false;
     app->needs_redraw = true;
 }
@@ -293,7 +295,8 @@ static void run_entry(App *app, const PaletteEntry *chosen)
     PaletteEntry entry = *chosen;   /* the list is rebuilt below */
     char error[256] = "";
 
-    palette_touch(&app->palette, entry.key);
+    if (entry.kind != PALETTE_NOTIFICATION)
+        palette_touch(&app->palette, entry.key);
     palette_ui_close(app);
     switch (entry.kind) {
     case PALETTE_ACTION:
@@ -347,6 +350,9 @@ static void run_entry(App *app, const PaletteEntry *chosen)
         break;
     case PALETTE_LAYOUT_DELETE:
         tab_ui_delete_preset(app, entry.key + strlen("layout-delete:"));
+        break;
+    case PALETTE_NOTIFICATION:
+        (void)inbox_ui_jump(app, (uint32_t)entry.value);
         break;
     default:
         break;
@@ -407,6 +413,22 @@ bool palette_ui_key(App *app, const SDL_KeyboardEvent *event)
             palette_set_query(p, "");
         else
             palette_backspace(p);
+        break;
+    case SDLK_DELETE:
+        /* IP-203: Delete dismisses an inbox entry; Ctrl+Delete clears all. */
+        if (app->palette_inbox && ctrl)
+            inbox_ui_clear(app);
+        else if (app->palette_inbox && palette_selected(p))
+            inbox_ui_dismiss(app, (uint32_t)palette_selected(p)->value);
+        break;
+    case SDLK_R:
+        if (app->palette_inbox && ctrl)
+            inbox_ui_mark_all_read(app);
+        break;
+    case SDLK_I:
+        /* The inbox chord (Ctrl+Shift+I) closes it again. */
+        if (app->palette_inbox && ctrl && (event->mod & SDL_KMOD_SHIFT))
+            palette_ui_close(app);
         break;
     case SDLK_N: if (ctrl) palette_move(p, 1); break;
     case SDLK_P:
@@ -557,6 +579,15 @@ void palette_ui_draw(App *app)
     x = (float)clip.x;
     if (!p->length && app->palette_prompt)
         draw_text(app, prompt_hint, strlen(prompt_hint), x + cw, y, dim, nullptr, 0, dim);
+    else if (!p->length && app->palette_inbox) {
+        char hint[160];
+        int unread = inbox_unread(&app->inbox);
+        int n = snprintf(hint, sizeof hint,
+                         "%d unread  Enter go to  Del dismiss  Ctrl+R all read",
+                         unread);
+        draw_text(app, hint, (size_t)SDL_clamp(n, 0, (int)sizeof hint - 1), x + cw, y, dim,
+                  nullptr, 0, dim);
+    }
     else if (!p->length)
         draw_text(app, "Type a command  > actions  # themes  @ tabs  / folders", 54,
                   x + cw, y, dim, nullptr, 0, dim);
@@ -579,6 +610,9 @@ void palette_ui_draw(App *app)
     if (app->palette_prompt)
         draw_text(app, "Enter: save   Escape: cancel", 28, (float)clip.x,
                   g.list_y + 2.0f * app->display_scale, dim, nullptr, 0, dim);
+    else if (p->result_count == 0 && app->palette_inbox && !p->length)
+        draw_text(app, "No notifications", 16, (float)clip.x, g.list_y + 2.0f * app->display_scale,
+                  dim, nullptr, 0, dim);
     else if (p->result_count == 0)
         draw_text(app, "No matches", 10, (float)clip.x, g.list_y + 2.0f * app->display_scale,
                   dim, nullptr, 0, dim);

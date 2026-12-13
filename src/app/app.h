@@ -26,6 +26,7 @@
 #include "project_ui.h"
 #include "tab_ui.h"
 #include "autosave.h"
+#include "inbox_ui.h"
 #include "close_guard.h"
 #include "panel.h"
 #include "session.h"
@@ -146,6 +147,8 @@ typedef struct App {
     TabUiState       tab_ui;               /* IP-202 tab and pane UX      */
     AutosaveState    autosave;             /* IP-204 layout autosave      */
     int              palette_prompt;       /* IP-202: the palette asks for text */
+    bool             palette_inbox;        /* IP-203: the palette shows the inbox */
+    Inbox            inbox;                /* IP-203 notification inbox   */
     CopyModeState    copy_mode;            /* IP-105                      */
     HintState        hints;                /* IP-105                      */
     BlocksUiState    blocks_ui;            /* IP-102                      */

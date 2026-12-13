@@ -2306,9 +2306,10 @@ static void update_attention(App *app, Pane *pane, uint8_t reasons,
     bool watched = pane_watched(app, pane, window_focused);
     uint8_t before = s->attention.reasons;
 
-    if (watched)
+    if (watched) {
         attention_clear(&s->attention);
-    else
+        inbox_ui_pane_viewed(app, pane->id);
+    } else
         attention_raise(&s->attention, reasons, &app->attention_clock);
     if (!before && s->attention.reasons)
         s->attention_raised_ms = SDL_GetTicks();
@@ -2609,6 +2610,16 @@ bool app_take_program_status(App *app, Pane *pane, uint32_t pane_id,
         uint8_t raised = ps->raised;
 
         ps->raised = 0;
+        if (raised & (PROGRAM_STATUS_RAISED(PROGRAM_STATUS_BLOCKED) |
+                      PROGRAM_STATUS_RAISED(PROGRAM_STATUS_ERROR))) {
+            /* IP-203: a blocked or failed program goes in the inbox too. */
+            char summary[PROGRAM_STATUS_APP_MAX + PROGRAM_STATUS_MESSAGE_MAX + 32];
+            bool blocked = (raised & PROGRAM_STATUS_RAISED(PROGRAM_STATUS_BLOCKED)) != 0;
+            if (!program_status_summary(s, summary, sizeof summary))
+                summary[0] = '\0';
+            inbox_ui_record(app, pane, blocked ? INBOX_BLOCKED : INBOX_FAILED,
+                            blocked ? "Blocked" : "Failed", summary, watched);
+        }
         if (raised & PROGRAM_STATUS_RAISED(PROGRAM_STATUS_BLOCKED))
             *reasons |= ATTENTION_BLOCKED;
         if (raised & PROGRAM_STATUS_RAISED(PROGRAM_STATUS_ERROR))
@@ -2670,6 +2681,10 @@ static bool sync_session_and_git(App *app)
             TermNotification notification;
             while (term_take_notification(&s->term, &notification)) {
                 reasons |= ATTENTION_NOTIFICATION;
+                /* IP-203: kept in the inbox whatever the desktop policy;
+                 * it never leaves the window. */
+                inbox_ui_record(app, pane, INBOX_NOTIFICATION, notification.title,
+                                notification.body, pane_watched(app, pane, window_focused));
                 bool allowed = (!app->mux || app->mux_controller) && notification_allowed(app, &notification);
                 if (allowed && !app_notify_desktop(app, ids[i], notification.title,
                                                    notification.body))
