@@ -1071,10 +1071,10 @@ static void rekey_tree(SplitNode *node, uint32_t offset)
     }
 }
 
-static bool restore_session(App *app)
+bool app_restore_session(App *app, const char *name)
 {
     SavedSession saved;
-    if (!session_store_load(NULL, app->session_name, &saved))
+    if (!session_store_load(NULL, name, &saved))
         return false;
     Layout *next = &saved.layout;
     /* Never let existing IPC IDs address a different shell after restore. */
@@ -1208,7 +1208,7 @@ void app_pane_action(App *app, KeyAction action)
             SDL_arraysize(buttons), buttons, NULL
         };
         int choice = 0;
-        if (SDL_ShowMessageBox(&box, &choice) && choice == 1 && !restore_session(app))
+        if (SDL_ShowMessageBox(&box, &choice) && choice == 1 && !app_restore_session(app, app->session_name))
             toast_show(TOAST_ERROR, "Could not restore saved session");
         break;
     }
@@ -2846,6 +2846,8 @@ int main(int argc, char **argv)
     const char *font_label;
     const char *requested_font = NULL;
     bool restore_on_start = false;
+    bool fresh = false;        /* --fresh: no autosave restore or attach */
+    bool auto_attach = false;
     const char *attach_name = NULL;
     ConfigWatch *watch = NULL;
     bool size_override = false;
@@ -2920,6 +2922,8 @@ int main(int argc, char **argv)
 
         if (strcmp(argv[index], "--ipc") == 0) {
             app.settings.ipc = true;
+        } else if (strcmp(argv[index], "--fresh") == 0) {
+            fresh = true;
         } else if (strcmp(argv[index], "--session") == 0 ||
                    strcmp(argv[index], "--restore-session") == 0) {
             restore_on_start = strcmp(argv[index], "--restore-session") == 0;
@@ -3057,22 +3061,34 @@ int main(int argc, char **argv)
 
     /* Open the initial tab (measures the grid, spawns the shell, requests
      * initial git status). */
+    /* IP-204: a plain launch attaches to terminal.attach when it is running. */
+    if (!attach_name && !restore_on_start && !fresh) {
+        attach_name = autosave_launch_attach(&app);
+        auto_attach = attach_name != NULL;
+    }
     if (attach_name) {
         char error[256] = "";
         fit_grid(&app);
         app.mux = mux_client_connect(attach_name, (uint16_t)SDL_min(512, app.columns),
                                      (uint16_t)SDL_min(512, app.rows), on_mux_event, NULL,
                                      error, sizeof error);
-        if (!app.mux) {
+        if (!app.mux && auto_attach) {
+            fprintf(stderr, "%s\n", error);
+            toast_show(TOAST_WARNING, "Could not attach to the mux session; opened a new window");
+            attach_name = NULL;
+        } else if (!app.mux) {
             fprintf(stderr, "%s\n", error);
             goto cleanup;
         }
+        app.autosave.attached = app.mux && auto_attach;
     }
-    if (restore_on_start && !restore_session(&app)) {
+    if (restore_on_start && !app_restore_session(&app, app.session_name)) {
         fprintf(stderr, "Could not restore session '%s'\n", app.session_name);
         goto cleanup;
     }
-    if (!attach_name && !restore_on_start &&
+    /* IP-204: or restores the autosaved layout. */
+    bool autosaved = !attach_name && !restore_on_start && !fresh && autosave_restore(&app);
+    if (!attach_name && !restore_on_start && !autosaved &&
         (!layout_add_workspace(&app.layout, "main") || !app_new_tab(&app))) {
         fprintf(stderr, "libghostty-vt setup failed\n");
         goto cleanup;
@@ -3115,6 +3131,7 @@ int main(int argc, char **argv)
             continue;
         (void)sync_session_and_git(&app);
         project_ui_tick(&app);
+        autosave_tick(&app);
         ipc_pump(app.ipc, &app);
         {
             unsigned changes = config_watch_take(watch);
@@ -3241,6 +3258,7 @@ int main(int argc, char **argv)
         }
     }
     exit_code = app.mux_failed ? 1 : 0;
+    autosave_exit(&app);
 
 cleanup:
     /* UI edits are saved when made; closing never rewrites configuration. */
@@ -3278,6 +3296,7 @@ cleanup:
     SDL_free(app.resource_startup_directory);
     project_ui_free(&app);
     tab_ui_free(&app);
+    autosave_free(&app);
     layout_free(&app.layout, release_pane, NULL);
     closed_tabs_clear(&app.closed_tabs);
     drop_reset(&app.drop);

@@ -2933,6 +2933,36 @@ static bool extract_terminal(lua_State *L, int table_idx, Settings *s,
                     return false;
                 }
                 s->copilot_poll_seconds = (int)v;
+            } else if (strcmp(key, "autosave") == 0) {
+                if (lua_type(L, -1) != LUA_TBOOLEAN) {
+                    set_error(err, cap, "invalid terminal.autosave");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->autosave = lua_toboolean(L, -1) != 0;
+            } else if (strcmp(key, "autosave_seconds") == 0) {
+                if (lua_type(L, -1) != LUA_TNUMBER || !lua_isinteger(L, -1) ||
+                    lua_tointeger(L, -1) < 5 || lua_tointeger(L, -1) > 3600) {
+                    set_error(err, cap, "invalid terminal.autosave_seconds");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->autosave_seconds = (int)lua_tointeger(L, -1);
+            } else if (strcmp(key, "attach") == 0) {
+                const char *str = nullptr;
+                size_t len = 0;
+                bool ok = read_strict_string(L, -1, &str, &len) && len < sizeof s->attach;
+                for (size_t i = 0; ok && i < len; i++) {
+                    unsigned char c = (unsigned char)str[i];
+                    ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                         (c >= '0' && c <= '9') || c == '-' || c == '_';
+                }
+                if (!ok) {
+                    set_error(err, cap, "invalid terminal.attach");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                memcpy(s->attach, str, len + 1);
             } else if (strcmp(key, "cwd") == 0) {
                 const char *str = nullptr;
                 size_t len = 0;

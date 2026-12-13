@@ -806,6 +806,31 @@ IP-202 section 20/20; layout, store v2, preset and mux v3 checks in
 `--selftest`; user check pending). User guide:
 [docs/tabs-and-panes.md](tabs-and-panes.md).
 
+### IP-204 decisions (2026-12-13)
+
+- Settings live under `config.terminal`: `autosave` (default `false`),
+  `autosave_seconds` (5 to 3600, default 60) and `attach` (a mux session
+  name, default empty). Turning `autosave` off disables both saving and
+  restoring.
+- The autosave reuses the session store (layout, names, pins, folders; no
+  output) in its own slot, `session-autosave.bin`, written atomically and
+  only when a fingerprint of the bytes changed. That is the bound: at most
+  one small file, rewritten at most every `autosave_seconds`.
+- One window per config folder owns the autosave (a named mutex); others
+  start empty and take over when the owner exits. Closing the last tab
+  deletes the save. Mux-attached windows never autosave.
+- A plain launch attaches to `attach` when its daemon is listening, else
+  restores the autosave, else opens a fresh window. `--fresh` skips both
+  once; explicit `--session` / `--restore-session` / `mux attach` win.
+- IP-206 and IP-207 are deferred out of v0.5 (user decision, 2026-12-13):
+  IP-207 needs the IP-304 transport (v0.6); IP-206 needs the multi-window
+  design called out under risks.
+
+**Status: Done** (`feat/ip-204-autosave-attach`; `tools/verify-v0.4.ps1`
+IP-204 section 10/10; fingerprint and removal checks in `--selftest`;
+user check pending). User guide:
+[docs/multiplexer.md](multiplexer.md#autosave-and-attach-on-launch).
+
 ### IP-205 — Recording and export
 
 - Record output, input, resize, and timing as an asciinema v2 cast.

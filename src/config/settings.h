@@ -133,6 +133,10 @@ typedef struct Settings {
     char           ipc_path[256];    /* custom pipe/socket path, empty = auto    */
     char           copilot_host[256]; /* GHE/GitHub host for auto poller, "" = off */
     int            copilot_poll_seconds; /* 30..86400, default 300                   */
+    /* IP-204: autosave the layout and restore it on the next plain launch. */
+    bool           autosave;         /* default false                            */
+    int            autosave_seconds; /* 5..3600, default 60                      */
+    char           attach[64];       /* mux session to attach on launch, "" = off */
 
     /* Colour scheme. */
     ColorScheme    colors;
