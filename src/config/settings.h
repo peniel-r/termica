@@ -107,6 +107,7 @@ typedef struct Settings {
     SettingsShell  shell;            /* default auto                             */
     SettingsOsc52  osc52;            /* default deny                             */
     SettingsOsc52  notifications;    /* OSC 9/777 policy, default deny           */
+    bool           program_status_notifications; /* OSC 7501, default true */
     SettingsBell   bell;             /* default visual                           */
     SettingsCursor cursor_shape;     /* default auto: follow the program         */
     int            scrollback_lines; /* 0..SETTINGS_SCROLLBACK_MAX               */

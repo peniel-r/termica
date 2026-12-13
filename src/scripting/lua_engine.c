@@ -295,6 +295,10 @@ static bool parse_hook_name(const char *name, enum LuaHookKind *out)
         *out = LUA_HOOK_PANE_CWD_CHANGED;
         return true;
     }
+    if (strcmp(name, "program-status-changed") == 0) {
+        *out = LUA_HOOK_PROGRAM_STATUS_CHANGED;
+        return true;
+    }
     return false;
 }
 
@@ -2319,6 +2323,52 @@ static int l_pane_export_text(lua_State *L)
     return 1;
 }
 
+/* IP-101: a pane's program status records as an array sorted by id. Each
+ * entry is a fresh table, so scripts cannot change the stored records. */
+static void push_program_status(lua_State *L, const Term *term)
+{
+    const ProgramStatus *ps = &term->program_status;
+    int order[PROGRAM_STATUS_MAX];
+    int count = program_status_sorted(ps, order);
+
+    lua_createtable(L, count, 0);
+    for (int i = 0; i < count; i++) {
+        const ProgramStatusRecord *r = &ps->records[order[i]];
+        const char *kind = program_status_kind_name(r->kind);
+
+        lua_createtable(L, 0, 8);
+        lua_pushstring(L, r->id);
+        lua_setfield(L, -2, "id");
+        lua_pushstring(L, program_status_app(ps, order[i]));
+        lua_setfield(L, -2, "app");
+        lua_pushstring(L, r->title);
+        lua_setfield(L, -2, "title");
+        lua_pushstring(L, r->message);
+        lua_setfield(L, -2, "message");
+        lua_pushstring(L, program_status_state_name(r->state));
+        lua_setfield(L, -2, "state");
+        if (kind) {
+            lua_pushstring(L, kind);
+            lua_setfield(L, -2, "kind");
+        }
+        if (r->progress >= 0) {
+            lua_pushinteger(L, r->progress);
+            lua_setfield(L, -2, "progress");
+        }
+        lua_pushinteger(L, (lua_Integer)r->updated_ms);
+        lua_setfield(L, -2, "updated_ms");
+        lua_rawseti(L, -2, i + 1);
+    }
+}
+
+static int l_pane_program_status(lua_State *L)
+{
+    LuaPaneProxy *p = check_pane_proxy(L, 1);
+
+    push_program_status(L, &p->session->term);
+    return 1;
+}
+
 static void register_proxy_metatables(lua_State *L)
 {
     static const luaL_Reg win_methods[] = {
@@ -2358,6 +2408,7 @@ static void register_proxy_metatables(lua_State *L)
         { "get_selection",      l_pane_get_selection },
         { "get_visible_text",   l_pane_get_visible_text },
         { "export_text",        l_pane_export_text },
+        { "program_status",     l_pane_program_status },
         { "get_screen_text",    l_pane_get_screen_text },
         { nullptr, nullptr }
     };
@@ -2708,6 +2759,13 @@ static bool extract_terminal(lua_State *L, int table_idx, Settings *s,
                     lua_pop(L, 2);
                     return false;
                 }
+            } else if (strcmp(key, "program_status_notifications") == 0) {
+                if (lua_type(L, -1) != LUA_TBOOLEAN) {
+                    set_error(err, cap, "invalid terminal.program_status_notifications");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->program_status_notifications = lua_toboolean(L, -1) != 0;
             } else if (strcmp(key, "notifications") == 0) {
                 const char *str = nullptr;
                 if (!read_strict_string(L, -1, &str, nullptr) ||
@@ -4059,6 +4117,39 @@ void lua_engine_emit_pane_cwd_changed(LuaEngine *engine, App *app,
         toast_show(TOAST_WARNING, "Lua pane-cwd-changed failed; disabled until reload");
         lua_pop(L, 1);
         lua_engine_disable_hook(engine, LUA_HOOK_PANE_CWD_CHANGED);
+    }
+}
+
+void lua_engine_emit_program_status_changed(LuaEngine *engine, App *app,
+                                            Session *session)
+{
+    if (!lua_engine_has_hook(engine, LUA_HOOK_PROGRAM_STATUS_CHANGED) || !session)
+        return;
+
+    lua_State *L = engine->L;
+    lua_rawgeti(L, LUA_REGISTRYINDEX,
+                engine->hook_refs[LUA_HOOK_PROGRAM_STATUS_CHANGED]);
+    if (lua_type(L, -1) != LUA_TFUNCTION) {
+        lua_pop(L, 1);
+        return;
+    }
+
+    LuaWindowProxy *win = push_window_proxy(L, app, engine);
+    LuaPaneProxy *pane = push_pane_proxy(L, app, session);
+    push_program_status(L, &session->term);
+
+    begin_budget(engine, LUA_HOOK_BUDGET_NS);
+    int status = lua_engine_pcall_anchored(L, 3, 0);
+    end_budget(engine);
+
+    win->alive = false;
+    pane->alive = false;
+    if (status != LUA_OK) {
+        const char *err = lua_tostring(L, -1);
+        fprintf(stderr, "lua program-status-changed: %s\n", err ? err : "error");
+        toast_show(TOAST_WARNING, "Lua program-status-changed failed; disabled until reload");
+        lua_pop(L, 1);
+        lua_engine_disable_hook(engine, LUA_HOOK_PROGRAM_STATUS_CHANGED);
     }
 }
 

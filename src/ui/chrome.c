@@ -576,7 +576,8 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
         int badge_w = 0;
         uint8_t badge = attention_top(app_tab_attention(app, i));
         if (badge) {
-            SDL_Color dot = badge == ATTENTION_FAILED ? (SDL_Color){ 247, 118, 142, 255 }
+            SDL_Color dot = badge == ATTENTION_BLOCKED ? (SDL_Color){ 224, 175, 104, 255 }
+                          : badge == ATTENTION_FAILED ? (SDL_Color){ 247, 118, 142, 255 }
                           : badge == ATTENTION_DONE   ? (SDL_Color){ 158, 206, 106, 255 }
                           : (SDL_Color){ accent.r, accent.g, accent.b, 255 };
             float d = 7.0f * s;
@@ -1430,7 +1431,8 @@ static void statusbar_fill_state(App *app, const StatusbarView *view,
                                  char *git_buf, size_t git_cap,
                                  char *dur_buf, size_t dur_cap,
                                  char *time_buf, size_t time_cap,
-                                 char *cava_buf, size_t cava_cap)
+                                 char *cava_buf, size_t cava_cap,
+                                 char *status_buf, size_t status_cap)
 {
     const Statusbar *sb = view->config;
     const StatusbarRuntime *runtime = view->runtime;
@@ -1507,6 +1509,30 @@ static void statusbar_fill_state(App *app, const StatusbarView *view,
     if (statusbar_format_time(sb->modules[STATUSBAR_TIME].time_format,
                               time_buf, time_cap))
         state->time.value = time_buf;
+
+    /* IP-101: the most urgent OSC 7501 record, as "app: message". The text
+     * was sanitised when stored and is drawn as plain text. */
+    {
+        const ProgramStatus *ps = &term->program_status;
+        int top = program_status_top(ps);
+
+        if (top >= 0) {
+            const ProgramStatusRecord *r = &ps->records[top];
+            const StatusbarModule *m = &sb->modules[STATUSBAR_PROGRAM_STATUS];
+            const char *app_name = program_status_app(ps, top);
+            const char *text = r->message[0] ? r->message
+                             : r->title[0] ? r->title
+                             : program_status_state_name(r->state);
+
+            snprintf(status_buf, status_cap, "%s%s%s", app_name,
+                     app_name[0] ? ": " : "", text);
+            state->program_status.value = status_buf;
+            if (r->state == PROGRAM_STATUS_BLOCKED)
+                state->program_status.style = &m->parsed_warning;
+            else if (r->state == PROGRAM_STATUS_ERROR)
+                state->program_status.style = &m->parsed_critical;
+        }
+    }
 
     /* busy: a fixed braille frame while a command runs; at rest the `[busy]
      * idle` override if set, otherwise the fixed resting icon. Either way the
@@ -1602,6 +1628,7 @@ static void statusbar_draw_bar(App *app, const StatusbarView *view,
     char dur_buf[64];
     char time_buf[64];
     char cava_buf[512];
+    char status_buf[PROGRAM_STATUS_APP_MAX + PROGRAM_STATUS_MESSAGE_MAX + 8];
     SDL_Rect old_clip;
     SDL_Rect clip = { 0, top, pixel_width, height };
     bool had_clip;
@@ -1631,7 +1658,8 @@ static void statusbar_draw_bar(App *app, const StatusbarView *view,
 
     statusbar_fill_state(app, view, &state, dir_buf, sizeof dir_buf, git_buf,
                          sizeof git_buf, dur_buf, sizeof dur_buf, time_buf,
-                         sizeof time_buf, cava_buf, sizeof cava_buf);
+                         sizeof time_buf, cava_buf, sizeof cava_buf,
+                         status_buf, sizeof status_buf);
     statusbar_draw_line(app, view, &state, sb->format, y,
                         top, height, STATUSBAR_LEFT, pixel_width, default_fg);
     if (sb->center_format[0])

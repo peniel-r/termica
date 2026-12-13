@@ -30,8 +30,12 @@ int attention_selftest(void)
                         attention_top(ATTENTION_BELL | ATTENTION_NOTIFICATION) ==
                             ATTENTION_NOTIFICATION &&
                         attention_top(ATTENTION_NOTIFICATION | ATTENTION_FAILED |
-                                      ATTENTION_DONE) == ATTENTION_FAILED,
-                    "attention: failed > notification > bell > done");
+                                      ATTENTION_DONE) == ATTENTION_FAILED &&
+                        attention_top(ATTENTION_FAILED | ATTENTION_BLOCKED) ==
+                            ATTENTION_BLOCKED &&
+                        strcmp(attention_name(ATTENTION_BLOCKED | ATTENTION_DONE),
+                               "blocked") == 0,
+                    "attention: blocked > failed > notification > bell > done");
     check_attention(strcmp(attention_name(ATTENTION_FAILED | ATTENTION_DONE),
                            "failed") == 0 &&
                         strcmp(attention_name(ATTENTION_DONE), "done") == 0,

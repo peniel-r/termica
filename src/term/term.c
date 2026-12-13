@@ -189,12 +189,20 @@ static void on_semantic_prompt(GhosttyTerminal terminal, void *userdata,
         if (event->prompt_kind == GHOSTTY_SEMANTIC_PROMPT_PROMPT_PRIMARY) {
             term->prompt_input_active = false;
             term->command_start_pending = false;
+            /* IP-101: the program that reported live work has ended. */
+            if (program_status_prompt_started(&term->program_status))
+                term->progress_changed = true;
         }
         break;
     case GHOSTTY_SEMANTIC_PROMPT_INPUT_START:
         term->prompt_input_active = true;
         break;
     case GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START:
+        /* IP-101: a new command means the user has moved on from the last
+         * one's done and error records. */
+        if (!term->command_running &&
+            program_status_seen(&term->program_status))
+            term->progress_changed = true;
         if (!term->command_running)
             term->command_started_at = SDL_GetTicks();
         term->command_running = true;
@@ -494,6 +502,67 @@ static void on_progress_report(GhosttyTerminal terminal, void *userdata,
     }
 }
 
+/* IP-101: OSC 7501. The report and its strings only live for this call;
+ * program_status copies and sanitises them. */
+static void on_program_status(GhosttyTerminal terminal, void *userdata,
+                              const GhosttyTerminalProgramStatus *report)
+{
+    Term *term = (Term *)userdata;
+
+    (void)terminal;
+    if (!term || !report)
+        return;
+    if (report->state == GHOSTTY_PROGRAM_STATUS_STATE_CLEAR) {
+        if (program_status_clear(&term->program_status,
+                                 (const char *)report->id.ptr, report->id.len))
+            term->progress_changed = true;
+        return;
+    }
+    if (program_status_put(&term->program_status,
+                           (const char *)report->id.ptr, report->id.len,
+                           (uint8_t)report->state, (uint8_t)report->kind,
+                           report->progress,
+                           (const char *)report->app.ptr, report->app.len,
+                           (const char *)report->title.ptr, report->title.len,
+                           (const char *)report->message.ptr, report->message.len,
+                           SDL_GetTicks()))
+        term->progress_changed = true;
+}
+
+bool term_effective_progress(const Term *term, GhosttyTerminalProgressState *state,
+                             int8_t *progress)
+{
+    const ProgramStatus *ps;
+    int top;
+
+    if (!term)
+        return false;
+    if (term->progress.state != GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE) {
+        *state = term->progress.state;
+        *progress = term->progress.progress;
+        return true;
+    }
+    ps = &term->program_status;
+    top = program_status_top(ps);
+    if (top < 0)
+        return false;
+    *progress = ps->records[top].progress;
+    switch (ps->records[top].state) {
+    case PROGRAM_STATUS_BLOCKED:
+        *state = GHOSTTY_TERMINAL_PROGRESS_STATE_PAUSE;
+        return true;
+    case PROGRAM_STATUS_ERROR:
+        *state = GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR;
+        return true;
+    case PROGRAM_STATUS_WORKING:
+        *state = *progress >= 0 ? GHOSTTY_TERMINAL_PROGRESS_STATE_SET
+                                : GHOSTTY_TERMINAL_PROGRESS_STATE_INDETERMINATE;
+        return true;
+    default:
+        return false;   /* done and idle show no progress */
+    }
+}
+
 /* Kitty graphics accepts PNG payloads only when the embedder supplies a
  * decoder. SDL3 can read a PNG from a memory stream, so the terminal and the
  * app use one library for image data. The pixels are copied into a buffer
@@ -634,6 +703,9 @@ static bool term_init_with_handle(Term *term, uint16_t columns, uint16_t rows,
                          GHOSTTY_CALLBACK(on_desktop_notification));
     ghostty_terminal_set(term->handle, GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT,
                          GHOSTTY_CALLBACK(on_progress_report));
+    /* Also makes the terminal answer the OSC 7501 support query. */
+    ghostty_terminal_set(term->handle, GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS,
+                         GHOSTTY_CALLBACK(on_program_status));
     /* Registering the clipboard callback lets kitty know it can answer. */
     ghostty_terminal_set(term->handle, GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
                          GHOSTTY_CALLBACK(on_clipboard_write));
@@ -698,6 +770,7 @@ void term_free(Term *term)
     free(term->user_vars);
     free(term->user_var_events);
     free(term->osc_scan_buf);
+    program_status_free(&term->program_status);
     memset(term, 0, sizeof *term);
 }
 

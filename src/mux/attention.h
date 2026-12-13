@@ -21,6 +21,7 @@ enum {
     ATTENTION_BELL         = 1u << 1,  /* BEL                            */
     ATTENTION_NOTIFICATION = 1u << 2,  /* OSC 9 / OSC 777                */
     ATTENTION_FAILED       = 1u << 3,  /* non-zero exit or progress error */
+    ATTENTION_BLOCKED      = 1u << 4,  /* OSC 7501 blocked (IP-101)      */
 };
 
 typedef struct Attention {
@@ -38,7 +39,7 @@ bool attention_clear(Attention *a);
 /* The single reason a badge shows (the highest bit set), or 0. */
 uint8_t attention_top(uint8_t reasons);
 
-/* "failed", "notification", "bell", "done", or nullptr for none. */
+/* "blocked", "failed", "notification", "bell", "done", or nullptr. */
 const char *attention_name(uint8_t reasons);
 
 /* Reasons for a command that just finished: DONE, plus FAILED when the

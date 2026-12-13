@@ -2180,12 +2180,19 @@ static bool notification_allowed(App *app, const TermNotification *item)
 
 /* IP-006: a pane is watched while the window has focus and the pane shows in
  * the active tab. Watched panes drop their attention; others collect it. */
+static bool pane_watched(App *app, const Pane *pane, bool window_focused)
+{
+    Tab *tab = layout_active_tab(&app->layout);
+
+    return window_focused && pane->visible && tab && pane->session &&
+           pane->session->tab_id == tab->id;
+}
+
 static void update_attention(App *app, Pane *pane, uint8_t reasons,
                              bool window_focused)
 {
     Session *s = pane->session;
-    Tab *tab = layout_active_tab(&app->layout);
-    bool watched = window_focused && pane->visible && tab && s->tab_id == tab->id;
+    bool watched = pane_watched(app, pane, window_focused);
     uint8_t before = s->attention.reasons;
 
     if (watched)
@@ -2228,11 +2235,8 @@ bool app_tab_progress(const App *app, int index, GhosttyTerminalProgressState *s
                                          LAYOUT_MAX_PANES);
     for (int i = 0; i < count; i++) {
         const Session *s = members[i]->session;
-        if (s && s->term.progress.state != GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE) {
-            *state = s->term.progress.state;
-            *progress = s->term.progress.progress;
+        if (s && term_effective_progress(&s->term, state, progress))
             return true;
-        }
     }
     return false;
 }
@@ -2258,6 +2262,95 @@ bool app_next_attention(App *app)
     app->needs_redraw = true;
     return true;
 }
+/* 1-based position of the session's tab in the active workspace, or 0. */
+static int session_tab_number(const App *app, const Session *s)
+{
+    const Workspace *ws = layout_active_workspace(&app->layout);
+
+    for (int i = 0; ws && i < ws->tab_count; i++)
+        if (ws->tabs[i] && ws->tabs[i]->id == s->tab_id)
+            return i + 1;
+    return 0;
+}
+
+/* IP-101: a record just entered blocked or error while the window is not
+ * focused. The text is the program's, already sanitised; the title says
+ * which tab it came from, so a program cannot pass for another. */
+static void notify_program_status(App *app, Session *s)
+{
+    const ProgramStatus *ps = &s->term.program_status;
+    const ProgramStatusRecord *r;
+    char title[64];
+    char body[PROGRAM_STATUS_APP_MAX + PROGRAM_STATUS_MESSAGE_MAX + 32];
+    const char *app_name;
+    const char *text;
+    uint64_t now = SDL_GetTicks();
+    int top = program_status_top(ps);
+
+    if (!app->settings.program_status_notifications ||
+        (app->mux && !app->mux_controller) || top < 0)
+        return;
+    r = &ps->records[top];
+    if (r->state != PROGRAM_STATUS_BLOCKED && r->state != PROGRAM_STATUS_ERROR)
+        return;
+    if (s->status_notified_ms && now - s->status_notified_ms < 5000)
+        return;
+    s->status_notified_ms = now;
+
+    app_name = program_status_app(ps, top);
+    text = r->message[0] ? r->message : r->title[0] ? r->title
+         : r->state == PROGRAM_STATUS_ERROR ? "failed"
+         : r->kind == PROGRAM_STATUS_KIND_PERMISSION ? "needs your approval"
+         : r->kind == PROGRAM_STATUS_KIND_QUESTION ? "has a question"
+         : r->kind == PROGRAM_STATUS_KIND_AUTH ? "needs you to sign in"
+         : "needs you";
+    snprintf(title, sizeof title, "termica \xC2\xB7 Tab %d", session_tab_number(app, s));
+    snprintf(body, sizeof body, "%s%s%s", app_name, app_name[0] ? ": " : "", text);
+    if (!desktop_signal_notify(true, title, strlen(title), body, strlen(body)))
+        toast_show(TOAST_WARNING, "The desktop could not display the notification");
+}
+
+/* IP-101: turn a pane's record changes since the last batch into attention
+ * reasons, a notification, a redraw and one Lua event. False when Lua
+ * closed the pane. */
+bool app_take_program_status(App *app, Pane *pane, uint32_t pane_id,
+                             bool window_focused, uint8_t *reasons)
+{
+    Session *s = pane->session;
+    ProgramStatus *ps = &s->term.program_status;
+    bool watched = pane_watched(app, pane, window_focused);
+
+    /* Done and error records stay until the user looks at the pane. */
+    if (watched && !s->status_watched && program_status_seen(ps))
+        s->term.progress_changed = true;
+    s->status_watched = watched;
+
+    if (ps->raised) {
+        uint8_t raised = ps->raised;
+
+        ps->raised = 0;
+        if (raised & PROGRAM_STATUS_RAISED(PROGRAM_STATUS_BLOCKED))
+            *reasons |= ATTENTION_BLOCKED;
+        if (raised & PROGRAM_STATUS_RAISED(PROGRAM_STATUS_ERROR))
+            *reasons |= ATTENTION_FAILED;
+        if (raised & PROGRAM_STATUS_RAISED(PROGRAM_STATUS_DONE))
+            *reasons |= ATTENTION_DONE;
+        if (!window_focused &&
+            (raised & (PROGRAM_STATUS_RAISED(PROGRAM_STATUS_BLOCKED) |
+                       PROGRAM_STATUS_RAISED(PROGRAM_STATUS_ERROR))))
+            notify_program_status(app, s);
+    }
+    if (ps->changed) {
+        ps->changed = false;
+        s->lua_tab_title_valid = false;
+        app->needs_redraw = true;
+        lua_engine_emit_program_status_changed(app->lua, app, s);
+        if (!layout_find_pane(&app->layout, pane_id))
+            return false;
+    }
+    return true;
+}
+
 static bool sync_session_and_git(App *app)
 {
     Session *active;
@@ -2331,15 +2424,23 @@ static bool sync_session_and_git(App *app)
                 reasons |= ATTENTION_BELL;
             }
         }
-        if (s->term.progress.state != s->shown_progress_state ||
-            s->term.progress.progress != s->shown_progress) {
-            if (s->term.progress.state == GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR &&
-                s->shown_progress_state != GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR)
-                reasons |= ATTENTION_FAILED;
-            s->shown_progress_state = s->term.progress.state;
-            s->shown_progress = s->term.progress.progress;
-            if (chrome_tab_strip_visible(app))
-                app->needs_redraw = true;
+        if (!app_take_program_status(app, layout_find_pane(&app->layout, ids[i]), ids[i],
+                                     window_focused, &reasons))
+            continue;
+        {
+            GhosttyTerminalProgressState shown = GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE;
+            int8_t value = -1;
+
+            (void)term_effective_progress(&s->term, &shown, &value);
+            if (shown != s->shown_progress_state || value != s->shown_progress) {
+                if (shown == GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR &&
+                    s->shown_progress_state != GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR)
+                    reasons |= ATTENTION_FAILED;
+                s->shown_progress_state = shown;
+                s->shown_progress = value;
+                if (chrome_tab_strip_visible(app))
+                    app->needs_redraw = true;
+            }
         }
         update_attention(app, layout_find_pane(&app->layout, ids[i]), reasons,
                          window_focused);
@@ -2371,8 +2472,11 @@ static bool sync_session_and_git(App *app)
     if (active->term.progress_changed) {
         void *hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(app->window),
                                              SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
-        desktop_signal_progress(hwnd, (int)active->term.progress.state,
-                                (int)active->term.progress.progress);
+        GhosttyTerminalProgressState state = GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE;
+        int8_t value = -1;
+
+        (void)term_effective_progress(&active->term, &state, &value);
+        desktop_signal_progress(hwnd, (int)state, (int)value);
         active->term.progress_changed = false;
     }
 

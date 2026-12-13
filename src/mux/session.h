@@ -83,6 +83,11 @@ typedef struct Session {
     Attention     attention;
     GhosttyTerminalProgressState shown_progress_state;
     int8_t        shown_progress;
+    /* IP-101: whether the pane was watched at the last check (done and
+     * error records go when it becomes watched), and when it last sent a
+     * program status notification. */
+    bool          status_watched;
+    uint64_t      status_notified_ms;
 } Session;
 
 typedef struct SessionSpawnOptions {

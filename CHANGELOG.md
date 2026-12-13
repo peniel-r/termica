@@ -6,6 +6,19 @@ comes from `.version` in `build.zig.zon`.
 
 ## Unreleased
 
+### Added
+
+- Program status (IP-101, OSC 7501). Build tools and coding agents can
+  report what they are doing. A program waiting for you gives its tab an
+  amber dot, the most urgent badge; failed and finished work give red and
+  green ones. Working and blocked reports fill the tab's progress bar and
+  the taskbar button, and `$program_status` (in the default status bar)
+  shows the most urgent one as `app: message`. While the window is not
+  focused, blocked and error reports show a desktop notification naming the
+  tab (`terminal.program_status_notifications = false` turns it off). Lua:
+  `termica.on("program-status-changed", ...)` and `pane:program_status()`.
+  `tools/program-status-demo.ps1` shows every state.
+
 ### Fixed
 
 - A self test of ConPTY output backpressure gave up after 5 s, which a cold

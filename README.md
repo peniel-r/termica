@@ -77,7 +77,7 @@ return config
 | `Ctrl+Shift+T` / `Ctrl+Shift+W` | New tab / Close tab (asks first if something is still running) |
 | `Ctrl+Shift+Alt+T` | Reopen the last closed tab (same splits and directories, new shells) |
 | `Ctrl+Shift+D` | Duplicate the tab: same program and folder, next to it |
-| `Ctrl+Shift+A` | Jump to the tab that needs attention (failed or finished command, bell, notification) |
+| `Ctrl+Shift+A` | Jump to the tab that needs attention (a program waiting for you, failed or finished command, bell, notification) |
 | `Ctrl+Shift+S` | Save the pane's scrollback as text or HTML |
 | `Ctrl+Shift+Alt+C` | Copy the pane's scrollback (with colours in rich editors) |
 | `Ctrl+Shift+Alt+P` | Theme picker: arrows preview, type to filter, Enter keeps, Esc restores |

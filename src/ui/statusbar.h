@@ -68,6 +68,7 @@ typedef enum {
     STATUSBAR_CPU,
     STATUSBAR_DISK,
     STATUSBAR_COPILOT,
+    STATUSBAR_PROGRAM_STATUS,   /* IP-101: OSC 7501 records */
     STATUSBAR_MODULE_COUNT
 } StatusbarModuleId;
 typedef enum {
@@ -125,7 +126,8 @@ typedef struct StatusbarModule {
     /* [disk]: empty follows the active shell directory. */
     char path[4096];
 
-    /* [copilot]: warning/critical styles & thresholds; path overrides snapshot file. */
+    /* [copilot]: warning/critical styles & thresholds; path overrides snapshot file.
+     * [program_status]: style_warning for blocked, style_critical for error. */
     char style_warning[64];
     char style_critical[64];
     StatusbarStyle parsed_warning;
@@ -350,6 +352,7 @@ typedef struct StatusbarState {
     StatusbarModuleValue cpu;
     StatusbarModuleValue disk;
     StatusbarModuleValue copilot;
+    StatusbarModuleValue program_status;
     const StatusbarCustomValue *custom;
     int                         custom_count;
 } StatusbarState;
