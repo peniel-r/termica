@@ -320,11 +320,47 @@ static void state_block_ui(App *app, JsonBuf *out)
     jbuf_append(out, "]}");
 }
 
+/* Workspaces and the project opened in each (IP-201). */
+static void state_projects(App *app, JsonBuf *out)
+{
+    const Layout *l = &app->layout;
+
+    jbuf_append(out, ",\"workspaces\":[");
+    for (int w = 0; w < l->workspace_count; w++) {
+        const Workspace *ws = l->workspaces[w];
+        const ProjectOpen *open = project_ui_for_workspace(app, ws->id);
+
+        if (w)
+            jbuf_append_ch(out, ',');
+        jbuf_append(out, "{\"id\":");
+        jbuf_append_uint(out, ws->id);
+        jbuf_append(out, ",\"name\":");
+        jbuf_append_cstr(out, ws->name);
+        jbuf_append(out, ",\"active\":");
+        jbuf_append_bool(out, w == l->active_workspace);
+        jbuf_append(out, ",\"tab_count\":");
+        jbuf_append_int(out, ws->tab_count);
+        jbuf_append(out, ",\"project\":");
+        jbuf_append_cstr(out, open ? open->root : "");
+        jbuf_append_ch(out, '}');
+    }
+    jbuf_append(out, "],\"project\":{\"prompt_count\":");
+    jbuf_append_uint(out, app->project.prompt_count);
+    jbuf_append(out, ",\"last_prompt\":");
+    jbuf_append_cstr(out, app->project.last_prompt);
+    jbuf_append(out, ",\"theme_active\":");
+    jbuf_append_bool(out, app->project.theme_active);
+    jbuf_append(out, ",\"scheme\":");
+    jbuf_append_cstr(out, app->settings.colors.scheme_name);
+    jbuf_append_ch(out, '}');
+}
+
 static void state_overlays(App *app, JsonBuf *out)
 {
     const Palette *p = &app->palette;
 
     state_block_ui(app, out);
+    state_projects(app, out);
 
     jbuf_append(out, ",\"palette\":{\"open\":");
     jbuf_append_bool(out, p->open);
@@ -665,6 +701,21 @@ bool automation_execute(App *app, const char *method, const char *params,
         jbuf_append(out, "{\"focused_pane\":");
         jbuf_append_bool(out, app_handle_notification_click(app, tag));
         jbuf_append_ch(out, '}');
+        return true;
+    }
+    if (strcmp(method, "automation_project_answer") == 0) {
+        static const char *const names[] = { "", "trust", "children", "not_now", "never" };
+        char answer[32] = "";
+
+        (void)json_get_string(params, plen, "answer", answer, sizeof answer, nullptr);
+        for (int i = 1; i < (int)SDL_arraysize(names); i++)
+            if (strcmp(answer, names[i]) == 0)
+                app->project.next_answer = (ProjectAnswer)i;
+        if (app->project.next_answer == PROJECT_ANSWER_NONE) {
+            set_err(error, cap, "answer must be trust, children, not_now or never");
+            return false;
+        }
+        jbuf_append(out, "{}");
         return true;
     }
     set_err(error, cap, "unknown automation method");

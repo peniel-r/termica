@@ -690,6 +690,51 @@ Acceptance:
 - A malformed file falls back with a clear toast and never blocks startup.
 - Removing the project trust clears the applied workspace on next entry.
 
+### IP-201 decisions (2026-12-13)
+
+The user chose the first two; the rest fill in what the section leaves open.
+
+- **Entry opens a workspace.** When the focused pane's directory changes
+  (OSC 7), termica looks for the nearest `.termica.toml` in that folder or
+  its parents (local paths only; network and device paths are skipped). A
+  trusted project opens as its own workspace, named by `name` or the folder,
+  with the file's tabs and splits, and becomes active; entering the project
+  again from elsewhere switches back to it. The pane that changed directory
+  stays where it was. Not available while attached to a mux session.
+- **Trust is path plus content.** The trust store
+  (`trusted_projects.toml` in the config folder) keeps the canonical folder
+  path and the SHA-256 of the file. A changed file asks again. The prompt
+  shows the path and everything the file would do: name, theme, every
+  environment variable, every tab and pane with its folder and startup
+  command. Choices: *Trust and open*, *Trust this folder and the projects
+  below it*, *Not now* (asks again next run), *Never for this folder*.
+  "Below it" trusts `.termica.toml` files in subfolders by path, including
+  later edits, and the prompt says so. `revoke_project_trust` (palette)
+  removes the current project's entry and releases its workspace at once
+  (it stays open as a plain workspace, theme restored); the next entry asks.
+- **Schema v1.** Top-level keys only: `version = 1` (required), `name`,
+  `theme`, `[env]` (strings), and `[[tabs]]` with `title`, `cwd`, `run` and
+  `[[tabs.panes]]` (`split = "right" | "down"`, `cwd`, `run`). Up to 8 tabs
+  of up to 4 panes. A `cwd` is relative to the project folder and may not
+  leave it. Unknown keys, a missing or newer `version`, or a wrong type are
+  errors: a toast names the line, nothing applies, and startup is never
+  blocked. Status bar overrides are deferred to a later schema version.
+- **Startup commands** (`run`) are typed into the pane's shell at its first
+  prompt (or after 5 s without shell integration); the shell stays when the
+  command ends. Trusting the file is the first-time confirmation, and the
+  content hash makes any changed command ask again.
+- **Env and theme.** `[env]` applies to every pane started in the project's
+  workspace, including later tabs and splits. `theme` applies while the
+  workspace is active; switching to another workspace restores the previous
+  colours (not saved to settings).
+- **Automation.** The prompt can be answered through the automation IPC so
+  `tools/verify-v0.4.ps1` covers IP-201 like the v0.4 items.
+
+**Status: Done** (`feat/ip-201-project-workspaces`; `tools/verify-v0.4.ps1`
+IP-201 section passes 13/13, full run 64/64; user check pending). Tab
+`title` names the tab through the pane's name override. User guide:
+[docs/projects.md](projects.md).
+
 ### IP-202 — Tab and pane UX
 
 - Inline rename with keyboard commit/cancel and a reset-to-automatic action.

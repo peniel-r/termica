@@ -90,6 +90,8 @@ typedef struct Session {
     uint32_t      seen_command_ends; /* term.command_end_count handled */
     uint32_t      seen_block_finishes; /* IP-102: command-finished sent */
     uint64_t      reported_block_id;   /* newest block reported to Lua   */
+    char         *startup_input;       /* IP-201: typed at the first prompt */
+    uint64_t      startup_deadline;    /* ...or at this tick without one   */
     uint64_t      status_notified_ms;
     uint64_t      status_routed_ms;    /* in-window routing toast (IP-108) */
     uint64_t      attention_raised_ms; /* when attention became pending     */

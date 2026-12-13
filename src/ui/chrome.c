@@ -412,6 +412,31 @@ void chrome_sync_tab_hit_region(const App *app)
         window_set_tabs_width(0);
 }
 
+/* A name given to one of the tab's panes (a project's tab `title`, a
+ * reopened tab's name), the focused pane's first. */
+static const char *tab_name(const App *app, int index)
+{
+    const Workspace *ws = layout_active_workspace(&app->layout);
+    Pane *members[LAYOUT_MAX_PANES];
+    const char *found = NULL;
+    const Tab *tab;
+    int n;
+
+    if (!ws || index < 0 || index >= ws->tab_count)
+        return NULL;
+    tab = ws->tabs[index];
+    n = layout_collect_tab_panes(&app->layout, tab, members, LAYOUT_MAX_PANES);
+    for (int i = 0; i < n; i++) {
+        if (!members[i]->title_override[0])
+            continue;
+        if (members[i]->id == tab->active_pane_id)
+            return members[i]->title_override;
+        if (!found)
+            found = members[i]->title_override;
+    }
+    return found;
+}
+
 void chrome_tab_label(const Session *s, int index, char *out, size_t capacity)
 {
     const char *pwd;
@@ -560,14 +585,22 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
                                                  app_tab_attention(app, i),
                                                  s_item->lua_tab_title,
                                                  sizeof s_item->lua_tab_title)) {
-                    chrome_tab_label(s_item, i, s_item->lua_tab_title,
-                                     sizeof s_item->lua_tab_title);
+                    const char *name = tab_name(app, i);
+                    if (name)
+                        SDL_strlcpy(s_item->lua_tab_title, name, sizeof s_item->lua_tab_title);
+                    else
+                        chrome_tab_label(s_item, i, s_item->lua_tab_title,
+                                         sizeof s_item->lua_tab_title);
                 }
                 s_item->lua_tab_title_valid = true;
             }
             SDL_strlcpy(label, s_item->lua_tab_title, sizeof label);
         } else {
-            chrome_tab_label(s_item, i, label, sizeof label);
+            const char *name = tab_name(app, i);
+            if (name)
+                SDL_strlcpy(label, name, sizeof label);
+            else
+                chrome_tab_label(s_item, i, label, sizeof label);
         }
         if (text_y < 0)
             text_y = 0;
