@@ -171,20 +171,19 @@ int blocks_ui_viewport_row(const App *app, int display_row)
         ? view->slot[display_row].viewport_row : -1;
 }
 
-/* The display row a screen row is drawn on, or -1. */
-static int display_row(const App *app, uint64_t top, int rows, uint64_t y)
+/* The screen row shown on display row d, or false for an empty row. */
+static bool shown_row(const App *app, uint64_t top, int d, uint64_t *y)
 {
     const FoldView *view = &app->blocks_ui.view;
 
-    if (!view->active)
-        return y >= top && y < top + (uint64_t)rows ? (int)(y - top) : -1;
-    for (int d = 0; d < view->rows; d++) {
-        const FoldSlot *slot = &view->slot[d];
-
-        if (slot->kind != FOLD_SLOT_EMPTY && slot->screen_row == y)
-            return d;
+    if (!view->active) {
+        *y = top + (uint64_t)d;
+        return true;
     }
-    return -1;
+    if (d >= view->rows || view->slot[d].kind == FOLD_SLOT_EMPTY)
+        return false;
+    *y = view->slot[d].screen_row;
+    return true;
 }
 
 static void fold_successful(Session *s, bool fold)
@@ -337,6 +336,18 @@ void blocks_ui_draw(App *app, Session *s, float grid_left, float grid_top, int c
         app->link_pointer_x < grid_left + (float)columns * cw)
         pointer_row = (int)((app->link_pointer_y - grid_top) / ch);
 
+    /* The topmost screen row on display: with folds, history slides in. */
+    uint64_t visible_top = bar.offset;
+
+    for (int d = 0; d < rows; d++) {
+        uint64_t y;
+
+        if (shown_row(app, bar.offset, d, &y)) {
+            visible_top = y;
+            break;
+        }
+    }
+
     for (int i = 0; i < b->count; i++) {
         Block *block = blocks_newest(b, i);
         BlockRows br;
@@ -344,18 +355,18 @@ void blocks_ui_draw(App *app, Session *s, float grid_left, float grid_top, int c
 
         if (block->state < BLOCK_RUNNING || !blocks_rows(block, bar.total, &br))
             continue;
-        if (br.last < bar.offset && !ui->view.active)
-            break;   /* older blocks are all above the screen */
-        /* The display rows this block covers. */
-        for (uint64_t y = br.prompt; y <= br.last; y++) {
-            int d = display_row(app, bar.offset, rows, y);
+        if (br.last < visible_top)
+            break;   /* this block and all older ones are above the screen */
+        /* The display rows this block covers: one pass over the screen,
+         * however long the output is. */
+        for (int d = 0; d < rows; d++) {
+            uint64_t y;
 
-            if (d < 0)
+            if (!shown_row(app, bar.offset, d, &y) || y < br.prompt || y > br.last)
                 continue;
-            if (first < 0 || d < first)
+            if (first < 0)
                 first = d;
-            if (d > last)
-                last = d;
+            last = d;
         }
         if (first < 0)
             continue;

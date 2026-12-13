@@ -365,13 +365,13 @@ visible, navigable, and shareable.
 | ID | P | Item | Acceptance signal | Effort | Depends on | Status |
 |---|---|---|---|---|---|---|
 | IP-101 | P0 | **Program status (OSC 7501)** | Per-pane status records drive tab badges, progress rings, taskbar progress, and "needs attention" notifications. | M | IP-006 | **Done** (`01fd32d`; manual check passed; icons and scrolling `bb8e0ee` pending) |
-| IP-102 | P0 | **Command blocks (OSC 133)** | Each command becomes a block with prompt, command, output, exit status, error, and duration; jump, copy, collapse, and rerun work. | M–L | IP-001 (rerun confirmation) | — |
-| IP-103 | P1 | **Command palette** | `Ctrl+Shift+P` opens a fuzzy palette over actions, themes, profiles, sessions, workspaces, tabs, recent CWDs, and Lua commands. | M | — | — |
-| IP-104 | P1 | **File-path hyperlinks and editor jump** | `path:line:column` under the pointer is linkable and opens the configured editor at the right location. | S–M | Shell integration (OSC 7) for relative paths | — |
-| IP-105 | P1 | **Keyboard copy mode and hints** | Keyboard-only selection, prompt navigation, yank, and labelled hints for links/paths work without a mouse. | M | — | — |
+| IP-102 | P0 | **Command blocks (OSC 133)** | Each command becomes a block with prompt, command, output, exit status, error, and duration; jump, copy, collapse, and rerun work. | M–L | IP-001 (rerun confirmation) | **Done** (`e74054a`; `tools/verify-v0.4.ps1` passes; user check pending) |
+| IP-103 | P1 | **Command palette** | `Ctrl+Shift+P` opens a fuzzy palette over actions, themes, profiles, sessions, workspaces, tabs, recent CWDs, and Lua commands. | M | — | **Done** (`4c1f464`; `tools/verify-v0.4.ps1` passes; user check pending) |
+| IP-104 | P1 | **File-path hyperlinks and editor jump** | `path:line:column` under the pointer is linkable and opens the configured editor at the right location. | S–M | Shell integration (OSC 7) for relative paths | **Done** (`078df90`; `tools/verify-v0.4.ps1` passes; user check pending) |
+| IP-105 | P1 | **Keyboard copy mode and hints** | Keyboard-only selection, prompt navigation, yank, and labelled hints for links/paths work without a mouse. | M | — | **Done** (`4597510`; `tools/verify-v0.4.ps1` passes; user check pending) |
 | IP-106 | P2 | **Global search** | Search across tabs and panes with result previews; filters for command output and failures. | M | IP-102 | — |
 | IP-107 | P2 | **Broadcast input** | Selected panes receive the same input, with a visible group indicator and an easy off switch. | S–M | — | — |
-| IP-108 | P1 | **Agent attention routing** | OSC 7501 `blocked` records notify and focus the right pane; "next attention" cycles pending work. | S–M | IP-006, IP-101 | — |
+| IP-108 | P1 | **Agent attention routing** | OSC 7501 `blocked` records notify and focus the right pane; "next attention" cycles pending work. | S–M | IP-006, IP-101 | **Done** (`bc6769f`; `tools/verify-v0.4.ps1` passes; user check pending) |
 | IP-109 | P2 | **Selection file actions** | Copy path, reveal in file manager, and open in editor for a selected path or URL. | S–M | IP-104 | — |
 
 ### IP-101 — Program status (OSC 7501)
@@ -466,6 +466,13 @@ Design:
 - Rerun must refuse while a command is running or an alternate screen is active,
   and must confirm multi-line commands through the IP-001 paste guard dialog.
 - Expose block snapshots to Lua for custom UIs.
+- As built: the PowerShell integration sends the command with `133;C`
+  (`cmdline_url`); libghostty drops an OSC longer than about 2 KiB, which
+  would also lose the command's start, so a command whose encoded form is
+  over 1,900 bytes is sent without it and read from the screen. A command
+  longer than 1 KiB is stored cut and never rerun. Folding keeps the
+  prompt in place and slides earlier rows down; those rows are painted from
+  grid references, without the row cache.
 
 Acceptance:
 
