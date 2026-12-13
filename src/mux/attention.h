@@ -50,6 +50,16 @@ uint8_t attention_for_command_end(bool exit_known, int32_t exit_code);
  * pending. NULL entries are skipped. */
 int attention_oldest(const Attention *const *items, int count);
 
+/* IP-108: the record next_attention visits: the most urgent reason first
+ * (blocked, failed, notification, bell, done), then the longest wait. -1
+ * when none is pending. NULL entries are skipped. */
+int attention_next(const Attention *const *items, int count);
+
+/* IP-108: the first index after `current` (wrapping, `current` itself
+ * last) whose `pending` flag is set, or -1. Used to cycle through panes a
+ * program is still blocked on once their attention has been seen. */
+int attention_cycle(const bool *pending, int count, int current);
+
 /* Self tests; returns the failure count. */
 int attention_selftest(void);
 

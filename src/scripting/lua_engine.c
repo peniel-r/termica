@@ -2018,6 +2018,40 @@ static int l_win_focus_tab_by_id(lua_State *L)
     return 1;
 }
 
+static LuaPaneProxy *push_pane_proxy(lua_State *L, App *app, Session *session);
+
+/* IP-108: window:pending_attention() -> { { pane, reason, waited_ms }, ... }
+ * in the order next_attention visits them. seen is true for a pane whose
+ * program is still blocked after its attention was cleared. */
+static int l_win_pending_attention(lua_State *L)
+{
+    LuaWindowProxy *p = check_window_proxy(L, 1);
+    App *app = require_live_app(L, p);
+    AppPendingAttention items[LAYOUT_MAX_PANES];
+    int count = app_pending_attention(app, items, LAYOUT_MAX_PANES);
+    int n = 0;
+
+    lua_createtable(L, count, 0);
+    for (int i = 0; i < count; i++) {
+        Pane *pane = layout_find_pane(&app->layout, items[i].pane_id);
+        const char *reason = attention_name(items[i].reason);
+
+        if (!pane || !pane->session)
+            continue;
+        lua_createtable(L, 0, 3);
+        push_pane_proxy(L, app, pane->session);
+        lua_setfield(L, -2, "pane");
+        lua_pushstring(L, reason ? reason : "blocked");
+        lua_setfield(L, -2, "reason");
+        lua_pushboolean(L, reason == nullptr);
+        lua_setfield(L, -2, "seen");
+        lua_pushinteger(L, (lua_Integer)items[i].waited_ms);
+        lua_setfield(L, -2, "waited_ms");
+        lua_rawseti(L, -2, ++n);
+    }
+    return 1;
+}
+
 static int l_win_get_tabs(lua_State *L)
 {
     LuaWindowProxy *p = check_window_proxy(L, 1);
@@ -2385,6 +2419,7 @@ static void register_proxy_metatables(lua_State *L)
         { "switch_tab",       l_win_activate_tab },
         { "focus_tab_by_id",  l_win_focus_tab_by_id },
         { "get_tabs",         l_win_get_tabs },
+        { "pending_attention", l_win_pending_attention },
         { "send_text_to_tab", l_win_send_text_to_tab },
         { "next_tab",         l_win_next_tab },
         { "prev_tab",         l_win_prev_tab },

@@ -87,7 +87,10 @@ typedef struct Session {
      * error records go when it becomes watched), and when it last sent a
      * program status notification. */
     bool          status_watched;
+    uint32_t      seen_command_ends; /* term.command_end_count handled */
     uint64_t      status_notified_ms;
+    uint64_t      status_routed_ms;    /* in-window routing toast (IP-108) */
+    uint64_t      attention_raised_ms; /* when attention became pending     */
 } Session;
 
 typedef struct SessionSpawnOptions {

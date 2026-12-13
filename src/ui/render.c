@@ -1256,6 +1256,17 @@ void render_frame(App *app)
     chrome_draw_search(app);
     toast_render(app);
 
+    /* Automation (TERMICA_AUTOMATION=1): save this frame before it is
+     * presented, while the back buffer still holds it. */
+    if (app->screenshot_path[0]) {
+        SDL_Surface *shot = SDL_RenderReadPixels(renderer, NULL);
+        if (shot) {
+            SDL_SaveBMP(shot, app->screenshot_path);
+            SDL_DestroySurface(shot);
+        }
+        app->screenshot_path[0] = '\0';
+    }
+
     /* Only consume damage for grids that reached the presented frame. */
     if (SDL_RenderPresent(renderer)) {
         if (grid_painted)

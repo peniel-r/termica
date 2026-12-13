@@ -213,6 +213,8 @@ static void on_semantic_prompt(GhosttyTerminal terminal, void *userdata,
         term->last_duration_known = term->command_running ||
                                     term->command_start_pending;
         if (term->last_duration_known)
+            term->command_end_count++;
+        if (term->last_duration_known)
             term->last_command_ms = SDL_GetTicks() - term->command_started_at;
         term->command_running = false;
         term->prompt_input_active = false;

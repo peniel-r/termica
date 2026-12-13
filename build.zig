@@ -50,7 +50,7 @@ pub fn build(b: *std.Build) !void {
         "src/ui/chrome.c", "src/ui/colors.c", "src/config/theme.c", "src/config/theme_gogh.c", "src/config/keys.c", "src/term/term.c", "src/term/pty.c",
         "src/app/embed.c", "src/platform/console.c", "src/config/settings.c", "src/scripting/lua_engine.c", "src/scripting/lua_render.c",
         "src/scripting/lua_ui.c", "src/ui/ui_layout.c", "src/ui/ui_render.c", "src/ui/ui_test.c", "src/platform/fs_worker.c",
-        "src/platform/ipc.c", "src/platform/copilot_poll.c", "src/ui/statusbar.c", "src/app/resources.c", "src/app/resources_test.c", "src/platform/font_lookup.c",
+        "src/platform/ipc.c", "src/platform/json.c", "src/app/automation.c", "src/platform/copilot_poll.c", "src/ui/statusbar.c", "src/app/resources.c", "src/app/resources_test.c", "src/platform/font_lookup.c",
         "src/app/selftest.c", "src/platform/clipboard.c", "src/config/config_watch.c", "src/config/config_test.c",
         "src/platform/desktop_signal.c", "src/platform/desktop_signal_test.c", "src/platform/appearance.c", "src/platform/diagnostics.c", "src/platform/diagnostics_test.c",
         "src/term/hyperlink.c", "src/term/hyperlink_test.c", "src/term/search.c", "src/term/search_test.c",

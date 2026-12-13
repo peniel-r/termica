@@ -8,6 +8,9 @@ static char toast_message[256];
 static ToastKind toast_kind = TOAST_INFO;
 static Uint64 toast_until;
 static bool toast_was_visible;
+static char history_text[TOAST_HISTORY][256];
+static ToastKind history_kind[TOAST_HISTORY];
+static int history_head, history_count;
 
 static Uint64 toast_duration_ms(ToastKind kind)
 {
@@ -35,6 +38,25 @@ void toast_show(ToastKind kind, const char *message)
     SDL_strlcpy(toast_message, message ? message : "Configuration error",
                 sizeof toast_message);
     toast_until = SDL_GetTicks() + toast_duration_ms(kind);
+    history_head = (history_head + 1) % TOAST_HISTORY;
+    SDL_strlcpy(history_text[history_head], toast_message, sizeof history_text[0]);
+    history_kind[history_head] = kind;
+    if (history_count < TOAST_HISTORY)
+        history_count++;
+}
+
+bool toast_history(int index, ToastKind *kind, const char **message)
+{
+    int slot;
+
+    if (index < 0 || index >= history_count)
+        return false;
+    slot = (history_head - index + TOAST_HISTORY) % TOAST_HISTORY;
+    if (kind)
+        *kind = history_kind[slot];
+    if (message)
+        *message = history_text[slot];
+    return true;
 }
 
 bool toast_tick(void)

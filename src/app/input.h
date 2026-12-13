@@ -7,6 +7,10 @@
 #include "app.h"
 
 void input_handle_key_down(App *app, const SDL_KeyboardEvent *event);
+
+/* Run an action as its key binding would (lua_ref only for
+ * KEY_ACTION_LUA_CALLBACK). False when the action is not handled here. */
+bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat);
 void input_handle_text_input(App *app, const SDL_TextInputEvent *event);
 void input_handle_text_editing(App *app, const SDL_TextEditingEvent *event);
 
