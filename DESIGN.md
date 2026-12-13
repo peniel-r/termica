@@ -478,7 +478,7 @@ otherwise.
   and C/C++ compilation. This replaces the previous CMake/llvm-mingw decision;
   there is no wrapper or alternate preset toolchain. Pin package URLs and
   content hashes in `build.zig.zon`. Default builds are ReleaseFast and
-  `0.3.2-dev`; `-Drelease=true` produces `0.3.2`. Standard target and prefix
+  `0.3.3-dev`; `-Drelease=true` produces `0.3.3`. Standard target and prefix
   options control cross-compilation and staging. Git revision lookup is optional.
 - **Consequences:** Windows requires no Visual Studio or separate compiler.
   Unix still needs its native system SDK and development libraries. The exact
