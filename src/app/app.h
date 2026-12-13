@@ -20,6 +20,7 @@
 #include "glass.h"
 #include "glyph.h"
 #include "layout.h"
+#include "copy_motion.h"
 #include "palette.h"
 #include "panel.h"
 #include "session.h"
@@ -136,6 +137,8 @@ typedef struct App {
     int8_t           focus_override;  /* automation: -1 real, 0 or 1 forced */
     char             screenshot_path[512]; /* automation: save next frame */
     Palette          palette;              /* IP-103 command palette      */
+    CopyModeState    copy_mode;            /* IP-105                      */
+    HintState        hints;                /* IP-105                      */
     char             recent_dirs[20][512]; /* OSC 7 folders, newest first */
     int              recent_dir_count;
     bool             appearance_light; /* system appearance last seen (IP-007) */

@@ -258,13 +258,62 @@ static void state_overlays(App *app, JsonBuf *out)
         jbuf_append_cstr(out, e->key);
         jbuf_append_ch(out, '}');
     }
-    jbuf_append(out, "],\"recent\":[");
+    jbuf_append(out, "],\"recent_keys\":[");
     for (int i = 0; i < p->mru_count; i++) {
         if (i)
             jbuf_append_ch(out, ',');
         jbuf_append_cstr(out, p->mru[i]);
     }
     jbuf_append(out, "]}");
+
+    {
+        const CopyModeState *cm = &app->copy_mode;
+        static const char *const visual[] = { "none", "char", "line", "block" };
+        GhosttyTerminalScrollbar bar = { 0 };
+        Session *s = app_active_session(app);
+
+        if (s)
+            (void)term_scrollbar(&s->term, &bar);
+        jbuf_append(out, ",\"copy_mode\":{\"active\":");
+        jbuf_append_bool(out, cm->active);
+        jbuf_append(out, ",\"x\":");
+        jbuf_append_int(out, cm->cursor.x);
+        jbuf_append(out, ",\"y\":");
+        jbuf_append_int(out, (int64_t)cm->cursor.y);
+        jbuf_append(out, ",\"viewport_top\":");
+        jbuf_append_int(out, (int64_t)bar.offset);
+        jbuf_append(out, ",\"screen_rows\":");
+        jbuf_append_int(out, (int64_t)bar.total);
+        jbuf_append(out, ",\"visual\":");
+        jbuf_append_cstr(out, visual[cm->visual]);
+        jbuf_append(out, "}");
+    }
+    {
+        const HintState *h = &app->hints;
+        static const char *const kinds[] = { "url", "path", "hash", "uuid", "ip" };
+
+        jbuf_append(out, ",\"hints\":{\"active\":");
+        jbuf_append_bool(out, h->active);
+        jbuf_append(out, ",\"typed\":");
+        jbuf_append_cstr(out, h->typed);
+        jbuf_append(out, ",\"items\":[");
+        for (int i = 0; h->active && i < h->count; i++) {
+            if (i)
+                jbuf_append_ch(out, ',');
+            jbuf_append(out, "{\"label\":");
+            jbuf_append_cstr(out, h->items[i].label);
+            jbuf_append(out, ",\"kind\":");
+            jbuf_append_cstr(out, kinds[h->items[i].kind]);
+            jbuf_append(out, ",\"text\":");
+            jbuf_append_cstr(out, h->items[i].text);
+            jbuf_append(out, ",\"col\":");
+            jbuf_append_int(out, h->items[i].x);
+            jbuf_append(out, ",\"row\":");
+            jbuf_append_int(out, h->items[i].y);
+            jbuf_append_ch(out, '}');
+        }
+        jbuf_append(out, "]}");
+    }
 }
 
 static void state_panes(App *app, JsonBuf *out)

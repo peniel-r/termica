@@ -339,6 +339,16 @@ void term_scroll_bottom(Term *term);
  * same one GhosttyTerminalScrollbar reports as `offset`, which is what makes
  * a scrollbar drag land where the thumb was. */
 void term_scroll_row(Term *term, uint32_t row);
+/* Scroll to the delta-th shell prompt (OSC 133 A) before (negative) or
+ * after (positive) the viewport. */
+void term_scroll_prompt(Term *term, intptr_t delta);
+/* Select between two cells in screen coordinates (the row space of the
+ * scrollbar's offset), so either end may be off the viewport. */
+bool term_selection_screen(Term *term, int ax, uint64_t ay, int fx, uint64_t fy,
+                           bool rectangle);
+/* The code points of screen row y (0 for an empty cell); *wraps when the
+ * row continues on the next. Returns the cell count. */
+int term_screen_row_cells(Term *term, uint64_t y, uint32_t *cells, int max, bool *wraps);
 
 /* Whether the viewport is following the active area (at the bottom). */
 bool term_viewport_at_bottom(Term *term);

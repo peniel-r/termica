@@ -5,6 +5,7 @@
 #include "render.h"
 
 #include "chrome.h"
+#include "copy_mode.h"
 #include "palette_ui.h"
 #include "hyperlink.h"
 #include "image.h"
@@ -1255,6 +1256,8 @@ void render_frame(App *app)
     }
     lua_render_draw_overlay(app);
     chrome_draw_search(app);
+    copy_mode_draw(app);
+    hints_draw(app);
     palette_ui_draw(app);
     toast_render(app);
 
