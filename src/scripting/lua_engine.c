@@ -299,6 +299,10 @@ static bool parse_hook_name(const char *name, enum LuaHookKind *out)
         *out = LUA_HOOK_PROGRAM_STATUS_CHANGED;
         return true;
     }
+    if (strcmp(name, "command-finished") == 0) {
+        *out = LUA_HOOK_COMMAND_FINISHED;
+        return true;
+    }
     return false;
 }
 
@@ -2403,6 +2407,56 @@ static int l_pane_program_status(lua_State *L)
     return 1;
 }
 
+/* IP-102: one command block as a table. */
+static void push_block(lua_State *L, Term *term, const Block *block)
+{
+    static const char *const states[] = { "prompt", "input", "running", "done" };
+    GhosttyTerminalScrollbar bar = { 0 };
+    BlockRows rows;
+
+    (void)term_scrollbar(term, &bar);
+    lua_createtable(L, 0, 10);
+    lua_pushinteger(L, (lua_Integer)block->id);
+    lua_setfield(L, -2, "id");
+    lua_pushstring(L, states[block->state]);
+    lua_setfield(L, -2, "state");
+    lua_pushstring(L, block->command);
+    lua_setfield(L, -2, "command");
+    if (block->has_exit) {
+        lua_pushinteger(L, block->exit_code);
+        lua_setfield(L, -2, "exit_code");
+    }
+    lua_pushboolean(L, block->folded);
+    lua_setfield(L, -2, "folded");
+    if (block->state == BLOCK_DONE && block->ended_ms >= block->started_ms) {
+        lua_pushinteger(L, (lua_Integer)(block->ended_ms - block->started_ms));
+        lua_setfield(L, -2, "duration_ms");
+    }
+    if (blocks_rows(block, bar.total, &rows)) {
+        lua_pushinteger(L, (lua_Integer)(rows.last >= rows.output_first
+                                             ? rows.last - rows.output_first + 1 : 0));
+        lua_setfield(L, -2, "output_rows");
+    }
+}
+
+static int l_pane_blocks(lua_State *L)
+{
+    LuaPaneProxy *p = check_pane_proxy(L, 1);
+    TermBlocks *blocks = &p->session->term.blocks;
+    int n = 0;
+
+    lua_createtable(L, blocks->count, 0);
+    for (int i = blocks->count - 1; i >= 0; i--) {
+        const Block *block = blocks_newest(blocks, i);
+
+        if (!block || block->state < BLOCK_RUNNING)
+            continue;
+        push_block(L, &p->session->term, block);
+        lua_rawseti(L, -2, ++n);
+    }
+    return 1;
+}
+
 static void register_proxy_metatables(lua_State *L)
 {
     static const luaL_Reg win_methods[] = {
@@ -2444,6 +2498,7 @@ static void register_proxy_metatables(lua_State *L)
         { "get_visible_text",   l_pane_get_visible_text },
         { "export_text",        l_pane_export_text },
         { "program_status",     l_pane_program_status },
+        { "blocks",             l_pane_blocks },
         { "get_screen_text",    l_pane_get_screen_text },
         { nullptr, nullptr }
     };
@@ -4359,6 +4414,38 @@ void lua_engine_emit_pane_focus_changed(LuaEngine *engine, App *app,
         toast_show(TOAST_WARNING, "Lua pane-focus-changed failed; disabled until reload");
         lua_pop(L, 1);
         lua_engine_disable_hook(engine, LUA_HOOK_PANE_FOCUS_CHANGED);
+    }
+}
+
+void lua_engine_emit_command_finished(LuaEngine *engine, App *app, Session *session,
+                                      const Block *block)
+{
+    if (!lua_engine_has_hook(engine, LUA_HOOK_COMMAND_FINISHED) || !session || !block)
+        return;
+
+    lua_State *L = engine->L;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, engine->hook_refs[LUA_HOOK_COMMAND_FINISHED]);
+    if (lua_type(L, -1) != LUA_TFUNCTION) {
+        lua_pop(L, 1);
+        return;
+    }
+
+    LuaWindowProxy *win = push_window_proxy(L, app, engine);
+    LuaPaneProxy *pane = push_pane_proxy(L, app, session);
+    push_block(L, &session->term, block);
+
+    begin_budget(engine, LUA_HOOK_BUDGET_NS);
+    int status = lua_engine_pcall_anchored(L, 3, 0);
+    end_budget(engine);
+
+    win->alive = false;
+    pane->alive = false;
+    if (status != LUA_OK) {
+        const char *err = lua_tostring(L, -1);
+        fprintf(stderr, "lua command-finished: %s\n", err ? err : "error");
+        toast_show(TOAST_WARNING, "Lua command-finished failed; disabled until reload");
+        lua_pop(L, 1);
+        lua_engine_disable_hook(engine, LUA_HOOK_COMMAND_FINISHED);
     }
 }
 

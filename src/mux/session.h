@@ -88,6 +88,8 @@ typedef struct Session {
      * program status notification. */
     bool          status_watched;
     uint32_t      seen_command_ends; /* term.command_end_count handled */
+    uint32_t      seen_block_finishes; /* IP-102: command-finished sent */
+    uint64_t      reported_block_id;   /* newest block reported to Lua   */
     uint64_t      status_notified_ms;
     uint64_t      status_routed_ms;    /* in-window routing toast (IP-108) */
     uint64_t      attention_raised_ms; /* when attention became pending     */
@@ -172,6 +174,9 @@ void session_clear_composing(Session *s);
  * control or bidi characters, an end-of-paste marker) is previewed in a
  * modal Paste / Paste and run / Cancel dialog over `window` first. */
 bool session_paste(Session *s, SDL_Window *window);
+/* The same for given text: text that could run or hide something is shown
+ * to the user first (Run / Insert / Cancel). */
+bool session_paste_guarded(Session *s, SDL_Window *window, const char *text);
 
 /* Paste text the app built itself (dropped paths) through the same
  * bracketed-paste path, without the paste guard dialog. The caller must

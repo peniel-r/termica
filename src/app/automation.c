@@ -220,9 +220,66 @@ static void wake_pty(void)
 /* A pane's command blocks (IP-102). */
 static void state_blocks(App *app, Session *s, JsonBuf *out)
 {
-    (void)app;
-    (void)s;
-    jbuf_append(out, "[]");
+    static const char *const states[] = { "prompt", "input", "running", "done" };
+    GhosttyTerminalScrollbar bar = { 0 };
+    TermBlocks *b = &s->term.blocks;
+    bool first = true;
+
+    (void)term_scrollbar(&s->term, &bar);
+    jbuf_append_ch(out, '[');
+    /* Oldest first; only the last 32 keep the state small. */
+    for (int i = b->count < 32 ? b->count - 1 : 31; i >= 0; i--) {
+        const Block *block = blocks_newest(b, i);
+        BlockRows rows;
+        bool mapped = blocks_rows(block, bar.total, &rows);
+        char *output = nullptr;
+
+        if (!first)
+            jbuf_append_ch(out, ',');
+        first = false;
+        jbuf_append(out, "{\"id\":");
+        jbuf_append_uint(out, block->id);
+        jbuf_append(out, ",\"state\":");
+        jbuf_append_cstr(out, states[block->state]);
+        jbuf_append(out, ",\"command\":");
+        jbuf_append_cstr(out, block->command);
+        jbuf_append(out, ",\"command_from_shell\":");
+        jbuf_append_bool(out, block->command_from_shell);
+        jbuf_append(out, ",\"has_exit\":");
+        jbuf_append_bool(out, block->has_exit);
+        jbuf_append(out, ",\"exit_code\":");
+        jbuf_append_int(out, block->exit_code);
+        jbuf_append(out, ",\"folded\":");
+        jbuf_append_bool(out, block->folded);
+        jbuf_append(out, ",\"mapped\":");
+        jbuf_append_bool(out, mapped);
+        if (mapped) {
+            jbuf_append(out, ",\"prompt_row\":");
+            jbuf_append_uint(out, rows.prompt);
+            jbuf_append(out, ",\"output_first\":");
+            jbuf_append_uint(out, rows.output_first);
+            jbuf_append(out, ",\"last_row\":");
+            jbuf_append_uint(out, rows.last);
+        }
+        if (block->state == BLOCK_DONE)
+            output = blocks_ui_output_text(s, block);
+        jbuf_append(out, ",\"output\":");
+        jbuf_append_cstr(out, output ? output : "");
+        free(output);
+        jbuf_append_ch(out, '}');
+    }
+    jbuf_append_ch(out, ']');
+    if (app->blocks_ui.view.active && s == app_active_session(app)) {
+        /* The folded view as drawn: one letter per display row. */
+        char kinds[FOLD_ROWS_MAX + 1];
+        int n = app->blocks_ui.view.rows;
+
+        for (int d = 0; d < n; d++)
+            kinds[d] = "ESVF"[app->blocks_ui.view.slot[d].kind];
+        kinds[n] = '\0';
+        jbuf_append(out, ",\"fold_rows\":");
+        jbuf_append_cstr(out, kinds);
+    }
 }
 
 /* The palette, copy mode, hints and link hover (IP-103 to IP-105). */
@@ -230,9 +287,44 @@ static const char *const PALETTE_KIND_NAMES[] = {
     "action", "lua", "theme", "shell", "tab", "workspace", "directory"
 };
 
+static void state_block_ui(App *app, JsonBuf *out)
+{
+    static const char *const names[BLOCK_BUTTON_COUNT] = { "command", "output", "all", "rerun", "fold" };
+    const BlocksUiState *ui = &app->blocks_ui;
+    float cw = (float)app->glyphs.cell_width, ch = (float)app->glyphs.cell_height;
+
+    jbuf_append(out, ",\"block_ui\":{\"hover_id\":");
+    jbuf_append_uint(out, ui->hover_id);
+    jbuf_append(out, ",\"buttons\":[");
+    for (int k = 0; ui->buttons_shown && cw > 0 && ch > 0 && k < BLOCK_BUTTON_COUNT; k++) {
+        if (k)
+            jbuf_append_ch(out, ',');
+        jbuf_append(out, "{\"name\":");
+        jbuf_append_cstr(out, names[k]);
+        jbuf_append(out, ",\"col\":");
+        jbuf_append_int(out, (int64_t)((ui->buttons[k].x + cw * 1.5f - (float)app->grid_left) / cw));
+        jbuf_append(out, ",\"row\":");
+        jbuf_append_int(out, (int64_t)((ui->buttons[k].y + ch * 0.5f - (float)app->grid_top) / ch));
+        jbuf_append_ch(out, '}');
+    }
+    jbuf_append(out, "],\"summaries\":[");
+    for (int i = 0; ch > 0 && i < ui->summary_count; i++) {
+        if (i)
+            jbuf_append_ch(out, ',');
+        jbuf_append(out, "{\"id\":");
+        jbuf_append_uint(out, ui->summary_id[i]);
+        jbuf_append(out, ",\"row\":");
+        jbuf_append_int(out, (int64_t)((ui->summary[i].y + ch * 0.5f - (float)app->grid_top) / ch));
+        jbuf_append_ch(out, '}');
+    }
+    jbuf_append(out, "]}");
+}
+
 static void state_overlays(App *app, JsonBuf *out)
 {
     const Palette *p = &app->palette;
+
+    state_block_ui(app, out);
 
     jbuf_append(out, ",\"palette\":{\"open\":");
     jbuf_append_bool(out, p->open);

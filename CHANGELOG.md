@@ -46,6 +46,21 @@ comes from `.version` in `build.zig.zon`.
   the line when it is installed, else in their default app. Folders open in
   the file manager. Network (`\\server\share`) and device paths are refused,
   and so are programs and scripts unless an editor is set; a toast says why.
+- Command blocks (IP-102). With shell integration, every command becomes a
+  block: a thin bar left of the prompt shows whether it is running (blue),
+  succeeded (green) or failed (red). Hovering a block shows buttons to copy
+  its command, its output or both, run it again, or fold its output into
+  one summary row (`▸ 12 lines · exit 0 · 1.4 s`; click it to unfold).
+  New actions: `copy_last_command`, `copy_last_output`, `copy_last_failure`
+  (the last failed command with its output), `rerun_last_command` (refused
+  while a command runs, on a full-screen program, or for a command longer
+  than 1 KiB; several lines go through the paste confirmation),
+  `fold_successful`, `unfold_all`, and `prev_prompt`/`next_prompt`
+  (`Ctrl+Alt+PageUp`/`PageDown`). Copied output never includes the prompt or
+  the command line. Lua: `pane:blocks()` and
+  `termica.on("command-finished", function(window, pane, block) ... end)`.
+  The PowerShell integration now sends the command line with OSC 133 `C`
+  (`cmdline_url`); other shells' commands are read from the screen.
 - Copy mode and hints (IP-105). `Ctrl+Shift+X` (`copy_mode`) puts a cursor
   on the screen, scrollback included, that moves with vi keys: `h j k l`,
   `w b e`, `0 ^ $`, `gg G`, `H M L`, `Ctrl+U`/`Ctrl+D`, a count prefix,

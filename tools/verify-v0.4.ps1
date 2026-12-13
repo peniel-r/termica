@@ -225,11 +225,21 @@ config.window.statusbar = true
 config.font.size = 11
 termica.palette.register{ label = "Verify: palette Lua command", detail = "verify",
   action = function(window, pane) window:toast("info", "palette Lua command ran") end }
+termica.on("command-finished", function(window, pane, block)
+  if block.command:find("verify%-lua") then
+    local list = pane:blocks()
+    window:toast("info", "finished " .. block.command .. " exit " .. tostring(block.exit_code) ..
+      " last " .. tostring(list[#list].id == block.id))
+  end
+end)
 return config
 "@
 
 # ------------------------------------------------------------------ start --
 
+# -Only Perf runs the throughput budget without the feature checks.
+$MainWanted = $Only.Count -eq 0 -or @($Only | Where-Object { $_ -ne 'Perf' }).Count -gt 0
+if ($MainWanted) {
 try {
     try { $SavedClipboard = Get-Clipboard -Raw } catch { $SavedClipboard = $null }
     Write-Host "termica: $Exe"
@@ -567,14 +577,249 @@ try {
         $null = Invoke-Action 'close_tab'
     }
 
-    # ---------------------------------------------------------- sections --
-    # IP-102 and Perf are added below as they land.
+    # ------------------------------------------------------------- IP-102 --
+    if (Want 'IP-102') {
+        Start-Section 'IP-102' 'command blocks'
+        $null = New-TestTab
+        Send-Shell 'Clear-Host'
+        Wait-Prompt
+        function Get-Blocks { @((Get-ActivePane).blocks | Where-Object { $_.state -eq 'done' -or $_.state -eq 'running' }) }
+        function Get-LastBlock { Get-Blocks | Select-Object -Last 1 }
+        function Clip { (Get-State).clipboard }
+        function Invoke-Shell([string] $Command) {
+            $before = @(Get-Blocks).Count
+            Send-Shell $Command
+            Wait-Until { $b = Get-LastBlock; @(Get-Blocks).Count -gt $before -and $b.state -eq 'done' } 15000 "the block for $Command" | Out-Null
+            Wait-Prompt
+            return Get-LastBlock
+        }
+
+        # (Not $ok: Test-Case has a local $ok that a test body would see.)
+        $first = Invoke-Shell "Write-Output 'one'; Write-Output 'two'"
+        Test-Case 'a command becomes a block with its command line and exit code' {
+            @(($first.command -eq "Write-Output 'one'; Write-Output 'two'" -and $first.command_from_shell -and $first.has_exit -and $first.exit_code -eq 0),
+              "command '$($first.command)' from_shell=$($first.command_from_shell) exit=$($first.exit_code)")
+        }
+        Test-Case 'the block output excludes the prompt and the command line' {
+            @(($first.output -eq "one`ntwo"), "output '$($first.output -replace "`n", '\n')'")
+        }
+        Test-Case 'copy_last_output copies only the output' {
+            $null = Invoke-Action 'copy_last_output'
+            @((((Clip) -replace "`r", '') -eq "one`ntwo"), "clipboard '$((Clip) -replace "`r?`n", '\n')'")
+        }
+        Test-Case 'copy_last_command copies the command' {
+            $null = Invoke-Action 'copy_last_command'
+            @(((Clip) -eq "Write-Output 'one'; Write-Output 'two'"), "clipboard '$(Clip)'")
+        }
+        $fail = Invoke-Shell 'cmd /c "echo broken & exit 3"'
+        Test-Case 'a failing command records its exit code' {
+            @(($fail.has_exit -and $fail.exit_code -eq 3), "exit=$($fail.exit_code) has_exit=$($fail.has_exit)")
+        }
+        Test-Case 'copy_last_failure copies the command and its output' {
+            $null = Invoke-Action 'copy_last_failure'
+            @((((Clip) -replace "`r", '') -eq "cmd /c `"echo broken & exit 3`"`nbroken"), "clipboard '$((Clip) -replace "`r?`n", '\n')'")
+        }
+        Test-Case 'the command-finished Lua event receives the block' {
+            $null = Invoke-Shell "Write-Output verify-lua"
+            $toast = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match 'finished Write-Output verify-lua' } | Select-Object -First 1 } 4000 'the Lua toast'
+            @(($toast.text -eq 'finished Write-Output verify-lua exit 0 last true'), $toast.text)
+        }
+
+        $null = Invoke-Shell 'Write-Output rerun-me'
+        Test-Case 'rerun_last_command runs the last command again' {
+            $before = @(Get-Blocks).Count
+            $null = Invoke-Action 'rerun_last_command'
+            $b = Wait-Until { $l = Get-LastBlock; if (@(Get-Blocks).Count -gt $before -and $l.state -eq 'done') { $l } } 10000 'the rerun block'
+            Wait-Prompt
+            @(($b.command -eq 'Write-Output rerun-me' -and $b.output -eq 'rerun-me'), "command '$($b.command)' output '$($b.output)'")
+        }
+        Test-Case 'rerun is refused while a command is running' {
+            Send-Shell 'Start-Sleep -Milliseconds 2500'
+            Wait-Until { (Get-LastBlock).state -eq 'running' } 5000 'the running block' | Out-Null
+            $before = @(Get-Blocks).Count
+            $null = Invoke-Action 'rerun_last_command'
+            Start-Sleep -Milliseconds 300
+            $toast = (Get-State).toasts | Where-Object { $_.text -match 'still running' } | Select-Object -First 1
+            Wait-Until { (Get-LastBlock).state -eq 'done' } 8000 'the sleep to end' | Out-Null
+            Wait-Prompt
+            Start-Sleep -Milliseconds 500
+            $after = @(Get-Blocks).Count
+            @(($toast -and $after -eq $before), "toast '$($toast.text)' blocks $before -> $after")
+        }
+        Test-Case 'rerun is refused on the alternate screen' {
+            $before = @(Get-Blocks).Count
+            Send-Feed "$Esc[?1049h"
+            Start-Sleep -Milliseconds 150
+            $null = Invoke-Action 'rerun_last_command'
+            Start-Sleep -Milliseconds 200
+            $toast = (Get-State).toasts | Where-Object { $_.text -match 'full-screen' } | Select-Object -First 1
+            Send-Feed "$Esc[?1049l"
+            Start-Sleep -Milliseconds 500
+            @(($toast -and @(Get-Blocks).Count -eq $before), "toast '$($toast.text)'")
+        }
+
+        Test-Case 'hovering a block shows its buttons, and "out" copies the output' {
+            $b = Get-Blocks | Where-Object { $_.command -eq 'Write-Output rerun-me' } | Select-Object -Last 1
+            $c = (Get-State).copy_mode
+            $row = [int]$b.prompt_row - [int]$c.viewport_top
+            Send-Mouse 'move' 2 $row
+            Start-Sleep -Milliseconds 200
+            $ui = (Get-State).block_ui
+            $out = $ui.buttons | Where-Object name -eq 'output'
+            Set-Clipboard -Value 'x'
+            Send-Mouse 'click' $out.col $out.row
+            Start-Sleep -Milliseconds 100
+            @(($ui.hover_id -eq $b.id -and ((Clip) -replace "`r", '') -eq 'rerun-me'), "hover $($ui.hover_id) want $($b.id), buttons $(@($ui.buttons).Count), clipboard '$(Clip)'")
+        }
+        Add-Shot 'ip102-hover' 'Block gutter and hover buttons'
+
+        Test-Case 'fold_successful folds exit-0 blocks and leaves failures open' {
+            $null = Invoke-Action 'fold_successful'
+            Start-Sleep -Milliseconds 200
+            $bl = Get-Blocks
+            $failed = $bl | Where-Object { $_.exit_code -ne 0 -and $_.has_exit }
+            $okb = $bl | Where-Object { $_.exit_code -eq 0 -or -not $_.has_exit }
+            $rows = (Get-ActivePane).PSObject.Properties['fold_rows']
+            $rows = if ($rows) { $rows.Value } else { '' }
+            @((-not ($failed | Where-Object folded) -and -not ($okb | Where-Object { -not $_.folded }) -and $rows -match 'F'),
+              "folded $(@($bl | Where-Object folded).Count) of $(@($bl).Count); rows '$rows'")
+        }
+        Add-Shot 'ip102-folded' 'Successful output folded into summary rows'
+        Test-Case 'clicking a summary row unfolds that block' {
+            Send-Mouse 'move' 0 0
+            Start-Sleep -Milliseconds 150
+            $s = (Get-State).block_ui.summaries | Select-Object -Last 1
+            Send-Mouse 'click' 4 $s.row
+            Start-Sleep -Milliseconds 150
+            $b = (Get-ActivePane).blocks | Where-Object id -eq $s.id
+            @(($s -and -not $b.folded), "summary $($s.id) at row $($s.row), folded=$($b.folded)")
+        }
+        Test-Case 'unfold_all unfolds everything' {
+            $null = Invoke-Action 'unfold_all'
+            Start-Sleep -Milliseconds 150
+            @((-not (Get-Blocks | Where-Object folded) -and -not (Get-ActivePane).PSObject.Properties['fold_rows']), "still folded: $(@(Get-Blocks | Where-Object folded).Count)")
+        }
+        Test-Case 'prev_prompt scrolls up to an earlier prompt' {
+            $null = Invoke-Shell '1..80 | ForEach-Object { "line $_" }'
+            $null = Invoke-Action 'prev_prompt'
+            $null = Invoke-Action 'prev_prompt'
+            Start-Sleep -Milliseconds 100
+            $up = -not (Get-ActivePane).viewport_at_bottom
+            $null = Invoke-Termica 'automation_mouse' @{ action = 'wheel'; col = 2; row = 2; delta = -200 }
+            @($up, "at_bottom after prev_prompt: $(-not $up)")
+        }
+        $null = Invoke-Action 'close_tab'
+    }
 
 } finally {
     if ($Proc -and -not $KeepOpen -and -not $Proc.HasExited) {
         Stop-Process -Id $Proc.Id -Force -ErrorAction SilentlyContinue
     }
     if ($null -ne $SavedClipboard) { try { Set-Clipboard -Value $SavedClipboard } catch { } }
+}
+}
+
+# ------------------------------------------------------------------- perf --
+# Five interleaved runs of each workload in each build; medians compared
+# against the plan's budget (within 5% of the baseline's throughput).
+
+if ($Perf -or $Only -contains 'Perf') {
+    Start-Section 'Perf' 'cat and yes throughput (100 MiB each), five runs, medians'
+    $PerfDir = Join-Path $OutDir 'perf'
+    $null = New-Item -ItemType Directory -Force $PerfDir
+    $PerfRuns = 5
+
+    if (-not $BaselineExe) {
+        $baseSrc = Join-Path $PerfDir 'baseline-src'
+        $baseOut = Join-Path $PerfDir 'baseline'
+        $BaselineExe = Join-Path $baseOut 'bin\termica.exe'
+        if (-not (Test-Path $BaselineExe)) {
+            Write-Note 'building the baseline (commit 4887cb0) in a temporary worktree...'
+            git -C $Repo worktree add --detach $baseSrc 4887cb0 2>&1 | Out-Null
+            $pkg = Join-Path $Repo 'zig-pkg'
+            if ((Test-Path $pkg) -and -not (Test-Path (Join-Path $baseSrc 'zig-pkg'))) {
+                $null = New-Item -ItemType Junction -Path (Join-Path $baseSrc 'zig-pkg') -Target $pkg
+            }
+            Push-Location $baseSrc
+            try { zig build --prefix $baseOut 2>&1 | Out-Null } finally { Pop-Location }
+            if (Test-Path (Join-Path $baseSrc 'zig-pkg')) { (Get-Item (Join-Path $baseSrc 'zig-pkg')).Delete() }
+            git -C $Repo worktree remove --force $baseSrc 2>&1 | Out-Null
+            if (-not (Test-Path $BaselineExe)) { throw 'the baseline build failed' }
+        }
+    }
+    $BaselineExe = (Resolve-Path $BaselineExe).Path
+
+    $Workload = Join-Path $PerfDir 'perf-workload.exe'
+    if (-not (Test-Path $Workload)) {
+        zig cc -O2 -target x86_64-windows-gnu (Join-Path $Repo 'tools\perf-workload.c') -o $Workload 2>&1 | Out-Null
+        if (-not (Test-Path $Workload)) { throw 'could not build tools\perf-workload.c (zig cc)' }
+    }
+    $Payload = Join-Path $PerfDir '100MiB.txt'
+    if (-not (Test-Path $Payload) -or (Get-Item $Payload).Length -ne 104857600) {
+        $line = [Text.Encoding]::ASCII.GetBytes("Terminal performance measurement - 0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ test`r`n")
+        $block = New-Object byte[] 65536
+        for ($i = 0; $i -lt $block.Length; $i++) { $block[$i] = $line[$i % $line.Length] }
+        $fs = [IO.File]::Create($Payload)
+        try { for ($i = 0; $i -lt 1600; $i++) { $fs.Write($block, 0, $block.Length) } } finally { $fs.Dispose() }
+    }
+
+    function Measure-Throughput([string] $TermExe, [string] $Label, [string] $Mode, [int] $Run) {
+        $dir = Join-Path $PerfDir "$Label-$Mode-$Run"
+        $cfg = Join-Path $dir 'appdata\termica'
+        $null = New-Item -ItemType Directory -Force $cfg
+        $result = Join-Path $dir 'result.txt'
+        if (Test-Path $result) { Remove-Item $result }
+        Set-Content -Encoding utf8 (Join-Path $cfg 'termica.lua') @"
+local termica = require("termica")
+local config = termica.config_builder()
+config.terminal.command = { $(Lua-String $Workload), "$Mode", $(Lua-String $Payload), $(Lua-String $result) }
+config.font.size = 11
+return config
+"@
+        $old = $env:APPDATA
+        try {
+            $env:APPDATA = Join-Path $dir 'appdata'
+            $p = Start-Process -FilePath $TermExe -PassThru
+        } finally { $env:APPDATA = $old }
+        try {
+            $deadline = (Get-Date).AddSeconds(600)
+            while ((Get-Date) -lt $deadline -and -not ((Test-Path $result) -and (Get-Content $result -Raw))) { Start-Sleep -Milliseconds 250 }
+        } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+        }
+        if (-not (Test-Path $result)) { throw "$Label $Mode run $Run produced no result" }
+        $fields = (Get-Content $result -Raw).Trim() -split '\s+'
+        if ([int64]$fields[0] -ne 104857600) { throw "$Label $Mode run $Run wrote $($fields[0]) bytes" }
+        $mibs = 100.0 / [double]$fields[1]
+        Write-Note ("{0,-9} {1} run {2}: {3:N2} s, {4:N2} MiB/s" -f $Label, $Mode, $Run, [double]$fields[1], $mibs)
+        return $mibs
+    }
+    function Get-Median([double[]] $v) { $s = @($v | Sort-Object); $s[[int][Math]::Floor($s.Count / 2)] }
+
+    $samples = @{}
+    foreach ($key in 'baseline-cat', 'current-cat', 'baseline-yes', 'current-yes') { $samples[$key] = [System.Collections.Generic.List[double]]::new() }
+    for ($run = 1; $run -le $PerfRuns; $run++) {
+        foreach ($mode in 'cat', 'yes') {
+            # Alternate which build goes first, so drift affects both alike.
+            $order = if ($run % 2) { @('baseline', 'current') } else { @('current', 'baseline') }
+            foreach ($label in $order) {
+                $exePath = if ($label -eq 'baseline') { $BaselineExe } else { $Exe }
+                $samples["$label-$mode"].Add((Measure-Throughput $exePath $label $mode $run))
+            }
+        }
+    }
+    $summary = [ordered]@{}
+    foreach ($mode in 'cat', 'yes') {
+        $b = Get-Median $samples["baseline-$mode"]
+        $c = Get-Median $samples["current-$mode"]
+        $summary[$mode] = [ordered]@{ baseline = $b; current = $c; ratio = $c / $b
+            baseline_runs = @($samples["baseline-$mode"]); current_runs = @($samples["current-$mode"]) }
+        Test-Case ("$mode throughput within 5% of the baseline median") {
+            @(($c -ge 0.95 * $b), ("baseline {0:N2} MiB/s, this build {1:N2} MiB/s ({2:P1})" -f $b, $c, ($c / $b - 1)))
+        }
+    }
+    $summary | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 (Join-Path $OutDir 'perf.json')
+    Write-Note "perf.json written to $OutDir"
 }
 
 # ----------------------------------------------------------------- report --
