@@ -6,6 +6,8 @@ comes from `.version` in `build.zig.zon`.
 
 ## Unreleased
 
+## 0.5.1 — 2026-12-13
+
 ### Fixed
 
 - Windows showed termica as "termica notifications" in the taskbar and
