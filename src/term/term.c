@@ -215,6 +215,14 @@ static void on_semantic_prompt(GhosttyTerminal terminal, void *userdata,
         } else {
             term->last_command_known = false;
         }
+        /* Progress belongs to the command that reported it. Many programs
+         * never send OSC 9;4;0, which would leave the tab bar and taskbar
+         * showing a finished job forever, so its end clears the report. */
+        if (term->progress.state != GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE) {
+            term->progress.state = GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE;
+            term->progress.progress = -1;
+            term->progress_changed = true;
+        }
         break;
     default:
         break;
