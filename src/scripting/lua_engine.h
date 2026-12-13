@@ -95,6 +95,18 @@ bool lua_engine_format_tab_title(LuaEngine *engine, const Session *session,
 
 /* Invoke a simple event (`config-reloaded`, `window-config-changed`) with a
  * live window proxy under the hook execution budget. */
+/* lua_pcall that keeps its arguments reachable for the whole call. A Lua
+ * callback with fewer parameters than arguments lets the VM reuse their
+ * stack slots, and a collection mid-call would then free a proxy the caller
+ * marks dead (alive = false) after the call. The copies are dropped when the
+ * call returns: mark proxies dead before the next Lua allocation. */
+int lua_engine_pcall_anchored(lua_State *L, int nargs, int nresults);
+
+/* IP-007: open the bundled theme picker centred in a window of this pixel
+ * size. False when it could not open (a toast says so). */
+bool lua_engine_open_theme_picker(LuaEngine *engine, int width, int height,
+                                  float scale);
+
 void lua_engine_emit_simple_event(LuaEngine *engine, App *app,
                                   enum LuaHookKind kind);
 /* Invoke the `user-var-changed` hook with (window, pane, name, value). */

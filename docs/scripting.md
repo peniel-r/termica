@@ -44,6 +44,9 @@ Live reloads are debounced (50 ms) and evaluated transactionally in a fresh Lua 
 | `termica.toast(level, message)` | Shows an in-window toast (`"info"`, `"warning"`, `"error"`) |
 | `termica.log_info(msg)` / `log_warn` / `log_error` | Writes to stdout/stderr |
 | `termica.reload_config()` | Schedules a deferred configuration reload |
+| `termica.list_themes()` | Every theme as `{ id, name, variant, background, foreground, colors = { 16 "#rrggbb" } }` |
+| `termica.preview_theme(name)` | Shows a theme without saving it; returns `true` or `false, err` |
+| `termica.get_appearance()` | The system appearance, `"light"` or `"dark"` |
 
 ## Key bindings & callbacks
 

@@ -13,6 +13,12 @@ comes from `.version` in `build.zig.zon`.
   it, with an HTML version on Windows for rich editors. Lua:
   `pane:export_text{format, scope}`, `act.SaveScrollback`,
   `act.CopyScrollback`.
+- Follow the system appearance and pick themes (IP-007).
+  `config.theme = { light = "...", dark = "..." }` switches with the Windows
+  app mode, live. `Ctrl+Shift+Alt+P` opens a theme picker with colour
+  swatches that previews as you move. Lua: `termica.list_themes()`,
+  `termica.preview_theme(name)`, `termica.get_appearance()`,
+  `act.ThemePicker`.
 
 ### Fixed
 

@@ -110,6 +110,7 @@ typedef struct App {
     ClosedTabs       closed_tabs;   /* reopen stack (IP-002)              */
     DropState        drop;          /* files being dropped (IP-004)       */
     uint64_t         attention_clock; /* orders attention raises (IP-006) */
+    bool             appearance_light; /* system appearance last seen (IP-007) */
     bool             layout_ready;
     const char      *session_name;  /* borrowed from argv, or "default" */
     MuxClient       *mux;
@@ -309,6 +310,8 @@ void app_finish_divider_drag(App *app);
 /* Apply a named theme (TOML file or built-in preset) live across all tabs,
  * persist to ui_overrides.toml, and trigger redraw. */
 bool app_apply_theme(App *app, const char *name, char *error, size_t error_cap);
+/* Show a theme without saving it (theme picker preview, system appearance). */
+bool app_preview_theme(App *app, const char *name, char *error, size_t error_cap);
 
 /* Cycle through available themes (built-in + TOML files) by `delta`. */
 void app_cycle_theme(App *app, int delta);

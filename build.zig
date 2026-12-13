@@ -52,7 +52,7 @@ pub fn build(b: *std.Build) !void {
         "src/scripting/lua_ui.c", "src/ui/ui_layout.c", "src/ui/ui_render.c", "src/ui/ui_test.c", "src/platform/fs_worker.c",
         "src/platform/ipc.c", "src/platform/copilot_poll.c", "src/ui/statusbar.c", "src/app/resources.c", "src/app/resources_test.c", "src/platform/font_lookup.c",
         "src/app/selftest.c", "src/platform/clipboard.c", "src/config/config_watch.c", "src/config/config_test.c",
-        "src/platform/desktop_signal.c", "src/platform/desktop_signal_test.c", "src/platform/diagnostics.c", "src/platform/diagnostics_test.c",
+        "src/platform/desktop_signal.c", "src/platform/desktop_signal_test.c", "src/platform/appearance.c", "src/platform/diagnostics.c", "src/platform/diagnostics_test.c",
         "src/term/hyperlink.c", "src/term/hyperlink_test.c", "src/term/search.c", "src/term/search_test.c",
         "src/term/paste_guard.c", "src/term/paste_guard_test.c", "src/term/shell_path.c", "src/term/shell_path_test.c",
         "src/ui/toast.c", "src/ui/ui_settings.c", "src/ui/glyph.c", "src/ui/glyph_atlas_test.c", "src/term/git.c",

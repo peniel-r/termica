@@ -3233,6 +3233,10 @@ static void test_tabs(void)
               keys_lookup(&map, SDL_SCANCODE_C, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) ==
               KEY_ACTION_COPY,
           "Ctrl+Shift+Alt+C copies the scrollback; Ctrl+Shift+C still copies");
+    check(keys_lookup(&map, SDL_SCANCODE_P,
+                      SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT | SDL_KMOD_LALT) ==
+              KEY_ACTION_THEME_PICKER,
+          "Ctrl+Shift+Alt+P opens the theme picker by default");
     check(keys_lookup(&map, SDL_SCANCODE_RIGHT, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) ==
                   KEY_ACTION_SPLIT_RIGHT &&
               keys_lookup(&map, SDL_SCANCODE_DOWN, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT) ==
