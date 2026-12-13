@@ -8,6 +8,7 @@
 #include "hyperlink.h"
 #include "lua_engine.h"
 #include "lua_render.h"
+#include "palette_ui.h"
 #include "toast.h"
 #include "ui_layout.h"
 #include "ui_settings.h"
@@ -583,6 +584,22 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
         if (!repeat)
             app_set_font_size(app, app->base_point_size);
         return true;
+    case KEY_ACTION_SEARCH: {
+        Session *s = app_active_session(app);
+
+        if (!repeat && s) {
+            s->search.open = true;
+            session_clear_composing(s);
+            search_invalidate(&s->search);
+            search_navigate(&s->search, &s->term, 0);
+            app->needs_redraw = true;
+        }
+        return true;
+    }
+    case KEY_ACTION_COMMAND_PALETTE:
+        if (!repeat)
+            palette_ui_open(app, nullptr);
+        return true;
     case KEY_ACTION_LUA_CALLBACK:
         if (!repeat && app->lua) {
             char err[256] = "";
@@ -614,14 +631,12 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
     app->swallow_text = false;
     if (!s)
         return;
+    if (app->palette.open) {
+        palette_ui_key(app, event);
+        return;
+    }
     if (action == KEY_ACTION_SEARCH) {
-        if (!event->repeat) {
-            s->search.open = true;
-            session_clear_composing(s);
-            search_invalidate(&s->search);
-            search_navigate(&s->search, &s->term, 0);
-            app->needs_redraw = true;
-        }
+        input_run_action(app, action, binding.lua_ref, event->repeat);
         return;
     }
     if (s->search.open && action != KEY_ACTION_QUIT &&
@@ -664,6 +679,12 @@ void input_handle_text_input(App *app, const SDL_TextInputEvent *event)
 
     if (!s)
         return;
+    if (app->palette.open) {
+        palette_ui_text(app, event->text);
+        session_clear_composing(s);
+        app->swallow_text = false;
+        return;
+    }
     if (s->search.open) {
         const char *text = event->text;
         char filtered[SEARCH_QUERY_CAPACITY];
@@ -1033,6 +1054,8 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
         mouse_button_up(app, s, event, modifiers);
         return;
     }
+    if (palette_ui_mouse_down(app, event->x, event->y))
+        return;
 
     /* The title bar is above the grid and owns its own clicks. */
     if (event->button == SDL_BUTTON_LEFT &&

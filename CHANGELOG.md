@@ -30,6 +30,14 @@ comes from `.version` in `build.zig.zon`.
   shows a toast naming the tab and the chord. Clicking a desktop
   notification brings termica forward on the pane that sent it. Lua:
   `window:pending_attention()`.
+- Command palette (IP-103). `Ctrl+Shift+P` (`command_palette`) opens a
+  searchable list of every action (with its shortcut), Lua commands, themes,
+  shells for a new tab, open tabs, workspaces and the last 20 folders your
+  shell reported. Letters match in order anywhere in a name, so `splrig`
+  finds *Split pane right*; what you used recently comes first. Start the
+  query with `>` for actions, `#` for themes, `@` for tabs, workspaces and
+  shells, or `/` for folders. Lua: `termica.palette.register{ label = ...,
+  detail = ..., action = function(window, pane) ... end }`.
 - Automation for testing (opt-in): with `TERMICA_AUTOMATION=1` in its
   environment, termica accepts `automation_*` IPC methods that send keys and
   pointer events through the normal input path, report UI state and save

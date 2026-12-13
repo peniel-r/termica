@@ -5,6 +5,7 @@
 #include "render.h"
 
 #include "chrome.h"
+#include "palette_ui.h"
 #include "hyperlink.h"
 #include "image.h"
 #include "lua_render.h"
@@ -1254,6 +1255,7 @@ void render_frame(App *app)
     }
     lua_render_draw_overlay(app);
     chrome_draw_search(app);
+    palette_ui_draw(app);
     toast_render(app);
 
     /* Automation (TERMICA_AUTOMATION=1): save this frame before it is

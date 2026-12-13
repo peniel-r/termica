@@ -223,6 +223,8 @@ config.terminal.program_status_notifications = true
 config.editor = { command = { "pwsh", "-NoLogo", "-NoProfile", "-File", $(Lua-String $Recorder), "{path}", "{line}", "{column}" } }
 config.window.statusbar = true
 config.font.size = 11
+termica.palette.register{ label = "Verify: palette Lua command", detail = "verify",
+  action = function(window, pane) window:toast("info", "palette Lua command ran") end }
 return config
 "@
 
@@ -330,8 +332,92 @@ try {
         Set-Focus $null
     }
 
+    # ------------------------------------------------------------- IP-103 --
+    if (Want 'IP-103') {
+        Start-Section 'IP-103' 'command palette'
+        function Get-Palette { (Get-State).palette }
+        function Open-Palette([string] $Query = '') {
+            Send-Keys @('Ctrl+Shift+P')
+            if ($Query) { Send-Keys @("text:$Query") }
+            Start-Sleep -Milliseconds 100
+            Get-Palette
+        }
+        Test-Case 'Ctrl+Shift+P opens the palette with actions, shells, tabs, folders and themes' {
+            $p = Open-Palette
+            $kinds = @($p.results | ForEach-Object kind | Sort-Object -Unique) -join ','
+            @(($p.open -and $p.result_count -ge 40), "open=$($p.open) results=$($p.result_count) first kinds: $kinds")
+        }
+        Add-Shot 'ip103-open' 'Palette open, empty query'
+        Test-Case 'Escape closes it' {
+            Send-Keys @('Escape')
+            @((-not (Get-Palette).open), "open=$((Get-Palette).open)")
+        }
+        Test-Case 'fuzzy text finds an action, with its chord' {
+            $p = Open-Palette 'splrig'
+            $top = $p.results[0]
+            Add-Shot 'ip103-fuzzy' 'Fuzzy match with highlighted letters and the chord'
+            Send-Keys @('Escape')
+            @(($top.kind -eq 'action' -and $top.label -match 'Split' -and $top.detail -match 'Ctrl'), "$($top.label) [$($top.detail)]")
+        }
+        Test-Case 'Enter runs the action (new tab)' {
+            $before = (Get-State).tab_count
+            $null = Open-Palette '>new tab'
+            Send-Keys @('Return')
+            $after = Wait-Until { $s = Get-State; if ($s.tab_count -gt $before) { $s.tab_count } } 5000 'a new tab'
+            Wait-Prompt
+            @(($after -eq $before + 1 -and -not (Get-Palette).open), "tabs $before -> $after")
+        }
+        Test-Case 'the action just used comes first next time' {
+            $p = Open-Palette
+            Send-Keys @('Escape')
+            @(($p.results[0].key -eq 'action:new_tab' -and $p.recent[0] -eq 'action:new_tab'), "first: $($p.results[0].key)")
+        }
+        Test-Case '# lists only themes' {
+            $p = Open-Palette '#'
+            Send-Keys @('Escape')
+            $other = @($p.results | Where-Object kind -ne 'theme').Count
+            @(($p.result_count -gt 0 -and $other -eq 0), "$($p.result_count) results, $other not themes")
+        }
+        Test-Case '@ lists tabs and shells; choosing a tab focuses it' {
+            $null = Invoke-Termica 'focus_tab' @{ tab_index = 2 }
+            $p = Open-Palette '@tab 1'
+            $top = $p.results[0]
+            Send-Keys @('Return')
+            Start-Sleep -Milliseconds 200
+            @(($top.kind -eq 'tab' -and (Get-State).tab_index -eq 1), "$($top.label) -> tab $((Get-State).tab_index)")
+        }
+        Test-Case '/ lists recent folders from OSC 7' {
+            $p = Open-Palette '/'
+            Send-Keys @('Escape')
+            $dirs = @($p.results | ForEach-Object label)
+            @(($dirs.Count -ge 1 -and ($dirs -contains (Get-ActivePane).cwd)), ($dirs -join '; '))
+        }
+        Test-Case 'a Lua command registered with termica.palette.register runs' {
+            $null = Open-Palette 'verify palette lua'
+            Send-Keys @('Return')
+            $toast = Wait-Until { (Get-State).toasts | Where-Object text -eq 'palette Lua command ran' } 3000 'the Lua toast'
+            [bool] $toast
+        }
+        Test-Case 'Backspace edits the query; Ctrl+Backspace clears it' {
+            $null = Open-Palette '#abc'
+            Send-Keys @('Backspace')
+            $q1 = (Get-Palette).query
+            Send-Keys @('Ctrl+Backspace')
+            $q2 = (Get-Palette).query
+            Send-Keys @('Escape')
+            @(($q1 -eq '#ab' -and $q2 -eq ''), "'$q1' then '$q2'")
+        }
+        Test-Case 'a click outside closes it' {
+            $null = Open-Palette
+            Send-Mouse 'click' 1 ((Get-State).rows - 1)
+            @((-not (Get-Palette).open), "open=$((Get-Palette).open)")
+        }
+        # Close the tab the palette opened.
+        if ((Get-State).tab_count -gt 1) { $null = Invoke-Termica 'focus_tab' @{ tab_index = 1 }; $null = Invoke-Termica 'close_tab' @{ } }
+    }
+
     # ---------------------------------------------------------- sections --
-    # IP-103, IP-104, IP-105, IP-102 and Perf are added below as they land.
+    # IP-104, IP-105, IP-102 and Perf are added below as they land.
 
 } finally {
     if ($Proc -and -not $KeepOpen -and -not $Proc.HasExited) {

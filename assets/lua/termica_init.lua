@@ -84,6 +84,17 @@ termica.action = {
   ToggleTabBar = "toggle_tab_bar",
   ToggleZenMode = "toggle_zen_mode",
   Search = "search",
+  CommandPalette = "command_palette",
+  CopyMode = "copy_mode",
+  Hints = "hints",
+  PrevPrompt = "prev_prompt",
+  NextPrompt = "next_prompt",
+  CopyLastCommand = "copy_last_command",
+  CopyLastOutput = "copy_last_output",
+  CopyLastFailure = "copy_last_failure",
+  RerunLastCommand = "rerun_last_command",
+  FoldSuccessful = "fold_successful",
+  UnfoldAll = "unfold_all",
   Quit = "quit",
 }
 
@@ -92,6 +103,29 @@ function termica.action_callback(fn)
     error("termica.action_callback expects a function", 2)
   end
   return { __termica_callback = fn }
+end
+
+-- IP-103: commands for the command palette (Ctrl+Shift+P).
+--   termica.palette.register{ label = "Deploy", detail = "make", action = function(window, pane) ... end }
+--   termica.palette.register("Deploy", function(window, pane) ... end)
+termica.palette = termica.palette or {}
+termica.palette._items = termica.palette._items or {}
+function termica.palette.register(spec, fn)
+  if type(spec) == "string" then
+    spec = { label = spec, action = fn }
+  end
+  if type(spec) ~= "table" or type(spec.label) ~= "string" or spec.label == ""
+      or type(spec.action) ~= "function" then
+    error("termica.palette.register expects { label = string, action = function }", 2)
+  end
+  local items = termica.palette._items
+  for i, item in ipairs(items) do
+    if item.label == spec.label then
+      items[i] = { label = spec.label, detail = spec.detail, action = spec.action }
+      return
+    end
+  end
+  items[#items + 1] = { label = spec.label, detail = spec.detail, action = spec.action }
 end
 
 termica.statusbar = termica.statusbar or {}

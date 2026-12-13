@@ -50,6 +50,7 @@
 #include "geometry.h"
 #include "font_lookup.h"
 #include "input.h"
+#include "palette_ui.h"
 #include "image.h"
 #include "lua_engine.h"
 #include "theme.h"
@@ -667,6 +668,21 @@ void app_switch_tab(App *app, int index)
     app->drag_divider = NULL;
     input_autoscroll_start(app, 0);
     ws->active_tab = index;
+    focus_changed(app);
+    send_mux_layout(app);
+}
+
+void app_switch_workspace(App *app, int index)
+{
+    Layout *layout = &app->layout;
+
+    if (index < 0 || index >= layout->workspace_count ||
+        index == layout->active_workspace)
+        return;
+    app->drag_divider = NULL;
+    input_autoscroll_start(app, 0);
+    layout->active_workspace = index;
+    app->tab_hover = -1;
     focus_changed(app);
     send_mux_layout(app);
 }
@@ -2669,6 +2685,7 @@ static bool sync_session_and_git(App *app)
         lua_engine_mark_statusbar_dirty(app->lua);
         lua_engine_emit_pane_cwd_changed(app->lua, app, active,
                                          term_pwd(&active->term));
+        palette_ui_note_directory(app, term_pwd(&active->term));
     }
     if (app->command_was_running && !active->term.command_running) {
         app->git_refresh_pending = true;

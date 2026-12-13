@@ -105,6 +105,13 @@ int lua_engine_pcall_anchored(lua_State *L, int nargs, int nresults);
 
 /* IP-007: open the bundled theme picker centred in a window of this pixel
  * size. False when it could not open (a toast says so). */
+/* IP-103: entries registered with termica.palette.register. */
+int  lua_engine_palette_count(LuaEngine *engine);
+bool lua_engine_palette_item(LuaEngine *engine, int index, char *label,
+                             size_t label_cap, char *detail, size_t detail_cap);
+bool lua_engine_palette_run(LuaEngine *engine, App *app, int index,
+                            char *error, size_t error_cap);
+
 bool lua_engine_open_theme_picker(LuaEngine *engine, int width, int height,
                                   float scale);
 
