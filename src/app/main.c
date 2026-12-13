@@ -30,6 +30,7 @@
 #endif
 
 #include "app.h"
+#include "appearance.h"
 #include "chrome.h"
 #include "clipboard.h"
 #include "close_guard.h"
@@ -1151,7 +1152,8 @@ void app_toggle_tab_bar(App *app)
     app->needs_redraw = true;
 }
 
-bool app_apply_theme(App *app, const char *name, char *error, size_t error_cap)
+static bool load_and_show_theme(App *app, const char *name, bool save,
+                                char *error, size_t error_cap)
 {
     ColorScheme next_colors = {};
     ThemeMeta meta = {};
@@ -1168,9 +1170,43 @@ bool app_apply_theme(App *app, const char *name, char *error, size_t error_cap)
     render_invalidate(app);
     if (app->lua_render)
         lua_render_invalidate(app->lua_render);
-    ui_settings_save(app, "theme");
+    if (save)
+        ui_settings_save(app, "theme");
     app->needs_redraw = true;
     return true;
+}
+
+bool app_apply_theme(App *app, const char *name, char *error, size_t error_cap)
+{
+    return load_and_show_theme(app, name, true, error, error_cap);
+}
+
+bool app_preview_theme(App *app, const char *name, char *error, size_t error_cap)
+{
+    return load_and_show_theme(app, name, false, error, error_cap);
+}
+
+/* IP-007: with a light/dark pair, switch when the system appearance does. */
+static void follow_system_appearance(App *app)
+{
+    bool light = appearance_system_is_light();
+    char error[256] = "";
+    const char *name;
+
+    if (light == app->appearance_light)
+        return;
+    app->appearance_light = light;
+    if (!app->settings.theme_follow_system)
+        return;
+    name = settings_appearance_theme(&app->settings, light);
+    if (app_preview_theme(app, name, error, sizeof error)) {
+        char message[192];
+        snprintf(message, sizeof message, "Theme: %s (Windows %s mode)", name,
+                 light ? "light" : "dark");
+        toast_show(TOAST_INFO, message);
+    } else if (error[0]) {
+        toast_show(TOAST_ERROR, error);
+    }
 }
 
 void app_cycle_theme(App *app, int delta)
@@ -2073,6 +2109,9 @@ static void dispatch_event(App *app, const SDL_Event *event)
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
         handle_display_scale_changed(app);
         break;
+    case SDL_EVENT_SYSTEM_THEME_CHANGED:
+        follow_system_appearance(app);
+        break;
     case SDL_EVENT_RENDER_TARGETS_RESET:
         chrome_statusbar_images_invalidate(app);
         render_invalidate(app);
@@ -2449,6 +2488,9 @@ int main(int argc, char **argv)
     app.running = true;
     app.cursor_lit = true;
     app.last_time_second = -1;
+    /* Read before the config: a light/dark theme pair is resolved while it
+     * is parsed, and this is what later appearance changes compare to. */
+    app.appearance_light = appearance_system_is_light();
     (void)settings_load_lua(&app.lua_base_settings, &app.lua,
                             startup_lua_err, sizeof startup_lua_err);
     lua_ui_sync_after_reload(&app);

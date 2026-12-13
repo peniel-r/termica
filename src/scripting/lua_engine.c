@@ -8,6 +8,7 @@
 #include "lua_engine.h"
 
 #include "app.h"
+#include "appearance.h"
 #include "chrome.h"
 #include "colors.h"
 #include "keys.h"
@@ -457,6 +458,78 @@ static int l_termica_set_theme(lua_State *L)
     }
     termica_runtime_refresh(app);
     lua_pushboolean(L, 1);
+    return 1;
+}
+
+/* IP-007: show a theme without saving it (picker preview). */
+static int l_termica_preview_theme(lua_State *L)
+{
+    App *app = require_engine_app(L);
+    const char *name = luaL_checkstring(L, 1);
+    char err[256] = "";
+
+    if (!app_preview_theme(app, name, err, sizeof err)) {
+        lua_pushboolean(L, 0);
+        lua_pushstring(L, err[0] ? err : "failed to preview theme");
+        return 2;
+    }
+    termica_runtime_refresh(app);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+static void push_hex_color(lua_State *L, ColorRgb c)
+{
+    char hex[8];
+    colors_format_hex(c, hex, sizeof hex);
+    lua_pushstring(L, hex);
+}
+
+/* IP-007: every theme with what a picker needs to draw it:
+ * { id, name, variant, background, foreground, colors = { 16 "#rrggbb" } }.
+ * Themes that fail to load are left out. */
+static int l_termica_list_themes(lua_State *L)
+{
+    ThemeMeta *list = (ThemeMeta *)calloc((size_t)THEME_MAX_LIST, sizeof *list);
+    int count, n = 0;
+
+    if (!list)
+        return luaL_error(L, "out of memory");
+    count = theme_list(list, THEME_MAX_LIST);
+    lua_createtable(L, count > 0 ? count : 0, 0);
+    for (int i = 0; i < count; i++) {
+        ColorScheme scheme = {};
+        ThemeMeta meta = {};
+
+        if (!theme_load(list[i].id, &scheme, &meta, nullptr, 0))
+            continue;
+        lua_createtable(L, 0, 6);
+        lua_pushstring(L, list[i].id);
+        lua_setfield(L, -2, "id");
+        lua_pushstring(L, list[i].name[0] ? list[i].name : list[i].id);
+        lua_setfield(L, -2, "name");
+        lua_pushstring(L, strcmp(list[i].variant, "light") == 0 ? "light" : "dark");
+        lua_setfield(L, -2, "variant");
+        push_hex_color(L, scheme.background);
+        lua_setfield(L, -2, "background");
+        push_hex_color(L, scheme.foreground);
+        lua_setfield(L, -2, "foreground");
+        lua_createtable(L, 16, 0);
+        for (int c = 0; c < 16; c++) {
+            push_hex_color(L, scheme.palette[c]);
+            lua_rawseti(L, -2, c + 1);
+        }
+        lua_setfield(L, -2, "colors");
+        lua_rawseti(L, -2, ++n);
+    }
+    free(list);
+    return 1;
+}
+
+/* IP-007: "light" or "dark", as the system reports it now. */
+static int l_termica_get_appearance(lua_State *L)
+{
+    lua_pushstring(L, appearance_system_is_light() ? "light" : "dark");
     return 1;
 }
 
@@ -1614,6 +1687,9 @@ static int luaopen_termica(lua_State *L)
         { "set_font_size",                  l_termica_set_font_size },
         { "set_theme",                      l_termica_set_theme },
         { "get_theme",                      l_termica_get_theme },
+        { "preview_theme",                  l_termica_preview_theme },
+        { "list_themes",                    l_termica_list_themes },
+        { "get_appearance",                 l_termica_get_appearance },
         { "cycle_theme",                    l_termica_cycle_theme },
         { "toggle_tab_bar",                 l_termica_toggle_tab_bar },
         { nullptr, nullptr }
@@ -3306,10 +3382,64 @@ static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
     };
 
     lua_getfield(L, cfg_idx, "theme");
-    if (!lua_isnil(L, -1)) {
+    if (lua_istable(L, -1)) {
+        /* IP-007: { light = "...", dark = "..." } follows the system. Both
+         * are checked now so a typo is reported at load, not at the next
+         * appearance change. The current appearance's theme is the base
+         * that config.colors entries apply to. */
+        static const char *const sides[] = { "light", "dark" };
+        int theme_idx = lua_absindex(L, -1);
+
+        s->theme_follow_system = true;
+        s->theme_light[0] = s->theme_dark[0] = '\0';
+        lua_pushnil(L);
+        while (lua_next(L, theme_idx) != 0) {
+            const char *key = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : nullptr;
+            if (!key || (strcmp(key, "light") != 0 && strcmp(key, "dark") != 0)) {
+                set_error(err, cap, "theme table takes only light and dark");
+                lua_pop(L, 3);
+                return false;
+            }
+            lua_pop(L, 1);
+        }
+        for (size_t i = 0; i < SDL_arraysize(sides); i++) {
+            const char *name = nullptr;
+            char *dest = i == 0 ? s->theme_light : s->theme_dark;
+            lua_getfield(L, theme_idx, sides[i]);
+            if (!lua_isnil(L, -1)) {
+                if (!read_strict_string(L, -1, &name, nullptr) || !name[0] ||
+                    strlen(name) >= sizeof s->theme_light) {
+                    char msg[64];
+                    snprintf(msg, sizeof msg, "theme.%s must be a theme name", sides[i]);
+                    set_error(err, cap, msg);
+                    lua_pop(L, 2);
+                    return false;
+                }
+                SDL_strlcpy(dest, name, sizeof s->theme_light);
+            }
+            lua_pop(L, 1);
+            {
+                ColorScheme probe = {};
+                ThemeMeta meta = {};
+                char theme_err[256] = "";
+                if (!theme_load(settings_appearance_theme(s, i == 0), &probe, &meta,
+                                theme_err, sizeof theme_err)) {
+                    set_error(err, cap, theme_err[0] ? theme_err : "invalid theme");
+                    lua_pop(L, 1);
+                    return false;
+                }
+                if (meta.source_path[0])
+                    track_watched_path(engine, meta.source_path);
+            }
+        }
+        SDL_strlcpy(top_theme_buf,
+                    settings_appearance_theme(s, appearance_system_is_light()),
+                    sizeof top_theme_buf);
+        top_theme = top_theme_buf;
+    } else if (!lua_isnil(L, -1)) {
         const char *raw_theme = nullptr;
         if (!read_strict_string(L, -1, &raw_theme, nullptr)) {
-            set_error(err, cap, "theme must be a string");
+            set_error(err, cap, "theme must be a string or { light = ..., dark = ... }");
             lua_pop(L, 1);
             return false;
         }
@@ -3636,7 +3766,7 @@ bool lua_engine_call_key_action(LuaEngine *engine, App *app, int lua_ref,
         lua_pushnil(L);
 
     begin_budget(engine, LUA_HOOK_BUDGET_NS);
-    int status = lua_pcall(L, 2, 0, 0);
+    int status = lua_engine_pcall_anchored(L, 2, 0);
     end_budget(engine);
 
     win->alive = false;
@@ -3714,6 +3844,23 @@ bool lua_engine_format_tab_title(LuaEngine *engine, const Session *session,
     return ok;
 }
 
+int lua_engine_pcall_anchored(lua_State *L, int nargs, int nresults)
+{
+    int fn = lua_gettop(L) - nargs;
+    int status, results;
+
+    if (!lua_checkstack(L, nargs))
+        return lua_pcall(L, nargs, nresults, 0);
+    for (int i = 1; i <= nargs; i++)
+        lua_pushvalue(L, fn + i);
+    lua_rotate(L, fn, nargs);              /* copies, fn, args */
+    status = lua_pcall(L, nargs, nresults, 0);
+    results = lua_gettop(L) - (fn - 1) - nargs;
+    lua_rotate(L, fn, results);            /* results, copies */
+    lua_pop(L, nargs);
+    return status;
+}
+
 bool lua_engine_call_hook(LuaEngine *engine, enum LuaHookKind kind,
                           LuaPushArgFn push_arg, void *userdata,
                           char *error, size_t error_cap)
@@ -3737,15 +3884,53 @@ bool lua_engine_call_hook(LuaEngine *engine, enum LuaHookKind kind,
     }
 
     begin_budget(engine, LUA_HOOK_BUDGET_NS);
-    int status = lua_pcall(L, nargs, 0, 0);
+    int status = lua_engine_pcall_anchored(L, nargs, 0);
     end_budget(engine);
 
     if (status != LUA_OK) {
-        set_error(error, error_cap, lua_tostring(L, -1));
+        /* Only read a string error: converting a number would allocate, and
+         * the caller still has to mark the pushed context dead. */
+        set_error(error, error_cap,
+                  lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "error");
         lua_pop(L, 1);
         return false;
     }
     return true;
+}
+
+bool lua_engine_open_theme_picker(LuaEngine *engine, int width, int height,
+                                  float scale)
+{
+    lua_State *L;
+    int base, status;
+
+    if (!engine || !engine->L)
+        return false;
+    L = engine->L;
+    base = lua_gettop(L);
+    luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+    lua_getfield(L, -1, "termica");
+    if (!lua_istable(L, -1)) {
+        lua_settop(L, base);
+        return false;
+    }
+    lua_getfield(L, -1, "_open_theme_picker");
+    if (lua_type(L, -1) != LUA_TFUNCTION) {
+        lua_settop(L, base);
+        return false;
+    }
+    lua_pushinteger(L, width);
+    lua_pushinteger(L, height);
+    lua_pushnumber(L, scale > 0.0f ? scale : 1.0f);
+    /* No hook budget: listing the themes reads every theme file once. */
+    status = lua_pcall(L, 3, 0, 0);
+    if (status != LUA_OK) {
+        const char *err = lua_tostring(L, -1);
+        fprintf(stderr, "theme picker: %s\n", err ? err : "error");
+        toast_show(TOAST_ERROR, "The theme picker failed to open");
+    }
+    lua_settop(L, base);
+    return status == LUA_OK;
 }
 
 void lua_engine_emit_simple_event(LuaEngine *engine, App *app,
@@ -3764,7 +3949,7 @@ void lua_engine_emit_simple_event(LuaEngine *engine, App *app,
     LuaWindowProxy *win = push_window_proxy(L, app, engine);
 
     begin_budget(engine, LUA_HOOK_BUDGET_NS);
-    int status = lua_pcall(L, 1, 0, 0);
+    int status = lua_engine_pcall_anchored(L, 1, 0);
     end_budget(engine);
 
     win->alive = false;
@@ -3798,7 +3983,7 @@ void lua_engine_emit_user_var_changed(LuaEngine *engine, App *app,
     lua_pushstring(L, value ? value : "");
 
     begin_budget(engine, LUA_HOOK_BUDGET_NS);
-    int status = lua_pcall(L, 4, 0, 0);
+    int status = lua_engine_pcall_anchored(L, 4, 0);
     end_budget(engine);
 
     win->alive = false;
@@ -3830,7 +4015,7 @@ void lua_engine_emit_pane_focus_changed(LuaEngine *engine, App *app,
     LuaPaneProxy *pane = push_pane_proxy(L, app, session);
 
     begin_budget(engine, LUA_HOOK_BUDGET_NS);
-    int status = lua_pcall(L, 2, 0, 0);
+    int status = lua_engine_pcall_anchored(L, 2, 0);
     end_budget(engine);
 
     win->alive = false;
@@ -3863,7 +4048,7 @@ void lua_engine_emit_pane_cwd_changed(LuaEngine *engine, App *app,
     lua_pushstring(L, cwd ? cwd : "");
 
     begin_budget(engine, LUA_HOOK_BUDGET_NS);
-    int status = lua_pcall(L, 3, 0, 0);
+    int status = lua_engine_pcall_anchored(L, 3, 0);
     end_budget(engine);
 
     win->alive = false;
@@ -4058,7 +4243,7 @@ bool lua_engine_tick_statusbar(LuaEngine *engine, App *app,
             lua_pushnil(L);
 
         begin_budget(engine, LUA_HOOK_BUDGET_NS);
-        int status = lua_pcall(L, 2, 1, 0);
+        int status = lua_engine_pcall_anchored(L, 2, 1);
         end_budget(engine);
 
         win->alive = false;

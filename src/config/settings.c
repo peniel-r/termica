@@ -230,7 +230,10 @@ unsigned settings_diff(const Settings *old, const Settings *next)
     }
     if (old->ligatures != next->ligatures)
         diff |= SETTINGS_DIFF_LIGATURES;
-    if (memcmp(&old->colors, &next->colors, sizeof old->colors))
+    if (memcmp(&old->colors, &next->colors, sizeof old->colors) ||
+        old->theme_follow_system != next->theme_follow_system ||
+        strcmp(old->theme_light, next->theme_light) != 0 ||
+        strcmp(old->theme_dark, next->theme_dark) != 0)
         diff |= SETTINGS_DIFF_COLORS;
     if (memcmp(&old->keys, &next->keys, sizeof old->keys))
         diff |= SETTINGS_DIFF_KEYS;
@@ -467,4 +470,10 @@ bool settings_reload_lua(Settings *settings, LuaEngine **engine_out,
     *engine_out = candidate_engine;
     *settings = candidate_settings;
     return true;
+}
+
+const char *settings_appearance_theme(const Settings *settings, bool light)
+{
+    const char *name = light ? settings->theme_light : settings->theme_dark;
+    return name[0] ? name : (light ? "light" : "dark");
 }

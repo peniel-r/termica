@@ -1028,7 +1028,7 @@ static bool on_build_panel(App *app, UiLayoutState *state,
 
     int base_depth = ui_builder_depth(state);
     lua_engine_begin_hook_budget(engine);
-    int status = lua_pcall(L, 2, 0, 0);
+    int status = lua_engine_pcall_anchored(L, 2, 0);
     lua_engine_end_hook_budget(engine);
 
     proxy->alive = false;
