@@ -46,7 +46,12 @@ comes from `.version` in `build.zig.zon`.
   the line when it is installed, else in their default app. Folders open in
   the file manager. Network (`\\server\share`) and device paths are refused,
   and so are programs and scripts unless an editor is set; a toast says why.
-- Layout autosave and attach on launch (IP-204), both opt-in. With
+- Notification inbox (IP-203). `Ctrl+Shift+I` (`notification_inbox`)
+  lists the notifications panes raised (OSC 9 / OSC 777, and blocked or
+  failed program status), newest first, with read/unread state per tab.
+  Enter goes to the pane that sent one; Delete, `Ctrl+R` and
+  `Ctrl+Delete` dismiss, mark all read and clear. Viewing a pane marks
+  its entries read. See [docs/troubleshooting.md](docs/troubleshooting.md).- Layout autosave and attach on launch (IP-204), both opt-in. With
   `terminal.autosave = true`, termica saves the window's layout while it
   runs and when it closes, and the next plain launch restores it with new
   shells; closing the last tab deletes the save, and only one window saves

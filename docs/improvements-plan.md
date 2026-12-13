@@ -806,6 +806,24 @@ IP-202 section 20/20; layout, store v2, preset and mux v3 checks in
 `--selftest`; user check pending). User guide:
 [docs/tabs-and-panes.md](tabs-and-panes.md).
 
+### IP-203 decisions (2026-12-13)
+
+- The inbox keeps OSC 9 / OSC 777 notifications and OSC 7501 `blocked` /
+  `error` reports, whatever the desktop notification policy (they never
+  leave the window). Bells and finished commands stay badge-only.
+- Bounded at 100 entries per window, oldest dropped; not saved or synced
+  through the mux (each window keeps its own).
+- Read state: an entry is read when its pane is being looked at (the same
+  rule that clears attention), when you go to it, or with mark-all-read.
+- UI: a palette mode (`Ctrl+Shift+I`) listing only the inbox, newest
+  first, with an unread dot, source tab and time; Enter jumps, Delete
+  dismisses, `Ctrl+R` marks all read, `Ctrl+Delete` clears. Entries from a
+  closed pane stay and say so.
+
+**Status: Done** (`feat/ip-203-notification-inbox`; `tools/verify-v0.4.ps1`
+IP-203 section 10/10; inbox model checks in `--selftest`; user check
+pending). User guide: [docs/troubleshooting.md](troubleshooting.md).
+
 ### IP-204 decisions (2026-12-13)
 
 - Settings live under `config.terminal`: `autosave` (default `false`),

@@ -294,8 +294,11 @@ static void state_blocks(App *app, Session *s, JsonBuf *out)
 
 /* The palette, copy mode, hints and link hover (IP-103 to IP-105). */
 static const char *const PALETTE_KIND_NAMES[] = {
-    "action", "lua", "theme", "shell", "tab", "workspace", "directory"
+    "action", "lua", "theme", "shell", "tab", "workspace", "directory",
+    "tab_color", "tab_icon", "layout", "layout_delete", "notification"
 };
+static_assert(sizeof PALETTE_KIND_NAMES / sizeof PALETTE_KIND_NAMES[0] == PALETTE_KIND_COUNT,
+              "a name for every palette kind");
 
 static void state_block_ui(App *app, JsonBuf *out)
 {
@@ -394,6 +397,8 @@ static void state_tabs(App *app, JsonBuf *out)
         jbuf_append_bool(out, i == ws->active_tab);
         jbuf_append(out, ",\"pane_count\":");
         jbuf_append_int(out, layout_tab_pane_count(tab));
+        jbuf_append(out, ",\"unread\":");
+        jbuf_append_int(out, inbox_unread_for_tab(&app->inbox, tab->id));
         jbuf_append(out, ",\"activity\":");
         jbuf_append_cstr(out, badge ? attention_name(badge)
                               : app_tab_running(app, i) ? "running" : "idle");
@@ -523,6 +528,34 @@ static void state_overlays(App *app, JsonBuf *out)
     jbuf_append(out, ",\"failures\":");
     jbuf_append_int(out, app->autosave.failures);
     jbuf_append(out, "}");
+
+    /* IP-203: newest first, as the inbox lists them. */
+    jbuf_append(out, ",\"inbox\":{\"open\":");
+    jbuf_append_bool(out, app->palette.open && app->palette_inbox);
+    jbuf_append(out, ",\"unread\":");
+    jbuf_append_int(out, inbox_unread(&app->inbox));
+    jbuf_append(out, ",\"entries\":[");
+    for (int i = app->inbox.count - 1; i >= 0; i--) {
+        const InboxEntry *e = &app->inbox.entries[i];
+        if (i != app->inbox.count - 1)
+            jbuf_append(out, ",");
+        jbuf_append(out, "{\"id\":");
+        jbuf_append_int(out, e->id);
+        jbuf_append(out, ",\"pane_id\":");
+        jbuf_append_int(out, e->pane_id);
+        jbuf_append(out, ",\"tab_id\":");
+        jbuf_append_int(out, e->tab_id);
+        jbuf_append(out, ",\"kind\":");
+        jbuf_append_cstr(out, inbox_kind_name(e->kind));
+        jbuf_append(out, ",\"title\":");
+        jbuf_append_cstr(out, e->title);
+        jbuf_append(out, ",\"body\":");
+        jbuf_append_cstr(out, e->body);
+        jbuf_append(out, ",\"read\":");
+        jbuf_append_bool(out, e->read);
+        jbuf_append(out, "}");
+    }
+    jbuf_append(out, "]}");
 
     jbuf_append(out, ",\"palette\":{\"open\":");
     jbuf_append_bool(out, p->open);

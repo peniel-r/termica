@@ -200,6 +200,9 @@ static const NamedAction ACTION_NAMES[] = {
     { "layout_main_stack", KEY_ACTION_LAYOUT_MAIN_STACK, "Layout: main and stack" },
     { "layout_columns",   KEY_ACTION_LAYOUT_COLUMNS, "Layout: three columns" },
     { "save_layout_preset", KEY_ACTION_SAVE_LAYOUT_PRESET, "Save this tab's layout as a preset" },
+    { "notification_inbox", KEY_ACTION_NOTIFICATION_INBOX, "Open the notification inbox" },
+    { "mark_notifications_read", KEY_ACTION_MARK_NOTIFICATIONS_READ, "Mark all notifications read" },
+    { "clear_notifications", KEY_ACTION_CLEAR_NOTIFICATIONS, "Clear the notification inbox" },
 };
 static void fold_token(const char *text, size_t length, char *out,
                        size_t capacity)
@@ -583,6 +586,7 @@ void keys_default(KeyMap *map)
     keys_set(map, SDL_SCANCODE_PAGEUP,   csa,           KEY_ACTION_MOVE_TAB_LEFT);
     keys_set(map, SDL_SCANCODE_PAGEDOWN, csa,           KEY_ACTION_MOVE_TAB_RIGHT);
     keys_set(map, SDL_SCANCODE_E,        cs,            KEY_ACTION_EQUALIZE_PANES);
+    keys_set(map, SDL_SCANCODE_I,        cs,            KEY_ACTION_NOTIFICATION_INBOX);
 
     /* Panes: Ctrl+Shift+Arrow splits, Alt+Shift+Arrow moves focus,
      * Ctrl+Alt+Shift+Arrow resizes. */

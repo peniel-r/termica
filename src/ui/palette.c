@@ -191,6 +191,8 @@ int palette_score(const char *pattern, const char *text, uint16_t *positions,
 uint32_t palette_prefix_kinds(const char *query, const char **pattern)
 {
     const uint32_t all = (1u << PALETTE_KIND_COUNT) - 1u;
+    /* Inbox entries only show in the inbox (IP-203), which lists nothing
+     * else, so every kind still matches there. */
     uint32_t kinds = all;
     const char *rest = query ? query : "";
 

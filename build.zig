@@ -51,7 +51,7 @@ pub fn build(b: *std.Build) !void {
         "src/app/embed.c", "src/platform/console.c", "src/config/settings.c", "src/scripting/lua_engine.c", "src/scripting/lua_render.c",
         "src/scripting/lua_ui.c", "src/ui/ui_layout.c", "src/ui/ui_render.c", "src/ui/ui_test.c", "src/platform/fs_worker.c",
         "src/platform/ipc.c", "src/platform/json.c", "src/app/automation.c", "src/ui/palette.c", "src/ui/copy_motion.c", "src/ui/copy_motion_test.c", "src/term/pathlink.c", "src/term/blocks.c", "src/platform/sha256.c", "src/config/project.c", "src/config/project_test.c", "src/mux/layout_test.c", "src/ui/tab_style.c", "src/config/layout_presets.c", "src/term/pathlink_test.c", "src/app/palette_ui.c", "src/app/copy_mode.c", "src/app/blocks_ui.c", "src/app/project_ui.c", "src/app/tab_ui.c",
-        "src/app/autosave.c", "src/app/pathlink_open.c", "src/ui/palette_test.c", "src/platform/copilot_poll.c", "src/ui/statusbar.c", "src/app/resources.c", "src/app/resources_test.c", "src/platform/font_lookup.c",
+        "src/app/autosave.c", "src/mux/inbox.c", "src/app/inbox_ui.c", "src/app/pathlink_open.c", "src/ui/palette_test.c", "src/platform/copilot_poll.c", "src/ui/statusbar.c", "src/app/resources.c", "src/app/resources_test.c", "src/platform/font_lookup.c",
         "src/app/selftest.c", "src/platform/clipboard.c", "src/config/config_watch.c", "src/config/config_test.c",
         "src/platform/desktop_signal.c", "src/platform/desktop_signal_test.c", "src/platform/appearance.c", "src/platform/diagnostics.c", "src/platform/diagnostics_test.c",
         "src/term/hyperlink.c", "src/term/hyperlink_test.c", "src/term/search.c", "src/term/search_test.c",
