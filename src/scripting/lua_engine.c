@@ -2940,6 +2940,13 @@ static bool extract_terminal(lua_State *L, int table_idx, Settings *s,
                     return false;
                 }
                 s->record_input = lua_toboolean(L, -1) != 0;
+            } else if (strcmp(key, "command_blocks") == 0) {
+                if (lua_type(L, -1) != LUA_TBOOLEAN) {
+                    set_error(err, cap, "invalid terminal.command_blocks");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->command_blocks = lua_toboolean(L, -1) != 0;
             } else if (strcmp(key, "autosave") == 0) {
                 if (lua_type(L, -1) != LUA_TBOOLEAN) {
                     set_error(err, cap, "invalid terminal.autosave");

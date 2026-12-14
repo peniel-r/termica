@@ -18,4 +18,7 @@
  * it. A no-op when the app was started without a parent console. */
 void console_reclaim(void);
 
+/* Writes out anything buffered for stdout and stderr, each as one write. */
+void console_flush(void);
+
 #endif /* TERMICA_CONSOLE_H */

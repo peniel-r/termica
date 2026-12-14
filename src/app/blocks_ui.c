@@ -146,6 +146,9 @@ const FoldView *blocks_ui_prepare(App *app, Session *s, int rows)
     int n;
 
     ui->view.active = false;
+    /* Folding is part of the on-screen blocks (terminal.command_blocks). */
+    if (!app->settings.command_blocks)
+        return nullptr;
     if (!s || rows <= 0 || term_alternate_screen(&s->term) || !term_scrollbar(&s->term, &bar))
         return nullptr;
     n = fold_ranges(s, bar.total, ranges, (int)SDL_arraysize(ranges));
@@ -250,6 +253,10 @@ bool blocks_ui_action(App *app, KeyAction action)
         break;
     case KEY_ACTION_FOLD_SUCCESSFUL:
     case KEY_ACTION_UNFOLD_ALL:
+        if (!app->settings.command_blocks) {
+            toast_show(TOAST_INFO, "Folding needs command blocks: set config.terminal.command_blocks = true");
+            break;
+        }
         if (s)
             fold_successful(s, action == KEY_ACTION_FOLD_SUCCESSFUL);
         break;
@@ -327,6 +334,10 @@ void blocks_ui_draw(App *app, Session *s, float grid_left, float grid_top, int c
     ui->buttons_shown = false;
     ui->summary_count = 0;
     ui->hover_id = 0;
+    /* IP-102 visuals are opt-in: the block model, prompt jumps, copy and
+     * rerun actions and the Lua API work without them. */
+    if (!app->settings.command_blocks)
+        return;
     if (!s || cw <= 0 || ch <= 0 ||
         term_alternate_screen(&s->term) || !term_scrollbar(&s->term, &bar))
         return;
