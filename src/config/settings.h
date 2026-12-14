@@ -139,6 +139,11 @@ typedef struct Settings {
     char           attach[64];       /* mux session to attach on launch, "" = off */
     bool           record_input;     /* IP-205: keystrokes in recordings, default false */
     bool           command_blocks;   /* IP-102: block gutter, hover buttons, folding; default false */
+    /* IP-306: agent approvals ("ask" gates IPC/MCP commands, "off" only
+     * records them), their timeout and the on-disk run ledger. */
+    bool           agent_approval;   /* true = "ask" (default), false = "off"  */
+    int            agent_approval_timeout; /* 10..3600 seconds, default 120   */
+    bool           agent_ledger;     /* keep agent-ledger.jsonl, default true   */
 
     /* Colour scheme. */
     ColorScheme    colors;

@@ -211,6 +211,90 @@ static bool take_env(toml_datum_t table, ProjectConfig *out, char *error, size_t
     return true;
 }
 
+static bool take_agent_rule(toml_datum_t table, ProjectAgentRule *rule, char *error,
+                            size_t error_cap)
+{
+    if (table.type != TOML_TABLE) {
+        fail(error, error_cap, table.lineno, "each [[agents.allow]] entry must be a table");
+        return false;
+    }
+    memset(rule, 0, sizeof *rule);
+    for (int i = 0; i < table.u.tab.size; i++) {
+        const char *key = table.u.tab.key[i];
+        toml_datum_t value = table.u.tab.value[i];
+
+        if (strcmp(key, "command") == 0) {
+            if (!take_string(value, "command", rule->command, sizeof rule->command, error,
+                             error_cap))
+                return false;
+        } else if (strcmp(key, "prefix") == 0) {
+            if (!take_string(value, "prefix", rule->prefix, sizeof rule->prefix, error,
+                             error_cap))
+                return false;
+        } else if (strcmp(key, "agent") == 0) {
+            if (!take_string(value, "agent", rule->agent, sizeof rule->agent, error, error_cap))
+                return false;
+        } else if (strcmp(key, "cwd") == 0) {
+            if (!take_string(value, "cwd", rule->cwd, sizeof rule->cwd, error, error_cap))
+                return false;
+            if (!valid_relative(rule->cwd)) {
+                fail(error, error_cap, value.lineno,
+                     "cwd must be a folder inside the project (relative, no '..')");
+                return false;
+            }
+        } else {
+            fail(error, error_cap, value.lineno, "unknown key '%s' in [[agents.allow]]", key);
+            return false;
+        }
+    }
+    if (!rule->command[0] == !rule->prefix[0]) {
+        fail(error, error_cap, table.lineno,
+             "each [[agents.allow]] rule needs exactly one of command or prefix");
+        return false;
+    }
+    {
+        const char *text = rule->command[0] ? rule->command : rule->prefix;
+        size_t len = strlen(text);
+        if (text[0] == ' ' || text[0] == '\t' || text[len - 1] == ' ' || text[len - 1] == '\t') {
+            fail(error, error_cap, table.lineno,
+                 "an [[agents.allow]] command or prefix may not start or end with a space");
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool take_agents(toml_datum_t table, ProjectConfig *out, char *error, size_t error_cap)
+{
+    if (table.type != TOML_TABLE) {
+        fail(error, error_cap, table.lineno, "agents must be a table");
+        return false;
+    }
+    for (int i = 0; i < table.u.tab.size; i++) {
+        const char *key = table.u.tab.key[i];
+        toml_datum_t value = table.u.tab.value[i];
+
+        if (strcmp(key, "allow") != 0) {
+            fail(error, error_cap, value.lineno, "unknown key '%s' in [agents]", key);
+            return false;
+        }
+        if (value.type != TOML_ARRAY) {
+            fail(error, error_cap, value.lineno, "agents.allow must be written as [[agents.allow]]");
+            return false;
+        }
+        if (value.u.arr.size > PROJECT_AGENT_RULES_MAX) {
+            fail(error, error_cap, value.lineno, "at most %d [[agents.allow]] rules",
+                 PROJECT_AGENT_RULES_MAX);
+            return false;
+        }
+        for (int r = 0; r < value.u.arr.size; r++)
+            if (!take_agent_rule(value.u.arr.elem[r], &out->agent_rules[out->agent_rule_count++],
+                                 error, error_cap))
+                return false;
+    }
+    return true;
+}
+
 bool project_parse(const char *text, size_t length, ProjectConfig *out, char *error,
                    size_t error_cap)
 {
@@ -218,6 +302,7 @@ bool project_parse(const char *text, size_t length, ProjectConfig *out, char *er
     toml_datum_t top;
     bool ok = false;
     bool have_version = false;
+    int agents_line = 0;
 
     if (error && error_cap)
         error[0] = '\0';
@@ -242,13 +327,14 @@ bool project_parse(const char *text, size_t length, ProjectConfig *out, char *er
                 fail(error, error_cap, value.lineno, "version must be a number");
                 goto done;
             }
-            if (value.u.int64 != 1) {
+            if (value.u.int64 < 1 || value.u.int64 > PROJECT_VERSION_MAX) {
                 fail(error, error_cap, value.lineno,
-                     "version %lld is not supported (this termica reads version 1)",
-                     (long long)value.u.int64);
+                     "version %lld is not supported (this termica reads versions 1 and %d)",
+                     (long long)value.u.int64, PROJECT_VERSION_MAX);
                 goto done;
             }
             have_version = true;
+            out->version = (int)value.u.int64;
         } else if (strcmp(key, "name") == 0) {
             if (!take_string(value, "name", out->name, sizeof out->name, error, error_cap))
                 goto done;
@@ -258,6 +344,10 @@ bool project_parse(const char *text, size_t length, ProjectConfig *out, char *er
         } else if (strcmp(key, "env") == 0) {
             if (!take_env(value, out, error, error_cap))
                 goto done;
+        } else if (strcmp(key, "agents") == 0) {
+            if (!take_agents(value, out, error, error_cap))
+                goto done;
+            agents_line = value.lineno;
         } else if (strcmp(key, "tabs") == 0) {
             if (value.type != TOML_ARRAY) {
                 fail(error, error_cap, value.lineno, "tabs must be written as [[tabs]]");
@@ -277,6 +367,10 @@ bool project_parse(const char *text, size_t length, ProjectConfig *out, char *er
     }
     if (!have_version) {
         fail(error, error_cap, 0, "version = 1 is missing");
+        goto done;
+    }
+    if (agents_line && out->version < 2) {
+        fail(error, error_cap, agents_line, "[agents] needs version = 2");
         goto done;
     }
     ok = true;
@@ -486,6 +580,21 @@ void project_describe(const ProjectConfig *config, const char *root, const char 
                 tab->title[0] ? "\"" : "");
             for (int k = 0; k < tab->pane_count; k++)
                 describe_pane(&t, &tab->panes[k], k == 0);
+        }
+    }
+    if (config->agent_rule_count) {
+        add(&t, "\nLets agents run these commands without asking"
+                " (a high-risk command still asks):\n");
+        for (int i = 0; i < config->agent_rule_count; i++) {
+            const ProjectAgentRule *rule = &config->agent_rules[i];
+
+            if (rule->command[0])
+                add(&t, "  %d. exactly: %s", i + 1, rule->command);
+            else
+                add(&t, "  %d. starting with: %s", i + 1, rule->prefix);
+            if (rule->agent[0])
+                add(&t, " (agent %s)", rule->agent);
+            add(&t, " in %s\n", rule->cwd[0] ? rule->cwd : "the project folder");
         }
     }
 }

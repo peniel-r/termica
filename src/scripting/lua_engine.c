@@ -2947,6 +2947,31 @@ static bool extract_terminal(lua_State *L, int table_idx, Settings *s,
                     return false;
                 }
                 s->command_blocks = lua_toboolean(L, -1) != 0;
+            } else if (strcmp(key, "agent_approval") == 0) {
+                const char *str = nullptr;
+                size_t len = 0;
+                if (!read_strict_string(L, -1, &str, &len) ||
+                    (strcmp(str, "ask") != 0 && strcmp(str, "off") != 0)) {
+                    set_error(err, cap, "invalid terminal.agent_approval (\"ask\" or \"off\")");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->agent_approval = strcmp(str, "ask") == 0;
+            } else if (strcmp(key, "agent_approval_timeout") == 0) {
+                if (lua_type(L, -1) != LUA_TNUMBER || !lua_isinteger(L, -1) ||
+                    lua_tointeger(L, -1) < 10 || lua_tointeger(L, -1) > 3600) {
+                    set_error(err, cap, "invalid terminal.agent_approval_timeout");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->agent_approval_timeout = (int)lua_tointeger(L, -1);
+            } else if (strcmp(key, "agent_ledger") == 0) {
+                if (lua_type(L, -1) != LUA_TBOOLEAN) {
+                    set_error(err, cap, "invalid terminal.agent_ledger");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->agent_ledger = lua_toboolean(L, -1) != 0;
             } else if (strcmp(key, "autosave") == 0) {
                 if (lua_type(L, -1) != LUA_TBOOLEAN) {
                     set_error(err, cap, "invalid terminal.autosave");

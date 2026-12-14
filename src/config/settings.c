@@ -50,6 +50,9 @@ void settings_default(Settings *settings)
         .autosave_seconds = 60,
         .record_input     = false,
         .command_blocks   = false,
+        .agent_approval   = true,
+        .agent_approval_timeout = 120,
+        .agent_ledger     = true,
     };
     colors_preset(&settings->colors, "dark");
     keys_default(&settings->keys);
@@ -277,7 +280,10 @@ unsigned settings_diff(const Settings *old, const Settings *next)
         old->ipc != next->ipc ||
         strcmp(old->ipc_path, next->ipc_path) != 0 ||
         strcmp(old->copilot_host, next->copilot_host) != 0 ||
-        old->copilot_poll_seconds != next->copilot_poll_seconds)
+        old->copilot_poll_seconds != next->copilot_poll_seconds ||
+        old->agent_approval != next->agent_approval ||
+        old->agent_approval_timeout != next->agent_approval_timeout ||
+        old->agent_ledger != next->agent_ledger)
         diff |= SETTINGS_DIFF_TERMINAL;
     for (int i = 0; i < old->command_argc && i < next->command_argc; i++) {
         if (strcmp(old->command[i], next->command[i]))

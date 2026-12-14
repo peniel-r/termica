@@ -19,6 +19,20 @@
  *   cwd   = "."
  *   run   = "cargo watch"
  *
+ * Schema v2 adds saved agent approvals (IP-306). A rule approves an agent's
+ * request from a pane in this workspace whose cwd is inside the project
+ * folder (or the rule's cwd); a high-risk request always asks. Exactly one
+ * of `command` (exact match) or `prefix` (word boundary, simple commands
+ * only) per rule:
+ *
+ *   version = 2
+ *   [[agents.allow]]
+ *   command = "zig build test"
+ *   [[agents.allow]]
+ *   prefix  = "git status"
+ *   agent   = "claude"             # optional
+ *   cwd     = "."                  # optional, relative
+ *
  * Strict C23.
  */
 #ifndef TERMICA_PROJECT_H
@@ -39,6 +53,11 @@
 #define PROJECT_NAME_MAX    64
 #define PROJECT_THEME_MAX   128
 #define PROJECT_TITLE_MAX   128
+#define PROJECT_VERSION_MAX 2
+#define PROJECT_AGENT_RULES_MAX   32
+#define PROJECT_AGENT_COMMAND_MAX 1024
+#define PROJECT_AGENT_PREFIX_MAX  256
+#define PROJECT_AGENT_NAME_MAX    64
 
 typedef struct ProjectPane {
     bool split_down;                      /* false: split right */
@@ -52,13 +71,23 @@ typedef struct ProjectTab {
     int         pane_count;
 } ProjectTab;
 
+typedef struct ProjectAgentRule {
+    char command[PROJECT_AGENT_COMMAND_MAX];  /* exact command, or ""      */
+    char prefix[PROJECT_AGENT_PREFIX_MAX];    /* word-boundary prefix, or "" */
+    char agent[PROJECT_AGENT_NAME_MAX];       /* "" = any agent            */
+    char cwd[PROJECT_PATH_MAX];               /* relative, "" = the project */
+} ProjectAgentRule;
+
 typedef struct ProjectConfig {
+    int         version;                  /* 1 or 2 */
     char        name[PROJECT_NAME_MAX];
     char        theme[PROJECT_THEME_MAX];
     SettingsEnv env[SETTINGS_MAX_ENV];
     int         env_count;
     ProjectTab  tabs[PROJECT_MAX_TABS];
     int         tab_count;                /* 0: one tab in the project folder */
+    ProjectAgentRule agent_rules[PROJECT_AGENT_RULES_MAX];   /* version 2 */
+    int         agent_rule_count;
 } ProjectConfig;
 
 /* Parse and validate a project file. On failure `error` names the problem

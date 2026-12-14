@@ -200,6 +200,31 @@ int config_test(void)
                  settings.cursor_shape == SETTINGS_CURSOR_UNDERLINE,
                  "unknown cursor shape refused transactionally", &failures);
 
+    text = "return { terminal = { agent_approval = 'off', agent_approval_timeout = 30,"
+           " agent_ledger = false } }\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
+                 !settings.agent_approval && settings.agent_approval_timeout == 30 &&
+                 !settings.agent_ledger,
+                 "IP-306 agent approval keys load in Lua", &failures);
+
+    text = "return { terminal = { agent_approval = 'allow' } }\n";
+    config_check(!reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error) && !settings.agent_approval,
+                 "agent_approval accepts only ask or off", &failures);
+
+    text = "return { terminal = { agent_approval_timeout = 5 } }\n";
+    config_check(!reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error),
+                 "agent_approval_timeout lower bound enforced", &failures);
+
+    text = "return { terminal = { scrollback_lines = 42 } }\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
+                 settings.agent_approval && settings.agent_approval_timeout == 120 &&
+                 settings.agent_ledger,
+                 "agent approvals are on, with the ledger, by default", &failures);
+
     text = "return { window = { backdrop = 'glass' } }\n";
     config_check(reload_lua_string(&settings, &engine, text, &diff,
                                    error, sizeof error) &&
