@@ -6,6 +6,14 @@ comes from `.version` in `build.zig.zon`.
 
 ## Unreleased
 
+### Added
+
+- User verification kit (`tools/user-verification`): one command creates an
+  isolated sandbox, runs the self tests and the end-to-end verifier, and
+  writes a checklist of every 0.5.0 feature with its tier (core or
+  additional), how to enable it, the automated results and the manual steps.
+  `tools/verify-v0.4.ps1` now also writes `results.json`.
+
 ## 0.5.0 — 2026-12-13
 
 The v0.4 (agents and navigation) and v0.5 (workspaces) items of the

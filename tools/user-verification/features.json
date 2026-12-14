@@ -1,0 +1,297 @@
+{
+  "schema": 1,
+  "release": "0.5.0",
+  "description": "Features shipped in termica 0.5.0 (the v0.4 and v0.5 improvement-plan items) and how to verify them. New-TermicaSandbox.ps1 builds the sandbox config from this file; Invoke-UserVerification.ps1 builds the checklist from it.",
+  "tiers": {
+    "core": "Core: on by default. Nothing to configure.",
+    "optional": "Additional: off by default. Turn it on in termica.lua or the config panel."
+  },
+  "enable_via": {
+    "default": "Nothing to do; on by default.",
+    "lua": "Add the lines shown to %APPDATA%\\termica\\termica.lua and save (termica reloads it).",
+    "config-panel": "Toggle it interactively; the choice is kept in %APPDATA%\\termica\\ui_overrides.toml."
+  },
+  "prerequisites": [
+    {
+      "name": "Shell integration",
+      "tier": "optional",
+      "via": "lua",
+      "lua": ["config.terminal.command = { \"pwsh\", \"-NoLogo\", \"-NoProfile\", \"-NoExit\", \"-Command\", \". '<sandbox>\\\\shell\\\\termica-pwsh.ps1'\" }"],
+      "note": "Needed by command blocks (IP-102), recent folders in the palette (IP-103), relative path links (IP-104) and project workspaces (IP-201). Outside the sandbox you dot-source shell\\termica-pwsh.ps1 from your $PROFILE instead. The sandbox sets it up for you."
+    },
+    {
+      "name": "Tab bar and status bar visible",
+      "tier": "core",
+      "via": "config-panel",
+      "lua": ["config.window.tab_bar = true", "config.window.statusbar = true"],
+      "note": "Both are on by default. Ctrl+Shift+H toggles the tab bar; the choice is kept in ui_overrides.toml. The tab bar only shows with two or more tabs."
+    }
+  ],
+  "features": [
+    {
+      "id": "IP-101",
+      "title": "Program status (OSC 7501)",
+      "release": "0.4",
+      "tier": "core",
+      "default": "on",
+      "via": "default",
+      "verifier": null,
+      "docs": "docs/status-bar.md",
+      "summary": "Programs and coding agents report working / blocked / done / error with progress; termica shows it on the tab, the progress bar, the status bar ($program_status) and as a desktop notification while unfocused.",
+      "options": [
+        {
+          "name": "Desktop notification for blocked / error",
+          "tier": "core",
+          "default": "on",
+          "via": "lua",
+          "lua": ["config.terminal.program_status_notifications = true"],
+          "sandbox": true,
+          "note": "Set to false to turn the notifications off."
+        }
+      ],
+      "manual": [
+        { "do": "Open a second tab (Ctrl+Shift+T). In the first tab run `pwsh -NoProfile -File ..\\tools\\program-status-demo.ps1 -Pause 6`, then switch to the second tab (Ctrl+Tab).", "expect": "The first tab shows a progress bar while it is working, then an amber dot when it is blocked, then a green (done) and a red (error) dot." },
+        { "do": "Stay in the first tab while the demo runs again.", "expect": "The status bar (bottom right) shows `app: message` for the most urgent record, amber while blocked and red on error." },
+        { "do": "Run the demo again and click another window (for example Explorer) while it waits on the blocked step.", "expect": "One Windows notification titled `termica · Tab 1` with the app and message. No more than one every 5 seconds per pane." },
+        { "do": "Press Enter at the prompt after the demo ends.", "expect": "Working and blocked records disappear at the new prompt; done and error stay until you look at the pane." }
+      ]
+    },
+    {
+      "id": "IP-102",
+      "title": "Command blocks (OSC 133)",
+      "release": "0.4",
+      "tier": "core",
+      "default": "on",
+      "via": "default",
+      "requires": ["Shell integration"],
+      "verifier": "IP-102",
+      "docs": "docs/configuration.md",
+      "summary": "Each command becomes a block with its command line, output and exit code: a coloured bar, hover buttons, copy / rerun / fold, and jump between prompts.",
+      "options": [],
+      "manual": [
+        { "do": "Run `Get-ChildItem` then `cmd /c exit 3`.", "expect": "A thin green bar left of the first command's rows and a red bar left of the second." },
+        { "do": "Hover the prompt row of the first command.", "expect": "Buttons appear: copy command, copy output, copy all, rerun, fold. `out` copies only the output (paste it in Notepad to check: no prompt, no command line)." },
+        { "do": "Run several commands, then press Ctrl+Alt+PageUp a few times and Ctrl+Alt+PageDown.", "expect": "The view jumps from prompt to prompt." },
+        { "do": "Ctrl+Shift+P, type `fold successful`, Enter. Then `unfold all`.", "expect": "Successful blocks collapse into one summary row (`▸ N lines · exit 0 · time`); the failed one stays open. Unfold all restores them; clicking a summary row unfolds just that block." },
+        { "do": "Ctrl+Shift+P → `rerun last command` while `Start-Sleep 10` is running.", "expect": "Refused with a toast while a command runs; works once the prompt is back." }
+      ]
+    },
+    {
+      "id": "IP-103",
+      "title": "Command palette",
+      "release": "0.4",
+      "tier": "core",
+      "default": "on",
+      "via": "default",
+      "verifier": "IP-103",
+      "docs": "docs/configuration.md",
+      "summary": "Ctrl+Shift+P lists every action (with its chord), Lua commands, themes, shells, tabs, workspaces and recent folders, with fuzzy search and most-recently-used order.",
+      "options": [],
+      "manual": [
+        { "do": "Press Ctrl+Shift+P.", "expect": "The palette opens instantly; its hint line reads `Type a command  > actions  # themes  @ tabs  / folders`." },
+        { "do": "Type `splt rght`.", "expect": "`Split pane right` is found despite the typos, with its chord (Ctrl+Shift+Right) shown." },
+        { "do": "Type `#` then pick a theme with the arrows and Enter.", "expect": "Only themes are listed; the theme applies." },
+        { "do": "Type `@` and pick another tab; type `/` and pick a folder.", "expect": "`@` focuses that tab; `/` lists folders you visited this run (\"new tab here\"); Enter opens a tab in that folder." },
+        { "do": "Press Escape; type in the shell.", "expect": "The palette closes and keystrokes reach the shell again, without the mouse." }
+      ]
+    },
+    {
+      "id": "IP-104",
+      "title": "File-path links",
+      "release": "0.4",
+      "tier": "core",
+      "default": "on",
+      "via": "default",
+      "verifier": "IP-104",
+      "docs": "docs/configuration.md",
+      "summary": "Ctrl+click a path such as `src\\main.c:42:5` or `C:\\work\\a file.rs(7,2)` to open it in your editor at that line.",
+      "options": [
+        {
+          "name": "Editor command",
+          "tier": "optional",
+          "default": "VS Code (code --goto) if on PATH, else the file's default app",
+          "via": "lua",
+          "lua": ["config.editor = { command = { \"notepad.exe\", \"{path}\" } }"],
+          "sandbox": false,
+          "note": "Any argv template with {path}, {line}, {column}."
+        }
+      ],
+      "manual": [
+        { "do": "Run `Get-Content paths.txt` in the sandbox home folder.", "expect": "The file lists a relative compiler path, an MSVC path, a path with spaces, a missing file and a network path." },
+        { "do": "Ctrl+click `src\\main.c:42:5`.", "expect": "Your editor opens main.c at line 42." },
+        { "do": "Ctrl+click the path with a space (`a file.rs:7:2`).", "expect": "Opens as one file, not two." },
+        { "do": "Ctrl+click the missing file and the `\\\\server\\share` path.", "expect": "A toast says why each was not opened; nothing opens." },
+        { "do": "Ctrl+click an ordinary word, a version number such as 1.2.3, and a time such as 12:30.", "expect": "Nothing happens." }
+      ]
+    },
+    {
+      "id": "IP-105",
+      "title": "Keyboard copy mode and hints",
+      "release": "0.4",
+      "tier": "core",
+      "default": "on",
+      "via": "default",
+      "verifier": "IP-105",
+      "docs": "docs/configuration.md",
+      "summary": "Ctrl+Shift+X selects text with vi keys; Ctrl+Shift+Space labels URLs, paths, hashes, UUIDs and IPs so a label copies (or with Shift opens) the item.",
+      "options": [],
+      "manual": [
+        { "do": "Run `Get-Content hints.txt`, then press Ctrl+Shift+X.", "expect": "A copy-mode cursor appears at the terminal cursor; typing no longer reaches the shell." },
+        { "do": "Move with `k`, `w`, `e`; press `v`, `e`, `y`.", "expect": "One word is selected and copied; copy mode exits." },
+        { "do": "Ctrl+Shift+X, `V`, `y`; then Ctrl+Shift+X, Ctrl+V, `jjll`, `y`.", "expect": "A whole line, then a rectangular block, are copied." },
+        { "do": "Press Ctrl+Shift+Space.", "expect": "Short labels appear on the URL, the hash, the UUID, the IP address and the path; none overlap or leave the window." },
+        { "do": "Type a label; open hints again and type a label in capitals.", "expect": "Lower case copies the item; capitals open it (the path opens in the editor, the URL in the browser). Escape always exits." }
+      ]
+    },
+    {
+      "id": "IP-108",
+      "title": "Agent attention routing",
+      "release": "0.4",
+      "tier": "core",
+      "default": "on",
+      "via": "default",
+      "verifier": "IP-108",
+      "docs": "docs/configuration.md",
+      "summary": "Ctrl+Shift+A goes to the pane that needs you most (blocked > failed > notification > bell > done); a background pane that blocks shows a routing toast; clicking a notification focuses its pane.",
+      "options": [
+        {
+          "name": "Desktop notifications from OSC 9 / OSC 777",
+          "tier": "optional",
+          "default": "deny",
+          "via": "lua",
+          "lua": ["config.terminal.notifications = \"allow\""],
+          "sandbox": true,
+          "note": "`ask` prompts per program. Program status (OSC 7501) notifications do not need this."
+        }
+      ],
+      "manual": [
+        { "do": "Open three tabs. In tab 1 run `pwsh -NoProfile -File ..\\tools\\program-status-demo.ps1 -Pause 20`; stay in tab 3.", "expect": "When tab 1 becomes blocked, a toast says `Tab 1 · app: message — Ctrl+Shift+A`." },
+        { "do": "In tab 2 run `cmd /c exit 1`, go back to tab 3, press Ctrl+Shift+A twice.", "expect": "First the blocked pane (tab 1), then the failed one (tab 2)." },
+        { "do": "Run the demo again in tab 1, switch to tab 3, then click another window while it is blocked. Click the Windows notification.", "expect": "termica comes to the front with tab 1's pane focused." },
+        { "do": "Press Ctrl+Shift+A with nothing pending.", "expect": "A toast says `No tab needs attention`." }
+      ]
+    },
+    {
+      "id": "IP-201",
+      "title": "Project workspaces (.termica.toml)",
+      "release": "0.5",
+      "tier": "core",
+      "default": "on (asks before applying any project file)",
+      "via": "default",
+      "requires": ["Shell integration"],
+      "verifier": "IP-201",
+      "docs": "docs/projects.md",
+      "summary": "Entering a folder with a trusted .termica.toml opens it as its own workspace: tabs, splits, folders, environment, startup commands and theme.",
+      "options": [],
+      "manual": [
+        { "do": "`cd demo-project` in the sandbox home folder.", "expect": "A prompt shows the folder, the workspace name, the theme, every variable and every tab/pane with its command. Buttons: Trust and open, Trust folder and below, Not now, Never." },
+        { "do": "Choose Not now, `cd ..`, `cd demo-project` again.", "expect": "Not asked again for the same file during this run." },
+        { "do": "Restart termica (Start-Termica), `cd demo-project`, choose Trust and open.", "expect": "A new workspace `uv-demo` opens with tabs `code` (split down) and `notes`; `code` printed `project-ready UV_DEMO=on` at its first prompt; the light theme shows only in this workspace." },
+        { "do": "Edit demo-project\\.termica.toml (change a title), `cd ..`, `cd demo-project`.", "expect": "Asked again before the changed file is applied." },
+        { "do": "Ctrl+Shift+P → `Forget the trust answer for this project folder`.", "expect": "The workspace stays as a normal one, its theme goes away, and the next `cd demo-project` asks again." },
+        { "do": "`cd ..\\broken-project`.", "expect": "A notification names the bad line; nothing is applied." }
+      ]
+    },
+    {
+      "id": "IP-202",
+      "title": "Tab and pane UX",
+      "release": "0.5",
+      "tier": "core",
+      "default": "on",
+      "via": "default",
+      "verifier": "IP-202",
+      "docs": "docs/tabs-and-panes.md",
+      "summary": "Rename, colour, icon, pin, drag-reorder and close-others for tabs; move / rotate / equalize panes; layout presets (2x2, main + stack, columns, saved).",
+      "options": [],
+      "manual": [
+        { "do": "Open 3 tabs. Double-click a tab, type `build`, Enter. Ctrl+Shift+R on another, type something, Escape.", "expect": "The first tab is named `build`; the second keeps its automatic name." },
+        { "do": "Right-click a tab: pick a colour, an icon, then Pin. Press Ctrl+Shift+M and drive the menu with the arrows and Enter.", "expect": "The pinned tab moves to the left as a small square with the icon tinted by the colour; the keyboard menu works the same." },
+        { "do": "Drag an unpinned tab to another position; try dragging it into the pinned group. Ctrl+Shift+Alt+PageUp / PageDown.", "expect": "Reordering works and the shell keeps its history; it cannot enter the pinned group." },
+        { "do": "Tab menu → Close others. Then Ctrl+Shift+Alt+T.", "expect": "Only pinned tabs and the current one remain; each Ctrl+Shift+Alt+T brings one closed tab back." },
+        { "do": "Split twice (Ctrl+Shift+Right, Ctrl+Shift+Down). Palette: `rotate panes`, `equalize`, `layout grid`, `layout main stack`, `layout columns`.", "expect": "Panes move without losing their output; the grid adds panes in the same folder to reach 4." },
+        { "do": "Palette: `save layout preset`, name it `uv`. In a new tab, palette → `Layout: uv`.", "expect": "The new tab takes the saved shape." },
+        { "do": "Palette: `move pane to new tab`, then `move pane to previous tab`.", "expect": "The pane (with its scrollback) moves; an emptied tab disappears." }
+      ]
+    },
+    {
+      "id": "IP-203",
+      "title": "Notification inbox",
+      "release": "0.5",
+      "tier": "core",
+      "default": "on",
+      "via": "default",
+      "verifier": "IP-203",
+      "docs": "docs/troubleshooting.md",
+      "summary": "Ctrl+Shift+I lists the window's notifications and blocked / failed programs, newest first, with unread state and jump-to-source. Kept whatever the desktop notification policy.",
+      "options": [],
+      "manual": [
+        { "do": "Open 2 tabs. In tab 2 run ``Start-Sleep 3; Write-Host \"`e]9;Build finished`a\"`` and switch to tab 1 within 3 seconds.", "expect": "Tab 2 gets a notification dot." },
+        { "do": "Press Ctrl+Shift+I.", "expect": "The inbox lists `● Build finished` with `Tab 2` and the time, and the hint shows `1 unread`." },
+        { "do": "Press Enter on it.", "expect": "Tab 2 is focused and the entry is now read." },
+        { "do": "Make a few more (``Write-Host \"`e]777;notify;Deploy;Done`a\"``). In the inbox press Delete on one, Ctrl+R, then Ctrl+Delete.", "expect": "Delete dismisses one, Ctrl+R marks all read, Ctrl+Delete clears the list." },
+        { "do": "Send a notification from tab 2, close tab 2, open the inbox and press Enter on it.", "expect": "The entry stays, marked `closed`; going to it says the pane was closed." }
+      ]
+    },
+    {
+      "id": "IP-204",
+      "title": "Layout autosave and attach on launch",
+      "release": "0.5",
+      "tier": "optional",
+      "default": "off",
+      "via": "lua",
+      "lua": ["config.terminal.autosave = true", "config.terminal.autosave_seconds = 10"],
+      "sandbox": true,
+      "verifier": "IP-204",
+      "docs": "docs/multiplexer.md",
+      "summary": "Saves the window layout while it runs and restores it on the next plain launch; can also attach to a running mux session on launch.",
+      "options": [
+        {
+          "name": "Attach to a mux session on launch",
+          "tier": "optional",
+          "default": "off",
+          "via": "lua",
+          "lua": ["config.terminal.attach = \"uvsandbox\""],
+          "sandbox": false,
+          "note": "Start the daemon first with `Start-Termica.ps1 mux start uvsandbox`; stop it with `Start-Termica.ps1 mux kill uvsandbox`."
+        }
+      ],
+      "manual": [
+        { "do": "Check `appdata\\termica\\termica.lua` in the sandbox.", "expect": "`config.terminal.autosave = true` is present (profile all); with profile core it is commented out." },
+        { "do": "Open 3 tabs, rename one, split one, wait 10 s, close the window (Ctrl+Shift+Q).", "expect": "`appdata\\termica\\sessions\\session-autosave.bin` exists." },
+        { "do": "Start-Termica again.", "expect": "The same tabs, name, split and folders come back with new shells (no old output)." },
+        { "do": "Run `Start-Termica.ps1 --fresh`.", "expect": "One plain window; the autosave is not restored." },
+        { "do": "Close every tab one by one, then Start-Termica.", "expect": "The autosave file is gone and the window starts fresh." },
+        { "do": "Add `config.terminal.attach = \"uvsandbox\"`, run `Start-Termica.ps1 mux start uvsandbox`, then Start-Termica.", "expect": "The window attaches to the mux session. After `Start-Termica.ps1 mux kill uvsandbox` a launch falls back to a normal window." }
+      ]
+    },
+    {
+      "id": "IP-205",
+      "title": "Recording and export",
+      "release": "0.5",
+      "tier": "core",
+      "default": "on",
+      "via": "default",
+      "verifier": "IP-205",
+      "docs": "docs/troubleshooting.md",
+      "summary": "Ctrl+Shift+Alt+R records the pane as an asciinema v2 cast with a REC badge; Ctrl+Shift+Alt+S saves the screen as text, HTML or PNG; secrets are found and can be redacted before saving.",
+      "options": [
+        {
+          "name": "Record keystrokes too",
+          "tier": "optional",
+          "default": "off",
+          "via": "lua",
+          "lua": ["config.terminal.record_input = true"],
+          "sandbox": false,
+          "note": "Adds asciinema \"i\" events. Off by default so passwords you type are not recorded."
+        }
+      ],
+      "manual": [
+        { "do": "Press Ctrl+Shift+Alt+R, run `Get-Content wide.txt`, press Ctrl+Shift+Alt+R again.", "expect": "A REC badge shows on the pane while recording; stopping opens a save dialog for a .cast file." },
+        { "do": "Open the saved .cast in a text editor (or `asciinema play` it if installed).", "expect": "First line is an asciinema v2 header; output events follow; the wide characters are intact; no keystrokes." },
+        { "do": "Record again and run `Get-Content secrets.txt` before stopping.", "expect": "A review lists the found secrets, partly masked, with Keep in folder / Save as is / Redact and save. Redact and save writes `[REDACTED]` in their place." },
+        { "do": "Press Ctrl+Shift+Alt+S and save as HTML, then as PNG.", "expect": "The HTML keeps colours, underlines and wide characters; the PNG has the pane's size. With secrets on screen the PNG warns first (it cannot be redacted)." },
+        { "do": "Ctrl+Shift+S (save scrollback) with secrets on screen.", "expect": "The same redaction review; Cancel writes nothing." }
+      ]
+    }
+  ]
+}

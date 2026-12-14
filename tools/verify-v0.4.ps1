@@ -663,8 +663,11 @@ try {
             $c = (Get-State).copy_mode
             $row = [int]$b.prompt_row - [int]$c.viewport_top
             Send-Mouse 'move' 2 $row
-            Start-Sleep -Milliseconds 200
-            $ui = (Get-State).block_ui
+            # The buttons appear on the next frame; a busy machine can take longer.
+            $ui = Wait-Until {
+                $s = (Get-State).block_ui
+                if ($s.hover_id -eq $b.id -and @($s.buttons | Where-Object name -eq 'output').Count) { $s }
+            } 3000 'the hover buttons'
             $out = $ui.buttons | Where-Object name -eq 'output'
             Set-Clipboard -Value 'x'
             Send-Mouse 'click' $out.col $out.row
@@ -1616,6 +1619,9 @@ td{border-bottom:1px solid #ddd;padding:6px;vertical-align:top}.ok{color:#1a7f37
 "@
 $report = Join-Path $OutDir 'report.html'
 Set-Content -Encoding utf8 $report $html
+# Machine-readable results, read by tools/user-verification to tick the checklist.
+@($Results | Select-Object Section, Name, Ok, Detail, Shot) | ConvertTo-Json -Depth 3 |
+    Set-Content -Encoding utf8 (Join-Path $OutDir 'results.json')
 Write-Host ''
 $summaryColor = if ($fail) { 'Red' } else { 'Green' }
 Write-Host "$pass passed, $fail failed. Report: $report" -ForegroundColor $summaryColor
