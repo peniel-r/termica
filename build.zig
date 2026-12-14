@@ -55,7 +55,7 @@ pub fn build(b: *std.Build) !void {
         "src/app/selftest.c", "src/platform/clipboard.c", "src/config/config_watch.c", "src/config/config_test.c",
         "src/platform/desktop_signal.c", "src/platform/desktop_signal_test.c", "src/platform/appearance.c", "src/platform/diagnostics.c", "src/platform/diagnostics_test.c",
         "src/term/hyperlink.c", "src/term/hyperlink_test.c", "src/term/search.c", "src/term/search_test.c",
-        "src/term/paste_guard.c", "src/term/paste_guard_test.c", "src/term/command_risk.c", "src/mux/approvals.c", "src/term/shell_path.c", "src/term/shell_path_test.c",
+        "src/term/paste_guard.c", "src/term/paste_guard_test.c", "src/term/command_risk.c", "src/mux/approvals.c", "src/mux/agent_ledger.c", "src/term/shell_path.c", "src/term/shell_path_test.c",
         "src/ui/toast.c", "src/ui/ui_settings.c", "src/ui/glyph.c", "src/ui/glyph_atlas_test.c", "src/term/git.c",
         "src/ui/cava.c", "src/ui/style.c", "src/ui/glass.c", "src/ui/glass_test.c", "src/ui/panel.c",
         "src/ui/geometry.c", "src/ui/window.c",
