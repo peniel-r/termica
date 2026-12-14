@@ -6,6 +6,11 @@ comes from `.version` in `build.zig.zon`.
 
 ## Unreleased
 
+## 0.5.2 — 2026-12-14
+
+Fixes from the 0.5.0 user verification, and the kit used for it. Command
+blocks on screen are now off by default (see Changed).
+
 ### Added
 
 - User verification kit (`tools/user-verification`): one command creates an
