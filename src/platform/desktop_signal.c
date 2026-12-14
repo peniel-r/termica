@@ -433,21 +433,41 @@ static bool test_link_is(const WCHAR *path, const WCHAR *target, bool with_id)
 {
     IShellLinkW *link = NULL;
     IPersistFile *file = NULL;
-    WCHAR actual[32768];
+    WCHAR actual[32768], actual_long[MAX_PATH], target_long[MAX_PATH];
     bool ok = false;
 
-    if (owned_shortcut(path) != with_id) return false;
+    if (owned_shortcut(path) != with_id) {
+        printf("      %ls: app ID %s\n", base_name(path), with_id ? "missing" : "unexpected");
+        return false;
+    }
     if (FAILED(CoCreateInstance(&clsid_shell_link, NULL, CLSCTX_INPROC_SERVER,
                                 &iid_shell_link, (void **)&link)))
         return false;
     actual[0] = L'\0';
     if (SUCCEEDED(link->lpVtbl->QueryInterface(link, &iid_persist_file, (void **)&file)) &&
         SUCCEEDED(file->lpVtbl->Load(file, path, STGM_READ)) &&
-        SUCCEEDED(link->lpVtbl->GetPath(link, actual, 32768, NULL, SLGP_RAWPATH)))
-        ok = CompareStringOrdinal(actual, -1, target, -1, TRUE) == CSTR_EQUAL;
+        SUCCEEDED(link->lpVtbl->GetPath(link, actual, 32768, NULL, SLGP_RAWPATH))) {
+        /* Compare long forms: either side may be an 8.3 path. */
+        if (!GetLongPathNameW(actual, actual_long, MAX_PATH))
+            wcsncpy(actual_long, actual, MAX_PATH - 1), actual_long[MAX_PATH - 1] = 0;
+        if (!GetLongPathNameW(target, target_long, MAX_PATH))
+            wcsncpy(target_long, target, MAX_PATH - 1), target_long[MAX_PATH - 1] = 0;
+        ok = CompareStringOrdinal(actual_long, -1, target_long, -1, TRUE) == CSTR_EQUAL;
+        if (!ok)
+            printf("      %ls: target %ls, expected %ls\n", base_name(path), actual, target);
+    } else {
+        printf("      %ls: cannot read the link\n", base_name(path));
+    }
     if (file) file->lpVtbl->Release(file);
     link->lpVtbl->Release(link);
     return ok;
+}
+
+static bool test_register(const WCHAR *dir, const WCHAR *target)
+{
+    HRESULT hr = register_shortcut_in(dir, target);
+    if (FAILED(hr)) printf("      register: HRESULT 0x%08lx\n", (unsigned long)hr);
+    return SUCCEEDED(hr);
 }
 
 static void test_touch(const WCHAR *path)
@@ -467,7 +487,12 @@ int desktop_signal_shortcut_selftest(void)
 
 #define SHORTCUT_CHECK(cond, text) \
     do { bool ok_ = (cond); printf("%s  %s\n", ok_ ? "PASS" : "FAIL", text); if (!ok_) ++failures; } while (0)
-    if (!GetTempPathW(MAX_PATH, root)) return 1;
+    /* The temp path may be 8.3 (C:\Users\RUNNER~1\...); links store long
+     * paths, so expand it before comparing targets. */
+    if (!GetTempPathW(MAX_PATH, dir) || !GetLongPathNameW(dir, root, MAX_PATH)) {
+        printf("FAIL  shortcut: no temporary folder\n");
+        return 1;
+    }
     swprintf(dir, MAX_PATH, L"%stermica-shortcut-test-%lu", root, GetCurrentProcessId());
     if (!CreateDirectoryW(dir, NULL)) return 1;
     swprintf(self, MAX_PATH, L"%s\\dev\\termica.exe", dir);
@@ -482,7 +507,7 @@ int desktop_signal_shortcut_selftest(void)
     test_touch(self); test_touch(installed); test_touch(other);
     com = com_enter(false);
 
-    SHORTCUT_CHECK(SUCCEEDED(register_shortcut_in(dir, self)) &&
+    SHORTCUT_CHECK(test_register(dir, self) &&
                    test_link_is(main_link, self, true) &&
                    GetFileAttributesW(extra_link) == INVALID_FILE_ATTRIBUTES,
                    "shortcut: none yet creates termica.lnk with the app ID");
@@ -490,25 +515,25 @@ int desktop_signal_shortcut_selftest(void)
 
     test_make_link(main_link, installed, NULL);
     test_make_link(extra_link, self, app_id);
-    SHORTCUT_CHECK(SUCCEEDED(register_shortcut_in(dir, self)) &&
+    SHORTCUT_CHECK(test_register(dir, self) &&
                    test_link_is(main_link, installed, true) &&
                    GetFileAttributesW(extra_link) == INVALID_FILE_ATTRIBUTES,
                    "shortcut: the installer's link gains the app ID, keeps its target, "
                    "and an old 'termica notifications' link is removed");
-    SHORTCUT_CHECK(SUCCEEDED(register_shortcut_in(dir, self)) &&
+    SHORTCUT_CHECK(test_register(dir, self) &&
                    test_link_is(main_link, installed, true),
                    "shortcut: another build never retargets a link whose exe exists");
     DeleteFileW(main_link);
 
     test_make_link(main_link, gone, app_id);
-    SHORTCUT_CHECK(SUCCEEDED(register_shortcut_in(dir, self)) &&
+    SHORTCUT_CHECK(test_register(dir, self) &&
                    test_link_is(main_link, self, true),
                    "shortcut: an owned link to a removed exe is retargeted");
     DeleteFileW(main_link);
 
     test_make_link(main_link, other, NULL);
     test_make_link(extra_link, other, L"someone.Else");
-    SHORTCUT_CHECK(SUCCEEDED(register_shortcut_in(dir, self)) &&
+    SHORTCUT_CHECK(test_register(dir, self) &&
                    test_link_is(main_link, other, false) &&
                    test_link_is(extra2_link, self, true),
                    "shortcut: links that are not termica's are left alone");
