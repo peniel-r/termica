@@ -40,6 +40,8 @@
 #include "spawn_profile.h"
 #include "attention.h"
 #include "program_status.h"
+#include "command_risk.h"
+#include "approvals.h"
 #include "palette.h"
 #include "pathlink.h"
 #include "copy_motion.h"
@@ -4010,6 +4012,8 @@ int term_selftest(void)
     failure_count += spawn_profile_selftest();
     failure_count += attention_selftest();
     failure_count += program_status_selftest();
+    failure_count += command_risk_selftest();
+    failure_count += approvals_selftest();
     failure_count += palette_selftest();
     failure_count += pathlink_selftest();
     failure_count += copy_motion_selftest();
