@@ -171,6 +171,7 @@ typedef struct App {
     uint32_t         mux_acked_request;
     uint32_t         mux_created_tab;
     bool             mux_failed;
+    char             mux_name[64];    /* the attached mux session, for messages */
     SplitNode       *drag_divider;    /* cleared before any topology edit */
     float            drag_ratio;
     float            drag_origin;

@@ -64,6 +64,7 @@
 #include "mux_ipc.h"
 #include "mux_server.h"
 #include "mux_view.h"
+#include "dialogs.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -1376,6 +1377,16 @@ static bool apply_mux_event(App *app, const MuxEvent *event)
                 "If it was started by a different version of termica, stop it with\n"
                 "    termica mux kill <name>\n"
                 "and attach again. Its shells end when it stops.", app->window);
+        } else if (app->mux_ready && app_tab_count(app) > 0) {
+            /* The daemon went away under a working window (for example
+             * 	ermica mux kill): say so instead of vanishing. */
+            static const char *const buttons[] = { "Close" };
+            char message[256];
+            snprintf(message, sizeof message,
+                     "The mux session '%s' ended, so its shells have closed.\n\n"
+                     "This window will close.", app->mux_name[0] ? app->mux_name : "?");
+            fprintf(stderr, "Mux session '%s' ended\n", app->mux_name);
+            app_ask(app, "termica", message, buttons, 1);
         }
         return false;
     case MUX_MSG_WELCOME: {
@@ -3095,6 +3106,8 @@ int main(int argc, char **argv)
             fprintf(stderr, "%s\n", error);
             goto cleanup;
         }
+        if (app.mux)
+            SDL_strlcpy(app.mux_name, attach_name, sizeof app.mux_name);
         app.autosave.attached = app.mux && auto_attach;
     }
     if (restore_on_start && !app_restore_session(&app, app.session_name)) {
@@ -3126,6 +3139,8 @@ int main(int argc, char **argv)
 
     while (app.running) {
         SDL_Event event;
+
+        console_flush();   /* messages go out whole, once per pass */
 
         if (wait_ms >= 0) {
             if (SDL_WaitEventTimeout(&event, wait_ms)) {

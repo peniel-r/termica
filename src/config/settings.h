@@ -138,6 +138,7 @@ typedef struct Settings {
     int            autosave_seconds; /* 5..3600, default 60                      */
     char           attach[64];       /* mux session to attach on launch, "" = off */
     bool           record_input;     /* IP-205: keystrokes in recordings, default false */
+    bool           command_blocks;   /* IP-102: block gutter, hover buttons, folding; default false */
 
     /* Colour scheme. */
     ColorScheme    colors;

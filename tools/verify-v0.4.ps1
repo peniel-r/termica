@@ -220,6 +220,7 @@ config.terminal.ipc_path = $(Lua-String "\\.\pipe\$Pipe")
 config.terminal.command = { "pwsh", "-NoLogo", "-NoProfile", "-NoExit", "-Command", $(Lua-String ". '$Integration'") }
 config.terminal.notifications = "allow"
 config.terminal.program_status_notifications = true
+config.terminal.command_blocks = true
 config.editor = { command = { "pwsh", "-NoLogo", "-NoProfile", "-WindowStyle", "Hidden", "-File", $(Lua-String $Recorder), "{path}", "{line}", "{column}" } }
 config.window.statusbar = true
 config.font.size = 11
@@ -663,8 +664,11 @@ try {
             $c = (Get-State).copy_mode
             $row = [int]$b.prompt_row - [int]$c.viewport_top
             Send-Mouse 'move' 2 $row
-            Start-Sleep -Milliseconds 200
-            $ui = (Get-State).block_ui
+            # The buttons appear on the next frame; a busy machine can take longer.
+            $ui = Wait-Until {
+                $s = (Get-State).block_ui
+                if ($s.hover_id -eq $b.id -and @($s.buttons | Where-Object name -eq 'output').Count) { $s }
+            } 3000 'the hover buttons'
             $out = $ui.buttons | Where-Object name -eq 'output'
             Set-Clipboard -Value 'x'
             Send-Mouse 'click' $out.col $out.row
@@ -707,6 +711,31 @@ try {
             $up = -not (Get-ActivePane).viewport_at_bottom
             $null = Invoke-Termica 'automation_mouse' @{ action = 'wheel'; col = 2; row = 2; delta = -200 }
             @($up, "at_bottom after prev_prompt: $(-not $up)")
+        }
+        Test-Case 'with terminal.command_blocks off: no gutter buttons or folding, but copy_last_command still works' {
+            $lua = Join-Path $ConfigDir 'termica.lua'
+            $text = [IO.File]::ReadAllText($lua)
+            [IO.File]::WriteAllText($lua, $text.Replace('config.terminal.command_blocks = true', 'config.terminal.command_blocks = false'))
+            try {
+                Wait-Until { (Get-State).block_ui.enabled -eq $false } 8000 'the config reload' | Out-Null
+                $null = Invoke-Shell 'Write-Output blocks-off'
+                $b = Get-Blocks | Where-Object { $_.command -eq 'Write-Output blocks-off' } | Select-Object -Last 1
+                $c = (Get-State).copy_mode
+                Send-Mouse 'move' 2 ([int]$b.prompt_row - [int]$c.viewport_top)
+                Start-Sleep -Milliseconds 300
+                $ui = (Get-State).block_ui
+                $null = Invoke-Action 'fold_successful'
+                $toast = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match 'command_blocks' } | Select-Object -First 1 } 3000 'the fold toast'
+                Set-Clipboard -Value 'x'
+                $null = Invoke-Action 'copy_last_command'
+                Start-Sleep -Milliseconds 150
+                $copied = ((Clip) -replace "`r", '') -eq 'Write-Output blocks-off'
+                @((@($ui.buttons).Count -eq 0 -and $ui.hover_id -eq 0 -and $toast -and $copied),
+                  "buttons $(@($ui.buttons).Count), hover $($ui.hover_id), toast '$($toast.text)', copied $copied")
+            } finally {
+                [IO.File]::WriteAllText($lua, $text)
+                Wait-Until { (Get-State).block_ui.enabled -eq $true } 8000 'the config reload' | Out-Null
+            }
         }
         $null = Invoke-Action 'close_tab'
     }
@@ -1464,6 +1493,21 @@ return config
                 try { & $Exe mux kill $mux | Out-Null } finally { $env:APPDATA = $old }
                 @(($st.autosave.attached -and $st.autosave.mux -and -not $st.autosave.restored), "attached $($st.autosave.attached)")
             }
+            Test-Case 'killing the attached mux session: the window says the session ended, then closes' {
+                $mux = "verify204k-$PID"
+                $old = $env:APPDATA
+                try { $env:APPDATA = $A204; & $Exe mux start $mux | Out-Null } finally { $env:APPDATA = $old }
+                Start-Sleep -Seconds 2
+                $i = Start-Instance -Attach $mux
+                Wait-Until { $x = Get-State; if ($x.autosave.mux -and @($x.panes).Count -ge 1) { $x } } 15000 'the mux attach' | Out-Null
+                $null = Invoke-Termica 'automation_dialog' @{ answer = 'Close' }
+                $killed = ''
+                try { $env:APPDATA = $A204; $killed = (& $Exe mux kill $mux | Out-String).Trim() } finally { $env:APPDATA = $old }
+                $exited = $i.Proc.WaitForExit(15000)
+                $err = Get-Content -Raw (Join-Path $OutDir "stderr-204-$script:Run204.txt") -ErrorAction SilentlyContinue
+                @(($exited -and $err -match [regex]::Escape("Mux session '$mux' ended") -and $killed -eq "killed mux session '$mux'"),
+                  "exited $exited; kill printed '$killed'; stderr '$(($err -split "`n" | Select-Object -Last 2) -join ' / ')'")
+            }
             Test-Case 'terminal.attach falls back to a normal window when the session is not running' {
                 $i = Start-Instance -Attach "verify204-missing-$PID" -ArgList @('--fresh')
                 $st = Get-State
@@ -1616,6 +1660,9 @@ td{border-bottom:1px solid #ddd;padding:6px;vertical-align:top}.ok{color:#1a7f37
 "@
 $report = Join-Path $OutDir 'report.html'
 Set-Content -Encoding utf8 $report $html
+# Machine-readable results, read by tools/user-verification to tick the checklist.
+@($Results | Select-Object Section, Name, Ok, Detail, Shot) | ConvertTo-Json -Depth 3 |
+    Set-Content -Encoding utf8 (Join-Path $OutDir 'results.json')
 Write-Host ''
 $summaryColor = if ($fail) { 'Red' } else { 'Green' }
 Write-Host "$pass passed, $fail failed. Report: $report" -ForegroundColor $summaryColor

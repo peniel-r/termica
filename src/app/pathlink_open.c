@@ -19,6 +19,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include "pty.h"
 #else
 #include <sys/stat.h>
@@ -303,6 +304,28 @@ static bool open_default(const char *path)
 #endif
 }
 
+/* No app is registered for the file's type: let the user pick one in the
+ * Windows "Open with" dialog (which can also remember the choice). */
+static bool open_with_dialog(const char *path)
+{
+#ifdef _WIN32
+    wchar_t wide[PATHLINK_PATH_MAX];
+    OPENASINFO info = { 0 };
+
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide,
+                             PATHLINK_PATH_MAX))
+        return false;
+    info.pcszFile = wide;
+    info.oaifInFlags = OAIF_ALLOW_REGISTRATION | OAIF_REGISTER_EXT | OAIF_EXEC;
+    HRESULT result = SHOpenWithDialog(NULL, &info);
+    /* Cancelling is an answer, not a failure. */
+    return SUCCEEDED(result) || result == HRESULT_FROM_WIN32(ERROR_CANCELLED);
+#else
+    (void)path;
+    return false;
+#endif
+}
+
 void pathlink_open_finish(App *app, void *job)
 {
     PathProbe *probe = (PathProbe *)job;
@@ -332,7 +355,11 @@ void pathlink_open_finish(App *app, void *job)
         toast_show(TOAST_WARNING,
                    "Not running a program: set config.editor.command to open it in an editor");
     } else if (!open_default(path)) {
-        toast_show(TOAST_ERROR, "No app is set to open this file");
+        /* Usually no app is registered for the extension (.c, .rs, ...). */
+        toast_show(TOAST_INFO,
+                   "No app opens this file type: pick one, or set config.editor.command");
+        if (!open_with_dialog(path))
+            toast_show(TOAST_ERROR, "No app is set to open this file");
     }
     app->needs_redraw = true;
     free(probe);
