@@ -1078,10 +1078,11 @@ and emit a migration note. A key is never silently reinterpreted.
 
 ### Branches and commits
 
-- **Integration branch:** `docs/improvements-plan` holds both this plan and
-  all finished items. Plan revisions are committed there directly.
+- **Integration branch:** `feat/app-improvements` (named`n  `docs/improvements-plan` until 2026-12-14) holds both this plan and all
+  finished items. Plan revisions are committed there directly. Item branches
+  are deleted once merged; the remote keeps only `main` and this branch.
 - **Item branches:** one per item, named `feat/ip-101-program-status` or
-  `fix/ip-001-paste-guard`, branched from `docs/improvements-plan`. When
+  `fix/ip-001-paste-guard`, branched from `feat/app-improvements`. When
   the per-item gates (section 11) pass, the item merges back with `--no-ff`
   and both branches are pushed.
 - **To `main`:** the integration branch merges into `main` through one pull
@@ -1090,7 +1091,7 @@ and emit a migration note. A key is never silently reinterpreted.
   `build.zig.zon`; when it merges, `.github/workflows/release.yml` publishes
   the GitHub Release `v<version>` with the x64 and arm64 zips. The same
   workflow builds and self-tests both zips on every push to
-  `docs/improvements-plan` and every pull request to `main`.
+  `feat/app-improvements` and every pull request to `main`.
 - Release stabilization: `release/v0.4`, with only fixes and docs.
 - Commit prefixes follow the existing history: `feat(ip-101): ...`,
   `fix(ip-001): ...`, `docs: ...`, `test: ...`, `refactor: ...`.

@@ -4,13 +4,13 @@ name: Release
 # main and every push to main or the integration branch. When a push to main
 # carries a version (build.zig.zon) that has no GitHub Release yet, the zips
 # are published as release v<version>. A release is one pull request from
-# docs/improvements-plan to main that bumps .version in build.zig.zon.
+# feat/app-improvements to main that bumps .version in build.zig.zon.
 
 on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, docs/improvements-plan]
+    branches: [main, feat/app-improvements]
   workflow_dispatch:
     inputs:
       replace_assets:
