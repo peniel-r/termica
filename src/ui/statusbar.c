@@ -283,6 +283,10 @@ static void set_module_defaults(Statusbar *sb)
     m->hide_when_silent = false;
     snprintf(m->bar_chars, sizeof m->bar_chars, "%s",
              "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588");
+    m->bar_style = STATUSBAR_CAVA_GLYPHS;
+    m->bar_width = 2;
+    m->bar_gap = 3;
+    m->bar_height = 0;
     m->cava_path[0] = '\0';
 
     m = &sb->modules[STATUSBAR_USER];
@@ -596,6 +600,45 @@ static bool apply_module(Statusbar *sb, int id, toml_datum_t table)
                 if (set_string(m->bar_chars, sizeof m->bar_chars,
                                value.u.str.ptr, value.u.str.len))
                     changed = true;
+            } else if (key_is(key, "bar_style") &&
+                       value.type == TOML_STRING) {
+                if (value.u.str.len == 6 &&
+                    strncmp(value.u.str.ptr, "glyphs", 6) == 0) {
+                    m->bar_style = STATUSBAR_CAVA_GLYPHS;
+                    changed = true;
+                } else if (value.u.str.len == 4 &&
+                           strncmp(value.u.str.ptr, "bars", 4) == 0) {
+                    m->bar_style = STATUSBAR_CAVA_BARS;
+                    changed = true;
+                } else if (value.u.str.len == 8 &&
+                           strncmp(value.u.str.ptr, "centered", 8) == 0) {
+                    m->bar_style = STATUSBAR_CAVA_CENTERED;
+                    changed = true;
+                }
+            } else if (key_is(key, "bar_width")) {
+                double number;
+
+                if (number_value(value, &number) && isfinite(number) &&
+                    number >= 1.0 && number <= 16.0) {
+                    m->bar_width = (int)number;
+                    changed = true;
+                }
+            } else if (key_is(key, "bar_gap")) {
+                double number;
+
+                if (number_value(value, &number) && isfinite(number) &&
+                    number >= 0.0 && number <= 16.0) {
+                    m->bar_gap = (int)number;
+                    changed = true;
+                }
+            } else if (key_is(key, "bar_height")) {
+                double number;
+
+                if (number_value(value, &number) && isfinite(number) &&
+                    number >= 0.0 && number <= (double)STATUSBAR_HEIGHT_MAX) {
+                    m->bar_height = (int)number;
+                    changed = true;
+                }
             } else if (key_is(key, "cava_path") &&
                        value.type == TOML_STRING) {
                 if (set_string(m->cava_path, sizeof m->cava_path,
@@ -930,6 +973,8 @@ static bool statusbar_known_key(int id, const char *key)
     if (id == STATUSBAR_CAVA)
         return key_is(key, "bars") || key_is(key, "framerate") ||
                key_is(key, "hide_when_silent") || key_is(key, "bar_chars") ||
+               key_is(key, "bar_style") || key_is(key, "bar_width") ||
+               key_is(key, "bar_gap") || key_is(key, "bar_height") ||
                key_is(key, "cava_path");
     return false;
 }
@@ -1344,6 +1389,19 @@ void statusbar_format(const Statusbar *sb, char *out, size_t capacity)
         buf_append(out, capacity, &used, b, strlen(b));
     }
     append_kv_string(out, capacity, &used, "bar_chars", m->bar_chars);
+    {
+        static const char *const cava_style_names[] = {
+            "glyphs", "bars", "centered"
+        };
+        int si = (int)m->bar_style;
+        if (si < 0 || si > 2)
+            si = 0;
+        append_kv_string(out, capacity, &used, "bar_style",
+                         cava_style_names[si]);
+    }
+    append_kv_int(out, capacity, &used, "bar_width", m->bar_width);
+    append_kv_int(out, capacity, &used, "bar_gap", m->bar_gap);
+    append_kv_int(out, capacity, &used, "bar_height", m->bar_height);
     if (m->cava_path[0])
         append_kv_string(out, capacity, &used, "cava_path", m->cava_path);
 
@@ -1943,6 +2001,13 @@ int statusbar_cava_glyph_count(const Statusbar *sb)
     return cava_extract_glyphs(sb, glyphs);
 }
 
+int statusbar_cava_max_level(const Statusbar *sb)
+{
+    if (sb && sb->modules[STATUSBAR_CAVA].bar_style != STATUSBAR_CAVA_GLYPHS)
+        return 100;
+    return statusbar_cava_glyph_count(sb) - 1;
+}
+
 void statusbar_cava_format_bars(const Statusbar *sb,
                                 const uint8_t *levels, int count,
                                 char *out, size_t capacity)
@@ -2022,6 +2087,7 @@ static void render_append(RenderOut *out, const char *text, size_t length,
         out->runs[out->run_count].style = style;
         out->runs[out->run_count].scale = scale;
         out->runs[out->run_count].image_index = -1;
+        out->runs[out->run_count].cava_bars = false;
         out->run_count++;
     }
     out->used += length;
@@ -2038,6 +2104,21 @@ static bool render_append_image(RenderOut *out, int image_index)
     out->runs[out->run_count].style = bar_default_style();
     out->runs[out->run_count].scale = 1.0f;
     out->runs[out->run_count].image_index = image_index;
+    out->runs[out->run_count].cava_bars = false;
+    out->run_count++;
+    return true;
+}
+
+static bool render_append_cava(RenderOut *out, StatusbarStyle style)
+{
+    if (!out || !out->runs || out->run_count >= out->max_runs)
+        return false;
+    out->runs[out->run_count].start = (int)out->used;
+    out->runs[out->run_count].length = 0;
+    out->runs[out->run_count].style = style;
+    out->runs[out->run_count].scale = 1.0f;
+    out->runs[out->run_count].image_index = -1;
+    out->runs[out->run_count].cava_bars = true;
     out->run_count++;
     return true;
 }
@@ -2089,8 +2170,55 @@ static void substitute(const char *text, size_t length, const char *symbol,
     }
 }
 
+static bool emit_segment_with_cava(RenderOut *out, const char *text,
+                                   size_t length, const char *symbol,
+                                   StatusbarStyle style, float scale)
+{
+    const char *p = text;
+    const char *end = text + length;
+    const char *chunk = text;
+    bool emitted = false;
+
+    while (p < end) {
+        if (*p == '$' && (size_t)(end - p) >= 6 &&
+            strncmp(p, "$value", 6) == 0 &&
+            (p + 6 == end || !((p[6] >= 'a' && p[6] <= 'z') ||
+                               (p[6] >= 'A' && p[6] <= 'Z') ||
+                               (p[6] >= '0' && p[6] <= '9') ||
+                               p[6] == '_'))) {
+            if (p > chunk) {
+                char substituted[512];
+                substitute(chunk, (size_t)(p - chunk), symbol, "", NULL,
+                           substituted, sizeof substituted);
+                if (substituted[0]) {
+                    render_append(out, substituted, strlen(substituted),
+                                  style, scale);
+                    emitted = true;
+                }
+            }
+            if (render_append_cava(out, style))
+                emitted = true;
+            p += 6;
+            chunk = p;
+        } else {
+            p++;
+        }
+    }
+    if (end > chunk) {
+        char substituted[512];
+        substitute(chunk, (size_t)(end - chunk), symbol, "", NULL,
+                   substituted, sizeof substituted);
+        if (substituted[0]) {
+            render_append(out, substituted, strlen(substituted), style, scale);
+            emitted = true;
+        }
+    }
+    return emitted;
+}
+
 static bool render_module(const StatusbarModule *module,
-                          const StatusbarModuleValue *value, RenderOut *out)
+                          const StatusbarModuleValue *value,
+                          bool native_cava, RenderOut *out)
 {
     const char *template_ = module->format[0] ? module->format
                                               : "[$symbol$value]($style)";
@@ -2100,7 +2228,7 @@ static bool render_module(const StatusbarModule *module,
     /* A module with no data at all collapses completely. Without this, a
      * configured symbol renders on its own: git_branch's default glyph would
      * otherwise be shown outside a repository, where there is no branch. */
-    if (value && !value->value && !value->symbol)
+    if (!native_cava && value && !value->value && !value->symbol)
         return false;
     if (value && value->usage && !value->usage->value[0])
         return false;
@@ -2126,54 +2254,57 @@ static bool render_module(const StatusbarModule *module,
             const char *close = strchr(p + 1, ']');
 
             if (!close) {
-                render_append(out, p, strlen(p), plain, scale);
-                return true;
+                if (native_cava)
+                    emitted |= emit_segment_with_cava(out, p, strlen(p),
+                                                      symbol, plain, scale);
+                else {
+                    render_append(out, p, strlen(p), plain, scale);
+                    emitted = true;
+                }
+                return emitted;
             }
             {
-                char substituted[512];
                 size_t inner_len = (size_t)(close - (p + 1));
+                StatusbarStyle style = plain;
+                const char *after = close + 1;
 
-                substitute(p + 1, inner_len, symbol, content,
-                           value ? value->usage : NULL, substituted,
-                           sizeof substituted);
-                if (substituted[0]) {
-                    StatusbarStyle style = plain;
-                    const char *after = close + 1;
+                if (*after == '(') {
+                    const char *sc = strchr(after + 1, ')');
 
-                    if (*after == '(') {
-                        const char *sc = strchr(after + 1, ')');
+                    if (sc) {
+                        char spec[64];
+                        size_t spec_len = (size_t)(sc - (after + 1));
 
-                        if (sc) {
-                            char spec[64];
-                            size_t spec_len = (size_t)(sc - (after + 1));
+                        if (spec_len >= sizeof spec)
+                            spec_len = sizeof spec - 1;
+                        memcpy(spec, after + 1, spec_len);
+                        spec[spec_len] = '\0';
+                        after = sc + 1;
 
-                            if (spec_len >= sizeof spec)
-                                spec_len = sizeof spec - 1;
-                            memcpy(spec, after + 1, spec_len);
-                            spec[spec_len] = '\0';
-                            after = sc + 1;
-
-                            if (strcmp(spec, "$style") == 0 ||
-                                strcmp(spec, "style") == 0)
-                                style = mod_style;
-                            else
-                                statusbar_style_parse(spec, &style);
-                        }
+                        if (strcmp(spec, "$style") == 0 ||
+                            strcmp(spec, "style") == 0)
+                            style = mod_style;
+                        else
+                            statusbar_style_parse(spec, &style);
                     }
-                    render_append(out, substituted, strlen(substituted),
-                                  style, scale);
-                    emitted = true;
-                    p = after;
-                    continue;
                 }
-                /* empty group: continue after the group */
-                p = close + 1;
-                if (*p == '(') {
-                    const char *sc = strchr(p + 1, ')');
+                if (native_cava) {
+                    if (emit_segment_with_cava(out, p + 1, inner_len, symbol,
+                                               style, scale))
+                        emitted = true;
+                } else {
+                    char substituted[512];
 
-                    if (sc)
-                        p = sc + 1;
+                    substitute(p + 1, inner_len, symbol, content,
+                               value ? value->usage : NULL, substituted,
+                               sizeof substituted);
+                    if (substituted[0]) {
+                        render_append(out, substituted, strlen(substituted),
+                                      style, scale);
+                        emitted = true;
+                    }
                 }
+                p = after;
                 continue;
             }
         } else {
@@ -2182,13 +2313,19 @@ static bool render_module(const StatusbarModule *module,
             while (*p && *p != '[')
                 p++;
             if (p > start) {
-                char substituted[512];
-                substitute(start, (size_t)(p - start), symbol, content,
-                           value ? value->usage : NULL, substituted,
-                           sizeof substituted);
-                if (substituted[0]) {
-                    render_append(out, substituted, strlen(substituted), plain, scale);
-                    emitted = true;
+                if (native_cava) {
+                    if (emit_segment_with_cava(out, start, (size_t)(p - start),
+                                               symbol, plain, scale))
+                        emitted = true;
+                } else {
+                    char substituted[512];
+                    substitute(start, (size_t)(p - start), symbol, content,
+                               value ? value->usage : NULL, substituted,
+                               sizeof substituted);
+                    if (substituted[0]) {
+                        render_append(out, substituted, strlen(substituted), plain, scale);
+                        emitted = true;
+                    }
                 }
             }
         }
@@ -2275,7 +2412,7 @@ static bool render_custom_module(const Statusbar *sb,
     else if (cv->severity == 1)
         val_view.style = &cm->parsed_warning;
 
-    return render_module(&mod_view, &val_view, out);
+    return render_module(&mod_view, &val_view, false, out);
 }
 
 
@@ -2351,9 +2488,20 @@ int statusbar_render(const Statusbar *sb, const StatusbarState *state,
                         rendered = render_custom_module(sb, state, custom_name, &ro);
                 } else {
                     int id = module_id(name);
-                    if (id >= 0)
-                        rendered = render_module(&sb->modules[id],
-                                                 state_value(state, id), &ro);
+                    if (id >= 0) {
+                        bool native_cava =
+                            id == STATUSBAR_CAVA &&
+                            sb->modules[id].bar_style != STATUSBAR_CAVA_GLYPHS;
+                        if (native_cava &&
+                            (!state || !state->cava_levels ||
+                             state->cava_level_count <= 0)) {
+                            rendered = false;
+                        } else {
+                            rendered = render_module(&sb->modules[id],
+                                                     state_value(state, id),
+                                                     native_cava, &ro);
+                        }
+                    }
                 }
                 if (!rendered && *q == ' ')
                     q++;

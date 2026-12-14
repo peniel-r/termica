@@ -1595,8 +1595,37 @@ static SbImageSlot *statusbar_get_image(App *app, const StatusbarView *view,
     return slot;
 }
 
+static void statusbar_cava_metrics(const App *app, const StatusbarModule *cava,
+                                   int *out_bar_w, int *out_gap)
+{
+    float s = app->display_scale > 0.0f ? app->display_scale : 1.0f;
+    int bw = (int)((float)cava->bar_width * s + 0.5f);
+    int gap = (int)((float)cava->bar_gap * s + 0.5f);
+
+    if (bw < 1)
+        bw = 1;
+    if (gap < 0)
+        gap = 0;
+    *out_bar_w = bw;
+    *out_gap = gap;
+}
+
+static int statusbar_cava_pixel_width(const App *app, const Statusbar *sb,
+                                      const StatusbarState *state)
+{
+    const StatusbarModule *cava = &sb->modules[STATUSBAR_CAVA];
+    int bw, gap;
+    int n = state->cava_level_count;
+
+    if (n <= 0)
+        return 0;
+    statusbar_cava_metrics(app, cava, &bw, &gap);
+    return n * bw + (n - 1) * gap;
+}
+
 /* Draw every styled run of a rendered line, left to right from `x`. */
 static void statusbar_draw_runs(App *app, const StatusbarView *view,
+                                const StatusbarState *state,
                                 const char *line, const StatusbarRun *runs,
                                 int run_count, float x, float text_y,
                                 int bar_top, int bar_height,
@@ -1617,6 +1646,69 @@ static void statusbar_draw_runs(App *app, const StatusbarView *view,
                 SDL_RenderTexture(app->renderer, slot->texture, NULL, &dst);
                 x += (float)dw;
             }
+            continue;
+        }
+        if (run->cava_bars) {
+            const StatusbarModule *cava = &view->config->modules[STATUSBAR_CAVA];
+            int n = state->cava_level_count;
+            int max_level = state->cava_max_level > 0 ? state->cava_max_level : 100;
+            int bw, gap, total_w;
+            float s = app->display_scale > 0.0f ? app->display_scale : 1.0f;
+            float min_h, max_h, mid_y, bottom_y;
+            SDL_Color color = run->style.has_fg ? run->style.fg : default_fg;
+            int i;
+
+            if (n <= 0 || !state->cava_levels)
+                continue;
+            if (run->style.dim) {
+                color.r = (Uint8)(color.r * 0.5f);
+                color.g = (Uint8)(color.g * 0.5f);
+                color.b = (Uint8)(color.b * 0.5f);
+            }
+            statusbar_cava_metrics(app, cava, &bw, &gap);
+            total_w = n * bw + (n - 1) * gap;
+            if (run->style.has_bg)
+                chrome_fill_rect(app->renderer, x, text_y, (float)total_w,
+                                 (float)view->glyphs->cell_height, run->style.bg);
+
+            min_h = (float)(int)(3.0f * s + 0.5f);
+            if ((float)bw > min_h)
+                min_h = (float)bw;
+            if (cava->bar_height > 0) {
+                max_h = (float)(int)((float)cava->bar_height * s + 0.5f);
+            } else {
+                float auto_h = (float)bar_height * 0.78f;
+                float min_auto = (float)view->glyphs->cell_height + 4.0f * s;
+                max_h = auto_h > min_auto ? auto_h : min_auto;
+            }
+            if (max_h > (float)bar_height - 2.0f * s)
+                max_h = (float)bar_height - 2.0f * s;
+            if (max_h < min_h)
+                max_h = min_h;
+            mid_y = (float)bar_top + (float)bar_height * 0.5f;
+            bottom_y = (float)(int)(mid_y + max_h * 0.5f + 0.5f);
+
+            for (i = 0; i < n; i++) {
+                float t = (float)state->cava_levels[i] / (float)max_level;
+                float h, by;
+
+                if (t < 0.0f)
+                    t = 0.0f;
+                if (t > 1.0f)
+                    t = 1.0f;
+                if (t > 0.0f)
+                    t = powf(t, 0.6f);
+                h = (float)(int)(min_h + t * (max_h - min_h) + 0.5f);
+                if (h < min_h)
+                    h = min_h;
+                if (cava->bar_style == STATUSBAR_CAVA_CENTERED)
+                    by = (float)(int)(mid_y - h * 0.5f + 0.5f);
+                else
+                    by = bottom_y - h;
+                chrome_fill_rect(app->renderer, x + (float)(i * (bw + gap)),
+                                 by, (float)bw, h, color);
+            }
+            x += (float)total_w;
             continue;
         }
         {
@@ -1685,10 +1777,11 @@ static void statusbar_fill_state(App *app, const StatusbarView *view,
                                  char *dur_buf, size_t dur_cap,
                                  char *time_buf, size_t time_cap,
                                  char *cava_buf, size_t cava_cap,
+                                 uint8_t *cava_levels_buf,
                                  char *status_buf, size_t status_cap)
 {
     const Statusbar *sb = view->config;
-    const StatusbarRuntime *runtime = view->runtime;
+    StatusbarRuntime *runtime = view->runtime;
     const Session *s = app_active_session_const(app);
     const Term *term = s ? &s->term : NULL;
     const char *pwd = term ? term_pwd(term) : NULL;
@@ -1818,15 +1911,44 @@ static void statusbar_fill_state(App *app, const StatusbarView *view,
 
     if (runtime->cava) {
         const StatusbarModule *cava = &sb->modules[STATUSBAR_CAVA];
-        uint8_t levels[CAVA_MAX_BARS];
         int count = 0;
         bool silent = true;
 
-        if (cava_snapshot(runtime->cava, levels, CAVA_MAX_BARS, &count, &silent) &&
+        if (cava_snapshot(runtime->cava, cava_levels_buf, CAVA_MAX_BARS,
+                          &count, &silent) &&
             count > 0 && !(cava->hide_when_silent && silent)) {
-            statusbar_cava_format_bars(sb, levels, count, cava_buf, cava_cap);
-            if (cava_buf[0])
-                state->cava.value = cava_buf;
+            if (cava->bar_style == STATUSBAR_CAVA_GLYPHS) {
+                statusbar_cava_format_bars(sb, cava_levels_buf, count,
+                                           cava_buf, cava_cap);
+                if (cava_buf[0])
+                    state->cava.value = cava_buf;
+            } else {
+                int raw_max = runtime->cava_max_level > 0 ? runtime->cava_max_level : 100;
+                int frame_max = 0;
+                uint64_t now = SDL_GetTicks();
+                float floor_level = (float)raw_max * 0.22f;
+                int i;
+
+                for (i = 0; i < count; i++) {
+                    if ((int)cava_levels_buf[i] > frame_max)
+                        frame_max = (int)cava_levels_buf[i];
+                }
+                if (runtime->cava_peak_ms > 0 && now > runtime->cava_peak_ms) {
+                    float dt = (float)(now - runtime->cava_peak_ms) * 0.001f;
+                    runtime->cava_peak *= expf(-0.35f * dt);
+                }
+                runtime->cava_peak_ms = now;
+                if ((float)frame_max > runtime->cava_peak)
+                    runtime->cava_peak = (float)frame_max;
+                if (runtime->cava_peak < floor_level)
+                    runtime->cava_peak = floor_level;
+
+                state->cava_levels = cava_levels_buf;
+                state->cava_level_count = count;
+                state->cava_max_level = (int)(runtime->cava_peak + 0.5f);
+                if (state->cava_max_level < 1)
+                    state->cava_max_level = 1;
+            }
         }
     }
 }
@@ -1856,6 +1978,8 @@ static void statusbar_draw_line(App *app, const StatusbarView *view,
             if (statusbar_get_image(app, view, runs[index].image_index,
                                     bar_height, default_fg, &dw, &dh))
                 width += dw;
+        } else if (runs[index].cava_bars) {
+            width += statusbar_cava_pixel_width(app, view->config, state);
         } else {
             width += utf8_codepoint_count(line + runs[index].start,
                                            (size_t)runs[index].length) *
@@ -1879,7 +2003,7 @@ static void statusbar_draw_line(App *app, const StatusbarView *view,
     if (x < (float)chrome_padding(app))
         x = (float)chrome_padding(app);
 
-    statusbar_draw_runs(app, view, line, runs, count, x, text_y,
+    statusbar_draw_runs(app, view, state, line, runs, count, x, text_y,
                         bar_top, bar_height, default_fg);
 }
 
@@ -1894,6 +2018,7 @@ static void statusbar_draw_bar(App *app, const StatusbarView *view,
     char dur_buf[64];
     char time_buf[64];
     char cava_buf[512];
+    uint8_t cava_levels[CAVA_MAX_BARS];
     char status_buf[1280];
     SDL_Rect old_clip;
     SDL_Rect clip = { 0, top, pixel_width, height };
@@ -1925,7 +2050,7 @@ static void statusbar_draw_bar(App *app, const StatusbarView *view,
     statusbar_fill_state(app, view, &state, dir_buf, sizeof dir_buf, git_buf,
                          sizeof git_buf, dur_buf, sizeof dur_buf, time_buf,
                          sizeof time_buf, cava_buf, sizeof cava_buf,
-                         status_buf, sizeof status_buf);
+                         cava_levels, status_buf, sizeof status_buf);
     statusbar_draw_line(app, view, &state, sb->format, y,
                         top, height, STATUSBAR_LEFT, pixel_width, default_fg);
     if (sb->center_format[0])

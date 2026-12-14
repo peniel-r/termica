@@ -557,6 +557,84 @@ int config_test(void)
     config_check(!statusbar_reload_text(&statusbar, text, strlen(text), &changed,
                                         error, sizeof error),
                  "out-of-range [cava] bars is refused on reload", &failures);
+    text = "center_format = \"$cava\"\n"
+           "[cava]\n"
+           "bars = 6\n"
+           "bar_style = \"centered\"\n"
+           "bar_width = 2\n"
+           "bar_gap = 4\n"
+           "bar_height = 24\n"
+           "style = \"fg:#8b95ff\"\n"
+           "symbol = \"♪ \"\n"
+           "format = \"[$symbol$value]($style)\"\n";
+    config_check(statusbar_reload_text(&statusbar, text, strlen(text), &changed,
+                                       error, sizeof error) &&
+                 statusbar.modules[STATUSBAR_CAVA].bar_style == STATUSBAR_CAVA_CENTERED &&
+                 statusbar.modules[STATUSBAR_CAVA].bar_width == 2 &&
+                 statusbar.modules[STATUSBAR_CAVA].bar_gap == 4 &&
+                 statusbar.modules[STATUSBAR_CAVA].bar_height == 24 &&
+                 statusbar_cava_max_level(&statusbar) == 100,
+                 "[cava] native centered bar options parse and set high-res max_level",
+                 &failures);
+    {
+        uint8_t levels[6] = { 0, 25, 50, 100, 50, 0 };
+        StatusbarState st;
+        StatusbarRun runs[8];
+        char line[128];
+        char formatted[4096];
+        Statusbar roundtrip;
+        int run_count;
+
+        memset(&st, 0, sizeof st);
+        run_count = statusbar_render(&statusbar, &st, "$cava", line, sizeof line,
+                                     runs, 8);
+        config_check(run_count == 0,
+                     "native $cava collapses when no levels are present",
+                     &failures);
+
+        st.cava_levels = levels;
+        st.cava_level_count = 6;
+        st.cava_max_level = 100;
+        run_count = statusbar_render(&statusbar, &st, "$cava", line, sizeof line,
+                                     runs, 8);
+        config_check(run_count == 2 &&
+                     !runs[0].cava_bars &&
+                     strcmp(line, "♪ ") == 0 &&
+                     runs[1].cava_bars &&
+                     runs[1].style.has_fg &&
+                     runs[1].style.fg.r == 0x8b &&
+                     runs[1].style.fg.g == 0x95 &&
+                     runs[1].style.fg.b == 0xff,
+                     "native $cava emits symbol text run and styled cava_bars run",
+                     &failures);
+
+        statusbar_format(&statusbar, formatted, sizeof formatted);
+        statusbar_default(&roundtrip);
+        config_check(statusbar_reload_text(&roundtrip, formatted, strlen(formatted),
+                                           &changed, error, sizeof error) &&
+                     roundtrip.modules[STATUSBAR_CAVA].bar_style == STATUSBAR_CAVA_CENTERED &&
+                     roundtrip.modules[STATUSBAR_CAVA].bar_width == 2 &&
+                     roundtrip.modules[STATUSBAR_CAVA].bar_gap == 4 &&
+                     roundtrip.modules[STATUSBAR_CAVA].bar_height == 24,
+                     "[cava] native bar options round-trip through statusbar_format",
+                     &failures);
+    }
+    text = "[cava]\nbar_style = \"wave\"\n";
+    config_check(!statusbar_reload_text(&statusbar, text, strlen(text), &changed,
+                                        error, sizeof error),
+                 "invalid [cava] bar_style is refused on reload", &failures);
+    text = "[cava]\nbar_width = 0\n";
+    config_check(!statusbar_reload_text(&statusbar, text, strlen(text), &changed,
+                                        error, sizeof error),
+                 "out-of-range [cava] bar_width is refused on reload", &failures);
+    text = "[cava]\nbar_gap = 99\n";
+    config_check(!statusbar_reload_text(&statusbar, text, strlen(text), &changed,
+                                        error, sizeof error),
+                 "out-of-range [cava] bar_gap is refused on reload", &failures);
+    text = "[cava]\nbar_height = 999\n";
+    config_check(!statusbar_reload_text(&statusbar, text, strlen(text), &changed,
+                                        error, sizeof error),
+                 "out-of-range [cava] bar_height is refused on reload", &failures);
 
     /* Hybrid TOML loader (`termica.parse_toml` / `termica.load_toml`),
      * `config.statusbar` / `config.top_bar` overlays, and `$custom.<name>`. */

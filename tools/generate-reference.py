@@ -296,6 +296,10 @@ def statusbar_reference(status, header):
         'framerate': 'Cava update framerate in FPS, 5–120.',
         'hide_when_silent': 'Boolean; collapse `$cava` when all bars are silent.',
         'bar_chars': 'UTF-8 glyph ramp from lowest to highest level (at least 2 glyphs).',
+        'bar_style': 'Bar rendering style: `glyphs` (default, text ramp via `bar_chars`), `bars` (bottom-aligned native vertical bars), or `centered` (vertically centered symmetric bars).',
+        'bar_width': 'Native bar width in logical pixels (`bars`/`centered` styles), 1–16.',
+        'bar_gap': 'Gap between native bars in logical pixels (`bars`/`centered` styles), 0–16.',
+        'bar_height': 'Maximum native bar height in logical pixels (`0` = auto from status bar height; 0–' + height_max + ').',
         'cava_path': 'Optional path to the `cava` binary; empty searches `PATH`.',
         'path': 'UTF-8 folder; empty follows the active shell working directory, falling back to the application startup directory. Relative paths resolve from the application startup directory.',
         'display': 'What `$value` shows: `both` (default), `percent` (percentage only), or `quantity` (used/total or remaining/total only).',
@@ -332,6 +336,7 @@ def statusbar_reference(status, header):
         for key in names:
             field = 'min_time_ms' if key == 'min_time' else key
             value = (code('"both"') if key == 'display' else
+                     code('"glyphs"') if key == 'bar_style' else
                      field_default(module_defaults[identifier], 'm', field) or
                      field_default(generic, 'm', field))
             if value is None:

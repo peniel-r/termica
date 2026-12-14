@@ -1592,9 +1592,11 @@ static void sync_bar_cava(App *app, const Statusbar *sb,
     if (!want) {
         cava_close(runtime->cava);
         runtime->cava = NULL;
+        runtime->cava_peak = 0.0f;
+        runtime->cava_peak_ms = 0;
         return;
     }
-    max_level = statusbar_cava_glyph_count(sb) - 1;
+    max_level = statusbar_cava_max_level(sb);
     if (runtime->cava && runtime->cava_bars == m->bars &&
         runtime->cava_framerate == m->framerate &&
         runtime->cava_max_level == max_level &&
@@ -1605,6 +1607,8 @@ static void sync_bar_cava(App *app, const Statusbar *sb,
     runtime->cava_bars = m->bars;
     runtime->cava_framerate = m->framerate;
     runtime->cava_max_level = max_level;
+    runtime->cava_peak = 0.0f;
+    runtime->cava_peak_ms = 0;
     SDL_strlcpy(runtime->cava_path, m->cava_path, sizeof runtime->cava_path);
     runtime->cava = cava_open(m->bars, m->framerate, max_level, m->cava_path,
                               on_cava_frame, app);
