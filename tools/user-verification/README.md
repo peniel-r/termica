@@ -30,12 +30,21 @@ Then start the sandbox termica and work through the manual steps:
 The exit code is the number of failed automated checks. The HTML report with
 screenshots is `results\e2e\report.html` in the sandbox.
 
+When you have filled in the checklist, list what is still open (unticked
+steps, failed checks, features accepted with open steps, and your notes):
+
+```powershell
+pwsh -File tools\user-verification\Invoke-UserVerification.ps1 -Review "$env:LOCALAPPDATA\termica-uv-sandbox\results\CHECKLIST.md"
+```
+
+It prints the list and writes `REVIEW.md` next to the checklist.
+
 ## Files
 
 | File | What it is |
 | --- | --- |
 | `features.json` | The configuration: every feature, its tier, how to enable it, its options, its verifier section, and its manual steps. Edit this to change the checklist or the sandbox config. |
-| `Invoke-UserVerification.ps1` | The single run described above. `-Profile core`, `-Only IP-204,IP-205`, `-Perf`, `-SkipAutomated`, `-Template`. |
+| `Invoke-UserVerification.ps1` | The single run described above. `-Profile core`, `-Only IP-204,IP-205`, `-Perf`, `-SkipAutomated`, `-Template`, `-Review <checklist>`. |
 | `New-TermicaSandbox.ps1` | Creates the sandbox on its own (`-Profile all\|core`, `-Enable IP-204`, `-Force`). |
 | `UserVerification.psm1` | Shared code: reads `features.json`, writes `termica.lua` and the checklist. |
 | `CHECKLIST.md` | The blank checklist. Regenerate it with `-Template` after editing `features.json` or the verifier. |
@@ -57,9 +66,10 @@ The sandbox profile decides what you test by hand:
   defaults. Remove the `-- ` from a line to turn one on; termica reloads the
   file when you save it.
 
-In 0.5.0 the only additional feature is IP-204 (layout autosave and attach),
-plus some options (OSC 9 desktop notifications, the editor command,
-recording keystrokes). None of the new features has a config panel toggle;
+Additional features: IP-102's on-screen command blocks (`terminal.command_blocks`)
+and IP-204 (layout autosave and attach), plus some options (OSC 9 desktop
+notifications, the editor command, recording keystrokes). When VS Code is not
+installed, the sandbox sets Notepad as the editor (`sandbox_when: no-vscode`). None of the new features has a config panel toggle;
 the panel's tab bar and status bar toggles are listed as prerequisites.
 
 ## The sandbox

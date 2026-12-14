@@ -62,7 +62,8 @@ param(
     [string[]] $Only = @(),
     [switch]   $Perf,
     [switch]   $SkipAutomated,
-    [switch]   $Template
+    [switch]   $Template,
+    [string]   $Review = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -77,6 +78,32 @@ $cases = Get-UvVerifierCases $Verifier
 
 function Write-Utf8([string] $File, [string] $Text) {
     [IO.File]::WriteAllText($File, $Text, [Text.UTF8Encoding]::new($false))
+}
+
+if ($Review) {
+    $items = Get-UvReview $Review
+    $md = [System.Collections.Generic.List[string]]::new()
+    $md.Add("# Review of $Review"); $md.Add('')
+    $md.Add('| ID | Feature | Status | Open steps | Failed checks | Notes |'); $md.Add('| --- | --- | --- | --- | --- | --- |')
+    foreach ($i in $items) {
+        $md.Add("| $($i.Id) | $($i.Title) | $($i.Status) | $($i.Open.Count) | $($i.Failed.Count) | $($i.Notes.Replace('|', '\|')) |")
+        $c = switch ($i.Status) { 'accepted' { 'Green' } 'not accepted' { 'Red' } default { 'Yellow' } }
+        Write-Host ("{0,-7} {1,-28} {2}" -f $i.Id, $i.Status, $i.Title) -ForegroundColor $c
+        foreach ($o in $i.Open) { Write-Host "        open: $o" -ForegroundColor DarkYellow }
+        foreach ($o in $i.Failed) { Write-Host "        failed: $o" -ForegroundColor Red }
+        if ($i.Notes) { Write-Host "        note: $($i.Notes)" -ForegroundColor DarkGray }
+    }
+    $md.Add('')
+    foreach ($i in $items | Where-Object { $_.Open.Count -or $_.Failed.Count }) {
+        $md.Add("## $($i.Id) — $($i.Title)"); $md.Add('')
+        foreach ($o in $i.Open) { $md.Add("- [ ] open step $o") }
+        foreach ($o in $i.Failed) { $md.Add("- [ ] failed check: $o") }
+        $md.Add('')
+    }
+    $out = Join-Path (Split-Path $Review) 'REVIEW.md'
+    Write-Utf8 $out ($md -join "`n")
+    Write-Host "Review written: $out"
+    exit @($items | Where-Object { $_.Status -ne 'accepted' }).Count
 }
 
 if ($Template) {

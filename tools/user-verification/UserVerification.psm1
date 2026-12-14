@@ -43,7 +43,7 @@ function ConvertTo-LuaString([string] $s) { '"' + $s.Replace('\', '\\').Replace(
 # The sandbox termica.lua. Profile 'all' turns on every additional feature and
 # option marked sandbox = true; profile 'core' leaves them commented out, so
 # the defaults are what you test.
-function New-UvLua($Manifest, [string] $Sandbox, [string] $HomeDir, [ValidateSet('all', 'core')] [string] $ConfigProfile, [string[]] $Enable = @()) {
+function New-UvLua($Manifest, [string] $Sandbox, [string] $HomeDir, [ValidateSet('all', 'core')] [string] $ConfigProfile, [string[]] $Enable = @(), [string[]] $Conditions = @()) {
     $integration = Join-Path $Sandbox 'shell\termica-pwsh.ps1'
     $lines = [System.Collections.Generic.List[string]]::new()
     $lines.Add("-- termica user verification sandbox (profile: $ConfigProfile)")
@@ -66,10 +66,15 @@ function New-UvLua($Manifest, [string] $Sandbox, [string] $HomeDir, [ValidateSet
         foreach ($o in @(Get-UvProp $f 'options' @())) {
             if ($o.via -ne 'lua') { continue }
             $kind = if ($o.tier -eq 'core') { "core, default $($o.default)" } else { "additional, default $($o.default)" }
-            $blocks += , @("$($f.id) option: $($o.name) [$kind]", (Get-UvProp $o 'lua' @()), [bool](Get-UvProp $o 'sandbox' $false))
+            # sandbox_when: on whatever the profile when the condition holds (no-vscode: no VS Code on PATH).
+            $when = Get-UvProp $o 'sandbox_when'
+            $sandboxOn = [bool](Get-UvProp $o 'sandbox' $false)
+            if ($when -and $Conditions -contains $when) { $sandboxOn = $true; $kind += ", on here because of $when" }
+            $blocks += , @("$($f.id) option: $($o.name) [$kind]", (Get-UvProp $o 'lua' @()), $sandboxOn, [bool]($when -and $Conditions -contains $when))
         }
         foreach ($b in $blocks) {
-            $on = ($ConfigProfile -eq 'all' -and $b[2]) -or ($Enable -contains $f.id)
+            $forced = $b.Count -gt 3 -and $b[3]
+            $on = ($ConfigProfile -eq 'all' -and $b[2]) -or $forced -or ($Enable -contains $f.id)
             $lines.Add('')
             $lines.Add("-- $($b[0])")
             foreach ($l in $b[1]) { $lines.Add($(if ($on) { $l } else { "-- $l" })) }
@@ -214,7 +219,7 @@ function New-UvChecklist {
             foreach ($o in $options) {
                 $tier = if ($o.tier -eq 'core') { 'Core' } else { 'Additional' }
                 $lua = (@(Get-UvProp $o 'lua' @()) | ForEach-Object { "``$_``" }) -join '<br>'
-                $sb = if (Get-UvProp $o 'sandbox' $false) { 'on (profile all)' } else { 'off' }
+                $sb = if (Get-UvProp $o 'sandbox' $false) { 'on (profile all)' } elseif (Get-UvProp $o 'sandbox_when') { "on when $($o.sandbox_when)" } else { 'off' }
                 & $add "| $(Format-UvMd $o.name) | $tier | $(Format-UvMd ([string]$o.default)) | $(Format-UvMd $lua) | $sb | $(Format-UvMd ([string](Get-UvProp $o 'note' ''))) |"
             }
             & $add ''
@@ -267,4 +272,38 @@ function Format-UvCase([string] $Section, [string] $Name, [hashtable] $ByKey, [b
     return "- [ ] $Name$why"
 }
 
-Export-ModuleMember -Function Read-UvFeatures, Get-UvVerifierCases, New-UvLua, New-UvChecklist, Get-UvProp
+# Reads a checklist you filled in and lists what is still open: unticked
+# manual steps, failed automated checks, features accepted with open steps,
+# unaccepted features, and every note.
+function Get-UvReview([string] $ChecklistPath) {
+    $features = [System.Collections.Generic.List[object]]::new()
+    $current = $null
+    $inManual = $false
+    foreach ($line in Get-Content -Encoding utf8 $ChecklistPath) {
+        if ($line -match '^## (IP-\d+) — (.+)$') {
+            $current = [pscustomobject]@{ Id = $Matches[1]; Title = $Matches[2]; Open = [System.Collections.Generic.List[string]]::new()
+                Failed = [System.Collections.Generic.List[string]]::new(); Accepted = $false; Notes = '' }
+            $features.Add($current)
+            $inManual = $false
+        } elseif ($line -match '^## ') {
+            $current = $null
+        } elseif ($current) {
+            if ($line -match '^### Manual steps') { $inManual = $true }
+            elseif ($line -match '^### ') { $inManual = $false }
+            if ($inManual -and $line -match '^- \[ \] \*\*(\d+)\.\*\* (.+)$') { $current.Open.Add("$($Matches[1]). $($Matches[2])") }
+            elseif ($line -match '^- \[ \] (.+?) — \*\*FAILED') { $current.Failed.Add($Matches[1]) }
+            elseif ($line -match '^- \[[xX]\] \*\*IP-\d+ accepted\*\*') { $current.Accepted = $true }
+            elseif ($line -match '^- Notes:\s*(.*)$') { $current.Notes = $Matches[1].Trim() }
+            elseif ($current.Notes -and $line -match '^\s{2,}\S') { $current.Notes += ' ' + $line.Trim() }
+        }
+    }
+    foreach ($f in $features) {
+        $status = if (-not $f.Accepted) { 'not accepted' }
+                  elseif ($f.Open.Count -or $f.Failed.Count) { 'accepted with open items' }
+                  else { 'accepted' }
+        $f | Add-Member -NotePropertyName Status -NotePropertyValue $status
+    }
+    return $features
+}
+
+Export-ModuleMember -Function Read-UvFeatures, Get-UvVerifierCases, New-UvLua, New-UvChecklist, Get-UvProp, Get-UvReview

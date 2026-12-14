@@ -49,6 +49,7 @@ void settings_default(Settings *settings)
         .autosave         = false,
         .autosave_seconds = 60,
         .record_input     = false,
+        .command_blocks   = false,
     };
     colors_preset(&settings->colors, "dark");
     keys_default(&settings->keys);

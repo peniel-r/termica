@@ -37,6 +37,7 @@ function termica.config_builder()
       autosave_seconds = 60,
       attach = "",
       record_input = false,
+      command_blocks = false,
       command = {},
       cwd = "",
       env = {},

@@ -15,16 +15,16 @@ Blank template. Run `pwsh -File tools\user-verification\Invoke-UserVerification.
 
 | ID | Feature | Release | Tier | How to enable | Automated | Manual | Accepted |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| IP-101 | Program status (OSC 7501) | 0.4 | Core | nothing (default) | self tests only | 4 steps | [ ] |
-| IP-102 | Command blocks (OSC 133) | 0.4 | Core | nothing (default) | 15 checks | 5 steps | [ ] |
+| IP-101 | Program status (OSC 7501) | 0.4 | Core | nothing (default) | self tests only | 5 steps | [ ] |
+| IP-102 | Command blocks (OSC 133) | 0.4 | Additional | termica.lua | 16 checks | 6 steps | [ ] |
 | IP-103 | Command palette | 0.4 | Core | nothing (default) | 11 checks | 5 steps | [ ] |
-| IP-104 | File-path links | 0.4 | Core | nothing (default) | 6 checks | 5 steps | [ ] |
+| IP-104 | File-path links | 0.4 | Core | nothing (default) | 6 checks | 6 steps | [ ] |
 | IP-105 | Keyboard copy mode and hints | 0.4 | Core | nothing (default) | 10 checks | 5 steps | [ ] |
 | IP-108 | Agent attention routing | 0.4 | Core | nothing (default) | 7 checks | 4 steps | [ ] |
 | IP-201 | Project workspaces (.termica.toml) | 0.5 | Core | nothing (default) | 13 checks | 6 steps | [ ] |
 | IP-202 | Tab and pane UX | 0.5 | Core | nothing (default) | 18 checks | 7 steps | [ ] |
 | IP-203 | Notification inbox | 0.5 | Core | nothing (default) | 8 checks | 5 steps | [ ] |
-| IP-204 | Layout autosave and attach on launch | 0.5 | Additional | termica.lua | 8 checks | 6 steps | [ ] |
+| IP-204 | Layout autosave and attach on launch | 0.5 | Additional | termica.lua | 9 checks | 6 steps | [ ] |
 | IP-205 | Recording and export | 0.5 | Core | nothing (default) | 9 checks | 5 steps | [ ] |
 
 ## Automated part
@@ -63,13 +63,15 @@ Programs and coding agents report working / blocked / done / error with progress
 ### Manual steps
 
 - [ ] **1.** Open a second tab (Ctrl+Shift+T). In the first tab run `pwsh -NoProfile -File ..\tools\program-status-demo.ps1 -Pause 6`, then switch to the second tab (Ctrl+Tab).
-  - *Expect:* The first tab shows a progress bar while it is working, then an amber dot when it is blocked, then a green (done) and a red (error) dot.
+  - *Expect:* The first tab shows a progress bar while it is working, then an amber dot once it is blocked. The amber dot stays for the rest of the demo: a tab shows its most urgent reason (blocked > failed > notification > bell > done) until you look at it.
 - [ ] **2.** Stay in the first tab while the demo runs again.
   - *Expect:* The status bar (bottom right) shows `app: message` for the most urgent record, amber while blocked and red on error.
 - [ ] **3.** Run the demo again and click another window (for example Explorer) while it waits on the blocked step.
   - *Expect:* One Windows notification titled `termica · Tab 1` with the app and message. No more than one every 5 seconds per pane.
 - [ ] **4.** Press Enter at the prompt after the demo ends.
   - *Expect:* Working and blocked records disappear at the new prompt; done and error stay until you look at the pane.
+- [ ] **5.** Green dot: in tab 1 run `Start-Sleep 5; 'ok'` and switch to tab 2 straight away. Then in tab 1 run `Start-Sleep 5; cmd /c exit 1` and switch away again.
+  - *Expect:* After 5 seconds tab 1 shows a green dot (finished), and the second time a red dot (failed). Going back to tab 1 clears the dot.
 
 ### Result
 
@@ -78,17 +80,18 @@ Programs and coding agents report working / blocked / done / error with progress
 
 ## IP-102 — Command blocks (OSC 133)
 
-Each command becomes a block with its command line, output and exit code: a coloured bar, hover buttons, copy / rerun / fold, and jump between prompts.
+Each command becomes a block with its command line, output and exit code. With terminal.command_blocks on: a coloured bar beside each command, hover buttons and folding. Always on, from the keyboard and palette: jump between prompts, copy last command / output / failure, rerun, and pane:blocks() in Lua.
 
 | Field | Value |
 | --- | --- |
-| Tier | **Core: on by default** |
-| Default | on |
-| How to enable | Nothing to do. |
+| Tier | **Additional: off by default, enabled in termica.lua** |
+| Default | off (the on-screen part); prompt jumps, copy-last, rerun and Lua always work |
+| How to enable | termica.lua: `config.terminal.command_blocks = true` |
+| In the sandbox | on with profile `all`, off with profile `core` |
 | Requires | Shell integration |
 | Docs | [docs/configuration.md](../../docs/configuration.md) |
 
-### Automated checks (15, verifier section `IP-102`)
+### Automated checks (16, verifier section `IP-102`)
 
 - [ ] a command becomes a block with its command line and exit code
 - [ ] the block output excludes the prompt and the command line
@@ -105,6 +108,7 @@ Each command becomes a block with its command line, output and exit code: a colo
 - [ ] clicking a summary row unfolds that block
 - [ ] unfold_all unfolds everything
 - [ ] prev_prompt scrolls up to an earlier prompt
+- [ ] with terminal.command_blocks off: no gutter buttons or folding, but copy_last_command still works
 
 ### Manual steps
 
@@ -118,6 +122,8 @@ Each command becomes a block with its command line, output and exit code: a colo
   - *Expect:* Successful blocks collapse into one summary row (`▸ N lines · exit 0 · time`); the failed one stays open. Unfold all restores them; clicking a summary row unfolds just that block.
 - [ ] **5.** Ctrl+Shift+P → `rerun last command` while `Start-Sleep 10` is running.
   - *Expect:* Refused with a toast while a command runs; works once the prompt is back.
+- [ ] **6.** Default check: in `appdata\termica\termica.lua` put `-- ` before `config.terminal.command_blocks = true` and save. Hover a command, then palette → `fold successful`, then `copy last command` and paste.
+  - *Expect:* No coloured bars or hover buttons; folding says it needs `config.terminal.command_blocks = true`; copy last command still works. Remove the `-- ` again afterwards.
 
 ### Result
 
@@ -182,7 +188,7 @@ Ctrl+click a path such as `src\main.c:42:5` or `C:\work\a file.rs(7,2)` to open 
 
 | Option | Tier | Default | How to enable | In the sandbox | Note |
 | --- | --- | --- | --- | --- | --- |
-| Editor command | Additional | VS Code (code --goto) if on PATH, else the file's default app | `config.editor = { command = { "notepad.exe", "{path}" } }` | off | Any argv template with {path}, {line}, {column}. |
+| Editor command | Additional | VS Code (code --goto) if on PATH, else the file's default app | `config.editor = { command = { "notepad.exe", "{path}" } }` | on when no-vscode | Any argv template with {path}, {line}, {column}. |
 
 ### Automated checks (6, verifier section `IP-104`)
 
@@ -198,13 +204,15 @@ Ctrl+click a path such as `src\main.c:42:5` or `C:\work\a file.rs(7,2)` to open 
 - [ ] **1.** Run `Get-Content paths.txt` in the sandbox home folder.
   - *Expect:* The file lists a relative compiler path, an MSVC path, a path with spaces, a missing file and a network path.
 - [ ] **2.** Ctrl+click `src\main.c:42:5`.
-  - *Expect:* Your editor opens main.c at line 42.
+  - *Expect:* VS Code opens main.c at line 42. Without VS Code the sandbox uses Notepad (`config.editor`), which opens the file but cannot jump to the line.
 - [ ] **3.** Ctrl+click the path with a space (`a file.rs:7:2`).
   - *Expect:* Opens as one file, not two.
 - [ ] **4.** Ctrl+click the missing file and the `\\server\share` path.
   - *Expect:* A toast says why each was not opened; nothing opens.
 - [ ] **5.** Ctrl+click an ordinary word, a version number such as 1.2.3, and a time such as 12:30.
   - *Expect:* Nothing happens.
+- [ ] **6.** Fallback without an editor (skip if VS Code is installed): put `-- ` before the `config.editor` line in termica.lua, save, and Ctrl+click `src\main.c:42:5`.
+  - *Expect:* A toast says no app opens this file type, and the Windows "Open with" dialog appears. Picking an app opens the file; Cancel closes the dialog quietly.
 
 ### Result
 
@@ -456,7 +464,7 @@ Saves the window layout while it runs and restores it on the next plain launch; 
 | --- | --- | --- | --- | --- | --- |
 | Attach to a mux session on launch | Additional | off | `config.terminal.attach = "uvsandbox"` | off | Start the daemon first with `Start-Termica.ps1 mux start uvsandbox`; stop it with `Start-Termica.ps1 mux kill uvsandbox`. |
 
-### Automated checks (8, verifier section `IP-204`)
+### Automated checks (9, verifier section `IP-204`)
 
 - [ ] with terminal.autosave on, the layout is saved while termica runs
 - [ ] a second window neither restores the autosave nor writes it
@@ -465,6 +473,7 @@ Saves the window layout while it runs and restores it on the next plain launch; 
 - [ ] with terminal.autosave off, nothing is restored or written
 - [ ] --fresh skips the autosave once
 - [ ] terminal.attach attaches to a running mux session on launch
+- [ ] killing the attached mux session: the window says the session ended, then closes
 - [ ] terminal.attach falls back to a normal window when the session is not running
 
 ### Manual steps
@@ -480,7 +489,7 @@ Saves the window layout while it runs and restores it on the next plain launch; 
 - [ ] **5.** Close every tab one by one, then Start-Termica.
   - *Expect:* The autosave file is gone and the window starts fresh.
 - [ ] **6.** Add `config.terminal.attach = "uvsandbox"`, run `Start-Termica.ps1 mux start uvsandbox`, then Start-Termica.
-  - *Expect:* The window attaches to the mux session. After `Start-Termica.ps1 mux kill uvsandbox` a launch falls back to a normal window.
+  - *Expect:* The window attaches to the mux session. `Start-Termica.ps1 mux kill uvsandbox` prints `killed mux session 'uvsandbox'` cleanly (not mixed with other text); the attached window says the session ended and closes when you press Close. The next launch falls back to a normal window.
 
 ### Result
 

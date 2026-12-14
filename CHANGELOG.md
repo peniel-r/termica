@@ -12,7 +12,25 @@ comes from `.version` in `build.zig.zon`.
   isolated sandbox, runs the self tests and the end-to-end verifier, and
   writes a checklist of every 0.5.0 feature with its tier (core or
   additional), how to enable it, the automated results and the manual steps.
-  `tools/verify-v0.4.ps1` now also writes `results.json`.
+  `tools/verify-v0.4.ps1` now also writes `results.json`. `-Review` lists
+  what is still open in a checklist you filled in.
+- Ctrl+click on a file with no app registered for its type opens the
+  Windows "Open with" dialog instead of only showing an error.
+- A window attached to a mux session that ends (for example after
+  `termica mux kill`) says so before it closes, instead of vanishing.
+
+### Changed
+
+- Command blocks on screen are now opt-in: `config.terminal.command_blocks`
+  (default `false`) shows the coloured bar beside each command, the hover
+  buttons and folding. Prompt jumps, `copy_last_*`, `rerun_last_command`,
+  `pane:blocks()` and the `command-finished` event work either way.
+
+### Fixed
+
+- Messages from two termica processes sharing a console (a window and
+  `termica mux kill`) no longer interleave letter by letter: console output
+  is buffered and written out whole.
 
 ## 0.5.0 — 2026-12-13
 

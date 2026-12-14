@@ -50,30 +50,34 @@
         }
       ],
       "manual": [
-        { "do": "Open a second tab (Ctrl+Shift+T). In the first tab run `pwsh -NoProfile -File ..\\tools\\program-status-demo.ps1 -Pause 6`, then switch to the second tab (Ctrl+Tab).", "expect": "The first tab shows a progress bar while it is working, then an amber dot when it is blocked, then a green (done) and a red (error) dot." },
+        { "do": "Open a second tab (Ctrl+Shift+T). In the first tab run `pwsh -NoProfile -File ..\\tools\\program-status-demo.ps1 -Pause 6`, then switch to the second tab (Ctrl+Tab).", "expect": "The first tab shows a progress bar while it is working, then an amber dot once it is blocked. The amber dot stays for the rest of the demo: a tab shows its most urgent reason (blocked > failed > notification > bell > done) until you look at it." },
         { "do": "Stay in the first tab while the demo runs again.", "expect": "The status bar (bottom right) shows `app: message` for the most urgent record, amber while blocked and red on error." },
         { "do": "Run the demo again and click another window (for example Explorer) while it waits on the blocked step.", "expect": "One Windows notification titled `termica · Tab 1` with the app and message. No more than one every 5 seconds per pane." },
-        { "do": "Press Enter at the prompt after the demo ends.", "expect": "Working and blocked records disappear at the new prompt; done and error stay until you look at the pane." }
+        { "do": "Press Enter at the prompt after the demo ends.", "expect": "Working and blocked records disappear at the new prompt; done and error stay until you look at the pane." },
+        { "do": "Green dot: in tab 1 run `Start-Sleep 5; 'ok'` and switch to tab 2 straight away. Then in tab 1 run `Start-Sleep 5; cmd /c exit 1` and switch away again.", "expect": "After 5 seconds tab 1 shows a green dot (finished), and the second time a red dot (failed). Going back to tab 1 clears the dot." }
       ]
     },
     {
       "id": "IP-102",
       "title": "Command blocks (OSC 133)",
       "release": "0.4",
-      "tier": "core",
-      "default": "on",
-      "via": "default",
+      "tier": "optional",
+      "default": "off (the on-screen part); prompt jumps, copy-last, rerun and Lua always work",
+      "via": "lua",
+      "lua": ["config.terminal.command_blocks = true"],
+      "sandbox": true,
       "requires": ["Shell integration"],
       "verifier": "IP-102",
       "docs": "docs/configuration.md",
-      "summary": "Each command becomes a block with its command line, output and exit code: a coloured bar, hover buttons, copy / rerun / fold, and jump between prompts.",
+      "summary": "Each command becomes a block with its command line, output and exit code. With terminal.command_blocks on: a coloured bar beside each command, hover buttons and folding. Always on, from the keyboard and palette: jump between prompts, copy last command / output / failure, rerun, and pane:blocks() in Lua.",
       "options": [],
       "manual": [
         { "do": "Run `Get-ChildItem` then `cmd /c exit 3`.", "expect": "A thin green bar left of the first command's rows and a red bar left of the second." },
         { "do": "Hover the prompt row of the first command.", "expect": "Buttons appear: copy command, copy output, copy all, rerun, fold. `out` copies only the output (paste it in Notepad to check: no prompt, no command line)." },
         { "do": "Run several commands, then press Ctrl+Alt+PageUp a few times and Ctrl+Alt+PageDown.", "expect": "The view jumps from prompt to prompt." },
         { "do": "Ctrl+Shift+P, type `fold successful`, Enter. Then `unfold all`.", "expect": "Successful blocks collapse into one summary row (`▸ N lines · exit 0 · time`); the failed one stays open. Unfold all restores them; clicking a summary row unfolds just that block." },
-        { "do": "Ctrl+Shift+P → `rerun last command` while `Start-Sleep 10` is running.", "expect": "Refused with a toast while a command runs; works once the prompt is back." }
+        { "do": "Ctrl+Shift+P → `rerun last command` while `Start-Sleep 10` is running.", "expect": "Refused with a toast while a command runs; works once the prompt is back." },
+        { "do": "Default check: in `appdata\\termica\\termica.lua` put `-- ` before `config.terminal.command_blocks = true` and save. Hover a command, then palette → `fold successful`, then `copy last command` and paste.", "expect": "No coloured bars or hover buttons; folding says it needs `config.terminal.command_blocks = true`; copy last command still works. Remove the `-- ` again afterwards." }
       ]
     },
     {
@@ -113,15 +117,17 @@
           "via": "lua",
           "lua": ["config.editor = { command = { \"notepad.exe\", \"{path}\" } }"],
           "sandbox": false,
+          "sandbox_when": "no-vscode",
           "note": "Any argv template with {path}, {line}, {column}."
         }
       ],
       "manual": [
         { "do": "Run `Get-Content paths.txt` in the sandbox home folder.", "expect": "The file lists a relative compiler path, an MSVC path, a path with spaces, a missing file and a network path." },
-        { "do": "Ctrl+click `src\\main.c:42:5`.", "expect": "Your editor opens main.c at line 42." },
+        { "do": "Ctrl+click `src\\main.c:42:5`.", "expect": "VS Code opens main.c at line 42. Without VS Code the sandbox uses Notepad (`config.editor`), which opens the file but cannot jump to the line." },
         { "do": "Ctrl+click the path with a space (`a file.rs:7:2`).", "expect": "Opens as one file, not two." },
         { "do": "Ctrl+click the missing file and the `\\\\server\\share` path.", "expect": "A toast says why each was not opened; nothing opens." },
-        { "do": "Ctrl+click an ordinary word, a version number such as 1.2.3, and a time such as 12:30.", "expect": "Nothing happens." }
+        { "do": "Ctrl+click an ordinary word, a version number such as 1.2.3, and a time such as 12:30.", "expect": "Nothing happens." },
+        { "do": "Fallback without an editor (skip if VS Code is installed): put `-- ` before the `config.editor` line in termica.lua, save, and Ctrl+click `src\\main.c:42:5`.", "expect": "A toast says no app opens this file type, and the Windows \"Open with\" dialog appears. Picking an app opens the file; Cancel closes the dialog quietly." }
       ]
     },
     {
@@ -261,7 +267,7 @@
         { "do": "Start-Termica again.", "expect": "The same tabs, name, split and folders come back with new shells (no old output)." },
         { "do": "Run `Start-Termica.ps1 --fresh`.", "expect": "One plain window; the autosave is not restored." },
         { "do": "Close every tab one by one, then Start-Termica.", "expect": "The autosave file is gone and the window starts fresh." },
-        { "do": "Add `config.terminal.attach = \"uvsandbox\"`, run `Start-Termica.ps1 mux start uvsandbox`, then Start-Termica.", "expect": "The window attaches to the mux session. After `Start-Termica.ps1 mux kill uvsandbox` a launch falls back to a normal window." }
+        { "do": "Add `config.terminal.attach = \"uvsandbox\"`, run `Start-Termica.ps1 mux start uvsandbox`, then Start-Termica.", "expect": "The window attaches to the mux session. `Start-Termica.ps1 mux kill uvsandbox` prints `killed mux session 'uvsandbox'` cleanly (not mixed with other text); the attached window says the session ended and closes when you press Close. The next launch falls back to a normal window." }
       ]
     },
     {

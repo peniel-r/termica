@@ -306,7 +306,9 @@ static void state_block_ui(App *app, JsonBuf *out)
     const BlocksUiState *ui = &app->blocks_ui;
     float cw = (float)app->glyphs.cell_width, ch = (float)app->glyphs.cell_height;
 
-    jbuf_append(out, ",\"block_ui\":{\"hover_id\":");
+    jbuf_append(out, ",\"block_ui\":{\"enabled\":");
+    jbuf_append(out, app->settings.command_blocks ? "true" : "false");
+    jbuf_append(out, ",\"hover_id\":");
     jbuf_append_uint(out, ui->hover_id);
     jbuf_append(out, ",\"buttons\":[");
     for (int k = 0; ui->buttons_shown && cw > 0 && ch > 0 && k < BLOCK_BUTTON_COUNT; k++) {

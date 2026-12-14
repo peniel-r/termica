@@ -93,7 +93,9 @@ Copy-Item $manifestPath $Path
 
 # ------------------------------------------------------------ the config --
 
-Write-Text (Join-Path $Config 'termica.lua') (New-UvLua $manifest $Path $HomeDir $ConfigProfile $Enable)
+$conditions = @()
+if (-not (Get-Command code -ErrorAction SilentlyContinue)) { $conditions += 'no-vscode' }
+Write-Text (Join-Path $Config 'termica.lua') (New-UvLua $manifest $Path $HomeDir $ConfigProfile $Enable $conditions)
 
 # --------------------------------------------------------- the launchers --
 
