@@ -77,5 +77,6 @@ int desktop_signal_selftest(void)
           !desktop_signal_notification_xml("\xed\xa0\x80", 3, NULL, 0, &xml, &xml_length) &&
           !desktop_signal_notification_xml("\xc2", 1, NULL, 0, &xml, &xml_length) &&
           xml == NULL, "toast rejects invalid UTF-8 and invalid buffers");
+    failures += desktop_signal_shortcut_selftest();
     return failures;
 }

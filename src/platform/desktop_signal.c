@@ -3,6 +3,7 @@
 
 #include <limits.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -179,8 +180,24 @@ static bool com_enter(bool runtime)
     return SUCCEEDED(hr);
 }
 
-/* Return ERROR_ALREADY_EXISTS for an unowned/indeterminate existing link so
- * the caller can try another name without touching the user's file. */
+/* The file name part of a path. */
+static const WCHAR *base_name(const WCHAR *path)
+{
+    const WCHAR *base = path;
+    for (const WCHAR *p = path; *p; ++p)
+        if (*p == L'\\' || *p == L'/')
+            base = p + 1;
+    return base;
+}
+
+/* A shortcut for toasts must carry the app ID, and the shell names the app
+ * after it (taskbar, Task Manager). Rules, so that no build takes over
+ * another's shortcut:
+ *  - missing: create it, pointing at this exe, with the app ID;
+ *  - has the app ID: keep it; retarget only when its target is gone;
+ *  - no app ID but points at a termica.exe (the installer's shortcut):
+ *    add the app ID, keeping its target;
+ *  - anything else is the user's: ERROR_ALREADY_EXISTS, try another name. */
 static HRESULT register_shortcut_path(const WCHAR *path, const WCHAR *directory,
                                       const WCHAR *target)
 {
@@ -191,7 +208,7 @@ static HRESULT register_shortcut_path(const WCHAR *path, const WCHAR *directory,
     WCHAR old_target[32768], temporary[MAX_PATH];
     DWORD attributes, error;
     HRESULT hr;
-    bool exists, owned;
+    bool exists, owned = false, changed = false;
 
     attributes = GetFileAttributesW(path);
     exists = attributes != INVALID_FILE_ATTRIBUTES;
@@ -206,7 +223,10 @@ static HRESULT register_shortcut_path(const WCHAR *path, const WCHAR *directory,
     hr = link->lpVtbl->QueryInterface(link, &iid_persist_file, (void **)&file);
     if (FAILED(hr)) goto done;
     if (exists) {
-        hr = file->lpVtbl->Load(file, path, STGM_READ);
+        /* Read-write so the property store can take the app ID. */
+        hr = file->lpVtbl->Load(file, path, STGM_READWRITE);
+        if (FAILED(hr))
+            hr = file->lpVtbl->Load(file, path, STGM_READ);
         if (FAILED(hr)) {
             hr = HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
             goto done;
@@ -216,52 +236,67 @@ static HRESULT register_shortcut_path(const WCHAR *path, const WCHAR *directory,
     if (FAILED(hr)) goto done;
     memset(&value, 0, sizeof(value));
     if (exists) {
+        bool has_id;
         hr = store->lpVtbl->GetValue(store, &app_id_key, &value);
         owned = SUCCEEDED(hr) && value.vt == VT_LPWSTR && value.pwszVal &&
                 wcscmp(value.pwszVal, app_id) == 0;
+        has_id = SUCCEEDED(hr) && value.vt == VT_LPWSTR && value.pwszVal && value.pwszVal[0];
         PropVariantClear(&value);
-        if (!owned) {
-            hr = HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
-            goto done;
-        }
         old_target[0] = L'\0';
         hr = link->lpVtbl->GetPath(link, old_target,
                                    (int)(sizeof(old_target) / sizeof(old_target[0])),
                                    NULL, SLGP_RAWPATH);
         if (FAILED(hr)) goto done;
-        if (CompareStringOrdinal(old_target, -1, target, -1, TRUE) == CSTR_EQUAL) {
-            hr = S_OK;
+        if (!owned && (has_id || CompareStringOrdinal(base_name(old_target), -1,
+                                                      L"termica.exe", -1, TRUE) != CSTR_EQUAL)) {
+            hr = HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
             goto done;
         }
+        if (!owned) {
+            /* A termica.exe link that cannot take the ID is skipped. */
+            value.vt = VT_LPWSTR;
+            value.pwszVal = (LPWSTR)app_id; /* SetValue copies this string. */
+            hr = store->lpVtbl->SetValue(store, &app_id_key, &value);
+            if (SUCCEEDED(hr)) hr = store->lpVtbl->Commit(store);
+            if (SUCCEEDED(hr)) hr = file->lpVtbl->Save(file, path, TRUE);
+            if (FAILED(hr)) {
+                hr = HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+                goto done;
+            }
+        }
+        /* Another build's shortcut stays theirs while that exe exists. */
+        if (!old_target[0] || GetFileAttributesW(old_target) == INVALID_FILE_ATTRIBUTES) {
+            hr = link->lpVtbl->SetPath(link, target);
+            if (FAILED(hr)) goto done;
+            changed = true;
+        }
+        /* Preserve every other property of the link. */
+        hr = changed ? file->lpVtbl->Save(file, path, TRUE) : S_OK;
+        goto done;
     }
     hr = link->lpVtbl->SetPath(link, target);
     if (FAILED(hr)) goto done;
-    if (!exists) {
-        hr = link->lpVtbl->SetDescription(link, L"termica terminal");
-        if (FAILED(hr)) goto done;
-        value.vt = VT_LPWSTR;
-        value.pwszVal = (LPWSTR)app_id; /* SetValue copies this string. */
-        hr = store->lpVtbl->SetValue(store, &app_id_key, &value);
-        if (FAILED(hr)) goto done;
-        hr = store->lpVtbl->Commit(store);
-        if (FAILED(hr)) goto done;
-        /* Save to a temporary file, then publish without replacement. Another
-         * process may have created an unrelated shortcut since the check. */
-        if (!GetTempFileNameW(directory, L"tca", 0, temporary)) {
-            hr = HRESULT_FROM_WIN32(GetLastError());
-            goto done;
-        }
-        hr = file->lpVtbl->Save(file, temporary, FALSE);
-        if (SUCCEEDED(hr) && !MoveFileW(temporary, path)) {
-            error = GetLastError();
-            hr = HRESULT_FROM_WIN32(error == ERROR_FILE_EXISTS
-                                    ? ERROR_ALREADY_EXISTS : error);
-        }
-        DeleteFileW(temporary);
-    } else {
-        /* Preserve every other property of an owned link. */
-        hr = file->lpVtbl->Save(file, path, TRUE);
+    hr = link->lpVtbl->SetDescription(link, L"termica terminal");
+    if (FAILED(hr)) goto done;
+    value.vt = VT_LPWSTR;
+    value.pwszVal = (LPWSTR)app_id; /* SetValue copies this string. */
+    hr = store->lpVtbl->SetValue(store, &app_id_key, &value);
+    if (FAILED(hr)) goto done;
+    hr = store->lpVtbl->Commit(store);
+    if (FAILED(hr)) goto done;
+    /* Save to a temporary file, then publish without replacement. Another
+     * process may have created an unrelated shortcut since the check. */
+    if (!GetTempFileNameW(directory, L"tca", 0, temporary)) {
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        goto done;
     }
+    hr = file->lpVtbl->Save(file, temporary, FALSE);
+    if (SUCCEEDED(hr) && !MoveFileW(temporary, path)) {
+        error = GetLastError();
+        hr = HRESULT_FROM_WIN32(error == ERROR_FILE_EXISTS
+                                ? ERROR_ALREADY_EXISTS : error);
+    }
+    DeleteFileW(temporary);
 done:
     if (file) file->lpVtbl->Release(file);
     if (store) store->lpVtbl->Release(store);
@@ -269,38 +304,249 @@ done:
     return hr;
 }
 
+/* True when the shortcut at path carries this app's ID. */
+static bool owned_shortcut(const WCHAR *path)
+{
+    IShellLinkW *link = NULL;
+    IPropertyStore *store = NULL;
+    IPersistFile *file = NULL;
+    PROPVARIANT value;
+    bool owned = false;
+
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
+        return false;
+    if (FAILED(CoCreateInstance(&clsid_shell_link, NULL, CLSCTX_INPROC_SERVER,
+                                &iid_shell_link, (void **)&link)))
+        return false;
+    if (SUCCEEDED(link->lpVtbl->QueryInterface(link, &iid_persist_file, (void **)&file)) &&
+        SUCCEEDED(file->lpVtbl->Load(file, path, STGM_READ)) &&
+        SUCCEEDED(link->lpVtbl->QueryInterface(link, &iid_property_store, (void **)&store))) {
+        memset(&value, 0, sizeof(value));
+        owned = SUCCEEDED(store->lpVtbl->GetValue(store, &app_id_key, &value)) &&
+                value.vt == VT_LPWSTR && value.pwszVal && wcscmp(value.pwszVal, app_id) == 0;
+        PropVariantClear(&value);
+    }
+    if (file) file->lpVtbl->Release(file);
+    if (store) store->lpVtbl->Release(store);
+    link->lpVtbl->Release(link);
+    return owned;
+}
+
+static bool shortcut_name(WCHAR *path, size_t directory_length, unsigned index)
+{
+    int count;
+    if (index == 0)
+        count = swprintf(path + directory_length, MAX_PATH - directory_length, L"\\termica.lnk");
+    else if (index == 1)
+        count = swprintf(path + directory_length, MAX_PATH - directory_length,
+                         L"\\termica notifications.lnk");
+    else
+        count = swprintf(path + directory_length, MAX_PATH - directory_length,
+                         L"\\termica notifications (%u).lnk", index - 1);
+    return count >= 0 && (size_t)count < MAX_PATH - directory_length;
+}
+
+/* Registers in `directory` (the Start menu Programs folder; a temporary
+ * folder in the self test) a shortcut to `target` carrying the app ID. */
+static HRESULT register_shortcut_in(const WCHAR *directory, const WCHAR *target)
+{
+    WCHAR path[MAX_PATH];
+    HRESULT hr = E_FAIL;
+    size_t directory_length = wcslen(directory);
+    unsigned index;
+
+    if (directory_length >= MAX_PATH) return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+    for (index = 0; index < 1000; ++index) {
+        memcpy(path, directory, (directory_length + 1) * sizeof(path[0]));
+        if (!shortcut_name(path, directory_length, index))
+            return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+        hr = register_shortcut_path(path, directory, target);
+        if (hr != HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
+            break;
+    }
+    if (index == 0 && SUCCEEDED(hr)) {
+        /* "termica.lnk" names the app now. Older builds made a separate
+         * "termica notifications" link with the same ID, which the shell
+         * would use for the app's name instead: remove the ones that are
+         * ours. */
+        for (unsigned old = 1; old < 1000; ++old) {
+            memcpy(path, directory, (directory_length + 1) * sizeof(path[0]));
+            if (!shortcut_name(path, directory_length, old) ||
+                GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
+                break;
+            if (owned_shortcut(path))
+                DeleteFileW(path);
+        }
+    }
+    return index == 1000 ? HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS) : hr;
+}
+
 static HRESULT register_shortcut(void)
 {
-    WCHAR directory[MAX_PATH], path[MAX_PATH], target[32768];
+    WCHAR directory[MAX_PATH], target[32768];
     DWORD target_length;
     HRESULT hr;
-    size_t directory_length;
-    unsigned index;
-    int count;
 
     hr = SHGetFolderPathW(NULL, CSIDL_PROGRAMS | CSIDL_FLAG_CREATE, NULL,
                           SHGFP_TYPE_CURRENT, directory);
     if (FAILED(hr)) return hr;
-    directory_length = wcslen(directory);
     target_length = GetModuleFileNameW(NULL, target, (DWORD)(sizeof(target) / sizeof(target[0])));
     if (!target_length || target_length >= sizeof(target) / sizeof(target[0]))
         return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
-    for (index = 0; index < 1000; ++index) {
-        memcpy(path, directory, (directory_length + 1) * sizeof(path[0]));
-        if (index == 0)
-            count = swprintf(path + directory_length, MAX_PATH - directory_length,
-                             L"\\termica notifications.lnk");
-        else
-            count = swprintf(path + directory_length, MAX_PATH - directory_length,
-                             L"\\termica notifications (%u).lnk", index);
-        if (count < 0 || (size_t)count >= MAX_PATH - directory_length)
-            return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
-        hr = register_shortcut_path(path, directory, target);
-        if (hr != HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) return hr;
-    }
-    return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+    return register_shortcut_in(directory, target);
 }
 
+/* Self test helpers: write a link with an optional app ID, read one back. */
+static bool test_make_link(const WCHAR *path, const WCHAR *target, const WCHAR *id)
+{
+    IShellLinkW *link = NULL;
+    IPropertyStore *store = NULL;
+    IPersistFile *file = NULL;
+    PROPVARIANT value;
+    bool ok = false;
+
+    if (FAILED(CoCreateInstance(&clsid_shell_link, NULL, CLSCTX_INPROC_SERVER,
+                                &iid_shell_link, (void **)&link)))
+        return false;
+    if (FAILED(link->lpVtbl->SetPath(link, target))) goto done;
+    if (id) {
+        if (FAILED(link->lpVtbl->QueryInterface(link, &iid_property_store, (void **)&store)))
+            goto done;
+        memset(&value, 0, sizeof(value));
+        value.vt = VT_LPWSTR;
+        value.pwszVal = (LPWSTR)id;
+        if (FAILED(store->lpVtbl->SetValue(store, &app_id_key, &value)) ||
+            FAILED(store->lpVtbl->Commit(store)))
+            goto done;
+    }
+    if (FAILED(link->lpVtbl->QueryInterface(link, &iid_persist_file, (void **)&file)))
+        goto done;
+    ok = SUCCEEDED(file->lpVtbl->Save(file, path, TRUE));
+done:
+    if (file) file->lpVtbl->Release(file);
+    if (store) store->lpVtbl->Release(store);
+    link->lpVtbl->Release(link);
+    return ok;
+}
+
+static bool test_link_is(const WCHAR *path, const WCHAR *target, bool with_id)
+{
+    IShellLinkW *link = NULL;
+    IPersistFile *file = NULL;
+    WCHAR actual[32768], actual_long[MAX_PATH], target_long[MAX_PATH];
+    bool ok = false;
+
+    if (owned_shortcut(path) != with_id) {
+        printf("      %ls: app ID %s\n", base_name(path), with_id ? "missing" : "unexpected");
+        return false;
+    }
+    if (FAILED(CoCreateInstance(&clsid_shell_link, NULL, CLSCTX_INPROC_SERVER,
+                                &iid_shell_link, (void **)&link)))
+        return false;
+    actual[0] = L'\0';
+    if (SUCCEEDED(link->lpVtbl->QueryInterface(link, &iid_persist_file, (void **)&file)) &&
+        SUCCEEDED(file->lpVtbl->Load(file, path, STGM_READ)) &&
+        SUCCEEDED(link->lpVtbl->GetPath(link, actual, 32768, NULL, SLGP_RAWPATH))) {
+        /* Compare long forms: either side may be an 8.3 path. */
+        if (!GetLongPathNameW(actual, actual_long, MAX_PATH))
+            wcsncpy(actual_long, actual, MAX_PATH - 1), actual_long[MAX_PATH - 1] = 0;
+        if (!GetLongPathNameW(target, target_long, MAX_PATH))
+            wcsncpy(target_long, target, MAX_PATH - 1), target_long[MAX_PATH - 1] = 0;
+        ok = CompareStringOrdinal(actual_long, -1, target_long, -1, TRUE) == CSTR_EQUAL;
+        if (!ok)
+            printf("      %ls: target %ls, expected %ls\n", base_name(path), actual, target);
+    } else {
+        printf("      %ls: cannot read the link\n", base_name(path));
+    }
+    if (file) file->lpVtbl->Release(file);
+    link->lpVtbl->Release(link);
+    return ok;
+}
+
+static bool test_register(const WCHAR *dir, const WCHAR *target)
+{
+    HRESULT hr = register_shortcut_in(dir, target);
+    if (FAILED(hr)) printf("      register: HRESULT 0x%08lx\n", (unsigned long)hr);
+    return SUCCEEDED(hr);
+}
+
+static void test_touch(const WCHAR *path)
+{
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+}
+
+/* The shortcut rules, run against a temporary folder, never the Start menu. */
+int desktop_signal_shortcut_selftest(void)
+{
+    WCHAR root[MAX_PATH], dir[MAX_PATH], self[MAX_PATH], installed[MAX_PATH],
+          other[MAX_PATH], gone[MAX_PATH], main_link[MAX_PATH], extra_link[MAX_PATH],
+          extra2_link[MAX_PATH], file[MAX_PATH];
+    int failures = 0;
+    bool com;
+
+#define SHORTCUT_CHECK(cond, text) \
+    do { bool ok_ = (cond); printf("%s  %s\n", ok_ ? "PASS" : "FAIL", text); if (!ok_) ++failures; } while (0)
+    /* The temp path may be 8.3 (C:\Users\RUNNER~1\...); links store long
+     * paths, so expand it before comparing targets. */
+    if (!GetTempPathW(MAX_PATH, dir) || !GetLongPathNameW(dir, root, MAX_PATH)) {
+        printf("FAIL  shortcut: no temporary folder\n");
+        return 1;
+    }
+    swprintf(dir, MAX_PATH, L"%stermica-shortcut-test-%lu", root, GetCurrentProcessId());
+    if (!CreateDirectoryW(dir, NULL)) return 1;
+    swprintf(self, MAX_PATH, L"%s\\dev\\termica.exe", dir);
+    swprintf(installed, MAX_PATH, L"%s\\installed\\termica.exe", dir);
+    swprintf(other, MAX_PATH, L"%s\\other.exe", dir);
+    swprintf(gone, MAX_PATH, L"%s\\gone\\termica.exe", dir);
+    swprintf(main_link, MAX_PATH, L"%s\\termica.lnk", dir);
+    swprintf(extra_link, MAX_PATH, L"%s\\termica notifications.lnk", dir);
+    swprintf(extra2_link, MAX_PATH, L"%s\\termica notifications (1).lnk", dir);
+    swprintf(file, MAX_PATH, L"%s\\dev", dir); CreateDirectoryW(file, NULL);
+    swprintf(file, MAX_PATH, L"%s\\installed", dir); CreateDirectoryW(file, NULL);
+    test_touch(self); test_touch(installed); test_touch(other);
+    com = com_enter(false);
+
+    SHORTCUT_CHECK(test_register(dir, self) &&
+                   test_link_is(main_link, self, true) &&
+                   GetFileAttributesW(extra_link) == INVALID_FILE_ATTRIBUTES,
+                   "shortcut: none yet creates termica.lnk with the app ID");
+    DeleteFileW(main_link);
+
+    test_make_link(main_link, installed, NULL);
+    test_make_link(extra_link, self, app_id);
+    SHORTCUT_CHECK(test_register(dir, self) &&
+                   test_link_is(main_link, installed, true) &&
+                   GetFileAttributesW(extra_link) == INVALID_FILE_ATTRIBUTES,
+                   "shortcut: the installer's link gains the app ID, keeps its target, "
+                   "and an old 'termica notifications' link is removed");
+    SHORTCUT_CHECK(test_register(dir, self) &&
+                   test_link_is(main_link, installed, true),
+                   "shortcut: another build never retargets a link whose exe exists");
+    DeleteFileW(main_link);
+
+    test_make_link(main_link, gone, app_id);
+    SHORTCUT_CHECK(test_register(dir, self) &&
+                   test_link_is(main_link, self, true),
+                   "shortcut: an owned link to a removed exe is retargeted");
+    DeleteFileW(main_link);
+
+    test_make_link(main_link, other, NULL);
+    test_make_link(extra_link, other, L"someone.Else");
+    SHORTCUT_CHECK(test_register(dir, self) &&
+                   test_link_is(main_link, other, false) &&
+                   test_link_is(extra2_link, self, true),
+                   "shortcut: links that are not termica's are left alone");
+
+    DeleteFileW(main_link); DeleteFileW(extra_link); DeleteFileW(extra2_link);
+    DeleteFileW(self); DeleteFileW(installed); DeleteFileW(other);
+    swprintf(file, MAX_PATH, L"%s\\dev", dir); RemoveDirectoryW(file);
+    swprintf(file, MAX_PATH, L"%s\\installed", dir); RemoveDirectoryW(file);
+    SHORTCUT_CHECK(RemoveDirectoryW(dir), "shortcut: the test folder is left empty");
+    if (com) CoUninitialize();
+#undef SHORTCUT_CHECK
+    return failures;
+}
 bool desktop_signal_init(void)
 {
     return SUCCEEDED(SetCurrentProcessExplicitAppUserModelID(app_id));
@@ -629,6 +875,7 @@ bool desktop_signal_progress(void *native_hwnd, int state, int progress)
 #endif
 }
 #else
+int desktop_signal_shortcut_selftest(void) { return 0; }
 bool desktop_signal_init(void) { return false; }
 bool desktop_signal_notify(bool allowed, const char *title, size_t title_length,
                            const char *body, size_t body_length)
