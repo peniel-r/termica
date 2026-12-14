@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Plan version | **1.1** |
+| Plan version | **1.2** |
 | Status | **Active** |
-| Date | 2026-12-12 |
+| Date | 2026-12-14 |
 | Baseline | `0.3.1-dev` |
 | Scope | `v0.3.x` through `v1.0` |
 | Platform focus | **Windows 11** (see [section 2.1](#21-platform-scope)) |
@@ -22,6 +22,7 @@ promises of a date.
 |---|---|---|
 | 1.0 | 2026-12-12 | Initial improvements plan: priorities, `v0.3.x` through `v1.0`, feature specs, gates, and risks. |
 | 1.1 | 2026-12-12 | Windows 11 becomes the only gated platform; Windows 10, Linux and macOS gates are deferred. Adds item status (IP-001–IP-003 done), documents the integration branch, merges duplicate items (IP-005/IP-202, IP-008/IP-205), adds missing dependencies, allows additive config keys in `v0.3.x`, requires a spec before P1 work starts, and notes the perf baseline and reference machine. |
+| 1.2 | 2026-12-14 | Adds the IP-306 spec and its decisions (approvals on by default, allow rules in `.termica.toml`, ledger on disk, adapters for seven harnesses, `Ctrl+Shift+J`); IP-306 now depends on IP-201 and is effort L. |
 
 Plan versions use `major.minor`: a **major** revision changes milestone scope
 or ordering; a **minor** revision adds or refines work items without changing
@@ -920,7 +921,7 @@ turning the config directory into an unaudited program store.
 | IP-303 | P2 | **Plugin manager and capabilities** | Plugins install with a manifest and explicit filesystem/network/process permissions; unsafe APIs are denied by default. | L | — |
 | IP-304 | P2 | **SSH host manager and remote mux** | SSH config hosts are browsable; remote mux attach works over an authenticated transport. | L | IP-204 |
 | IP-305 | P2 | **Signed updates and rollback** | Update checks, signature/hash verification, staged install, and rollback to the previous version. | M | CI release job (`release.yml`, done) |
-| IP-306 | P1 | **Agent approval queue and run ledger** | Agent-proposed commands can be approved or denied with cwd and risk context; the ledger is searchable and exportable. | M–L | IP-101, IP-102 |
+| IP-306 | P1 | **Agent approval queue and run ledger** | Agent-proposed commands can be approved or denied with cwd and risk context; the ledger is searchable and exportable. | L | IP-101, IP-102, IP-201 |
 | IP-307 | P2 | **Policy dashboard and secure input** | One place shows clipboard, notification, OSC 52, project-trust, and plugin policies; sensitive input mode is explicit. | M | IP-303 |
 
 ### IP-301 — Accessibility bridge
@@ -967,6 +968,271 @@ Acceptance:
   a useful error.
 - Updating a plugin with new capabilities requires re-approval.
 - Removing a plugin leaves no watched files or scheduled callbacks behind.
+
+### IP-306 — Agent approval queue and run ledger
+
+Agents already tell termica they are waiting (OSC 7501 `blocked:permission`,
+`AGENT_STATE=approval` user variables), and IP-101/IP-108 make that visible
+and reachable. But termica cannot answer them: the approval happens inside
+each harness's own TUI, and the one path where termica runs model output
+itself, IPC `send_text` and `new_tab` with a command, runs it with no check.
+This item gives agents one place to ask, one place for the user to decide,
+and a record of what was asked, decided and run. It follows the non-goal in
+section 15: termica does not silently execute model output.
+
+Design:
+
+- **Scope.** Two kinds of request, one queue:
+  - *Commands termica would run for an agent:* IPC/MCP `send_text` whose
+    text holds `\r` or `\n` or uses `submit`, and `new_tab` with a
+    `command`. termica runs these, so it enforces the decision.
+  - *Commands a harness would run itself* (for example Claude Code's Bash
+    tool): the harness asks termica through a new `termica ctl approve`
+    from its hook and obeys the answer. termica can only advise here; the
+    adapter in `integrations/` makes it binding for that harness (see
+    *Integrations*).
+  - Programs that only report `blocked` through OSC 7501 are listed in the
+    queue as *waiting in pane*, with *Go to pane* and no approve button,
+    because nothing termica could send would be a safe answer.
+- **Who decides.** Only the user, through keys or clicks in the window that
+  received the request. No IPC or MCP method approves or denies, so an
+  agent cannot answer its own request. The one exception is the automation
+  IPC (`TERMICA_AUTOMATION=1`, never by default), which drives the real key
+  handlers for `tools/verify-v0.4.ps1`; while it is on, the queue shows an
+  "automation can answer" line. Lua can read the queue but not decide in
+  this version.
+- **Origin.** The IPC listener records the client's process id
+  (`GetNamedPipeClientProcessId`) with each request. On the main thread the
+  request's *origin pane* is the pane whose PTY job object holds that
+  process (`IsProcessInJob` against each `pty->job`; ADR-005 jobs allow no
+  breakaway, so harness hooks and `termica ctl mcp` stay inside their
+  tab's job). A request from no pane is shown as "from outside termica". The
+  claimed `TERMICA_TAB_ID` is never trusted for the origin. The *target
+  tab* of `send_text` is shown separately and highlighted when it differs
+  from the origin, because today a `send_text` without `tab_id` goes to the
+  active tab.
+- **Request model.** A pure module `src/mux/approvals.{h,c}` (no SDL, unit
+  tested like `inbox`). Per window, at most **32** pending requests and
+  **8** per origin pane; one over the cap is denied at once with "queue
+  full" and still recorded. A request holds: `id` (uint32, grows, never 0),
+  `kind` (`command`, `send_text`, `new_tab`, `prompt`), `source` (`hook`,
+  `ipc`, `mcp`, `osc7501`), origin pane and tab, target tab, `agent` (the
+  request's value, else the origin pane's `AGENT_NAME`, else the OSC 7501
+  `app`), `command` (up to 4 KiB, bigger is denied as too long), `cwd` (the
+  request's, and the origin pane's OSC 7 directory when they differ),
+  `shell`, `reason` (256 bytes), risk, `created_ms`, `deadline_ms`, state.
+  Agent, reason and cwd are sanitised once on store with
+  `program_status_sanitize`.
+- **Risk context.** A pure classifier `src/term/command_risk.{h,c}` gives
+  a level (`low`, `review`, `high`) and named flags, shown on the card and
+  stored in the ledger. It reuses `paste_guard_inspect` (line breaks,
+  control, bidi and invalid bytes: always `high`) and the IP-205 `redact`
+  scanner (a secret in the command: `review`, and the secret is masked in
+  the card). Its own patterns cover PowerShell, cmd and POSIX shells:
+  recursive or forced deletes, `format`/`diskpart`, `git push --force`,
+  `git reset --hard`, `git clean -fdx`, downloads piped to a shell
+  (`iwr … | iex`, `curl … | sh`), elevation (`sudo`, `-Verb RunAs`),
+  registry and service changes, and a `cwd` outside the origin pane's
+  directory or a project workspace root. The classifier only explains; it
+  never approves. Anything it cannot parse is `review`.
+- **The card.** A non-modal overlay drawn in the window's style (like the
+  tab menu), never `app_ask`, which blocks the main thread. It shows the
+  agent, origin tab and target tab, cwd, risk level and flags, the reason,
+  and the command through `paste_guard_preview`, so control and bidi
+  characters appear as `^X` and `<U+XXXX>` instead of being hidden. Keys:
+  `A` approve once, `S` approve this exact command in this cwd for this
+  agent until the window closes, `D` deny, `Tab` next request, `G` go to
+  the origin pane, Escape closes and leaves it pending. Approve keys arm
+  500 ms after a card appears or changes, so typing in the terminal cannot
+  run through it, and Enter alone never approves. A `high` request has no
+  `S`.
+- **Getting there.** A pending request raises `ATTENTION_BLOCKED` on its
+  origin pane, adds an `INBOX_BLOCKED` entry, and while the window is
+  unfocused sends the IP-101 desktop notification, so the amber dot,
+  `next_attention` (`Ctrl+Shift+A`), the routing toast and the inbox all
+  reach it with no new path. Going to a pane with a pending request opens
+  its card. A new action `approval_queue` (`Ctrl+Shift+J`, in the palette)
+  opens the queue: pending requests first, oldest first. A notification
+  click focuses the pane and opens the card; it never approves.
+- **Flow for `termica ctl approve`.** The IPC server answers one connection
+  at a time and waits for the main thread, so a request never blocks it:
+  1. `approval_request` (`command`, `cwd`, `shell`, `agent`, `reason`,
+     `timeout_s`) returns `{ request_id }` at once.
+  2. The client polls `approval_status` every 250 ms and gets `pending`,
+     `approved`, `denied`, `expired` or `cancelled`, with `decided_by`
+     (`user`, `session_rule`, `project_rule`, `timeout`, `queue_full`,
+     `closed`).
+  3. `approval_cancel` withdraws a request; only its origin pane's
+     processes may cancel it.
+  4. `approval_report` (`request_id`, `exit_code`, `duration_ms`) lets a
+     harness record how a command it ran itself ended.
+- **`termica ctl approve`.** `termica ctl approve [--cwd D] [--agent A]
+  [--reason R] [--timeout S] [--json] -- <command>` wraps steps 1 and 2
+  above and exits 0 approved, 1 denied, 2
+  expired or cancelled, 3 when termica or IPC is unavailable. The adapter
+  never maps an error to *allow*: on exit 2 or 3 it hands the decision back
+  to the harness's own prompt.
+- **Flow for `send_text` and `new_tab`.** With approval on, a gated call is
+  queued and the IPC reply is `{ "pending": request_id }`. `termica ctl
+  send-text`/`new-tab` and the MCP tools poll like `approve`, so the agent
+  sees one call that returns once the user decides; denied returns an error
+  naming the decision. Text without a line break is not gated but is
+  recorded. A gated `\r` on its own shows the target pane's current input
+  line, read from the grid as IP-102 does without `cmdline_url`. Before
+  sending an approved request termica checks again that the target tab
+  still exists and is not in the alternate screen or running a command; if
+  it is, the request becomes `cancelled` ("target busy").
+- **Expiry and cleanup.** A request expires at its deadline
+  (`terminal.agent_approval_timeout`, default 120 s, 10 to 3600; a request
+  may ask for less, not more). Closing its origin pane or the window
+  cancels it. Session rules (`S`) live in memory only and end with the
+  window; saved rules come only from project files (next item). Requests are not synced through the mux; each window keeps its
+  own, like the inbox.
+- **Project rules (`.termica.toml`).** Saved allow rules live in the
+  IP-201 project file, so they are reviewed and trusted with the rest of
+  the project. Schema version 2 adds one optional table; version 1 files
+  still load, and a version 2 file on an older termica is refused as
+  today. Up to 32 rules. A rule applies only to a request whose origin
+  pane is in that project's workspace and whose cwd is inside the project
+  folder (or the rule's `cwd`). `prefix` matches on a word boundary and
+  only for a single-line command with no `;`, `&`, `|`, `` ` ``, `$(` or
+  redirection; anything else needs an exact `command`. A rule never
+  matches a `high` request, which always goes to the card. The trust
+  prompt lists every rule, and because trust is path plus content hash, an
+  edited rule asks again. A rule-approved request is recorded with
+  `decided_by = "project_rule"`, the rule's number and the file's hash. A
+  project file cannot turn approvals off; only the user's own
+  `termica.lua` can. Example:
+
+  ```toml
+  version = 2
+
+  [[agents.allow]]
+  command = "zig build test"   # exact match
+  [[agents.allow]]
+  prefix = "git status"        # this command, with or without arguments
+  agent  = "claude"            # optional: only this agent
+  cwd    = "."                 # optional: relative, may not leave the project
+  ```
+
+- **Run ledger.** Every request and every ungated `send_text` becomes a
+  ledger entry when it is decided. Each entry: `v` (1), `id`, `created`,
+  `decided` (ISO 8601 UTC), `kind`, `source`, `agent`, `origin_tab`,
+  `target_tab`, `cwd`, `shell`, `command` (masked by `redact` before it is
+  written), `command_sha256` (of the unmasked text, so a repeat can be
+  matched without keeping it), `reason`, `risk` `{ level, flags[] }`,
+  `state` (`approved`, `denied`, `expired`, `cancelled`, `sent`,
+  `observed`), `decided_by`, and when known `block_id`, `exit_code`,
+  `duration_ms`. When an approved command runs in a termica pane with shell
+  integration, the next OSC 133 C in the target pane within 10 s whose
+  command matches is linked, and its 133 D fills `exit_code` and
+  `duration_ms`; for a hook request they come from `approval_report`, or
+  stay empty. OSC 7501 waits are `observed` entries with the app and
+  message.
+- **Ledger storage.** On disk by default: `agent-ledger.jsonl` in the
+  config folder, one JSON object per line, appended off the UI thread
+  through a 16 KiB buffer flushed at most once a second and at exit. At 4
+  MiB it rotates to `agent-ledger.1.jsonl` (one old file kept), so the
+  bound is about 8 MiB. `terminal.agent_ledger = false` keeps it in memory
+  only (last 500 entries). A line that does not parse is skipped when
+  read, never fatal.
+- **Search and export.** `agent_ledger` (palette, unbound) opens a palette
+  mode over the ledger, newest first, with the palette's fuzzy match and
+  filters `agent:`, `state:`, `risk:`, `tab:` and `cwd:`; Enter shows the
+  entry, `G` goes to its pane when it still exists. `export_agent_ledger`
+  saves the ledger, or the current search result, as JSON Lines or CSV
+  through `app_save_dialog`, after the IP-205 redaction preview.
+- **Config.** `terminal.agent_approval` = `"ask"` (the default: gate as
+  above) or `"off"` (no gating, ledger still records),
+  `agent_approval_timeout`, `agent_ledger` (default `true`). The keys are
+  additive, but the default changes what IPC `send_text` with `submit`
+  and `new_tab` with a command do, so 0.6 ships a migration note in the
+  CHANGELOG and `docs/agent-integrations.md`: agents that type into tabs
+  now wait for approval, and `agent_approval = "off"` restores the old
+  behaviour.
+- **Lua.** `window:approval_queue()` returns pending requests as
+  `{ id, kind, agent, origin_tab, target_tab, cwd, command, risk, created_ms }`;
+  events `approval-requested` and `approval-decided`; `termica.agent_ledger(query, limit)`
+  returns ledger entries. No decide function.
+- **Integrations.** Every harness termica integrates with gets an
+  adapter in 0.6, through a shared `approve` action in
+  `integrations/lib/termica-agent.ps1` and `.sh`, which runs `termica ctl
+  approve --json` and turns the answer into the harness's own decision.
+  An adapter never turns an error or a timeout into *allow*. Where the
+  harness has no way to block a tool call before it runs, the adapter
+  reports the call to the ledger as `observed` and the harness keeps its
+  own prompt; the adapter's README line says so.
+
+  | Harness | Today in `integrations/` | IP-306 adapter |
+  |---|---|---|
+  | Claude Code | `PreToolUse`/`PostToolUse` command hooks | `PreToolUse` (matcher `Bash`) returns the decision; `PostToolUse` sends `approval_report` *(decision output assumed)* |
+  | GitHub Copilot CLI | `preToolUse`/`postToolUse` command hooks | Same shape as Claude Code *(whether `preToolUse` can deny assumed)* |
+  | OpenCode | Plugin: `tool.execute.before`/`after`, `permission.updated` event | `tool.execute.before` asks termica and blocks a denied call *(blocking from this hook, or a `permission` hook, assumed)* |
+  | Pi | Extension: `tool_call`/`tool_result` events | `tool_call` handler asks and blocks *(that a handler can block assumed; the repo's handlers return nothing)* |
+  | Oh My Pi | Extension: same events as Pi | As Pi *(same assumption)* |
+  | Codex CLI | `notify` hook (after a turn) and MCP | No pre-run hook found in the repo: observe-only unless Codex offers one *(assumed)* |
+  | Antigravity CLI | Launch wrapper `agy-termica.ps1`/`.sh` | Wrapper sees no tool calls: observe-only unless `agy` offers a hook *(assumed)* |
+
+- **Manual fixture.** `tools/approval-demo.ps1` sends a low, a review and a
+  high request through `termica ctl approve`, a gated `send_text`, and an
+  OSC 7501 `blocked:permission` record, with pauses.
+
+Acceptance:
+
+- Self tests (`approvals`, `command_risk`): caps (33rd pending and 9th per
+  pane are denied as queue full), expiry, cancel on pane close, session
+  rule matching (exact command, cwd and agent only), the risk level and
+  flags for a table of PowerShell, cmd and POSIX commands, and ledger
+  lines that round-trip through the JSON parser with the secret masked.
+- No IPC or MCP method changes a request's state except `approval_cancel`
+  from the origin pane; a test calls each method with a pending id and the
+  state stays `pending`.
+- A request whose process is in pane A's job shows pane A as origin even
+  when it claims pane B's `TERMICA_TAB_ID`; a request from outside
+  termica says so.
+- With approval on, `send_text` with `submit` from an agent pane runs
+  nothing until approved; denied sends nothing and the caller gets an
+  error; expired after the timeout counts as denied.
+- The card shows a bidi override and a control character in a command as
+  `<U+202E>` and `^X`; an approve key pressed within 500 ms of the card
+  appearing does nothing.
+- A pending request in a background tab gives the amber dot, the routing
+  toast while focused and one desktop notification while unfocused;
+  `Ctrl+Shift+A` reaches it.
+- An approved command run in a shell-integrated pane gets its block's exit
+  code and duration in the ledger.
+- The ledger survives a restart, rotates at 4 MiB, finds an entry by
+  agent, state and text, and exports JSON Lines and CSV with secrets
+  masked.
+- With a default config, approvals are on: a gated `send_text` waits;
+  with `agent_approval = "off"` it runs as in 0.5 and is still recorded.
+- Project rules: a trusted version 2 file auto-approves a matching exact
+  and prefix command from a pane in its workspace; the same command from
+  another workspace, with a `;` or `|`, or with `high` risk goes to the
+  card; editing a rule brings back the trust prompt, which lists the
+  rules; a version 1 file still loads.
+- `termica ctl approve` exits 3 within 2 s when termica is not running,
+  and each adapter then falls back to its harness's own prompt.
+- Adapter matrix, recorded by hand with each harness's version: for every
+  harness with a blocking adapter, an approved command runs, a denied one
+  does not, and a stopped termica falls back to the harness's prompt; for
+  observe-only harnesses, the call appears in the ledger as `observed`.
+- `tools/verify-v0.4.ps1` IP-306 section drives the queue through the
+  automation IPC; no throughput or idle-CPU regression (no timer runs while
+  nothing is pending).
+
+### IP-306 decisions (2026-12-14)
+
+The user answered the spec's open questions on review; each is part of the
+section above.
+
+1. **Default:** approvals are on (`"ask"`), with a migration note.
+2. **Remembered rules:** saved allow rules are configured in the
+   workspace TOML (`.termica.toml`, schema version 2).
+3. **Ledger:** kept on disk by default.
+4. **Harnesses:** adapters for OpenCode, Codex CLI, Copilot CLI, Pi, Oh My
+   Pi and Antigravity CLI as well as Claude Code.
+5. **Shortcut:** `Ctrl+Shift+J` opens the queue.
 
 ### v0.6 exit criteria
 

@@ -944,3 +944,9 @@ For commands and Lua key bindings, see [Multiplexer](docs/multiplexer.md).
   - Run Lua `on_build` inside `UiBuilder` with the 4 ms hook watchdog, unwinding Clay's open-element depth deterministically on any runtime error or timeout so a faulty script only disables its own panel.
   - Execute async directory scans (`termica.fs.list_dir_async`) on a bounded background thread ([`fs_worker.c`](src/platform/fs_worker.c); `FS_QUEUE_CAP = 16`, `FS_MAX_ENTRIES = 512`) signaled via `APP_EVENT_FS`, joined deterministically via `SDL_WaitThread` on shutdown (ADR-026).
 - **Consequences:** Workspace folder trees and custom Lua panels (such as [`examples/modules/folder_tree.lua`](examples/modules/folder_tree.lua)) synchronize with the active split pane's CWD (`pane-focus-changed`, `pane-cwd-changed`) without blocking rendering or VT parsing.
+
+### ADR-029: Agent approvals are decided only in the window
+
+- **Context:** Agents run inside termica panes and can reach it through IPC and MCP. IPC `send_text` and `new_tab` run model output with no check, and harnesses that ask for approval do it in their own TUI, where termica can only show that something is waiting.
+- **Decision:** Agent-proposed commands go through one approval queue (IP-306). A request's origin is the pane whose job holds the requesting process, never a value the request claims. Only user input in the window decides; no IPC, MCP or Lua call approves (automation IPC, opt-in for tests, excepted). Errors never approve. Decisions and outcomes go to a bounded, masked run ledger in the config folder.
+- **Consequences:** Approval is on by default, so agents using `send_text` with `submit` wait for the user unless the user's own config turns it off; saved allow rules come only from trusted project files. Harnesses gain approval only through an adapter; until then their waits are listed, not answered. The ledger holds masked commands on disk and can be turned off.
