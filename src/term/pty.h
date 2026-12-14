@@ -135,6 +135,12 @@ bool pty_exit_code(Pty *pty, uint32_t *code);
  * than the shell's. Used to ask before closing running work. Never blocks. */
 bool pty_has_child_processes(Pty *pty);
 
+/* IP-306: is process `pid` this pane's shell or one of its descendants?
+ * On Windows, whether it is in the shell's job object (ADR-005 jobs allow
+ * no breakaway); on POSIX, whether it is in the shell's session. Used to
+ * find which pane an IPC client runs in, never from a claimed id. */
+bool pty_owns_process(Pty *pty, uint32_t pid);
+
 /* Terminate remaining jobs, close the pseudoconsole, join its I/O threads,
  * and free everything. Safe on NULL. */
 void pty_close(Pty *pty);

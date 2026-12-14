@@ -364,6 +364,10 @@ bool term_screen_ref(Term *term, int x, uint64_t y, GhosttyGridRef *out_ref);
 size_t term_utf8_encode(uint32_t cp, char *out);
 char *term_screen_range_text(Term *term, uint64_t first_y, int first_x, uint64_t last_y,
                              size_t max_bytes);
+/* IP-306: what the user has typed at the current prompt (from the 133;B
+ * input start to the end of the screen), trimmed; NULL when the shell has
+ * no prompt open or does not report one. malloc'd. */
+char *term_current_input(Term *term, size_t max_bytes);
 
 /* Whether the viewport is following the active area (at the bottom). */
 bool term_viewport_at_bottom(Term *term);

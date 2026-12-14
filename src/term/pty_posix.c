@@ -1023,4 +1023,17 @@ bool pty_has_child_processes(Pty *pty)
     foreground = tcgetpgrp(pty->master);
     return foreground > 0 && foreground != pty->pid;
 }
+
+bool pty_owns_process(Pty *pty, uint32_t pid)
+{
+    pid_t session;
+
+    if (!pty || pty->pid <= 0 || !pid || pid > INT_MAX)
+        return false;
+    /* The shell leads its own session (setsid in the child), and kill on
+     * close works on the same session; a process that left it with its own
+     * setsid is no longer the pane's. */
+    session = getsid((pid_t)pid);
+    return session > 0 && session == pty->pid;
+}
 #endif
