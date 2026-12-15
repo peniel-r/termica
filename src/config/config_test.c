@@ -105,9 +105,67 @@ int config_test(void)
            "return cfg\n";
     config_check(reload_lua_string(&settings, &engine, text, &diff,
                                    error, sizeof error) &&
-                 settings.point_size == 11.0f && settings.ligatures &&
+                 settings.point_size == 11.0f &&
+                 settings.cell_height == 1.0f &&
+                 settings.cell_width == 1.0f &&
+                 settings.ligatures &&
                  settings.statusbar && !settings.top_bar,
                  "termica.config_builder() matches defaults", &failures);
+
+    /* Font cell_height / cell_width multipliers */
+    {
+        Settings cell_s = {};
+        LuaEngine *cell_eng = nullptr;
+        settings_default(&cell_s);
+        text = "return { font = { cell_height = 1.4, cell_width = 1.1 } }\n";
+        config_check(reload_lua_string(&cell_s, &cell_eng, text, &diff,
+                                       error, sizeof error) &&
+                     (diff & SETTINGS_DIFF_FONT) != 0 &&
+                     cell_s.cell_height > 1.39f && cell_s.cell_height < 1.41f &&
+                     cell_s.cell_width > 1.09f && cell_s.cell_width < 1.11f,
+                     "font.cell_height and font.cell_width parse and trigger FONT diff",
+                     &failures);
+        text = "return { font = { cell_height = 0.2 } }\n";
+        config_check(!reload_lua_string(&cell_s, &cell_eng, text, &diff,
+                                        error, sizeof error) &&
+                     cell_s.cell_height > 1.39f,
+                     "font.cell_height below 0.5 is rejected", &failures);
+        text = "return { font = { cell_height = 3.5 } }\n";
+        config_check(!reload_lua_string(&cell_s, &cell_eng, text, &diff,
+                                        error, sizeof error) &&
+                     cell_s.cell_height > 1.39f,
+                     "font.cell_height above 3.0 is rejected", &failures);
+        text = "return { font = { cell_width = '1.0' } }\n";
+        config_check(!reload_lua_string(&cell_s, &cell_eng, text, &diff,
+                                        error, sizeof error) &&
+                     cell_s.cell_width > 1.09f,
+                     "non-numeric font.cell_width is rejected", &failures);
+        text = "return { font = { rendering = 'standard' } }\n";
+        config_check(reload_lua_string(&cell_s, &cell_eng, text, &diff,
+                                       error, sizeof error) &&
+                     (diff & SETTINGS_DIFF_FONT) != 0 &&
+                     cell_s.font_rendering == SETTINGS_FONT_RENDERING_STANDARD,
+                     "font.rendering = 'standard' parses and triggers FONT diff",
+                     &failures);
+        text = "return { font = { rendering = 'hidpi' } }\n";
+        config_check(reload_lua_string(&cell_s, &cell_eng, text, &diff,
+                                       error, sizeof error) &&
+                     (diff & SETTINGS_DIFF_FONT) != 0 &&
+                     cell_s.font_rendering == SETTINGS_FONT_RENDERING_HIDPI,
+                     "font.rendering = 'hidpi' parses and triggers FONT diff",
+                     &failures);
+        text = "return { font = { rendering = 'oled' } }\n";
+        config_check(reload_lua_string(&cell_s, &cell_eng, text, &diff,
+                                       error, sizeof error) &&
+                     cell_s.font_rendering == SETTINGS_FONT_RENDERING_STANDARD,
+                     "font.rendering = 'oled' aliases standard", &failures);
+        text = "return { font = { rendering = 'subpixel_magic' } }\n";
+        config_check(!reload_lua_string(&cell_s, &cell_eng, text, &diff,
+                                        error, sizeof error) &&
+                     cell_s.font_rendering == SETTINGS_FONT_RENDERING_STANDARD,
+                     "unknown font.rendering is rejected", &failures);
+        lua_engine_destroy(cell_eng);
+    }
 
     /* Font ligatures */
     settings_default(&ligatures);

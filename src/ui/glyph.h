@@ -89,6 +89,18 @@ typedef struct GlyphClusterEntry {
 
 /* Shaped runs end up with glyph indices, not codepoints, so ligature and
  * contextual-alternate glyphs need their own cache keyed by face + index. */
+/* Text rendering modes:
+ * - STANDARD: unmodified FreeType grayscale alpha with light hinting.
+ * - GAMMA:    gamma-corrected alpha (gamma 1.8, theme-aware dark/light LUT)
+ *             with light hinting for crisper strokes on standard-DPI LCDs.
+ * - HIDPI:    unhinted FreeType outlines with unmodified grayscale alpha
+ *             for HiDPI (>=200%) and OLED displays. */
+typedef enum GlyphRenderMode {
+    GLYPH_RENDER_STANDARD = 0,
+    GLYPH_RENDER_GAMMA,
+    GLYPH_RENDER_HIDPI
+} GlyphRenderMode;
+
 #define GLYPH_SHAPED_BUCKETS 2048
 
 typedef struct ShapedGlyphEntry {
@@ -153,9 +165,18 @@ typedef struct Glyphs {
     TTF_Text *text_cluster;       /* one multi-cell cluster */
     ShapedGlyphEntry *shaped_cache;
 
-    /* One cell of the grid, from the font metrics. */
+    /* One cell of the grid, from the font metrics (optionally scaled). */
     int cell_width;
     int cell_height;
+    int natural_cell_width;
+    int natural_cell_height;
+    int glyph_offset_x;
+    int glyph_offset_y;
+
+    GlyphRenderMode render_mode;
+    bool            dark_bg;
+    bool            use_alpha_lut;
+    uint8_t         alpha_lut[256];
 } Glyphs;
 
 /* Resolve user fallback names + OS CJK/emoji fallbacks into file paths.
@@ -178,6 +199,16 @@ bool glyphs_open(Glyphs *glyphs, SDL_Renderer *renderer, const char *font_path,
 bool glyphs_open_statusbar(Glyphs *glyphs, SDL_Renderer *renderer,
                            const char *font_path, float point_size,
                            float display_scale);
+
+/* Scale cell_width and cell_height relative to the font's natural metrics
+ * (multipliers in 0.5..3.0; default 1.0) and centre glyphs inside the cell. */
+void glyphs_set_cell_scale(Glyphs *glyphs, float width_scale,
+                           float height_scale);
+
+/* Set the text rendering mode and whether the theme background is dark.
+ * Rebuilds the gamma LUT, updates font hinting and invalidates the atlas
+ * when the mode or background polarity changes. */
+void glyphs_set_rendering(Glyphs *glyphs, GlyphRenderMode mode, bool dark_bg);
 
 /* Free every texture and font. Safe on a zeroed struct. */
 void glyphs_close(Glyphs *glyphs);

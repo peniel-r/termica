@@ -2573,6 +2573,43 @@ static bool extract_font(lua_State *L, int table_idx, Settings *s,
                     return false;
                 }
                 s->point_size = (float)n;
+            } else if (strcmp(key, "cell_height") == 0) {
+                if (lua_type(L, -1) != LUA_TNUMBER) {
+                    set_error(err, cap, "invalid font.cell_height");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                double n = lua_tonumber(L, -1);
+                if (!isfinite(n) || n < 0.5 || n > 3.0) {
+                    set_error(err, cap, "invalid font.cell_height");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->cell_height = (float)n;
+            } else if (strcmp(key, "cell_width") == 0) {
+                if (lua_type(L, -1) != LUA_TNUMBER) {
+                    set_error(err, cap, "invalid font.cell_width");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                double n = lua_tonumber(L, -1);
+                if (!isfinite(n) || n < 0.5 || n > 3.0) {
+                    set_error(err, cap, "invalid font.cell_width");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->cell_width = (float)n;
+            } else if (strcmp(key, "rendering") == 0) {
+                const char *str = nullptr;
+                size_t len = 0;
+                SettingsFontRendering mode;
+                if (!read_strict_string(L, -1, &str, &len) ||
+                    !settings_parse_font_rendering(str, &mode)) {
+                    set_error(err, cap, "invalid font.rendering");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->font_rendering = mode;
             } else if (strcmp(key, "ligatures") == 0) {
                 if (lua_type(L, -1) != LUA_TBOOLEAN) {
                     set_error(err, cap, "invalid font.ligatures");

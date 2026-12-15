@@ -59,7 +59,7 @@ def write_table(lines, columns, rows):
 
 def settings_reference(settings, lua_engine, header):
     tables = {
-        'font': ['face', 'size', 'ligatures', 'fallback'],
+        'font': ['face', 'size', 'cell_height', 'cell_width', 'rendering', 'ligatures', 'fallback'],
         'window': ['opacity', 'corner_radius', 'backdrop', 'decoration', 'title_bar', 'tab_bar',
                    'pane_cards', 'pane_gap', 'pane_padding', 'pane_radius', 'panel_radius', 'statusbar', 'top_bar'],
         'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'program_status_notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines', 'ipc', 'ipc_path', 'copilot_host', 'copilot_poll_seconds', 'autosave', 'autosave_seconds', 'attach', 'record_input', 'command_blocks'],
@@ -88,6 +88,9 @@ def settings_reference(settings, lua_engine, header):
     notes = {
         'font.face': ('font', 'Empty uses the built-in font; otherwise an installed family or font file.'),
         'font.size': ('point_size', 'Number, greater than 0 and at most 200 points.'),
+        'font.cell_height': ('cell_height', 'Number from 0.5 to 3.0; multiplier applied to the font line height.'),
+        'font.cell_width': ('cell_width', 'Number from 0.5 to 3.0; multiplier applied to the font cell advance.'),
+        'font.rendering': ('font_rendering', '`gamma` (also `crisp`; gamma-corrected 1.8 alpha with light hinting for crisp standard-DPI LCD text), `standard` (also `classic`, `oled`; unmodified FreeType grayscale alpha with light hinting), or `hidpi` (also `hi-dpi`, `smooth`, `retina`; unhinted outlines with unmodified alpha for HiDPI/OLED displays).'),
         'font.ligatures': ('ligatures', "Boolean; shape adjacent ASCII cells so the font's programming ligatures render."),
         'font.fallback': (None, 'Array of up to SETTINGS_MAX_FALLBACKS nonempty font families or paths; then OS and Symbols Nerd Font fallback.'),
         'window.opacity': ('panel_opacity', 'Number from 0 to 1.'),
