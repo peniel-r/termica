@@ -2068,55 +2068,15 @@ static bool is_ligature_punct(unsigned char c)
              (c >= 'a' && c <= 'z'));
 }
 
-/* Programming font ligatures require adjacent operator/punctuation pairs
- * (e.g. ->, !=, ===, <=, //, ::) or a few known sequences like 0x / www.
- * Plain alphanumeric runs, paths and whitespace never form ligatures and can
- * bypass HarfBuzz shaping for direct O(1) ASCII atlas blits. */
-static bool run_needs_shaping(const char *text, size_t length)
+/* Shape one ligature-eligible span through HarfBuzz and draw its glyphs
+ * anchored to the terminal cell grid. */
+static bool shape_span(Glyphs *glyphs, TTF_Font *font, const char *text,
+                       size_t length, float x, float y, bool bold,
+                       SDL_Color color)
 {
-    size_t i;
-
-    if (length < 2)
-        return false;
-    for (i = 0; i + 1 < length; i++) {
-        unsigned char a = (unsigned char)text[i];
-        unsigned char b = (unsigned char)text[i + 1];
-
-        if (is_ligature_punct(a) && is_ligature_punct(b))
-            return true;
-        if ((a == '0' && (b == 'x' || b == 'X')) ||
-            (a == 'w' && b == 'w'))
-            return true;
-    }
-    return false;
-}
-
-bool glyphs_draw_run(Glyphs *glyphs, const char *text, size_t length,
-                     float x, float y, bool bold, bool italic,
-                     SDL_Color color)
-{
-    TTF_Font *font;
     TTF_TextData *data;
     int i;
 
-    if (!glyphs || !glyphs->text_scratch || !glyphs->text_cluster || !text ||
-        length == 0)
-        return false;
-    if (!run_needs_shaping(text, length)) {
-        size_t j;
-
-        for (j = 0; j < length; j++) {
-            if (text[j] == ' ')
-                continue;
-            glyphs_draw_text(glyphs, &text[j], 1,
-                             x + (float)j * (float)glyphs->cell_width, y,
-                             bold, italic, color);
-        }
-        return true;
-    }
-    font = font_for_slot(glyphs, style_slot(glyphs, bold, italic));
-    if (!font)
-        return false;
     if (!TTF_SetTextFont(glyphs->text_scratch, font) ||
         !TTF_SetTextString(glyphs->text_scratch, text, length) ||
         !TTF_UpdateText(glyphs->text_scratch))
@@ -2285,6 +2245,85 @@ bool glyphs_draw_run(Glyphs *glyphs, const char *text, size_t length,
             previous_offset = op->text_offset;
             i = next - 1;
         }
+    }
+    return true;
+}
+
+/* Programming font ligatures require adjacent operator/punctuation pairs
+ * (e.g. ->, !=, ===, <=, //, ::) or a few known sequences like 0x / www.
+ * Shape only those contiguous spans through HarfBuzz and draw all surrounding
+ * plain cells via glyphs_draw_text so alphanumeric text never shifts when a
+ * cursor or style change splits a run. */
+bool glyphs_draw_run(Glyphs *glyphs, const char *text, size_t length,
+                     float x, float y, bool bold, bool italic,
+                     SDL_Color color)
+{
+    TTF_Font *font;
+    size_t pos = 0;
+
+    if (!glyphs || !glyphs->text_scratch || !glyphs->text_cluster || !text ||
+        length == 0)
+        return false;
+    font = font_for_slot(glyphs, style_slot(glyphs, bold, italic));
+    if (!font)
+        return false;
+
+    while (pos < length) {
+        size_t span_end = pos;
+
+        if (is_ligature_punct((unsigned char)text[pos])) {
+            while (span_end < length &&
+                   is_ligature_punct((unsigned char)text[span_end]))
+                span_end++;
+            if (span_end - pos >= 2) {
+                if (!shape_span(glyphs, font, text + pos, span_end - pos,
+                                x + (float)pos * (float)glyphs->cell_width, y,
+                                bold, color)) {
+                    size_t j;
+                    for (j = pos; j < span_end; j++)
+                        glyphs_draw_text(glyphs, &text[j], 1,
+                                         x + (float)j * (float)glyphs->cell_width,
+                                         y, bold, italic, color);
+                }
+                pos = span_end;
+                continue;
+            }
+        } else if (text[pos] == '0' && pos + 1 < length &&
+                   (text[pos + 1] == 'x' || text[pos + 1] == 'X')) {
+            if (!shape_span(glyphs, font, text + pos, 2,
+                            x + (float)pos * (float)glyphs->cell_width, y,
+                            bold, color)) {
+                glyphs_draw_text(glyphs, &text[pos], 1,
+                                 x + (float)pos * (float)glyphs->cell_width,
+                                 y, bold, italic, color);
+                glyphs_draw_text(glyphs, &text[pos + 1], 1,
+                                 x + (float)(pos + 1) * (float)glyphs->cell_width,
+                                 y, bold, italic, color);
+            }
+            pos += 2;
+            continue;
+        } else if (text[pos] == 'w' && pos + 1 < length &&
+                   text[pos + 1] == 'w') {
+            while (span_end < length && text[span_end] == 'w')
+                span_end++;
+            if (!shape_span(glyphs, font, text + pos, span_end - pos,
+                            x + (float)pos * (float)glyphs->cell_width, y,
+                            bold, color)) {
+                size_t j;
+                for (j = pos; j < span_end; j++)
+                    glyphs_draw_text(glyphs, &text[j], 1,
+                                     x + (float)j * (float)glyphs->cell_width,
+                                     y, bold, italic, color);
+            }
+            pos = span_end;
+            continue;
+        }
+
+        if (text[pos] != ' ')
+            glyphs_draw_text(glyphs, &text[pos], 1,
+                             x + (float)pos * (float)glyphs->cell_width, y,
+                             bold, italic, color);
+        pos++;
     }
     return true;
 }

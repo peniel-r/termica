@@ -1178,11 +1178,34 @@ int glyph_atlas_selftest(void)
                   TTF_GetFontHinting(gamma_g.regular) == TTF_HINTING_NONE,
                   "hidpi rendering disables alpha LUT and sets TTF_HINTING_NONE");
 
-            glyphs_set_rendering(&gamma_g, GLYPH_RENDER_STANDARD, true);
-            check(!gamma_g.use_alpha_lut &&
-                  TTF_GetFontHinting(gamma_g.regular) == TTF_HINTING_LIGHT,
-                  "standard rendering restores light hinting and unmodified alpha");
-            glyphs_close(&gamma_g);
+        glyphs_set_rendering(&gamma_g, GLYPH_RENDER_STANDARD, true);
+        check(!gamma_g.use_alpha_lut &&
+              TTF_GetFontHinting(gamma_g.regular) == TTF_HINTING_LIGHT,
+              "standard rendering restores light hinting and unmodified alpha");
+
+        /* Splitting a path run after ':\' (e.g. moving a cursor across it)
+         * must render identical pixels to the unsplit run. */
+        {
+            const char path_str[] = "C:\\Users\\helix";
+            SDL_Surface *whole = run_snapshot(&gamma_g, frame, path_str,
+                                              sizeof path_str - 1, false, false,
+                                              white);
+            SDL_Surface *split = NULL;
+
+            clear_frame(gamma_g.renderer);
+            glyphs_draw_run(&gamma_g, path_str, 6, 8.0f, 8.0f, false, false,
+                            white);
+            glyphs_draw_run(&gamma_g, path_str + 6, sizeof path_str - 1 - 6,
+                            8.0f + 6.0f * (float)gamma_g.cell_width, 8.0f,
+                            false, false, white);
+            SDL_RenderPresent(gamma_g.renderer);
+            split = SDL_DuplicateSurface(frame);
+            check(whole && split && same_pixels(whole, split),
+                  "splitting a run containing :\\ produces identical pixels");
+            SDL_DestroySurface(whole);
+            SDL_DestroySurface(split);
+        }
+        glyphs_close(&gamma_g);
         }
     }
 

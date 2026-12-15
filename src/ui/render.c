@@ -424,16 +424,22 @@ typedef struct TextRun {
     char      text[TEXT_RUN_BYTES];
     int       length;
     int       column;
+    int       cursor_index;
     CellStyle style;
     bool      hyperlink;
 } TextRun;
 
 /* Only plain narrow ASCII leaves the per-cell path: fallbacks, wide cells,
- * combining clusters and the cursor need their own drawing rules. */
-static bool run_can_hold(const Glyphs *glyphs, const CellPaint *cell,
-                         const CellStyle *style)
+ * combining clusters and block cursors (which invert the glyph colour) need
+ * their own drawing rules. Non-block cursors (underline, bar, hollow) are
+ * drawn over the run without splitting it. */
+static bool run_can_hold(const FrameContext *frame, const Glyphs *glyphs,
+                         const CellPaint *cell, const CellStyle *style)
 {
-    return !cell->wide && !cell->at_cursor && !style->hidden &&
+    bool block_cursor = cell->at_cursor &&
+                        frame->cursor_style == GHOSTTY_CURSOR_STYLE_BLOCK;
+
+    return !cell->wide && !block_cursor && !style->hidden &&
            cell->text_length == 1 &&
            glyphs_can_join_run(glyphs, (const char *)cell->text,
                                cell->text_length, style->bold, style->italic);
@@ -498,6 +504,15 @@ static void run_flush(const FrameContext *frame, const TextRun *run,
             chrome_fill_rect(app->renderer, cell_x_pos, y, width, 1.0f,
                              run->style.decoration);
     }
+    if (run->cursor_index >= 0 && run->cursor_index < run->length) {
+        CellPaint cursor_cell;
+
+        memset(&cursor_cell, 0, sizeof cursor_cell);
+        cursor_cell.column = run->column + run->cursor_index;
+        cursor_cell.row = row_position;
+        cursor_cell.at_cursor = true;
+        draw_cell_cursor(frame, &cursor_cell, &run->style);
+    }
 }
 
 /* Paint one row with the same cell order as the direct renderer. */
@@ -557,7 +572,7 @@ static void paint_row(FrameContext *frame, Session *session, int row_position,
 
             resolve_cell_style(frame, &cell, &style);
             can_hold = app->settings.ligatures &&
-                       run_can_hold(&app->glyphs, &cell, &style);
+                       run_can_hold(frame, &app->glyphs, &cell, &style);
             if (run_active &&
                 (run.length >= TEXT_RUN_BYTES || !can_hold ||
                  !run_matches(&run, &cell, &style))) {
@@ -567,11 +582,14 @@ static void paint_row(FrameContext *frame, Session *session, int row_position,
             if (can_hold) {
                 if (!run_active) {
                     run.column = column;
+                    run.cursor_index = -1;
                     run.style = style;
                     run.hyperlink = cell.hyperlink;
                     run.length = 0;
                     run_active = true;
                 }
+                if (cell.at_cursor)
+                    run.cursor_index = run.length;
                 run.text[run.length++] = (char)cell.text[0];
             } else {
                 draw_cell_glyph(frame, &cell, &style, false);
