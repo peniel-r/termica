@@ -8,6 +8,7 @@
 #include "lua_engine.h"
 
 #include "app.h"
+#include "approvals_ui.h"
 #include "appearance.h"
 #include "chrome.h"
 #include "colors.h"
@@ -303,6 +304,14 @@ static bool parse_hook_name(const char *name, enum LuaHookKind *out)
         *out = LUA_HOOK_COMMAND_FINISHED;
         return true;
     }
+    if (strcmp(name, "approval-requested") == 0) {
+        *out = LUA_HOOK_APPROVAL_REQUESTED;
+        return true;
+    }
+    if (strcmp(name, "approval-decided") == 0) {
+        *out = LUA_HOOK_APPROVAL_DECIDED;
+        return true;
+    }
     return false;
 }
 
@@ -555,6 +564,71 @@ static int l_termica_cycle_theme(lua_State *L)
     app_cycle_theme(app, delta);
     termica_runtime_refresh(app);
     lua_pushstring(L, app->settings.colors.scheme_name);
+    return 1;
+}
+
+/* termica.agent_ledger(query, limit): ledger entries newest first. The
+ * query takes the palette's filters (agent:, state:, risk:, tab:, cwd:). */
+static int l_termica_agent_ledger(lua_State *L)
+{
+    App *app = require_engine_app(L);
+    const char *query = luaL_optstring(L, 1, "");
+    lua_Integer limit = luaL_optinteger(L, 2, 50);
+    const AgentLedgerEntry **found;
+    int n;
+
+    if (limit < 1)
+        limit = 1;
+    if (limit > AGENT_LEDGER_MEMORY_MAX)
+        limit = AGENT_LEDGER_MEMORY_MAX;
+    found = (const AgentLedgerEntry **)malloc((size_t)limit * sizeof *found);
+    if (!found)
+        return luaL_error(L, "out of memory");
+    n = approvals_ui_ledger_search(app, query, found, (int)limit);
+    lua_createtable(L, n, 0);
+    for (int i = 0; i < n; i++) {
+        const AgentLedgerEntry *e = found[i];
+
+        lua_createtable(L, 0, 16);
+        lua_pushstring(L, e->id);
+        lua_setfield(L, -2, "id");
+        lua_pushinteger(L, (lua_Integer)e->created_ms);
+        lua_setfield(L, -2, "created_ms");
+        lua_pushinteger(L, (lua_Integer)e->decided_ms);
+        lua_setfield(L, -2, "decided_ms");
+        lua_pushstring(L, e->kind);
+        lua_setfield(L, -2, "kind");
+        lua_pushstring(L, e->source);
+        lua_setfield(L, -2, "source");
+        lua_pushstring(L, e->agent);
+        lua_setfield(L, -2, "agent");
+        lua_pushinteger(L, (lua_Integer)e->origin_tab);
+        lua_setfield(L, -2, "origin_tab");
+        lua_pushinteger(L, (lua_Integer)e->target_tab);
+        lua_setfield(L, -2, "target_tab");
+        lua_pushstring(L, e->cwd);
+        lua_setfield(L, -2, "cwd");
+        lua_pushstring(L, e->command);   /* already masked */
+        lua_setfield(L, -2, "command");
+        lua_pushstring(L, e->reason);
+        lua_setfield(L, -2, "reason");
+        lua_pushstring(L, command_risk_level_name(e->risk.level));
+        lua_setfield(L, -2, "risk");
+        lua_pushstring(L, agent_ledger_state_name(e->state));
+        lua_setfield(L, -2, "state");
+        lua_pushstring(L, e->decided_by);
+        lua_setfield(L, -2, "decided_by");
+        if (e->has_exit) {
+            lua_pushinteger(L, e->exit_code);
+            lua_setfield(L, -2, "exit_code");
+        }
+        if (e->has_duration) {
+            lua_pushinteger(L, (lua_Integer)e->duration_ms);
+            lua_setfield(L, -2, "duration_ms");
+        }
+        lua_rawseti(L, -2, i + 1);
+    }
+    free(found);
     return 1;
 }
 
@@ -1700,6 +1774,7 @@ static int luaopen_termica(lua_State *L)
         { "get_appearance",                 l_termica_get_appearance },
         { "cycle_theme",                    l_termica_cycle_theme },
         { "toggle_tab_bar",                 l_termica_toggle_tab_bar },
+        { "agent_ledger",                   l_termica_agent_ledger },
         { nullptr, nullptr }
     };
 
@@ -2052,6 +2127,58 @@ static int l_win_pending_attention(lua_State *L)
         lua_pushinteger(L, (lua_Integer)items[i].waited_ms);
         lua_setfield(L, -2, "waited_ms");
         lua_rawseti(L, -2, ++n);
+    }
+    return 1;
+}
+
+/* IP-306: a request as Lua sees it. Times are wall clock ms. */
+static void push_approval(lua_State *L, const ApprovalRequest *r)
+{
+    SDL_Time now = 0;
+    int64_t offset;
+
+    (void)SDL_GetCurrentTime(&now);
+    offset = (int64_t)(now / 1000000) - (int64_t)SDL_GetTicks();
+    lua_createtable(L, 0, 12);
+    lua_pushinteger(L, (lua_Integer)r->id);
+    lua_setfield(L, -2, "id");
+    lua_pushstring(L, approvals_kind_name(r->kind));
+    lua_setfield(L, -2, "kind");
+    lua_pushstring(L, approvals_source_name(r->source));
+    lua_setfield(L, -2, "source");
+    lua_pushstring(L, r->agent);
+    lua_setfield(L, -2, "agent");
+    lua_pushinteger(L, (lua_Integer)r->origin_tab);
+    lua_setfield(L, -2, "origin_tab");
+    lua_pushinteger(L, (lua_Integer)r->target_tab);
+    lua_setfield(L, -2, "target_tab");
+    lua_pushstring(L, r->cwd);
+    lua_setfield(L, -2, "cwd");
+    lua_pushlstring(L, r->command, r->command_len);
+    lua_setfield(L, -2, "command");
+    lua_pushstring(L, command_risk_level_name(r->risk.level));
+    lua_setfield(L, -2, "risk");
+    lua_pushinteger(L, (lua_Integer)((int64_t)r->created_ms + offset));
+    lua_setfield(L, -2, "created_ms");
+    lua_pushstring(L, approvals_state_name(r->state));
+    lua_setfield(L, -2, "state");
+    lua_pushstring(L, approvals_decided_by_name(r->decided_by));
+    lua_setfield(L, -2, "decided_by");
+}
+
+/* window:approval_queue(): pending requests, oldest first. Read only: no
+ * Lua function decides (ADR-029). */
+static int l_win_approval_queue(lua_State *L)
+{
+    LuaWindowProxy *p = check_window_proxy(L, 1);
+    App *app = require_live_app(L, p);
+    const ApprovalRequest *items[APPROVALS_PENDING_MAX];
+    int count = approvals_ui_pending_requests(app, items, APPROVALS_PENDING_MAX);
+
+    lua_createtable(L, count, 0);
+    for (int i = 0; i < count; i++) {
+        push_approval(L, items[i]);
+        lua_rawseti(L, -2, i + 1);
     }
     return 1;
 }
@@ -2474,6 +2601,7 @@ static void register_proxy_metatables(lua_State *L)
         { "focus_tab_by_id",  l_win_focus_tab_by_id },
         { "get_tabs",         l_win_get_tabs },
         { "pending_attention", l_win_pending_attention },
+        { "approval_queue",   l_win_approval_queue },
         { "send_text_to_tab", l_win_send_text_to_tab },
         { "next_tab",         l_win_next_tab },
         { "prev_tab",         l_win_prev_tab },
@@ -4515,6 +4643,41 @@ void lua_engine_emit_command_finished(LuaEngine *engine, App *app, Session *sess
         toast_show(TOAST_WARNING, "Lua command-finished failed; disabled until reload");
         lua_pop(L, 1);
         lua_engine_disable_hook(engine, LUA_HOOK_COMMAND_FINISHED);
+    }
+}
+
+void lua_engine_emit_approval(LuaEngine *engine, App *app, bool decided,
+                              const ApprovalRequest *request)
+{
+    enum LuaHookKind kind = decided ? LUA_HOOK_APPROVAL_DECIDED : LUA_HOOK_APPROVAL_REQUESTED;
+    const char *name = decided ? "approval-decided" : "approval-requested";
+
+    if (!lua_engine_has_hook(engine, kind) || !request)
+        return;
+
+    lua_State *L = engine->L;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, engine->hook_refs[kind]);
+    if (lua_type(L, -1) != LUA_TFUNCTION) {
+        lua_pop(L, 1);
+        return;
+    }
+
+    LuaWindowProxy *win = push_window_proxy(L, app, engine);
+    push_approval(L, request);
+
+    begin_budget(engine, LUA_HOOK_BUDGET_NS);
+    int status = lua_engine_pcall_anchored(L, 2, 0);
+    end_budget(engine);
+
+    win->alive = false;
+    if (status != LUA_OK) {
+        const char *err = lua_tostring(L, -1);
+        char message[96];
+        fprintf(stderr, "lua %s: %s\n", name, err ? err : "error");
+        snprintf(message, sizeof message, "Lua %s failed; disabled until reload", name);
+        toast_show(TOAST_WARNING, message);
+        lua_pop(L, 1);
+        lua_engine_disable_hook(engine, kind);
     }
 }
 

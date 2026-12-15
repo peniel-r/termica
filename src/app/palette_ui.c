@@ -5,6 +5,7 @@
  */
 #include "palette_ui.h"
 
+#include "approvals_ui.h"
 #include "chrome.h"
 #include "input.h"
 #include "keys.h"
@@ -254,6 +255,9 @@ void palette_ui_open(App *app, const char *query)
     add_themes(p);
     app->palette_prompt = 0;
     app->palette_inbox = false;
+    app->palette_approvals = false;
+    app->palette_ledger = false;
+    p->keep_order = false;
     if (s) {
         s->search.open = false;
         session_clear_composing(s);
@@ -268,6 +272,9 @@ void palette_ui_close(App *app)
     app->palette.open = false;
     app->palette_prompt = 0;
     app->palette_inbox = false;
+    app->palette_approvals = false;
+    app->palette_ledger = false;
+    app->palette.keep_order = false;
     app->tab_ui.prompt_save = false;
     app->needs_redraw = true;
 }
@@ -295,7 +302,8 @@ static void run_entry(App *app, const PaletteEntry *chosen)
     PaletteEntry entry = *chosen;   /* the list is rebuilt below */
     char error[256] = "";
 
-    if (entry.kind != PALETTE_NOTIFICATION)
+    if (entry.kind != PALETTE_NOTIFICATION && entry.kind != PALETTE_APPROVAL &&
+        entry.kind != PALETTE_LEDGER)
         palette_touch(&app->palette, entry.key);
     palette_ui_close(app);
     switch (entry.kind) {
@@ -354,6 +362,12 @@ static void run_entry(App *app, const PaletteEntry *chosen)
     case PALETTE_NOTIFICATION:
         (void)inbox_ui_jump(app, (uint32_t)entry.value);
         break;
+    case PALETTE_APPROVAL:
+        approvals_ui_queue_pick(app, entry.value);
+        break;
+    case PALETTE_LEDGER:
+        approvals_ui_ledger_pick(app, entry.key);
+        break;
     default:
         break;
     }
@@ -372,6 +386,7 @@ void palette_ui_text(App *app, const char *text)
             filtered[n++] = text[i];
     filtered[n] = '\0';
     palette_insert(&app->palette, filtered);
+    approvals_ui_ledger_query(app);   /* IP-306: the ledger filters itself */
     app->needs_redraw = true;
 }
 
@@ -379,6 +394,7 @@ bool palette_ui_key(App *app, const SDL_KeyboardEvent *event)
 {
     Palette *p = &app->palette;
     bool ctrl = (event->mod & SDL_KMOD_CTRL) != 0;
+    size_t length_before = p->length;
 
     switch (event->key) {
     case SDLK_ESCAPE:
@@ -430,6 +446,24 @@ bool palette_ui_key(App *app, const SDL_KeyboardEvent *event)
         if (app->palette_inbox && ctrl && (event->mod & SDL_KMOD_SHIFT))
             palette_ui_close(app);
         break;
+    case SDLK_J:
+        /* IP-306: so does the approval queue's (Ctrl+Shift+J). */
+        if (app->palette_approvals && ctrl && (event->mod & SDL_KMOD_SHIFT))
+            palette_ui_close(app);
+        break;
+    case SDLK_G:
+        /* IP-306: Ctrl+G goes to a ledger entry's tab. */
+        if (app->palette_ledger && ctrl && palette_selected(p)) {
+            char key[PALETTE_KEY_MAX];
+            snprintf(key, sizeof key, "%s", palette_selected(p)->key);
+            approvals_ui_ledger_goto(app, key);
+        }
+        break;
+    case SDLK_S:
+        /* IP-306: Ctrl+S exports what the ledger search shows. */
+        if (app->palette_ledger && ctrl)
+            approvals_ui_export_ledger(app);
+        break;
     case SDLK_N: if (ctrl) palette_move(p, 1); break;
     case SDLK_P:
         /* Ctrl+P moves up; the palette chord itself (Ctrl+Shift+P) closes. */
@@ -441,6 +475,8 @@ bool palette_ui_key(App *app, const SDL_KeyboardEvent *event)
     default:
         break;
     }
+    if (app->palette.open && p->length != length_before)
+        approvals_ui_ledger_query(app);
     app->needs_redraw = true;
     return true;
 }
@@ -588,6 +624,15 @@ void palette_ui_draw(App *app)
         draw_text(app, hint, (size_t)SDL_clamp(n, 0, (int)sizeof hint - 1), x + cw, y, dim,
                   nullptr, 0, dim);
     }
+    else if (!p->length && app->palette_approvals) {
+        static const char hint[] = "Enter open the request or go to the pane  Esc close";
+        draw_text(app, hint, sizeof hint - 1, x + cw, y, dim, nullptr, 0, dim);
+    }
+    else if (!p->length && app->palette_ledger) {
+        static const char hint[] =
+            "agent: state: risk: tab: cwd:  Enter view  Ctrl+G go to tab  Ctrl+S export";
+        draw_text(app, hint, sizeof hint - 1, x + cw, y, dim, nullptr, 0, dim);
+    }
     else if (!p->length)
         draw_text(app, "Type a command  > actions  # themes  @ tabs  / folders", 54,
                   x + cw, y, dim, nullptr, 0, dim);
@@ -613,6 +658,12 @@ void palette_ui_draw(App *app)
     else if (p->result_count == 0 && app->palette_inbox && !p->length)
         draw_text(app, "No notifications", 16, (float)clip.x, g.list_y + 2.0f * app->display_scale,
                   dim, nullptr, 0, dim);
+    else if (p->result_count == 0 && app->palette_approvals && !p->length)
+        draw_text(app, "Nothing is waiting for approval", 31, (float)clip.x,
+                  g.list_y + 2.0f * app->display_scale, dim, nullptr, 0, dim);
+    else if (p->result_count == 0 && app->palette_ledger && !p->length)
+        draw_text(app, "No agent runs recorded yet", 26, (float)clip.x,
+                  g.list_y + 2.0f * app->display_scale, dim, nullptr, 0, dim);
     else if (p->result_count == 0)
         draw_text(app, "No matches", 10, (float)clip.x, g.list_y + 2.0f * app->display_scale,
                   dim, nullptr, 0, dim);

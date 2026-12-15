@@ -84,7 +84,8 @@ enum {
     APP_EVENT_GLASS      = 10,
     APP_EVENT_FS         = 11,
     APP_EVENT_NOTIFY_CLICK = 12,  /* data1: the notification's tag (IP-108) */
-    APP_EVENT_PATH_PROBE   = 13   /* data1: a finished path check (IP-104)  */
+    APP_EVENT_PATH_PROBE   = 13,  /* data1: a finished path check (IP-104)  */
+    APP_EVENT_APPROVALS    = 14   /* the approval queue's timer (IP-306)    */
 };
 
 /* IP-108: a desktop notification termica showed, and the pane it names. */
@@ -150,6 +151,9 @@ typedef struct App {
     AutosaveState    autosave;             /* IP-204 layout autosave      */
     int              palette_prompt;       /* IP-202: the palette asks for text */
     bool             palette_inbox;        /* IP-203: the palette shows the inbox */
+    bool             palette_approvals;    /* IP-306: ...the approval queue */
+    bool             palette_ledger;       /* IP-306: ...the agent run ledger */
+    struct ApprovalsUi *approvals;         /* IP-306 approval queue       */
     Inbox            inbox;                /* IP-203 notification inbox   */
     Recording        recording;            /* IP-205 asciinema recording  */
     uint32_t         snapshot_pane;        /* IP-205: capture this pane next frame */
@@ -337,6 +341,9 @@ bool app_tab_progress(const App *app, int index, GhosttyTerminalProgressState *s
 bool app_take_program_status(App *app, Pane *pane, uint32_t pane_id,
                              bool window_focused, uint8_t *reasons);
 bool app_next_attention(App *app);
+/* IP-306: raise attention reasons on a pane (cleared at once when the user
+ * is looking at it). */
+void app_raise_attention(App *app, Pane *pane, uint8_t reasons);
 /* IP-108: whether the window has input focus (automation may force it). */
 bool app_window_focused(const App *app);
 /* IP-108: show a desktop notification for a pane and remember it, so a

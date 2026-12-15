@@ -12,6 +12,7 @@
 #include "lua_render.h"
 #include "style.h"
 #include "toast.h"
+#include "approvals_ui.h"
 #include "ui_render.h"
 
 #include <limits.h>
@@ -1392,6 +1393,7 @@ void render_frame(App *app)
     chrome_draw_search(app);
     copy_mode_draw(app);
     hints_draw(app);
+    approvals_ui_draw(app);
     palette_ui_draw(app);
     tab_ui_draw(app);
     toast_render(app);

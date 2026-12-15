@@ -51,6 +51,7 @@
 #include "font_lookup.h"
 #include "input.h"
 #include "palette_ui.h"
+#include "approvals_ui.h"
 #include "pathlink_open.h"
 #include "image.h"
 #include "lua_engine.h"
@@ -325,6 +326,8 @@ bool app_set_session_user_var(App *app, Session *s, const char *key, const char 
 static void release_pane(Pane *pane, void *ctx)
 {
     (void)ctx;
+    /* IP-306: whatever closed it, its pending requests are cancelled. */
+    approvals_ui_pane_released(pane->id);
     if (!pane->session)
         return;
     session_free(pane->session);
@@ -409,6 +412,7 @@ static void focus_changed(App *app)
     refresh_git_for_active(app);
     project_ui_workspace_changed(app);
     lua_engine_emit_pane_focus_changed(app->lua, app, s);
+    approvals_ui_focus_changed(app);
 }
 
 static void send_mux_layout(App *app);
@@ -2138,6 +2142,8 @@ static void dispatch_event(App *app, const SDL_Event *event)
             app->needs_redraw = true;
         } else if (event->user.code == APP_EVENT_IPC) {
             ipc_pump(app->ipc, app);
+        } else if (event->user.code == APP_EVENT_APPROVALS) {
+            approvals_ui_tick(app);
         } else if (event->user.code == APP_EVENT_GLASS) {
             if (glass_tick(&app->glass, app->window,
                            app->backdrop != WINDOW_BACKDROP_PANEL,
@@ -2330,6 +2336,12 @@ static void update_attention(App *app, Pane *pane, uint8_t reasons,
         if (chrome_tab_strip_visible(app))
             app->needs_redraw = true;
     }
+}
+
+void app_raise_attention(App *app, Pane *pane, uint8_t reasons)
+{
+    if (pane && pane->session)
+        update_attention(app, pane, reasons, app_window_focused(app));
 }
 
 uint8_t app_tab_attention(const App *app, int index)
@@ -2630,6 +2642,11 @@ bool app_take_program_status(App *app, Pane *pane, uint32_t pane_id,
                 summary[0] = '\0';
             inbox_ui_record(app, pane, blocked ? INBOX_BLOCKED : INBOX_FAILED,
                             blocked ? "Blocked" : "Failed", summary, watched);
+            /* IP-306: a program that waits in its pane goes in the ledger. */
+            int top = program_status_top(ps);
+            if (blocked && top >= 0)
+                approvals_ui_observed(app, pane, program_status_app(ps, top),
+                                      ps->records[top].message);
         }
         if (raised & PROGRAM_STATUS_RAISED(PROGRAM_STATUS_BLOCKED))
             *reasons |= ATTENTION_BLOCKED;
@@ -2744,6 +2761,9 @@ static bool sync_session_and_git(App *app)
             }
             app->needs_redraw = true;
         }
+        /* IP-306: a command termica typed for an agent gets its block. */
+        if (layout_find_pane(&app->layout, ids[i]))
+            approvals_ui_pane_output(app, layout_find_pane(&app->layout, ids[i]));
         if (s->term.bell_rang) {
             if (s != active_before) {
                 /* Consumed now: flashing later, when the pane is next
@@ -3082,6 +3102,7 @@ int main(int argc, char **argv)
         statusbar_busy_frames(app.busy_frames, STATUSBAR_MAX_FRAMES);
     sync_cava(&app);
     app.resource_startup_directory = SDL_GetCurrentDirectory();
+    approvals_ui_init(&app);
     sync_ipc(&app);
     sync_copilot_poll(&app);
 
@@ -3296,6 +3317,8 @@ cleanup:
     config_watch_stop(watch);
     ipc_stop(app.ipc);
     app.ipc = NULL;
+    /* Pending requests are cancelled and the ledger written out. */
+    approvals_ui_shutdown(&app);
     mux_client_detach(app.mux);
     app.mux = NULL;
     copilot_poll_stop(app.copilot_poll);

@@ -249,6 +249,13 @@ void palette_filter(Palette *p)
     p->scroll = 0;
     if (p->count == 0)
         return;
+    if (p->keep_order) {
+        /* The caller filtered already (IP-306 ledger search). */
+        for (int i = 0; i < p->count; i++)
+            p->results[i] = i;
+        p->result_count = p->count;
+        return;
+    }
     scored = (Scored *)malloc((size_t)p->count * sizeof *scored);
     if (!scored)
         return;

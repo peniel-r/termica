@@ -30,6 +30,8 @@ enum LuaHookKind : uint8_t {
     LUA_HOOK_PANE_CWD_CHANGED,
     LUA_HOOK_PROGRAM_STATUS_CHANGED,
     LUA_HOOK_COMMAND_FINISHED,
+    LUA_HOOK_APPROVAL_REQUESTED,   /* IP-306 */
+    LUA_HOOK_APPROVAL_DECIDED,
     LUA_HOOK_COUNT
 };
 
@@ -129,6 +131,11 @@ void lua_engine_emit_pane_focus_changed(LuaEngine *engine, App *app,
 /* IP-102: invoke `command-finished` with (window, pane, block). */
 void lua_engine_emit_command_finished(LuaEngine *engine, App *app, Session *session,
                                       const Block *block);
+/* IP-306: `approval-requested` (decided false) or `approval-decided` with
+ * (window, request). */
+struct ApprovalRequest;
+void lua_engine_emit_approval(LuaEngine *engine, App *app, bool decided,
+                              const struct ApprovalRequest *request);
 
 /* Invoke `pane-cwd-changed` hook with (window, pane, cwd). */
 /* IP-101: once per pane per output batch when its OSC 7501 records changed;

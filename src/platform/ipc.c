@@ -5,9 +5,13 @@
  * Strict C23.
  */
 
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE   /* struct ucred, for the client's pid (IP-306) */
+#endif
 #include "ipc.h"
 
 #include "app.h"
+#include "approvals_ui.h"
 #include "desktop_signal.h"
 #include "diagnostics.h"
 #include "lua_engine.h"
@@ -38,6 +42,9 @@
 #include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
+#endif
+#if defined(__APPLE__)
+#include <sys/ucred.h>
 #endif
 
 #define IPC_MAX_REQUEST_BYTES  (64u * 1024u)
@@ -163,6 +170,7 @@ bool ipc_discover_path(char *out, size_t cap)
 typedef struct IpcJob {
     const char    *request;
     size_t         request_len;
+    uint32_t       client_pid;    /* the connecting process (IP-306); 0 unknown */
     char          *response;
     bool           done;
     struct IpcJob *next;
@@ -239,8 +247,75 @@ static char *make_ipc_error(const char *id_raw, size_t id_len, const char *msg)
     return b.data;
 }
 
+/* IP-306: who is asking. `replay` carries out a request the user approved,
+ * against the tab pinned when it was asked. */
+typedef struct IpcCall {
+    uint32_t pid;
+    bool     replay;
+    uint64_t pinned_tab;
+} IpcCall;
+
+static ApprovalSource call_source(const char *params, size_t plen)
+{
+    char via[16] = "";
+
+    /* Only a label for the ledger; a client can claim either. */
+    if (json_get_string(params, plen, "via", via, sizeof via, nullptr) &&
+        strcmp(via, "mcp") == 0)
+        return APPROVAL_SOURCE_MCP;
+    return APPROVAL_SOURCE_IPC;
+}
+
+/* A string field, decoded into a fresh buffer; nullptr when absent. */
+static char *decode_field(const char *params, size_t plen, const char *name, size_t *out_len)
+{
+    const char *v = nullptr;
+    size_t vlen = 0;
+    size_t n = 0;
+    char *text;
+
+    if (!json_find_field(params, plen, name, &v, &vlen) || vlen < 2u || v[0] != '"')
+        return nullptr;
+    text = (char *)malloc(vlen + 1u);
+    if (!text)
+        return nullptr;
+    if (!json_decode_string(v, vlen, text, vlen + 1u, &n)) {
+        free(text);
+        return nullptr;
+    }
+    if (out_len)
+        *out_len = n;
+    return text;
+}
+
+/* argv as one line for the card and the ledger: arguments with spaces or
+ * quotes are quoted. */
+static void join_argv(JsonBuf *out, const char *const *argv, int argc)
+{
+    for (int i = 0; i < argc; i++) {
+        bool quote = !argv[i][0] || strpbrk(argv[i], " \t\"'") != nullptr;
+
+        if (i)
+            jbuf_append_ch(out, ' ');
+        if (quote)
+            jbuf_append_ch(out, '"');
+        for (const char *c = argv[i]; *c; c++) {
+            if (quote && *c == '"')
+                jbuf_append_ch(out, '\\');
+            jbuf_append_ch(out, *c);
+        }
+        if (quote)
+            jbuf_append_ch(out, '"');
+    }
+}
+
+static bool has_line_break(const char *text, size_t length)
+{
+    return memchr(text, '\r', length) != nullptr || memchr(text, '\n', length) != nullptr;
+}
+
 static char *execute_ipc_request(IpcServer *server, App *app,
-                                 const char *req, size_t req_len)
+                                 const char *req, size_t req_len, const IpcCall *call)
 {
     const char *id_raw = nullptr;
     size_t id_len = 0;
@@ -294,6 +369,131 @@ static char *execute_ipc_request(IpcServer *server, App *app,
             return make_ipc_error(id_raw, id_len, err[0] ? err : "automation failed");
         }
         jbuf_append(&res, "}\n");
+        return res.data;
+    }
+
+    /* IP-306: the approval queue. Only the window's own input decides; the
+     * one state change a client may make is withdrawing its own request. */
+    if (strcmp(method, "approval_request") == 0 || strcmp(method, "approval_observe") == 0) {
+        bool observe = strcmp(method, "approval_observe") == 0;
+        size_t command_len = 0;
+        char *command = decode_field(params, plen, "command", &command_len);
+        char cwd[APPROVAL_CWD_MAX] = "";
+        char shell[APPROVAL_SHELL_MAX] = "";
+        char agent[APPROVAL_AGENT_MAX] = "";
+        char reason[APPROVAL_REASON_MAX] = "";
+        int64_t timeout_s = 0;
+        uint32_t id;
+
+        if (!command) {
+            jbuf_free(&res);
+            return make_ipc_error(id_raw, id_len, "missing command");
+        }
+        (void)json_get_string(params, plen, "cwd", cwd, sizeof cwd, nullptr);
+        (void)json_get_string(params, plen, "shell", shell, sizeof shell, nullptr);
+        (void)json_get_string(params, plen, "agent", agent, sizeof agent, nullptr);
+        (void)json_get_string(params, plen, "reason", reason, sizeof reason, nullptr);
+        (void)json_get_int64(params, plen, "timeout_s", &timeout_s);
+
+        ApprovalsUiCall ask = {
+            .kind = APPROVAL_COMMAND,
+            .source = call_source(params, plen) == APPROVAL_SOURCE_MCP ? APPROVAL_SOURCE_MCP
+                                                                       : APPROVAL_SOURCE_HOOK,
+            .client_pid = call->pid,
+            .command = command,
+            .command_len = command_len,
+            .cwd = cwd,
+            .shell = shell,
+            .agent = agent,
+            .reason = reason,
+            .timeout_s = timeout_s > 0 && timeout_s < UINT32_MAX ? (uint32_t)timeout_s : 0,
+        };
+        if (observe || !approvals_ui_gating(app)) {
+            /* Still recorded; with approvals off the harness asks itself. */
+            approvals_ui_record_call(app, &ask, AGENT_LEDGER_OBSERVED, 0);
+            free(command);
+            if (!observe) {
+                jbuf_free(&res);
+                return make_ipc_error(id_raw, id_len,
+                                      "approvals are off (terminal.agent_approval = \"off\")");
+            }
+            jbuf_append(&res, "{\"recorded\":true}}\n");
+            return res.data;
+        }
+        id = approvals_ui_submit(app, &ask);
+        free(command);
+        if (!id) {
+            jbuf_free(&res);
+            return make_ipc_error(id_raw, id_len, "the approval queue is unavailable");
+        }
+        jbuf_append(&res, "{\"request_id\":");
+        jbuf_append_uint(&res, id);
+        jbuf_append(&res, "}}\n");
+        return res.data;
+    }
+
+    if (strncmp(method, "approval_", 9) == 0) {
+        int64_t request_id = 0;
+        const ApprovalRequest *r;
+
+        if (!json_get_int64(params, plen, "request_id", &request_id) || request_id <= 0 ||
+            request_id > UINT32_MAX) {
+            jbuf_free(&res);
+            return make_ipc_error(id_raw, id_len, "missing request_id");
+        }
+        if (strcmp(method, "approval_cancel") == 0) {
+            if (!approvals_ui_cancel(app, (uint32_t)request_id, call->pid)) {
+                jbuf_free(&res);
+                return make_ipc_error(id_raw, id_len,
+                                      "only the pane that asked can withdraw a pending request");
+            }
+            jbuf_append(&res, "{\"cancelled\":true}}\n");
+            return res.data;
+        }
+        if (strcmp(method, "approval_report") == 0) {
+            int64_t exit_code = 0;
+            int64_t duration_ms = 0;
+
+            (void)json_get_int64(params, plen, "exit_code", &exit_code);
+            (void)json_get_int64(params, plen, "duration_ms", &duration_ms);
+            if (!approvals_ui_report(app, (uint32_t)request_id, call->pid, (int32_t)exit_code,
+                                     duration_ms > 0 ? (uint64_t)duration_ms : 0)) {
+                jbuf_free(&res);
+                return make_ipc_error(id_raw, id_len,
+                                      "only the pane that asked can report on an approved request");
+            }
+            jbuf_append(&res, "{\"recorded\":true}}\n");
+            return res.data;
+        }
+        if (strcmp(method, "approval_status") != 0) {
+            jbuf_free(&res);
+            return make_ipc_error(id_raw, id_len, "unknown method");
+        }
+        r = approvals_ui_find(app, (uint32_t)request_id);
+        if (!r) {
+            jbuf_free(&res);
+            return make_ipc_error(id_raw, id_len, "unknown request");
+        }
+        jbuf_append(&res, "{\"request_id\":");
+        jbuf_append_uint(&res, r->id);
+        jbuf_append(&res, ",\"kind\":");
+        jbuf_append_cstr(&res, approvals_kind_name(r->kind));
+        jbuf_append(&res, ",\"state\":");
+        jbuf_append_cstr(&res, approvals_state_name(r->state));
+        jbuf_append(&res, ",\"decided_by\":");
+        jbuf_append_cstr(&res, approvals_decided_by_name(r->decided_by));
+        jbuf_append(&res, ",\"risk\":");
+        jbuf_append_cstr(&res, command_risk_level_name(r->risk.level));
+        if (r->state == APPROVAL_APPROVED && r->kind == APPROVAL_NEW_TAB) {
+            jbuf_append(&res, ",\"result\":{\"tab_id\":");
+            jbuf_append_uint(&res, r->result_tab_id);
+            jbuf_append_ch(&res, '}');
+        } else if (r->state == APPROVAL_APPROVED && r->kind == APPROVAL_SEND_TEXT) {
+            jbuf_append(&res, ",\"result\":{\"bytes_sent\":");
+            jbuf_append_uint(&res, r->result_bytes);
+            jbuf_append_ch(&res, '}');
+        }
+        jbuf_append(&res, "}}\n");
         return res.data;
     }
 
@@ -416,10 +616,42 @@ static char *execute_ipc_request(IpcServer *server, App *app,
             }
         }
 
+        /* IP-306: a tab that runs a command waits for the user. */
+        JsonBuf line;
+        jbuf_init(&line, 128u);
+        if (opts.command_argc > 0)
+            join_argv(&line, opts.command, opts.command_argc);
+        ApprovalsUiCall ask = {
+            .kind = APPROVAL_NEW_TAB,
+            .source = call_source(params, plen),
+            .client_pid = call->pid,
+            .command = line.data ? line.data : "",
+            .command_len = line.len,
+            .cwd = opts.cwd,
+            .payload = params,
+            .payload_len = plen,
+        };
+        if (opts.command_argc > 0 && !call->replay && approvals_ui_gating(app)) {
+            uint32_t pending = approvals_ui_submit(app, &ask);
+
+            jbuf_free(&line);
+            if (!pending) {
+                jbuf_free(&res);
+                return make_ipc_error(id_raw, id_len, "the approval queue is unavailable");
+            }
+            jbuf_append(&res, "{\"pending\":");
+            jbuf_append_uint(&res, pending);
+            jbuf_append(&res, "}}\n");
+            return res.data;
+        }
         if (!app_new_tab_ex(app, &opts, activate, &tab_id)) {
+            jbuf_free(&line);
             jbuf_free(&res);
             return make_ipc_error(id_raw, id_len, "could not create tab");
         }
+        if (opts.command_argc > 0 && !call->replay)
+            approvals_ui_record_call(app, &ask, AGENT_LEDGER_SENT, tab_id);
+        jbuf_free(&line);
         int idx = -1;
         Session *s = app_session_by_tab_id(app, tab_id, &idx);
         if (s &&
@@ -484,7 +716,9 @@ static char *execute_ipc_request(IpcServer *server, App *app,
     }
 
     if (strcmp(method, "send_text") == 0) {
-        Session *s = resolve_target_session(app, params, plen, nullptr);
+        Session *s = call->replay && call->pinned_tab
+                         ? app_session_by_tab_id(app, call->pinned_tab, nullptr)
+                         : resolve_target_session(app, params, plen, nullptr);
         const char *v = nullptr;
         size_t vlen = 0;
         bool submit = false;
@@ -514,9 +748,44 @@ static char *execute_ipc_request(IpcServer *server, App *app,
             text[decoded_len++] = '\r';
             text[decoded_len] = '\0';
         }
+        /* IP-306: a line break runs something; that waits for the user. */
+        ApprovalsUiCall ask = {
+            .kind = APPROVAL_SEND_TEXT,
+            .source = call_source(params, plen),
+            .client_pid = call->pid,
+            .target_tab = s->tab_id,
+            .command = text,
+            .command_len = decoded_len,
+            .payload = params,
+            .payload_len = plen,
+        };
+        if (!call->replay && approvals_ui_gating(app) && has_line_break(text, decoded_len)) {
+            char *line = nullptr;
+            uint32_t pending;
+
+            /* A bare Enter runs whatever is typed at the prompt: show that. */
+            if (strspn(text, "\r\n") == decoded_len) {
+                line = term_current_input(&s->term, APPROVAL_COMMAND_MAX);
+                ask.command = line ? line : "";
+                ask.command_len = line ? strlen(line) : 0;
+            }
+            pending = approvals_ui_submit(app, &ask);
+            free(line);
+            free(text);
+            if (!pending) {
+                jbuf_free(&res);
+                return make_ipc_error(id_raw, id_len, "the approval queue is unavailable");
+            }
+            jbuf_append(&res, "{\"pending\":");
+            jbuf_append_uint(&res, pending);
+            jbuf_append(&res, "}}\n");
+            return res.data;
+        }
         if (decoded_len > 0) {
             session_jump_to_bottom(s);
             session_send(s, text, decoded_len);
+            if (!call->replay)
+                approvals_ui_record_call(app, &ask, AGENT_LEDGER_SENT, s->tab_id);
         }
         free(text);
         jbuf_append(&res, "{\"bytes_sent\":");
@@ -676,11 +945,13 @@ static char *execute_ipc_request(IpcServer *server, App *app,
     return make_ipc_error(id_raw, id_len, "unknown method");
 }
 
-static char *dispatch_to_main_thread(IpcServer *server, const char *req, size_t req_len)
+static char *dispatch_to_main_thread(IpcServer *server, const char *req, size_t req_len,
+                                     uint32_t client_pid)
 {
     IpcJob job = {
         .request = req,
         .request_len = req_len,
+        .client_pid = client_pid,
         .response = nullptr,
         .done = false,
         .next = nullptr
@@ -744,13 +1015,59 @@ void ipc_pump(IpcServer *server, App *app)
         if (!job)
             break;
 
-        job->response = execute_ipc_request(server, app, job->request, job->request_len);
+        IpcCall call = { .pid = job->client_pid };
+        job->response = execute_ipc_request(server, app, job->request, job->request_len, &call);
 
         SDL_LockMutex(server->mutex);
         job->done = true;
         SDL_BroadcastCondition(server->cond);
         SDL_UnlockMutex(server->mutex);
     }
+}
+
+bool ipc_replay_approved(App *app, ApprovalRequest *r, char *error, size_t error_cap)
+{
+    IpcCall call = { .pid = 0, .replay = true, .pinned_tab = r->target_tab };
+    const char *result = nullptr;
+    size_t result_len = 0;
+    bool ok = false;
+    JsonBuf req;
+    char *resp;
+    size_t resp_len;
+
+    if (error && error_cap)
+        error[0] = '\0';
+    if (!r->payload || (r->kind != APPROVAL_SEND_TEXT && r->kind != APPROVAL_NEW_TAB))
+        return false;
+    jbuf_init(&req, r->payload_len + 64u);
+    jbuf_append(&req, "{\"id\":0,\"method\":");
+    jbuf_append(&req, r->kind == APPROVAL_SEND_TEXT ? "\"send_text\"" : "\"new_tab\"");
+    jbuf_append(&req, ",\"params\":");
+    jbuf_append_mem(&req, r->payload, r->payload_len);
+    jbuf_append(&req, "}");
+    if (req.oom) {
+        jbuf_free(&req);
+        return false;
+    }
+    resp = execute_ipc_request(nullptr, app, req.data, req.len, &call);
+    jbuf_free(&req);
+    if (!resp)
+        return false;
+    resp_len = strlen(resp);
+    if (json_get_bool(resp, resp_len, "ok", &ok) && ok &&
+        json_find_field(resp, resp_len, "result", &result, &result_len)) {
+        int64_t value = 0;
+        if (json_get_int64(result, result_len, "tab_id", &value) && value > 0)
+            r->result_tab_id = (uint64_t)value;
+        if (json_get_int64(result, result_len, "bytes_sent", &value) && value > 0)
+            r->result_bytes = (uint64_t)value;
+    } else {
+        ok = false;
+        if (error && error_cap)
+            (void)json_get_string(resp, resp_len, "error", error, error_cap, nullptr);
+    }
+    free(resp);
+    return ok;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -900,9 +1217,16 @@ static int SDLCALL ipc_thread_main(void *userdata)
 
         if (connected && !server->stopping) {
             size_t req_len = 0;
+            ULONG client_pid = 0;
+
+            /* IP-306: the pane a request comes from is the one whose job
+             * holds this process, whatever the request claims. */
+            if (!GetNamedPipeClientProcessId(pipe, &client_pid))
+                client_pid = 0;
             if (win_read_line(pipe, server->stop_event, req_buf,
                               IPC_MAX_REQUEST_BYTES, &req_len)) {
-                char *reply = dispatch_to_main_thread(server, req_buf, req_len);
+                char *reply = dispatch_to_main_thread(server, req_buf, req_len,
+                                                      (uint32_t)client_pid);
                 if (reply) {
                     win_write_all(pipe, server->stop_event, reply, strlen(reply));
                     free(reply);
@@ -994,6 +1318,27 @@ bool ipc_client_call(const char *socket_path, const char *request_json,
 
 #else /* POSIX */
 
+/* IP-306: the connecting process, from the kernel; 0 when unknown. */
+static uint32_t peer_pid(int fd)
+{
+#if defined(__linux__)
+    struct ucred cred;
+    socklen_t len = sizeof cred;
+
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) == 0 && cred.pid > 0)
+        return (uint32_t)cred.pid;
+#elif defined(__APPLE__) && defined(LOCAL_PEERPID)
+    pid_t pid = 0;
+    socklen_t len = sizeof pid;
+
+    if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) == 0 && pid > 0)
+        return (uint32_t)pid;
+#else
+    (void)fd;
+#endif
+    return 0;
+}
+
 static int SDLCALL ipc_thread_main(void *userdata)
 {
     IpcServer *server = (IpcServer *)userdata;
@@ -1035,7 +1380,7 @@ static int SDLCALL ipc_thread_main(void *userdata)
         }
         req_buf[used] = '\0';
         if (used > 0 && !server->stopping) {
-            char *reply = dispatch_to_main_thread(server, req_buf, used);
+            char *reply = dispatch_to_main_thread(server, req_buf, used, peer_pid(cfd));
             if (reply) {
                 size_t rlen = strlen(reply);
                 size_t off = 0;

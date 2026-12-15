@@ -43,6 +43,7 @@
 #include "command_risk.h"
 #include "approvals.h"
 #include "agent_ledger.h"
+#include "agent_ledger_store.h"
 #include "palette.h"
 #include "pathlink.h"
 #include "copy_motion.h"
@@ -4016,6 +4017,7 @@ int term_selftest(void)
     failure_count += command_risk_selftest();
     failure_count += approvals_selftest();
     failure_count += agent_ledger_selftest();
+    failure_count += agent_ledger_store_selftest();
     failure_count += palette_selftest();
     failure_count += pathlink_selftest();
     failure_count += copy_motion_selftest();

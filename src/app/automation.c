@@ -4,6 +4,7 @@
  * Strict C23.
  */
 #include "automation.h"
+#include "approvals_ui.h"
 
 #include "attention.h"
 #include "chrome.h"
@@ -295,7 +296,8 @@ static void state_blocks(App *app, Session *s, JsonBuf *out)
 /* The palette, copy mode, hints and link hover (IP-103 to IP-105). */
 static const char *const PALETTE_KIND_NAMES[] = {
     "action", "lua", "theme", "shell", "tab", "workspace", "directory",
-    "tab_color", "tab_icon", "layout", "layout_delete", "notification"
+    "tab_color", "tab_icon", "layout", "layout_delete", "notification", "approval",
+    "ledger"
 };
 static_assert(sizeof PALETTE_KIND_NAMES / sizeof PALETTE_KIND_NAMES[0] == PALETTE_KIND_COUNT,
               "a name for every palette kind");
@@ -543,6 +545,10 @@ static void state_overlays(App *app, JsonBuf *out)
     jbuf_append(out, ",\"output_bytes\":");
     jbuf_append_int(out, (int64_t)app->recording.cast.output_bytes);
     jbuf_append(out, "}");
+
+    /* IP-306 */
+    jbuf_append(out, ",\"approvals\":");
+    approvals_ui_state_json(app, out);
 
     /* IP-203: newest first, as the inbox lists them. */
     jbuf_append(out, ",\"inbox\":{\"open\":");

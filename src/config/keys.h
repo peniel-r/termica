@@ -115,6 +115,9 @@ typedef enum KeyAction : uint8_t {
     /* IP-205 recording and export */
     KEY_ACTION_TOGGLE_RECORDING,
     KEY_ACTION_SAVE_SCREEN,
+    KEY_ACTION_APPROVAL_QUEUE,       /* IP-306 */
+    KEY_ACTION_AGENT_LEDGER,
+    KEY_ACTION_EXPORT_AGENT_LEDGER,
     KEY_ACTION_LUA_CALLBACK
 } KeyAction;
 

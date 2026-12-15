@@ -10,6 +10,7 @@
 #include "lua_render.h"
 #include "copy_mode.h"
 #include "palette_ui.h"
+#include "approvals_ui.h"
 #include "pathlink_open.h"
 #include "toast.h"
 #include "ui_layout.h"
@@ -631,6 +632,18 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
         if (!repeat)
             inbox_ui_open(app);
         return true;
+    case KEY_ACTION_APPROVAL_QUEUE:
+        if (!repeat)
+            approvals_ui_open_queue(app);
+        return true;
+    case KEY_ACTION_AGENT_LEDGER:
+        if (!repeat)
+            approvals_ui_open_ledger(app);
+        return true;
+    case KEY_ACTION_EXPORT_AGENT_LEDGER:
+        if (!repeat)
+            approvals_ui_export_ledger(app);
+        return true;
     case KEY_ACTION_MARK_NOTIFICATIONS_READ:
         if (!repeat)
             inbox_ui_mark_all_read(app);
@@ -694,6 +707,9 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
         palette_ui_key(app, event);
         return;
     }
+    /* IP-306: the approval card takes plain keys; shortcuts go on. */
+    if (approvals_ui_key(app, event))
+        return;
     if (tab_ui_key(app, event))
         return;
     if (action == KEY_ACTION_SEARCH) {
@@ -748,7 +764,7 @@ void input_handle_text_input(App *app, const SDL_TextInputEvent *event)
         app->swallow_text = false;
         return;
     }
-    if (tab_ui_text(app, event->text)) {
+    if (approvals_ui_text(app, event->text) || tab_ui_text(app, event->text)) {
         session_clear_composing(s);
         app->swallow_text = false;
         return;
@@ -1140,6 +1156,8 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
         return;
     }
     if (palette_ui_mouse_down(app, event->x, event->y))
+        return;
+    if (event->button == SDL_BUTTON_LEFT && approvals_ui_mouse_down(app, event->x, event->y))
         return;
     if (event->button == SDL_BUTTON_LEFT && blocks_ui_mouse_down(app, event->x, event->y))
         return;
