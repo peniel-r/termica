@@ -4,7 +4,7 @@ Release packages for Windows 11 (x64 and arm64) are attached to each
 [GitHub release](https://github.com/peniel-r/termica/releases). The version
 comes from `.version` in `build.zig.zon`.
 
-## Unreleased
+## 0.5.3 — 2026-12-15
 
 ### Added
 
