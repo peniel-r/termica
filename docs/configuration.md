@@ -67,6 +67,9 @@ To rebind the toggle, set `config.keys["Ctrl+Shift+Z"] = termica.action.DisableD
 | `attach` | unset | Mux session name (letters, digits, `-`, `_`); a plain launch attaches to it when its daemon is running, otherwise opens a normal window. Empty (default) turns this off. |
 | `record_input` | `false` | Boolean, default `false`. Also record keystrokes (asciinema `"i"` events) in `toggle_recording` casts. Off by default because typed passwords would be saved; clipboard contents and environment variables are never recorded. |
 | `command_blocks` | `false` | Boolean, default `false`. Show command blocks on screen: the coloured status bar beside each command, the hover buttons (copy command, copy output, copy all, rerun, fold) and folding (`fold_successful`, `unfold_all`). Prompt jumps, `copy_last_command` / `copy_last_output` / `copy_last_failure`, `rerun_last_command`, `pane:blocks()` and the `command-finished` event work either way. Needs shell integration. |
+| `agent_approval` | `"ask"` | `ask` or `off`. With `ask`, IPC and MCP `send_text` with a line break and `new_tab` with a command wait until you approve them on the approval card, and harness hooks can ask through `termica ctl approve`. `off` runs them as before and still records them in the ledger. A project file cannot change this. See [agent-integrations.md](agent-integrations.md#agent-approvals). |
+| `agent_approval_timeout` | `120` | Integer from 10 to 3600: seconds a request waits before it expires (counted as denied). A request may ask for less, not more. |
+| `agent_ledger` | `true` | Boolean. Keep the agent run ledger on disk (`agent-ledger.jsonl` in the config folder, rotated at 4 MiB). `false` keeps the last 500 entries in memory only. |
 
 ### `config.program_status`
 
@@ -413,6 +416,7 @@ Up to 16 named Lua-backed status bar modules can be styled in TOML (`[custom.<na
 | `Ctrl+Shift+Alt+t` | `reopen_tab` |
 | `Ctrl+Shift+d` | `duplicate_tab` |
 | `Ctrl+Shift+a` | `next_attention` |
+| `Ctrl+Shift+j` | `approval_queue` |
 | `Ctrl+Shift+s` | `save_scrollback` |
 | `Ctrl+Shift+Alt+c` | `copy_scrollback` |
 | `Ctrl+Shift+Alt+r` | `toggle_recording` |
@@ -535,6 +539,9 @@ Every action is also listed in the command palette (`Ctrl+Shift+P`) with its des
 | `clear_notifications` | Clear the notification inbox |
 | `toggle_recording` | Start or stop recording the pane (asciinema) |
 | `save_screen` | Save the visible screen as text, HTML or PNG |
+| `approval_queue` | Open the agent approval queue |
+| `agent_ledger` | Search the agent run ledger |
+| `export_agent_ledger` | Export the agent run ledger as JSON Lines or CSV |
 | `none` | Removes a default binding. |
 
 ## Accepted key names

@@ -6,6 +6,45 @@ comes from `.version` in `build.zig.zon`.
 
 ## Unreleased
 
+### Added
+
+- Agent approval queue and run ledger (IP-306). Agents now ask before
+  termica runs a command for them: IPC and MCP `send_text` with a line
+  break and `new_tab` with a command wait on a card in the window, and
+  harness hooks ask through the new `termica ctl approve` (exit 0
+  approved, 1 denied, 2 expired or cancelled, 3 termica unavailable or
+  approvals off) or `termica ctl hook`. Only keys in the window decide:
+  `A` approve, `S` approve this command for the session, `D` deny, `G` go
+  to the pane, `Tab` next; the keys arm 500 ms after the card appears. The
+  card shows the agent, origin and target tab, folder, a risk level with
+  its reasons, and the command with control and bidi characters made
+  visible. `Ctrl+Shift+J` (`approval_queue`) lists pending requests.
+- Run ledger: every request, decision and ungated `send_text` is kept in
+  `agent-ledger.jsonl` in the config folder (rotates at 4 MiB, secrets
+  masked), with the exit code and duration of approved commands where
+  known. `agent_ledger` searches it in the palette (`agent:`, `state:`,
+  `risk:`, `tab:`, `cwd:`) and `export_agent_ledger` saves JSON Lines or
+  CSV.
+- New settings `terminal.agent_approval` (`"ask"`, default, or `"off"`),
+  `terminal.agent_approval_timeout` (default 120 s) and
+  `terminal.agent_ledger` (default `true`).
+- Project files (`.termica.toml`) version 2 accept `[[agents.allow]]`
+  rules that approve an exact command or a simple command prefix from
+  panes in that project. Version 1 files still load.
+- Lua: `window:approval_queue()`, `termica.agent_ledger(query, limit)`,
+  and the `approval-requested` and `approval-decided` events.
+- Approval adapters for Claude Code, Copilot CLI, Codex, Antigravity CLI,
+  OpenCode, Pi and Oh My Pi in `integrations/`, and
+  `tools/approval-demo.ps1`.
+
+### Changed
+
+- **Migration:** with the default `terminal.agent_approval = "ask"`, an
+  agent that types a command into a tab through `termica ctl send-text`,
+  `new-tab` or the MCP tools now waits until you approve it in the window.
+  Set `config.terminal.agent_approval = "off"` to get the 0.5 behaviour
+  back; calls are still recorded in the ledger.
+
 ## 0.5.2 — 2026-12-14
 
 Fixes from the 0.5.0 user verification, and the kit used for it. Command

@@ -63,7 +63,7 @@ run = "npm run dev"
 
 | Key | Type | Meaning |
 |---|---|---|
-| `version` | number | Must be `1`. A file for a newer termica is refused with a message. |
+| `version` | number | `1`, or `2` for a file with `[[agents.allow]]`. A file for a newer termica is refused with a message. |
 | `name` | string | Workspace name, up to 63 bytes. |
 | `theme` | string | A theme name, as in `config.theme`. Applied while the workspace is active; switching to another workspace brings your colours back. The theme is not saved to your settings. |
 | `[env]` | strings | Environment variables for every pane started in the workspace, including tabs and splits you open later. Names are letters, digits and `_`; `TERMICA_*` names are reserved. At most 32. |
@@ -75,6 +75,41 @@ run = "npm run dev"
 
 Any other key is an error, so a typo is reported instead of silently
 ignored.
+
+## Agent allow rules (version 2)
+
+With agent approvals on (`terminal.agent_approval = "ask"`, the default),
+a version 2 project file can approve commands that agents in the project
+run often, so they skip the approval card:
+
+```toml
+version = 2
+
+[[agents.allow]]
+command = "zig build test"   # exact match
+[[agents.allow]]
+prefix = "git status"        # this command, with or without arguments
+agent  = "claude"            # optional: only this agent
+cwd    = "."                 # optional: relative, may not leave the project
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `command` | string | The whole command, matched exactly. One line. |
+| `prefix` | string | A command and any arguments after it, matched on a word boundary. Only for a single-line command with no `;`, `&`, `|`, `` ` ``, `$(` or redirection. Give `command` or `prefix`, not both. |
+| `agent` | string | Only requests from this agent. |
+| `cwd` | string | A folder relative to the project folder; the request's folder must be inside it. Default: the project folder. |
+
+- Up to 32 rules. A rule applies only to a request from a pane in this
+  project's workspace whose folder is inside the project (or the rule's
+  `cwd`).
+- A rule never approves a `high` risk command (forced or recursive
+  deletes, downloads piped to a shell, elevation and the like); those
+  always go to the card.
+- The trust prompt lists every rule, and editing a rule asks for trust
+  again. A project file cannot turn approvals off.
+- Requests a rule approved are in the ledger with `decided_by =
+  "project_rule"`, the rule's number and the file's hash.
 
 ## Trust
 
