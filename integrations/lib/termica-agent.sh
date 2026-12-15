@@ -7,6 +7,14 @@
 #      even when local IPC is disabled.
 #   2. When TERMICA_IPC_SOCKET is set and `termica` is on PATH, also updates the
 #      tab via `termica ctl` (useful when a hook runs without a controlling TTY).
+#
+# `approve <harness> <pre|post|post-failure> [timeout_s]` (IP-306) passes the
+# harness's hook payload on stdin to `termica ctl hook`, which asks the user in
+# Termica's approval queue and prints the decision in the harness's format.
+# Harnesses: claude, codex, copilot, antigravity. When Termica is not
+# running, approvals are off or nobody answers in time, it prints nothing
+# and the harness's own permission flow applies. It never prints an allow
+# the user or a project rule did not give.
 
 _termica_tty() {
     if [ -w /dev/tty ] 2>/dev/null; then
@@ -85,8 +93,29 @@ termica_agent_state() {
     esac
 }
 
+# termica_approve_hook <harness> [phase] [timeout_s]   (payload on stdin)
+termica_approve_hook() {
+    _harness="$1"
+    _phase="${2:-pre}"
+    _timeout="${3:-}"
+    if ! command -v termica >/dev/null 2>&1; then
+        cat >/dev/null
+        return 0
+    fi
+    if [ -n "$_timeout" ]; then
+        termica ctl hook "$_harness" "$_phase" --timeout "$_timeout" 2>/dev/null || true
+    else
+        termica ctl hook "$_harness" "$_phase" 2>/dev/null || true
+    fi
+    return 0
+}
+
 # Allow direct CLI invocation: termica-agent.sh state <agent> <state> [task] [model]
-if [ "${1:-}" = "state" ]; then
+if [ "${1:-}" = "approve" ]; then
+    shift
+    termica_approve_hook "$@"
+    exit 0
+elif [ "${1:-}" = "state" ]; then
     shift
     termica_agent_state "$@"
 elif [ "${1:-}" = "notify" ]; then

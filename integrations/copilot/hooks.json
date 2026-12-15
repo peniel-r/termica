@@ -11,6 +11,12 @@
     "preToolUse": [
       {
         "type": "command",
+        "bash": "sh <TERMICA_REPO>/integrations/lib/termica-agent.sh approve copilot pre 300",
+        "powershell": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 approve copilot pre 300",
+        "timeoutSec": 330
+      },
+      {
+        "type": "command",
         "bash": "sh <TERMICA_REPO>/integrations/lib/termica-agent.sh state copilot tool",
         "powershell": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 state copilot tool"
       }

@@ -1,0 +1,30 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh <TERMICA_REPO>/integrations/lib/termica-agent.sh approve codex pre",
+            "commandWindows": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 approve codex pre",
+            "timeout": 600,
+            "statusMessage": "Waiting for approval in Termica"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh <TERMICA_REPO>/integrations/lib/termica-agent.sh approve codex post",
+            "commandWindows": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 approve codex post"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -2066,50 +2066,150 @@ static bool ipc_call_waiting(const char *socket_path, const char *request, char 
     return true;
 }
 
+typedef struct ApproveArgs {
+    const char *command;
+    size_t      command_len;
+    const char *cwd;
+    const char *agent;
+    const char *reason;
+    const char *shell;
+    int64_t     timeout_s;
+    bool        observe;
+} ApproveArgs;
+
+/* Steps 1 and 2 of the approve flow. Returns the exit code of `termica ctl
+ * approve`: 0 approved, 1 denied, 2 expired or cancelled, 3 unavailable. */
+static int request_approval(const char *socket_path, const ApproveArgs *a, int64_t *out_id,
+                            char *state, size_t state_cap, char *by, size_t by_cap,
+                            char *err, size_t err_cap)
+{
+    JsonBuf req;
+    char *resp = nullptr;
+    char *status = nullptr;
+    bool ok = false;
+    int code;
+
+    *out_id = 0;
+    state[0] = by[0] = '\0';
+    jbuf_init(&req, a->command_len + 256u);
+    jbuf_append(&req, "{\"id\":1,\"method\":");
+    jbuf_append(&req, a->observe ? "\"approval_observe\"" : "\"approval_request\"");
+    jbuf_append(&req, ",\"params\":{\"command\":");
+    jbuf_append_json_string(&req, a->command, a->command_len);
+    if (a->cwd && a->cwd[0]) {
+        jbuf_append(&req, ",\"cwd\":");
+        jbuf_append_cstr(&req, a->cwd);
+    }
+    if (a->agent && a->agent[0]) {
+        jbuf_append(&req, ",\"agent\":");
+        jbuf_append_cstr(&req, a->agent);
+    }
+    if (a->reason && a->reason[0]) {
+        jbuf_append(&req, ",\"reason\":");
+        jbuf_append_cstr(&req, a->reason);
+    }
+    if (a->shell && a->shell[0]) {
+        jbuf_append(&req, ",\"shell\":");
+        jbuf_append_cstr(&req, a->shell);
+    }
+    if (a->timeout_s > 0) {
+        jbuf_append(&req, ",\"timeout_s\":");
+        jbuf_append_int(&req, a->timeout_s);
+    }
+    jbuf_append(&req, "}}\n");
+    if (req.oom || !socket_path || !socket_path[0] ||
+        !ipc_client_call(socket_path, req.data, &resp, err, err_cap)) {
+        jbuf_free(&req);
+        if (err_cap && !err[0])
+            SDL_snprintf(err, err_cap, "termica is not reachable");
+        SDL_strlcpy(state, "unavailable", state_cap);
+        return 3;
+    }
+    jbuf_free(&req);
+    if (!json_get_bool(resp, strlen(resp), "ok", &ok) || !ok) {
+        (void)json_get_string(resp, strlen(resp), "error", err, err_cap, nullptr);
+        free(resp);
+        SDL_strlcpy(state, "unavailable", state_cap);
+        return 3;
+    }
+    if (a->observe) {
+        free(resp);
+        SDL_strlcpy(state, "observed", state_cap);
+        return 0;
+    }
+    {
+        const char *result = nullptr;
+        size_t result_len = 0;
+        if (json_find_field(resp, strlen(resp), "result", &result, &result_len))
+            (void)json_get_int64(result, result_len, "request_id", out_id);
+    }
+    free(resp);
+    if (*out_id <= 0 || !poll_decision(socket_path, (uint64_t)*out_id, &status, err, err_cap)) {
+        if (err_cap && !err[0])
+            SDL_snprintf(err, err_cap, "lost contact with termica");
+        SDL_strlcpy(state, "unavailable", state_cap);
+        return 3;
+    }
+    switch (status_outcome(status, state, state_cap, by, by_cap)) {
+    case OUTCOME_APPROVED: code = 0; break;
+    case OUTCOME_DENIED:   code = 1; break;
+    case OUTCOME_ENDED:    code = 2; break;
+    default:               code = 3; break;
+    }
+    free(status);
+    return code;
+}
+
+/* The folder the client runs in, without a trailing separator. */
+static char *current_dir(void)
+{
+    char *here = SDL_GetCurrentDirectory();
+
+    if (here) {
+        size_t n = strlen(here);
+        while (n > 1u && (here[n - 1] == '/' || here[n - 1] == '\\') &&
+               !(n == 3u && here[1] == ':'))
+            here[--n] = '\0';
+    }
+    return here;
+}
+
 /* `termica ctl approve`: asks the window and waits. Exit codes: 0 approved,
  * 1 denied, 2 expired or cancelled, 3 Termica unavailable or approvals off. */
 static int ctl_approve(const char *socket_path, int argc, char **argv, int i)
 {
-    const char *cwd = nullptr;
-    const char *agent = nullptr;
-    const char *reason = nullptr;
-    const char *shell = nullptr;
-    int64_t timeout_s = 0;
+    ApproveArgs a = {};
     bool json = false;
-    bool observe = false;
     char *here = nullptr;
-    JsonBuf req;
     JsonBuf line;
-    char *resp = nullptr;
-    char *status = nullptr;
     char err[256] = "";
     char state[24] = "";
     char by[32] = "";
+    char text[160] = "";
     int64_t id = 0;
-    bool ok = false;
     int code;
 
     while (i < argc) {
         if (strcmp(argv[i], "--cwd") == 0 && i + 1 < argc) {
-            cwd = argv[i + 1];
+            a.cwd = argv[i + 1];
             i += 2;
         } else if (strcmp(argv[i], "--agent") == 0 && i + 1 < argc) {
-            agent = argv[i + 1];
+            a.agent = argv[i + 1];
             i += 2;
         } else if (strcmp(argv[i], "--reason") == 0 && i + 1 < argc) {
-            reason = argv[i + 1];
+            a.reason = argv[i + 1];
             i += 2;
         } else if (strcmp(argv[i], "--shell") == 0 && i + 1 < argc) {
-            shell = argv[i + 1];
+            a.shell = argv[i + 1];
             i += 2;
         } else if (strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) {
-            timeout_s = strtoll(argv[i + 1], nullptr, 10);
+            a.timeout_s = strtoll(argv[i + 1], nullptr, 10);
             i += 2;
         } else if (strcmp(argv[i], "--json") == 0) {
             json = true;
             i++;
         } else if (strcmp(argv[i], "--observe") == 0) {
-            observe = true;
+            a.observe = true;
             i++;
         } else if (strcmp(argv[i], "--") == 0) {
             i++;
@@ -2129,124 +2229,358 @@ static int ctl_approve(const char *socket_path, int argc, char **argv, int i)
             jbuf_append_ch(&line, ' ');
         jbuf_append(&line, argv[k]);
     }
-    if (!cwd) {
-        here = SDL_GetCurrentDirectory();
-        if (here) {
-            size_t n = strlen(here);
-            while (n > 1u && (here[n - 1] == '/' || here[n - 1] == '\\') &&
-                   !(n == 3u && here[1] == ':'))
-                here[--n] = '\0';
-            cwd = here;
-        }
+    if (!a.cwd) {
+        here = current_dir();
+        a.cwd = here;
     }
-    jbuf_init(&req, line.len + 256u);
-    jbuf_append(&req, "{\"id\":1,\"method\":");
-    jbuf_append(&req, observe ? "\"approval_observe\"" : "\"approval_request\"");
-    jbuf_append(&req, ",\"params\":{\"command\":");
-    jbuf_append_json_string(&req, line.data ? line.data : "", line.len);
-    if (cwd) {
-        jbuf_append(&req, ",\"cwd\":");
-        jbuf_append_cstr(&req, cwd);
-    }
-    if (agent) {
-        jbuf_append(&req, ",\"agent\":");
-        jbuf_append_cstr(&req, agent);
-    }
-    if (reason) {
-        jbuf_append(&req, ",\"reason\":");
-        jbuf_append_cstr(&req, reason);
-    }
-    if (shell) {
-        jbuf_append(&req, ",\"shell\":");
-        jbuf_append_cstr(&req, shell);
-    }
-    if (timeout_s > 0) {
-        jbuf_append(&req, ",\"timeout_s\":");
-        jbuf_append_int(&req, timeout_s);
-    }
-    jbuf_append(&req, "}}\n");
+    a.command = line.data ? line.data : "";
+    a.command_len = line.len;
+    code = request_approval(socket_path, &a, &id, state, sizeof state, by, sizeof by, err,
+                            sizeof err);
     jbuf_free(&line);
     SDL_free(here);
 
-    if (!socket_path[0] || !ipc_client_call(socket_path, req.data, &resp, err, sizeof err)) {
-        jbuf_free(&req);
-        if (json)
-            printf("{\"state\":\"unavailable\",\"error\":%s}\n", "\"termica is not reachable\"");
-        else
-            fprintf(stderr, "termica ctl approve: %s\n",
-                    err[0] ? err : "no Termica IPC endpoint found");
-        return 3;
-    }
-    jbuf_free(&req);
-    if (!json_get_bool(resp, strlen(resp), "ok", &ok) || !ok) {
-        (void)json_get_string(resp, strlen(resp), "error", err, sizeof err, nullptr);
-        if (json) {
-            JsonBuf o;
-            jbuf_init(&o, 128u);
-            jbuf_append(&o, "{\"state\":\"unavailable\",\"error\":");
-            jbuf_append_cstr(&o, err[0] ? err : "refused");
-            jbuf_append(&o, "}\n");
-            if (o.data)
-                fputs(o.data, stdout);
-            jbuf_free(&o);
-        } else {
-            fprintf(stderr, "termica ctl approve: %s\n", err[0] ? err : "refused");
-        }
-        free(resp);
-        return 3;
-    }
-    if (observe) {
-        free(resp);
-        if (json)
-            puts("{\"state\":\"observed\"}");
-        return 0;
-    }
-    {
-        const char *result = nullptr;
-        size_t result_len = 0;
-        if (json_find_field(resp, strlen(resp), "result", &result, &result_len))
-            (void)json_get_int64(result, result_len, "request_id", &id);
-    }
-    free(resp);
-    if (id <= 0 || !poll_decision(socket_path, (uint64_t)id, &status, err, sizeof err)) {
-        if (json)
-            puts("{\"state\":\"unavailable\",\"error\":\"lost contact with termica\"}");
-        else
-            fprintf(stderr, "termica ctl approve: %s\n",
-                    err[0] ? err : "lost contact with termica");
-        return 3;
-    }
-    switch (status_outcome(status, state, sizeof state, by, sizeof by)) {
-    case OUTCOME_APPROVED: code = 0; break;
-    case OUTCOME_DENIED:   code = 1; break;
-    case OUTCOME_ENDED:    code = 2; break;
-    default:               code = 3; break;
-    }
-    free(status);
+    if (code == 3)
+        SDL_strlcpy(text, err[0] ? err : "termica is not reachable", sizeof text);
+    else if (a.observe)
+        SDL_strlcpy(text, "recorded in the Termica ledger", sizeof text);
+    else if (code == 0)
+        SDL_strlcpy(text, "approved in Termica", sizeof text);
+    else
+        outcome_text(state, by, text, sizeof text);
     if (json) {
         JsonBuf o;
-        char text[160];
-        outcome_text(state, by, text, sizeof text);
-        jbuf_init(&o, 192u);
-        jbuf_append(&o, "{\"request_id\":");
-        jbuf_append_int(&o, id);
-        jbuf_append(&o, ",\"state\":");
+        jbuf_init(&o, 256u);
+        jbuf_append_ch(&o, '{');
+        if (id > 0) {
+            jbuf_append(&o, "\"request_id\":");
+            jbuf_append_int(&o, id);
+            jbuf_append_ch(&o, ',');
+        }
+        jbuf_append(&o, "\"state\":");
         jbuf_append_cstr(&o, state);
-        jbuf_append(&o, ",\"decided_by\":");
-        jbuf_append_cstr(&o, by);
+        if (by[0]) {
+            jbuf_append(&o, ",\"decided_by\":");
+            jbuf_append_cstr(&o, by);
+        }
         jbuf_append(&o, ",\"message\":");
-        jbuf_append_cstr(&o, code == 0 ? "approved in Termica" : text);
+        jbuf_append_cstr(&o, text);
         jbuf_append(&o, "}\n");
         if (o.data)
             fputs(o.data, stdout);
         jbuf_free(&o);
-    } else if (code == 0) {
-        printf("approved (request %" PRId64 ")\n", id);
+    } else if (code == 3) {
+        fprintf(stderr, "termica ctl approve: %s\n", text);
     } else {
-        char text[160];
-        outcome_text(state, by, text, sizeof text);
         printf("%s\n", text);
     }
+    return code;
+}
+
+/* ---- termica ctl hook: harness hook payloads ---------------------------- */
+
+/* A string field, decoded; "" when absent. Returns a malloc'd string or
+ * nullptr when absent. Accepts a JSON array of strings too (joined). */
+static char *field_text(const char *obj, size_t len, const char *key)
+{
+    const char *v = nullptr;
+    size_t vlen = 0;
+    char *out;
+
+    if (!obj || !json_find_field(obj, len, key, &v, &vlen) || vlen < 2u)
+        return nullptr;
+    if (v[0] == '"') {
+        out = (char *)malloc(vlen + 1u);
+        if (out && !json_decode_string(v, vlen, out, vlen + 1u, nullptr)) {
+            free(out);
+            out = nullptr;
+        }
+        return out;
+    }
+    if (v[0] == '[') {
+        JsonBuf b;
+        const char *p = v + 1;
+        const char *end = v + vlen - 1;
+        jbuf_init(&b, vlen + 1u);
+        while (p < end) {
+            const char *e;
+            char *part;
+            p = json_skip_ws(p, end);
+            if (p >= end || *p != '"')
+                break;
+            e = json_skip_value(p, end);
+            if (!e)
+                break;
+            part = (char *)malloc((size_t)(e - p) + 1u);
+            if (part && json_decode_string(p, (size_t)(e - p), part, (size_t)(e - p) + 1u,
+                                           nullptr)) {
+                if (b.len)
+                    jbuf_append_ch(&b, ' ');
+                jbuf_append(&b, part);
+            }
+            free(part);
+            p = json_skip_ws(e, end);
+            if (p < end && *p == ',')
+                p++;
+        }
+        jbuf_append_ch(&b, '\0');
+        if (b.oom) {
+            jbuf_free(&b);
+            return nullptr;
+        }
+        return b.data;
+    }
+    return nullptr;
+}
+
+/* A nested object field's raw text. */
+static bool field_object(const char *obj, size_t len, const char *key, const char **out,
+                         size_t *out_len)
+{
+    return obj && json_find_field(obj, len, key, out, out_len) && *out_len >= 2u &&
+           (*out)[0] == '{';
+}
+
+static char *read_stdin_all(size_t *out_len)
+{
+    JsonBuf b;
+    char chunk[4096];
+    size_t n;
+
+    jbuf_init(&b, 4096u);
+    while ((n = fread(chunk, 1u, sizeof chunk, stdin)) > 0) {
+        jbuf_append_mem(&b, chunk, n);
+        if (b.len > 4u * 1024u * 1024u)
+            break;
+    }
+    jbuf_append_ch(&b, '\0');
+    if (b.oom) {
+        jbuf_free(&b);
+        return nullptr;
+    }
+    *out_len = b.len ? b.len - 1u : 0;
+    return b.data;
+}
+
+/* Where a pre hook leaves the request id for its post hook. */
+static bool pending_path(const char *key, char *out, size_t cap)
+{
+    const char *tmp = getenv("TMPDIR");
+    char safe[96];
+    size_t n = 0;
+
+    if (!tmp || !tmp[0])
+        tmp = getenv("TEMP");
+    if (!tmp || !tmp[0])
+        tmp = getenv("TMP");
+#ifdef _WIN32
+    if (!tmp || !tmp[0])
+        tmp = ".";
+#else
+    if (!tmp || !tmp[0])
+        tmp = "/tmp";
+#endif
+    for (const char *c = key; *c && n + 1 < sizeof safe; c++)
+        if (isalnum((unsigned char)*c) || *c == '-' || *c == '_')
+            safe[n++] = *c;
+    safe[n] = '\0';
+    if (!n)
+        return false;
+    SDL_snprintf(out, cap, "%s/termica-approvals", tmp);
+    (void)SDL_CreateDirectory(out);
+    return SDL_snprintf(out, cap, "%s/termica-approvals/%s", tmp, safe) < (int)cap;
+}
+
+static uint64_t wall_ms(void)
+{
+    SDL_Time now = 0;
+    (void)SDL_GetCurrentTime(&now);
+    return (uint64_t)(now / 1000000);
+}
+
+/* `termica ctl hook <harness> <pre|post|post-failure> [--timeout S]`: reads
+ * the harness's hook payload on stdin, asks Termica for shell commands and
+ * prints the decision in the harness's own format. Nothing is printed (the
+ * harness's own flow applies) for other tools, an expired or cancelled
+ * request, or when Termica cannot be reached. Never prints an allow it did
+ * not get from the user or a rule. */
+static int ctl_hook(const char *socket_path, int argc, char **argv, int i)
+{
+    const char *harness = i < argc ? argv[i++] : "";
+    const char *phase = i < argc ? argv[i++] : "";
+    int64_t timeout_s = 0;
+    size_t in_len = 0;
+    char *in;
+    char *tool = nullptr;
+    char *command = nullptr;
+    char *cwd = nullptr;
+    char *key = nullptr;
+    const char *args = nullptr;
+    size_t args_len = 0;
+    bool shell_tool = false;
+    int code = 0;
+
+    while (i < argc) {
+        if (strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) {
+            timeout_s = strtoll(argv[i + 1], nullptr, 10);
+            i += 2;
+        } else {
+            i++;
+        }
+    }
+    in = read_stdin_all(&in_len);
+    if (!in)
+        return 0;
+
+    if (strcmp(harness, "claude") == 0 || strcmp(harness, "codex") == 0) {
+        tool = field_text(in, in_len, "tool_name");
+        shell_tool = tool && (strcmp(tool, "Bash") == 0 || strcmp(tool, "PowerShell") == 0);
+        if (field_object(in, in_len, "tool_input", &args, &args_len))
+            command = field_text(args, args_len, "command");
+        cwd = field_text(in, in_len, "cwd");
+        key = field_text(in, in_len, "tool_use_id");
+    } else if (strcmp(harness, "copilot") == 0) {
+        tool = field_text(in, in_len, "toolName");
+        if (!tool)
+            tool = field_text(in, in_len, "tool_name");
+        shell_tool = tool && (SDL_strcasecmp(tool, "bash") == 0 ||
+                              SDL_strcasecmp(tool, "powershell") == 0);
+        if (field_object(in, in_len, "toolArgs", &args, &args_len) ||
+            field_object(in, in_len, "tool_input", &args, &args_len)) {
+            command = field_text(args, args_len, "command");
+        } else {
+            /* toolArgs may arrive as a JSON string holding the object. */
+            char *raw = field_text(in, in_len, "toolArgs");
+            if (raw)
+                command = field_text(raw, strlen(raw), "command");
+            free(raw);
+        }
+        cwd = field_text(in, in_len, "cwd");
+    } else if (strcmp(harness, "antigravity") == 0) {
+        const char *call = nullptr;
+        size_t call_len = 0;
+        if (field_object(in, in_len, "toolCall", &call, &call_len)) {
+            tool = field_text(call, call_len, "name");
+            if (field_object(call, call_len, "args", &args, &args_len))
+                command = field_text(args, args_len, "CommandLine");
+            key = field_text(call, call_len, "id");
+        }
+        shell_tool = tool && strcmp(tool, "run_command") == 0;
+        cwd = field_text(in, in_len, "cwd");
+    } else {
+        fprintf(stderr, "termica ctl hook: unknown harness '%s' "
+                        "(claude, codex, copilot, antigravity)\n", harness);
+        free(in);
+        return 2;
+    }
+
+    if (!shell_tool || !command || !command[0]) {
+        /* Not a shell command: the harness decides as before. */
+    } else if (strcmp(phase, "pre") == 0) {
+        ApproveArgs a = {
+            .command = command,
+            .command_len = strlen(command),
+            .cwd = cwd,
+            .agent = harness,
+            .shell = tool,
+            .timeout_s = timeout_s,
+        };
+        char state[24] = "";
+        char by[32] = "";
+        char err[256] = "";
+        char reason[200];
+        int64_t id = 0;
+        int answer = request_approval(socket_path, &a, &id, state, sizeof state, by,
+                                      sizeof by, err, sizeof err);
+        const char *decision = nullptr;
+
+        if (answer == 0) {
+            decision = "allow";
+            SDL_strlcpy(reason, "Approved by the user in Termica", sizeof reason);
+            if (key && id > 0) {
+                char path[512];
+                if (pending_path(key, path, sizeof path)) {
+                    FILE *f = fopen(path, "wb");
+                    if (f) {
+                        fprintf(f, "%" PRId64 " %" PRIu64 "\n", id, wall_ms());
+                        fclose(f);
+                    }
+                }
+            }
+        } else if (answer == 1) {
+            char text[160];
+            decision = "deny";
+            outcome_text(state, by, text, sizeof text);
+            SDL_snprintf(reason, sizeof reason, "Termica: %s", text);
+        }
+        /* Codex documents deny only: an approval leaves its own flow. */
+        if (decision && strcmp(harness, "codex") == 0 && strcmp(decision, "allow") == 0)
+            decision = nullptr;
+        if (decision) {
+            JsonBuf o;
+            jbuf_init(&o, 256u);
+            if (strcmp(harness, "claude") == 0 || strcmp(harness, "codex") == 0) {
+                jbuf_append(&o, "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\","
+                                "\"permissionDecision\":");
+                jbuf_append_cstr(&o, decision);
+                jbuf_append(&o, ",\"permissionDecisionReason\":");
+                jbuf_append_cstr(&o, reason);
+                jbuf_append(&o, "}}\n");
+            } else if (strcmp(harness, "copilot") == 0) {
+                jbuf_append(&o, "{\"permissionDecision\":");
+                jbuf_append_cstr(&o, decision);
+                jbuf_append(&o, ",\"permissionDecisionReason\":");
+                jbuf_append_cstr(&o, reason);
+                jbuf_append(&o, "}\n");
+            } else {
+                jbuf_append(&o, "{\"decision\":");
+                jbuf_append_cstr(&o, decision);
+                jbuf_append(&o, ",\"reason\":");
+                jbuf_append_cstr(&o, reason);
+                jbuf_append(&o, "}\n");
+            }
+            if (o.data)
+                fputs(o.data, stdout);
+            jbuf_free(&o);
+        }
+    } else if ((strcmp(phase, "post") == 0 || strcmp(phase, "post-failure") == 0) && key) {
+        char path[512];
+        FILE *f;
+        int64_t id = 0;
+        uint64_t started = 0;
+        int64_t exit_code = strcmp(phase, "post") == 0 ? 0 : 1;
+        const char *resp = nullptr;
+        size_t resp_len = 0;
+        bool known = strcmp(harness, "claude") == 0;
+
+        if (pending_path(key, path, sizeof path) && (f = fopen(path, "rb")) != nullptr) {
+            if (fscanf(f, "%" SCNd64 " %" SCNu64, &id, &started) != 2)
+                id = 0;
+            fclose(f);
+            (void)remove(path);
+        }
+        if (field_object(in, in_len, "tool_response", &resp, &resp_len) &&
+            (json_get_int64(resp, resp_len, "exit_code", &exit_code) ||
+             json_get_int64(resp, resp_len, "exitCode", &exit_code)))
+            known = true;
+        if (id > 0 && known && socket_path && socket_path[0]) {
+            char req[256];
+            char *reply = nullptr;
+            char err[128] = "";
+            uint64_t now = wall_ms();
+            SDL_snprintf(req, sizeof req,
+                         "{\"id\":1,\"method\":\"approval_report\",\"params\":{\"request_id\":%"
+                         PRId64 ",\"exit_code\":%" PRId64 ",\"duration_ms\":%" PRIu64 "}}\n",
+                         id, exit_code, now > started ? now - started : 0);
+            if (ipc_client_call(socket_path, req, &reply, err, sizeof err))
+                free(reply);
+        }
+    }
+    free(tool);
+    free(command);
+    free(cwd);
+    free(key);
+    free(in);
     return code;
 }
 
@@ -2272,6 +2606,8 @@ static void print_ctl_usage(void)
             "      asks the user in Termica; exits 0 approved, 1 denied,\n"
             "      2 expired or cancelled, 3 Termica unavailable or approvals off\n"
             "  approval-report <request_id> <exit_code> [duration_ms]\n"
+            "  hook <claude|codex|copilot|antigravity> <pre|post|post-failure> [--timeout S]\n"
+            "      reads a harness hook payload on stdin and prints its decision\n"
             "  mcp   (run built-in stdio MCP server)\n"
             "\n"
             "With terminal.agent_approval on, send-text with a line break and new-tab\n"
@@ -2310,10 +2646,11 @@ int ipc_cli_main(int argc, char **argv)
     const char *cmd = argv[i++];
     if (strcmp(cmd, "mcp") == 0)
         return run_mcp_stdio(socket_path);
-    if (strcmp(cmd, "approve") == 0) {
+    if (strcmp(cmd, "approve") == 0 || strcmp(cmd, "hook") == 0) {
         if (!socket_path[0])
             (void)ipc_discover_path(socket_path, sizeof socket_path);
-        return ctl_approve(socket_path, argc, argv, i);
+        return strcmp(cmd, "approve") == 0 ? ctl_approve(socket_path, argc, argv, i)
+                                           : ctl_hook(socket_path, argc, argv, i);
     }
 
     if (!socket_path[0] && !ipc_discover_path(socket_path, sizeof socket_path)) {
