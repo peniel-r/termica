@@ -77,6 +77,12 @@ typedef enum {
     STATUSBAR_DISPLAY_QUANTITY
 } StatusbarDisplayMode;
 
+typedef enum {
+    STATUSBAR_CAVA_GLYPHS = 0,
+    STATUSBAR_CAVA_BARS,
+    STATUSBAR_CAVA_CENTERED
+} StatusbarCavaStyle;
+
 
 typedef struct StatusbarModule {
     char format[256];          /* the [text]($style) template          */
@@ -121,6 +127,10 @@ typedef struct StatusbarModule {
     int  framerate;            /* cava update FPS (5..120)             */
     bool hide_when_silent;     /* collapse module when all bars are 0  */
     char bar_chars[128];       /* UTF-8 height ramp, low to high       */
+    StatusbarCavaStyle bar_style; /* "glyphs" | "bars" | "centered"    */
+    int  bar_width;            /* native bar width in logical px (1..16) */
+    int  bar_gap;              /* native bar gap in logical px (0..16) */
+    int  bar_height;           /* native max bar height in px, 0 = auto */
     char cava_path[512];       /* optional cava binary path, "" = PATH */
 
     /* [disk]: empty follows the active shell directory. */
@@ -274,6 +284,10 @@ bool statusbar_seed_custom(Statusbar *statusbar,
  * (at least 2). The cava `ascii_max_range` should be `count - 1`. */
 int statusbar_cava_glyph_count(const Statusbar *statusbar);
 
+/* Maximum raw level (`ascii_max_range`) to request from cava for this bar:
+ * `glyph_count - 1` in glyph mode, or 100 in native bar modes. */
+int statusbar_cava_max_level(const Statusbar *statusbar);
+
 /* Map raw bar levels (0..glyph_count-1) into UTF-8 bar glyphs from
  * `[cava] bar_chars`. */
 void statusbar_cava_format_bars(const Statusbar *statusbar,
@@ -355,6 +369,9 @@ typedef struct StatusbarState {
     StatusbarModuleValue program_status;
     const StatusbarCustomValue *custom;
     int                         custom_count;
+    const uint8_t              *cava_levels;
+    int                         cava_level_count;
+    int                         cava_max_level;
 } StatusbarState;
 
 /* One styled run inside a rendered line. `start` and `length` index `out`
@@ -366,6 +383,7 @@ typedef struct StatusbarRun {
     StatusbarStyle style;
     float scale;               /* glyph scale, 0 = natural size       */
     int image_index;           /* -1 for text run, >= 0 for image     */
+    bool cava_bars;            /* true for native cava bar run        */
 } StatusbarRun;
 
 /* Render `format` (a `$module`/literal string) into `out` and record the

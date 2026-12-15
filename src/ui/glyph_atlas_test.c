@@ -1,5 +1,6 @@
 /* Software-renderer checks of atlas output, eviction and recreation. */
 #include "glyph.h"
+#include "embed.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -1044,6 +1045,167 @@ int glyph_atlas_selftest(void)
             SDL_DestroySurface(e2);
             (void)base_x;
             (void)base_y;
+        }
+    }
+
+    /* Cell scaling (font.cell_width / font.cell_height multipliers). */
+    {
+        int nat_w = glyphs.natural_cell_width;
+        int nat_h = glyphs.natural_cell_height;
+
+        glyphs_set_cell_scale(&glyphs, 1.25f, 1.5f);
+        check(glyphs.cell_width == (int)((float)nat_w * 1.25f + 0.5f) &&
+              glyphs.cell_height == (int)((float)nat_h * 1.5f + 0.5f),
+              "glyphs_set_cell_scale scales cell_width and cell_height");
+        check(glyphs.glyph_offset_x == (glyphs.cell_width - nat_w) / 2 &&
+              glyphs.glyph_offset_y == (glyphs.cell_height - nat_h) / 2,
+              "glyphs_set_cell_scale centres glyph offsets in scaled cell");
+        glyphs_set_cell_scale(&glyphs, 1.0f, 1.0f);
+        check(glyphs.cell_width == nat_w && glyphs.cell_height == nat_h &&
+              glyphs.glyph_offset_x == 0 && glyphs.glyph_offset_y == 0,
+              "glyphs_set_cell_scale(1, 1) restores natural metrics");
+    }
+
+    /* .otf Bold / Italic / BoldItalic variant discovery on disk. */
+    {
+        const void *reg_data = NULL, *bold_data = NULL,
+                   *ital_data = NULL, *bi_data = NULL;
+        size_t reg_sz = 0, bold_sz = 0, ital_sz = 0, bi_sz = 0;
+
+        if (embedded_font(EMBEDDED_FONT_REGULAR, &reg_data, &reg_sz) &&
+            embedded_font(EMBEDDED_FONT_BOLD, &bold_data, &bold_sz)) {
+            const char *base_dir = SDL_GetUserFolder(SDL_FOLDER_HOME);
+            char dir_path[512];
+            char p_reg[600], p_bold[600], p_ital[600], p_bi[600];
+            bool wrote = false;
+
+            /* Use the regular face bytes for -Italic.otf and -BoldItalic.otf so
+             * TTF_GetFontStyle stays NORMAL when open_variant loads the files,
+             * whereas a failed lookup would synthesize ITALIC / BOLD flags. */
+            ital_data = reg_data;
+            ital_sz = reg_sz;
+            bi_data = reg_data;
+            bi_sz = reg_sz;
+            if (base_dir) {
+                SDL_snprintf(dir_path, sizeof dir_path,
+                             "%s/.termica-otf-variant-test", base_dir);
+                if (SDL_CreateDirectory(dir_path)) {
+                    SDL_snprintf(p_reg, sizeof p_reg, "%s/TestFace-Regular.otf", dir_path);
+                    SDL_snprintf(p_bold, sizeof p_bold, "%s/TestFace-Bold.otf", dir_path);
+                    SDL_snprintf(p_ital, sizeof p_ital, "%s/TestFace-Italic.otf", dir_path);
+                    SDL_snprintf(p_bi, sizeof p_bi, "%s/TestFace-BoldItalic.otf", dir_path);
+                    wrote = SDL_SaveFile(p_reg, reg_data, reg_sz) &&
+                            SDL_SaveFile(p_bold, bold_data, bold_sz) &&
+                            SDL_SaveFile(p_ital, ital_data, ital_sz) &&
+                            SDL_SaveFile(p_bi, bi_data, bi_sz);
+                }
+            }
+            if (wrote) {
+                Glyphs otf = {0};
+                bool ok = glyphs_open(&otf, renderer, p_reg, 14.0f, 1.0f);
+                check(ok && otf.regular != NULL && !otf.built_in,
+                      ".otf regular face opens from disk");
+                check(otf.bold != NULL,
+                      ".otf -Bold.otf variant loads without faux bold");
+                check(otf.italic != NULL &&
+                      (TTF_GetFontStyle(otf.italic) & TTF_STYLE_ITALIC) == 0,
+                      ".otf -Italic.otf variant loads without synthetic italic");
+                check(otf.bold_italic != NULL &&
+                      (TTF_GetFontStyle(otf.bold_italic) & TTF_STYLE_BOLD) == 0,
+                      ".otf -BoldItalic.otf variant loads without synthetic bold-italic");
+                check(otf.bold &&
+                      TTF_GetFontHinting(otf.bold) == TTF_HINTING_LIGHT,
+                      "loaded bold variant receives light hinting");
+                glyphs_close(&otf);
+            }
+            if (base_dir) {
+                SDL_RemovePath(p_reg);
+                SDL_RemovePath(p_bold);
+                SDL_RemovePath(p_ital);
+                SDL_RemovePath(p_bi);
+                SDL_RemovePath(dir_path);
+            }
+        }
+    }
+
+    /* Gamma-corrected text rendering modes (standard, gamma dark/light, hidpi). */
+    {
+        Glyphs gamma_g = {0};
+        SDL_Color white = {255, 255, 255, 255};
+        if (glyphs_open(&gamma_g, renderer, NULL, 16.0f, 1.0f)) {
+            SDL_Surface *std_img = draw_snapshot(&gamma_g, frame, "M", 1, false,
+                                                 false, white);
+            uint64_t std_sum = 0, dark_sum = 0, light_sum = 0;
+
+            glyphs_set_rendering(&gamma_g, GLYPH_RENDER_GAMMA, true);
+            check(gamma_g.use_alpha_lut &&
+                  gamma_g.alpha_lut[0] == 0 && gamma_g.alpha_lut[255] == 255 &&
+                  gamma_g.alpha_lut[128] > 128,
+                  "gamma dark-bg LUT preserves 0/255 and boosts mid-alpha");
+            SDL_Surface *dark_img = draw_snapshot(&gamma_g, frame, "M", 1, false,
+                                                  false, white);
+
+            glyphs_set_rendering(&gamma_g, GLYPH_RENDER_GAMMA, false);
+            check(gamma_g.use_alpha_lut &&
+                  gamma_g.alpha_lut[0] == 0 && gamma_g.alpha_lut[255] == 255 &&
+                  gamma_g.alpha_lut[128] < 128,
+                  "gamma light-bg LUT preserves 0/255 and reduces mid-alpha");
+            SDL_Surface *light_img = draw_snapshot(&gamma_g, frame, "M", 1, false,
+                                                   false, white);
+
+            if (std_img && dark_img && light_img) {
+                int x, y;
+                for (y = 0; y < std_img->h; y++) {
+                    for (x = 0; x < std_img->w; x++) {
+                        Uint8 r = 0, g = 0, b = 0, a = 0;
+                        SDL_ReadSurfacePixel(std_img, x, y, &r, &g, &b, &a);
+                        std_sum += r;
+                        SDL_ReadSurfacePixel(dark_img, x, y, &r, &g, &b, &a);
+                        dark_sum += r;
+                        SDL_ReadSurfacePixel(light_img, x, y, &r, &g, &b, &a);
+                        light_sum += r;
+                    }
+                }
+            }
+            check(dark_sum > std_sum && light_sum < std_sum,
+                  "gamma dark-bg renders heavier strokes and light-bg lighter than standard");
+            SDL_DestroySurface(std_img);
+            SDL_DestroySurface(dark_img);
+            SDL_DestroySurface(light_img);
+
+            glyphs_set_rendering(&gamma_g, GLYPH_RENDER_HIDPI, true);
+            check(!gamma_g.use_alpha_lut &&
+                  TTF_GetFontHinting(gamma_g.regular) == TTF_HINTING_NONE,
+                  "hidpi rendering disables alpha LUT and sets TTF_HINTING_NONE");
+
+        glyphs_set_rendering(&gamma_g, GLYPH_RENDER_STANDARD, true);
+        check(!gamma_g.use_alpha_lut &&
+              TTF_GetFontHinting(gamma_g.regular) == TTF_HINTING_LIGHT,
+              "standard rendering restores light hinting and unmodified alpha");
+
+        /* Splitting a path run after ':\' (e.g. moving a cursor across it)
+         * must render identical pixels to the unsplit run. */
+        {
+            const char path_str[] = "C:\\Users\\helix";
+            SDL_Surface *whole = run_snapshot(&gamma_g, frame, path_str,
+                                              sizeof path_str - 1, false, false,
+                                              white);
+            SDL_Surface *split = NULL;
+
+            clear_frame(gamma_g.renderer);
+            glyphs_draw_run(&gamma_g, path_str, 6, 8.0f, 8.0f, false, false,
+                            white);
+            glyphs_draw_run(&gamma_g, path_str + 6, sizeof path_str - 1 - 6,
+                            8.0f + 6.0f * (float)gamma_g.cell_width, 8.0f,
+                            false, false, white);
+            SDL_RenderPresent(gamma_g.renderer);
+            split = SDL_DuplicateSurface(frame);
+            check(whole && split && same_pixels(whole, split),
+                  "splitting a run containing :\\ produces identical pixels");
+            SDL_DestroySurface(whole);
+            SDL_DestroySurface(split);
+        }
+        glyphs_close(&gamma_g);
         }
     }
 

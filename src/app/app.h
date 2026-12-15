@@ -122,6 +122,8 @@ typedef struct StatusbarRuntime {
     int              cava_bars;
     int              cava_framerate;
     int              cava_max_level;
+    float            cava_peak;
+    uint64_t         cava_peak_ms;
     StatusbarUsage   copilot_usage;
     int              copilot_severity;
     uint64_t         last_copilot_check_ms;

@@ -8,6 +8,9 @@ function termica.config_builder()
     font = {
       face = "",
       size = 11.0,
+      cell_height = 1.0,
+      cell_width = 1.0,
+      rendering = "gamma",
       ligatures = true,
       fallback = {},
     },

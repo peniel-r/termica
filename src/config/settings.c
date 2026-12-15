@@ -20,6 +20,9 @@ void settings_default(Settings *settings)
 {
     *settings = (Settings){
         .point_size       = 11.0f,
+        .cell_height      = 1.0f,
+        .cell_width       = 1.0f,
+        .font_rendering   = SETTINGS_FONT_RENDERING_GAMMA,
         .ligatures        = true,
         .panel_opacity    = 1.0f,
         .corner_radius    = 18.0f,
@@ -223,11 +226,35 @@ bool settings_parse_cursor_shape(const char *str, SettingsCursor *out)
     return false;
 }
 
+bool settings_parse_font_rendering(const char *str, SettingsFontRendering *out)
+{
+    if (!str || !out)
+        return false;
+    if (strcmp(str, "gamma") == 0 || strcmp(str, "crisp") == 0) {
+        *out = SETTINGS_FONT_RENDERING_GAMMA;
+        return true;
+    }
+    if (strcmp(str, "standard") == 0 || strcmp(str, "classic") == 0 ||
+        strcmp(str, "oled") == 0) {
+        *out = SETTINGS_FONT_RENDERING_STANDARD;
+        return true;
+    }
+    if (strcmp(str, "hidpi") == 0 || strcmp(str, "hi-dpi") == 0 ||
+        strcmp(str, "smooth") == 0 || strcmp(str, "retina") == 0) {
+        *out = SETTINGS_FONT_RENDERING_HIDPI;
+        return true;
+    }
+    return false;
+}
+
 unsigned settings_diff(const Settings *old, const Settings *next)
 {
     unsigned diff = 0;
 
     if (strcmp(old->font, next->font) || old->point_size != next->point_size ||
+        old->cell_height != next->cell_height ||
+        old->cell_width != next->cell_width ||
+        old->font_rendering != next->font_rendering ||
         old->font_fallback_count != next->font_fallback_count) {
         diff |= SETTINGS_DIFF_FONT;
     } else {

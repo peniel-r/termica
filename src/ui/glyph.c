@@ -10,6 +10,7 @@
 #include "embed.h"
 #include "font_lookup.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -19,14 +20,54 @@
  * without its extension: Windows uses a single letter (consolab.ttf), Nerd
  * Fonts spell it out. */
 static const char *const BOLD_SUFFIXES[] = {
-    "b.ttf", " Bold.ttf", "-Bold.ttf", "bold.ttf", NULL
+    "b.ttf", " Bold.ttf", "-Bold.ttf", "bold.ttf",
+    "b.otf", " Bold.otf", "-Bold.otf", "bold.otf", NULL
 };
 static const char *const ITALIC_SUFFIXES[] = {
-    "i.ttf", " Italic.ttf", "-Italic.ttf", "italic.ttf", NULL
+    "i.ttf", " Italic.ttf", "-Italic.ttf", "italic.ttf",
+    "i.otf", " Italic.otf", "-Italic.otf", "italic.otf", NULL
 };
 static const char *const BOLD_ITALIC_SUFFIXES[] = {
-    "bi.ttf", " Bold Italic.ttf", " BoldItalic.ttf", "z.ttf", NULL
+    "bi.ttf", " Bold Italic.ttf", " BoldItalic.ttf", "-BoldItalic.ttf", "z.ttf",
+    "bi.otf", " Bold Italic.otf", " BoldItalic.otf", "-BoldItalic.otf", "z.otf", NULL
 };
+
+static void apply_family_hinting(Glyphs *glyphs)
+{
+    TTF_HintingFlags hinting = glyphs->render_mode == GLYPH_RENDER_HIDPI
+                                   ? TTF_HINTING_NONE
+                                   : TTF_HINTING_LIGHT;
+
+    if (glyphs->regular)
+        TTF_SetFontHinting(glyphs->regular, hinting);
+    if (glyphs->bold)
+        TTF_SetFontHinting(glyphs->bold, hinting);
+    if (glyphs->italic)
+        TTF_SetFontHinting(glyphs->italic, hinting);
+    if (glyphs->bold_italic)
+        TTF_SetFontHinting(glyphs->bold_italic, hinting);
+}
+
+static void build_gamma_lut(uint8_t lut[256], bool dark_bg)
+{
+    const double inv_gamma = 1.0 / 1.8;
+    int a;
+
+    lut[0] = 0;
+    lut[255] = 255;
+    for (a = 1; a < 255; a++) {
+        double c = (double)a / 255.0;
+        double v = dark_bg ? pow(c, inv_gamma)
+                           : (1.0 - pow(1.0 - c, inv_gamma));
+        int q = (int)(v * 255.0 + 0.5);
+
+        if (q < 0)
+            q = 0;
+        if (q > 255)
+            q = 255;
+        lut[a] = (uint8_t)q;
+    }
+}
 
 /* Which cache slot and face to use for a set of attributes. Falls back to
  * the regular face when a face is missing. */
@@ -119,6 +160,16 @@ static bool atlas_store(Glyphs *glyphs, SDL_Surface *surface,
     if (!SDL_BlitSurface(surface, &src_rect, padded, &destination)) {
         SDL_DestroySurface(padded);
         return false;
+    }
+    if (glyphs->use_alpha_lut && !glyph->is_color) {
+        for (i = 1; i <= src_rect.h; i++) {
+            Uint8 *row = (Uint8 *)padded->pixels + (size_t)i * padded->pitch;
+            int col;
+
+            for (col = 1; col <= src_rect.w; col++)
+                row[(size_t)col * 4 + 3] =
+                    glyphs->alpha_lut[row[(size_t)col * 4 + 3]];
+        }
     }
     for (i = 1; i <= src_rect.h; i++) {
         Uint8 *row = (Uint8 *)padded->pixels + (size_t)i * padded->pitch;
@@ -567,13 +618,14 @@ static void draw_texture(Glyphs *glyphs, SDL_Texture *texture,
         drawn_height = height * fit * scale;
         destination.x = x + (slot_width - drawn_width) / 2.0f;
         if (scale == 1.0f && fit == 1.0f) {
-            destination.y = y;
+            destination.y = y + (float)glyphs->glyph_offset_y;
         } else if (tall || (glyphs->cell_height > 0 &&
                             drawn_height > (float)glyphs->cell_height)) {
             destination.y = y + ((float)glyphs->cell_height - drawn_height) / 2.0f;
         } else {
             float cy = ink_center_y > 0.0f ? ink_center_y : height * 0.5f;
-            destination.y = y + cy * (1.0f - fit * scale);
+            destination.y = y + (float)glyphs->glyph_offset_y +
+                            cy * (1.0f - fit * scale);
         }
     } else {
         drawn_width = width * fit * scale;
@@ -582,11 +634,12 @@ static void draw_texture(Glyphs *glyphs, SDL_Texture *texture,
         /* Scaling happens about the texture's centre: the glyph stays on the
          * baseline and inside its cell's optical middle while the advance is
          * unchanged. */
-        destination.x = x - (drawn_width - width * fit) / 2.0f;
+        destination.x = x + (float)glyphs->glyph_offset_x -
+                        (drawn_width - width * fit) / 2.0f;
         destination.y = y + ((float)glyphs->cell_height - drawn_height) / 2.0f;
         if (scale == 1.0f && fit == 1.0f) {
-            destination.x = x;
-            destination.y = y;
+            destination.x = x + (float)glyphs->glyph_offset_x;
+            destination.y = y + (float)glyphs->glyph_offset_y;
         }
     }
     destination.w = drawn_width;
@@ -907,18 +960,74 @@ bool glyphs_open_ex(Glyphs *glyphs, SDL_Renderer *renderer,
     glyphs->symbol_fallback =
         open_embedded(EMBEDDED_FONT_SYMBOLS_MONO, scaled_size);
 
-    TTF_SetFontHinting(glyphs->regular, TTF_HINTING_LIGHT);
+    apply_family_hinting(glyphs);
 
     /* The cell is as wide as 'M' advances and as tall as the line. */
     if (!TTF_GetStringSize(glyphs->regular, "M", 0, &advance, &height) ||
         advance <= 0)
         advance = 10;
-    glyphs->cell_width = advance;
-    glyphs->cell_height = TTF_GetFontHeight(glyphs->regular);
-    if (glyphs->cell_height <= 0)
-        glyphs->cell_height = height > 0 ? height : 16;
+    glyphs->natural_cell_width = advance;
+    glyphs->natural_cell_height = TTF_GetFontHeight(glyphs->regular);
+    if (glyphs->natural_cell_height <= 0)
+        glyphs->natural_cell_height = height > 0 ? height : 16;
+    glyphs->cell_width = glyphs->natural_cell_width;
+    glyphs->cell_height = glyphs->natural_cell_height;
+    glyphs->glyph_offset_x = 0;
+    glyphs->glyph_offset_y = 0;
     (void)shaping_create(glyphs);
     return true;
+}
+
+void glyphs_set_cell_scale(Glyphs *glyphs, float width_scale,
+                           float height_scale)
+{
+    int scaled_w, scaled_h;
+
+    if (!glyphs || glyphs->natural_cell_width <= 0 ||
+        glyphs->natural_cell_height <= 0)
+        return;
+    if (width_scale < 0.5f)
+        width_scale = 0.5f;
+    if (width_scale > 3.0f)
+        width_scale = 3.0f;
+    if (height_scale < 0.5f)
+        height_scale = 0.5f;
+    if (height_scale > 3.0f)
+        height_scale = 3.0f;
+
+    scaled_w = (int)((float)glyphs->natural_cell_width * width_scale + 0.5f);
+    scaled_h = (int)((float)glyphs->natural_cell_height * height_scale + 0.5f);
+    if (scaled_w < 1)
+        scaled_w = 1;
+    if (scaled_h < 1)
+        scaled_h = 1;
+    glyphs->cell_width = scaled_w;
+    glyphs->cell_height = scaled_h;
+    glyphs->glyph_offset_x = (scaled_w - glyphs->natural_cell_width) / 2;
+    glyphs->glyph_offset_y = (scaled_h - glyphs->natural_cell_height) / 2;
+}
+
+void glyphs_set_rendering(Glyphs *glyphs, GlyphRenderMode mode, bool dark_bg)
+{
+    if (!glyphs)
+        return;
+    if (mode != GLYPH_RENDER_STANDARD && mode != GLYPH_RENDER_GAMMA &&
+        mode != GLYPH_RENDER_HIDPI)
+        mode = GLYPH_RENDER_STANDARD;
+    if (glyphs->render_mode == mode && glyphs->dark_bg == dark_bg &&
+        glyphs->use_alpha_lut == (mode == GLYPH_RENDER_GAMMA))
+        return;
+
+    glyphs->render_mode = mode;
+    glyphs->dark_bg = dark_bg;
+    if (mode == GLYPH_RENDER_GAMMA) {
+        build_gamma_lut(glyphs->alpha_lut, dark_bg);
+        glyphs->use_alpha_lut = true;
+    } else {
+        glyphs->use_alpha_lut = false;
+    }
+    apply_family_hinting(glyphs);
+    glyphs_reset(glyphs);
 }
 
 bool glyphs_open(Glyphs *glyphs, SDL_Renderer *renderer, const char *font_path,
@@ -1054,15 +1163,19 @@ bool glyphs_open_statusbar(Glyphs *glyphs, SDL_Renderer *renderer,
     glyphs->symbol_fallback =
         open_embedded(EMBEDDED_FONT_SYMBOLS_MONO, scaled_size);
 
-    TTF_SetFontHinting(glyphs->regular, TTF_HINTING_LIGHT);
+    apply_family_hinting(glyphs);
 
     if (!TTF_GetStringSize(glyphs->regular, "M", 0, &advance, &height) ||
         advance <= 0)
         advance = 10;
-    glyphs->cell_width = advance;
-    glyphs->cell_height = TTF_GetFontHeight(glyphs->regular);
-    if (glyphs->cell_height <= 0)
-        glyphs->cell_height = height > 0 ? height : 16;
+    glyphs->natural_cell_width = advance;
+    glyphs->natural_cell_height = TTF_GetFontHeight(glyphs->regular);
+    if (glyphs->natural_cell_height <= 0)
+        glyphs->natural_cell_height = height > 0 ? height : 16;
+    glyphs->cell_width = glyphs->natural_cell_width;
+    glyphs->cell_height = glyphs->natural_cell_height;
+    glyphs->glyph_offset_x = 0;
+    glyphs->glyph_offset_y = 0;
     (void)shaping_create(glyphs);
     return true;
 }
@@ -1733,7 +1846,25 @@ void glyphs_draw_text_scaled(Glyphs *glyphs, const char *text, size_t length,
     /* A glyph can be larger than an atlas page, or an upload may fail.
      * Draw it transiently and retry the atlas next time rather than dropping
      * it or retaining an unbounded dedicated texture. */
-    texture = SDL_CreateTextureFromSurface(glyphs->renderer, surface);
+    if (glyphs->use_alpha_lut && !is_color) {
+        SDL_Surface *mapped = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_RGBA32);
+        if (mapped) {
+            int row_i, col_i;
+            for (row_i = 0; row_i < mapped->h; row_i++) {
+                Uint8 *row = (Uint8 *)mapped->pixels +
+                             (size_t)row_i * mapped->pitch;
+                for (col_i = 0; col_i < mapped->w; col_i++)
+                    row[(size_t)col_i * 4 + 3] =
+                        glyphs->alpha_lut[row[(size_t)col_i * 4 + 3]];
+            }
+            texture = SDL_CreateTextureFromSurface(glyphs->renderer, mapped);
+            SDL_DestroySurface(mapped);
+        } else {
+            texture = SDL_CreateTextureFromSurface(glyphs->renderer, surface);
+        }
+    } else {
+        texture = SDL_CreateTextureFromSurface(glyphs->renderer, surface);
+    }
     if (texture) {
         SDL_FRect transient_src = {
             (float)crop.x, (float)crop.y, (float)crop.w, (float)crop.h
@@ -1937,55 +2068,15 @@ static bool is_ligature_punct(unsigned char c)
              (c >= 'a' && c <= 'z'));
 }
 
-/* Programming font ligatures require adjacent operator/punctuation pairs
- * (e.g. ->, !=, ===, <=, //, ::) or a few known sequences like 0x / www.
- * Plain alphanumeric runs, paths and whitespace never form ligatures and can
- * bypass HarfBuzz shaping for direct O(1) ASCII atlas blits. */
-static bool run_needs_shaping(const char *text, size_t length)
+/* Shape one ligature-eligible span through HarfBuzz and draw its glyphs
+ * anchored to the terminal cell grid. */
+static bool shape_span(Glyphs *glyphs, TTF_Font *font, const char *text,
+                       size_t length, float x, float y, bool bold,
+                       SDL_Color color)
 {
-    size_t i;
-
-    if (length < 2)
-        return false;
-    for (i = 0; i + 1 < length; i++) {
-        unsigned char a = (unsigned char)text[i];
-        unsigned char b = (unsigned char)text[i + 1];
-
-        if (is_ligature_punct(a) && is_ligature_punct(b))
-            return true;
-        if ((a == '0' && (b == 'x' || b == 'X')) ||
-            (a == 'w' && b == 'w'))
-            return true;
-    }
-    return false;
-}
-
-bool glyphs_draw_run(Glyphs *glyphs, const char *text, size_t length,
-                     float x, float y, bool bold, bool italic,
-                     SDL_Color color)
-{
-    TTF_Font *font;
     TTF_TextData *data;
     int i;
 
-    if (!glyphs || !glyphs->text_scratch || !glyphs->text_cluster || !text ||
-        length == 0)
-        return false;
-    if (!run_needs_shaping(text, length)) {
-        size_t j;
-
-        for (j = 0; j < length; j++) {
-            if (text[j] == ' ')
-                continue;
-            glyphs_draw_text(glyphs, &text[j], 1,
-                             x + (float)j * (float)glyphs->cell_width, y,
-                             bold, italic, color);
-        }
-        return true;
-    }
-    font = font_for_slot(glyphs, style_slot(glyphs, bold, italic));
-    if (!font)
-        return false;
     if (!TTF_SetTextFont(glyphs->text_scratch, font) ||
         !TTF_SetTextString(glyphs->text_scratch, text, length) ||
         !TTF_UpdateText(glyphs->text_scratch))
@@ -2045,8 +2136,11 @@ bool glyphs_draw_run(Glyphs *glyphs, const char *text, size_t length,
                                       &op->src,
                                       x + (float)start *
                                             (float)glyphs->cell_width
+                                        + (float)glyphs->glyph_offset_x
                                         + (float)minx,
-                                      y + (float)op->dst.y, color, bold);
+                                      y + (float)glyphs->glyph_offset_y +
+                                            (float)op->dst.y,
+                                      color, bold);
                 }
             } else {
                 /* A ligature or other multi-cell cluster: shape just this
@@ -2115,12 +2209,14 @@ bool glyphs_draw_run(Glyphs *glyphs, const char *text, size_t length,
                          * path; its image is as wide as the ligature. */
                         base = cluster_x +
                                (float)first * (float)glyphs->cell_width +
+                               (float)glyphs->glyph_offset_x +
                                (float)minx;
                         draw_shaped_glyph(glyphs, cluster_font,
                                           cluster_op->glyph_index,
                                           &cluster_op->src, base,
-                                          y + (float)cluster_op->dst.y, color,
-                                          bold);
+                                          y + (float)glyphs->glyph_offset_y +
+                                              (float)cluster_op->dst.y,
+                                          color, bold);
                         /* Extra glyphs of the same cluster (a base plus its
                          * combining marks) keep their shaped offset from the
                          * cluster's first glyph. */
@@ -2136,8 +2232,9 @@ bool glyphs_draw_run(Glyphs *glyphs, const char *text, size_t length,
                                               mark->glyph_index, &mark->src,
                                               base + (float)(mark->dst.x -
                                                              cluster_op->dst.x),
-                                              y + (float)mark->dst.y, color,
-                                              bold);
+                                              y + (float)glyphs->glyph_offset_y +
+                                                  (float)mark->dst.y,
+                                              color, bold);
                         }
                         k = next_op - 1;
                         cluster_prev = offset;
@@ -2148,6 +2245,85 @@ bool glyphs_draw_run(Glyphs *glyphs, const char *text, size_t length,
             previous_offset = op->text_offset;
             i = next - 1;
         }
+    }
+    return true;
+}
+
+/* Programming font ligatures require adjacent operator/punctuation pairs
+ * (e.g. ->, !=, ===, <=, //, ::) or a few known sequences like 0x / www.
+ * Shape only those contiguous spans through HarfBuzz and draw all surrounding
+ * plain cells via glyphs_draw_text so alphanumeric text never shifts when a
+ * cursor or style change splits a run. */
+bool glyphs_draw_run(Glyphs *glyphs, const char *text, size_t length,
+                     float x, float y, bool bold, bool italic,
+                     SDL_Color color)
+{
+    TTF_Font *font;
+    size_t pos = 0;
+
+    if (!glyphs || !glyphs->text_scratch || !glyphs->text_cluster || !text ||
+        length == 0)
+        return false;
+    font = font_for_slot(glyphs, style_slot(glyphs, bold, italic));
+    if (!font)
+        return false;
+
+    while (pos < length) {
+        size_t span_end = pos;
+
+        if (is_ligature_punct((unsigned char)text[pos])) {
+            while (span_end < length &&
+                   is_ligature_punct((unsigned char)text[span_end]))
+                span_end++;
+            if (span_end - pos >= 2) {
+                if (!shape_span(glyphs, font, text + pos, span_end - pos,
+                                x + (float)pos * (float)glyphs->cell_width, y,
+                                bold, color)) {
+                    size_t j;
+                    for (j = pos; j < span_end; j++)
+                        glyphs_draw_text(glyphs, &text[j], 1,
+                                         x + (float)j * (float)glyphs->cell_width,
+                                         y, bold, italic, color);
+                }
+                pos = span_end;
+                continue;
+            }
+        } else if (text[pos] == '0' && pos + 1 < length &&
+                   (text[pos + 1] == 'x' || text[pos + 1] == 'X')) {
+            if (!shape_span(glyphs, font, text + pos, 2,
+                            x + (float)pos * (float)glyphs->cell_width, y,
+                            bold, color)) {
+                glyphs_draw_text(glyphs, &text[pos], 1,
+                                 x + (float)pos * (float)glyphs->cell_width,
+                                 y, bold, italic, color);
+                glyphs_draw_text(glyphs, &text[pos + 1], 1,
+                                 x + (float)(pos + 1) * (float)glyphs->cell_width,
+                                 y, bold, italic, color);
+            }
+            pos += 2;
+            continue;
+        } else if (text[pos] == 'w' && pos + 1 < length &&
+                   text[pos + 1] == 'w') {
+            while (span_end < length && text[span_end] == 'w')
+                span_end++;
+            if (!shape_span(glyphs, font, text + pos, span_end - pos,
+                            x + (float)pos * (float)glyphs->cell_width, y,
+                            bold, color)) {
+                size_t j;
+                for (j = pos; j < span_end; j++)
+                    glyphs_draw_text(glyphs, &text[j], 1,
+                                     x + (float)j * (float)glyphs->cell_width,
+                                     y, bold, italic, color);
+            }
+            pos = span_end;
+            continue;
+        }
+
+        if (text[pos] != ' ')
+            glyphs_draw_text(glyphs, &text[pos], 1,
+                             x + (float)pos * (float)glyphs->cell_width, y,
+                             bold, italic, color);
+        pos++;
     }
     return true;
 }

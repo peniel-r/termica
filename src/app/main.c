@@ -181,19 +181,38 @@ void app_refit_layout(App *app)
 
 static void open_statusbar_font(App *app, const char *grid_font_path);
 
-static bool open_grid_font(App *app, Glyphs *out, float point_size,
-                           float scale)
+static GlyphRenderMode glyph_render_mode_for(SettingsFontRendering rendering)
+{
+    switch (rendering) {
+    case SETTINGS_FONT_RENDERING_STANDARD: return GLYPH_RENDER_STANDARD;
+    case SETTINGS_FONT_RENDERING_HIDPI:    return GLYPH_RENDER_HIDPI;
+    case SETTINGS_FONT_RENDERING_GAMMA:
+    default:                               return GLYPH_RENDER_GAMMA;
+    }
+}
+
+static bool colors_bg_is_dark(ColorRgb bg)
+{
+    return (299 * (int)bg.r + 587 * (int)bg.g + 114 * (int)bg.b) < 128000;
+}
+
+static bool open_grid_font(App *app, const Settings *settings, Glyphs *out,
+                           float point_size, float scale)
 {
     const char *path = app->font_path[0] ? app->font_path : NULL;
     const char *fallbacks[SETTINGS_MAX_FALLBACKS];
     int i;
 
-    for (i = 0; i < app->settings.font_fallback_count; i++)
-        fallbacks[i] = app->settings.font_fallback[i];
-    return glyphs_open_ex(out, app->renderer, path,
-                          app->settings.font_fallback_count > 0 ? fallbacks
-                                                                : NULL,
-                          app->settings.font_fallback_count, point_size, scale);
+    for (i = 0; i < settings->font_fallback_count; i++)
+        fallbacks[i] = settings->font_fallback[i];
+    if (!glyphs_open_ex(out, app->renderer, path,
+                        settings->font_fallback_count > 0 ? fallbacks : NULL,
+                        settings->font_fallback_count, point_size, scale))
+        return false;
+    glyphs_set_cell_scale(out, settings->cell_width, settings->cell_height);
+    glyphs_set_rendering(out, glyph_render_mode_for(settings->font_rendering),
+                         colors_bg_is_dark(settings->colors.background));
+    return true;
 }
 
 void app_set_font_size(App *app, float point_size)
@@ -207,7 +226,8 @@ void app_set_font_size(App *app, float point_size)
     if (fabsf(point_size - app->current_point_size) < 0.01f)
         return;
 
-    if (!open_grid_font(app, &next, point_size, app->display_scale)) {
+    if (!open_grid_font(app, &app->settings, &next, point_size,
+                        app->display_scale)) {
         toast_show(TOAST_ERROR, "Could not load font at requested size");
         return;
     }
@@ -234,7 +254,8 @@ static void handle_display_scale_changed(App *app)
         return;
 
     app->display_scale = new_scale;
-    if (open_grid_font(app, &next_glyphs, app->current_point_size, new_scale)) {
+    if (open_grid_font(app, &app->settings, &next_glyphs,
+                       app->current_point_size, new_scale)) {
         glyphs_close(&app->glyphs);
         app->glyphs = next_glyphs;
         render_invalidate(app);
@@ -1257,6 +1278,9 @@ static bool load_and_show_theme(App *app, const char *name, bool save,
 void app_show_colors(App *app, const ColorScheme *colors)
 {
     app->settings.colors = *colors;
+    glyphs_set_rendering(&app->glyphs,
+                         glyph_render_mode_for(app->settings.font_rendering),
+                         colors_bg_is_dark(app->settings.colors.background));
     for (int i = 0; i < app->layout.pane_count; i++)
         term_set_colors(&app->layout.panes[i]->session->term, &app->settings.colors);
     render_invalidate(app);
@@ -1596,9 +1620,11 @@ static void sync_bar_cava(App *app, const Statusbar *sb,
     if (!want) {
         cava_close(runtime->cava);
         runtime->cava = NULL;
+        runtime->cava_peak = 0.0f;
+        runtime->cava_peak_ms = 0;
         return;
     }
-    max_level = statusbar_cava_glyph_count(sb) - 1;
+    max_level = statusbar_cava_max_level(sb);
     if (runtime->cava && runtime->cava_bars == m->bars &&
         runtime->cava_framerate == m->framerate &&
         runtime->cava_max_level == max_level &&
@@ -1609,6 +1635,8 @@ static void sync_bar_cava(App *app, const Statusbar *sb,
     runtime->cava_bars = m->bars;
     runtime->cava_framerate = m->framerate;
     runtime->cava_max_level = max_level;
+    runtime->cava_peak = 0.0f;
+    runtime->cava_peak_ms = 0;
     SDL_strlcpy(runtime->cava_path, m->cava_path, sizeof runtime->cava_path);
     runtime->cava = cava_open(m->bars, m->framerate, max_level, m->cava_path,
                               on_cava_frame, app);
@@ -1914,7 +1942,7 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
 #endif
                     SDL_strlcpy(app->font_path, path ? path : "", sizeof app->font_path);
                 }
-                font_ok = open_grid_font(app, &next_glyphs, next_size,
+                font_ok = open_grid_font(app, &next, &next_glyphs, next_size,
                                          app->display_scale);
             }
             if (!font_ok) {
@@ -1954,6 +1982,9 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                     app->needs_redraw = true;
                 }
                 if (diff & SETTINGS_DIFF_COLORS) {
+                    glyphs_set_rendering(&app->glyphs,
+                                         glyph_render_mode_for(next.font_rendering),
+                                         colors_bg_is_dark(next.colors.background));
                     for (i = 0; i < app->layout.pane_count; i++)
                         term_set_colors(&app->layout.panes[i]->session->term, &next.colors);
                 }
@@ -3051,7 +3082,8 @@ int main(int argc, char **argv)
     if (font_path)
         snprintf(app.font_path, sizeof app.font_path, "%s", font_path);
 
-    if (!open_grid_font(&app, &app.glyphs, point_size, app.display_scale)) {
+    if (!open_grid_font(&app, &app.settings, &app.glyphs, point_size,
+                        app.display_scale)) {
         fprintf(stderr, "font: %s: %s\n", font_label, SDL_GetError());
         diagnostics_log("startup.font_failed", 0);
         goto cleanup;

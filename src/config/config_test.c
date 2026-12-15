@@ -105,9 +105,67 @@ int config_test(void)
            "return cfg\n";
     config_check(reload_lua_string(&settings, &engine, text, &diff,
                                    error, sizeof error) &&
-                 settings.point_size == 11.0f && settings.ligatures &&
+                 settings.point_size == 11.0f &&
+                 settings.cell_height == 1.0f &&
+                 settings.cell_width == 1.0f &&
+                 settings.ligatures &&
                  settings.statusbar && !settings.top_bar,
                  "termica.config_builder() matches defaults", &failures);
+
+    /* Font cell_height / cell_width multipliers */
+    {
+        Settings cell_s = {};
+        LuaEngine *cell_eng = nullptr;
+        settings_default(&cell_s);
+        text = "return { font = { cell_height = 1.4, cell_width = 1.1 } }\n";
+        config_check(reload_lua_string(&cell_s, &cell_eng, text, &diff,
+                                       error, sizeof error) &&
+                     (diff & SETTINGS_DIFF_FONT) != 0 &&
+                     cell_s.cell_height > 1.39f && cell_s.cell_height < 1.41f &&
+                     cell_s.cell_width > 1.09f && cell_s.cell_width < 1.11f,
+                     "font.cell_height and font.cell_width parse and trigger FONT diff",
+                     &failures);
+        text = "return { font = { cell_height = 0.2 } }\n";
+        config_check(!reload_lua_string(&cell_s, &cell_eng, text, &diff,
+                                        error, sizeof error) &&
+                     cell_s.cell_height > 1.39f,
+                     "font.cell_height below 0.5 is rejected", &failures);
+        text = "return { font = { cell_height = 3.5 } }\n";
+        config_check(!reload_lua_string(&cell_s, &cell_eng, text, &diff,
+                                        error, sizeof error) &&
+                     cell_s.cell_height > 1.39f,
+                     "font.cell_height above 3.0 is rejected", &failures);
+        text = "return { font = { cell_width = '1.0' } }\n";
+        config_check(!reload_lua_string(&cell_s, &cell_eng, text, &diff,
+                                        error, sizeof error) &&
+                     cell_s.cell_width > 1.09f,
+                     "non-numeric font.cell_width is rejected", &failures);
+        text = "return { font = { rendering = 'standard' } }\n";
+        config_check(reload_lua_string(&cell_s, &cell_eng, text, &diff,
+                                       error, sizeof error) &&
+                     (diff & SETTINGS_DIFF_FONT) != 0 &&
+                     cell_s.font_rendering == SETTINGS_FONT_RENDERING_STANDARD,
+                     "font.rendering = 'standard' parses and triggers FONT diff",
+                     &failures);
+        text = "return { font = { rendering = 'hidpi' } }\n";
+        config_check(reload_lua_string(&cell_s, &cell_eng, text, &diff,
+                                       error, sizeof error) &&
+                     (diff & SETTINGS_DIFF_FONT) != 0 &&
+                     cell_s.font_rendering == SETTINGS_FONT_RENDERING_HIDPI,
+                     "font.rendering = 'hidpi' parses and triggers FONT diff",
+                     &failures);
+        text = "return { font = { rendering = 'oled' } }\n";
+        config_check(reload_lua_string(&cell_s, &cell_eng, text, &diff,
+                                       error, sizeof error) &&
+                     cell_s.font_rendering == SETTINGS_FONT_RENDERING_STANDARD,
+                     "font.rendering = 'oled' aliases standard", &failures);
+        text = "return { font = { rendering = 'subpixel_magic' } }\n";
+        config_check(!reload_lua_string(&cell_s, &cell_eng, text, &diff,
+                                        error, sizeof error) &&
+                     cell_s.font_rendering == SETTINGS_FONT_RENDERING_STANDARD,
+                     "unknown font.rendering is rejected", &failures);
+        lua_engine_destroy(cell_eng);
+    }
 
     /* Font ligatures */
     settings_default(&ligatures);
@@ -582,6 +640,84 @@ int config_test(void)
     config_check(!statusbar_reload_text(&statusbar, text, strlen(text), &changed,
                                         error, sizeof error),
                  "out-of-range [cava] bars is refused on reload", &failures);
+    text = "center_format = \"$cava\"\n"
+           "[cava]\n"
+           "bars = 6\n"
+           "bar_style = \"centered\"\n"
+           "bar_width = 2\n"
+           "bar_gap = 4\n"
+           "bar_height = 24\n"
+           "style = \"fg:#8b95ff\"\n"
+           "symbol = \"♪ \"\n"
+           "format = \"[$symbol$value]($style)\"\n";
+    config_check(statusbar_reload_text(&statusbar, text, strlen(text), &changed,
+                                       error, sizeof error) &&
+                 statusbar.modules[STATUSBAR_CAVA].bar_style == STATUSBAR_CAVA_CENTERED &&
+                 statusbar.modules[STATUSBAR_CAVA].bar_width == 2 &&
+                 statusbar.modules[STATUSBAR_CAVA].bar_gap == 4 &&
+                 statusbar.modules[STATUSBAR_CAVA].bar_height == 24 &&
+                 statusbar_cava_max_level(&statusbar) == 100,
+                 "[cava] native centered bar options parse and set high-res max_level",
+                 &failures);
+    {
+        uint8_t levels[6] = { 0, 25, 50, 100, 50, 0 };
+        StatusbarState st;
+        StatusbarRun runs[8];
+        char line[128];
+        char formatted[4096];
+        Statusbar roundtrip;
+        int run_count;
+
+        memset(&st, 0, sizeof st);
+        run_count = statusbar_render(&statusbar, &st, "$cava", line, sizeof line,
+                                     runs, 8);
+        config_check(run_count == 0,
+                     "native $cava collapses when no levels are present",
+                     &failures);
+
+        st.cava_levels = levels;
+        st.cava_level_count = 6;
+        st.cava_max_level = 100;
+        run_count = statusbar_render(&statusbar, &st, "$cava", line, sizeof line,
+                                     runs, 8);
+        config_check(run_count == 2 &&
+                     !runs[0].cava_bars &&
+                     strcmp(line, "♪ ") == 0 &&
+                     runs[1].cava_bars &&
+                     runs[1].style.has_fg &&
+                     runs[1].style.fg.r == 0x8b &&
+                     runs[1].style.fg.g == 0x95 &&
+                     runs[1].style.fg.b == 0xff,
+                     "native $cava emits symbol text run and styled cava_bars run",
+                     &failures);
+
+        statusbar_format(&statusbar, formatted, sizeof formatted);
+        statusbar_default(&roundtrip);
+        config_check(statusbar_reload_text(&roundtrip, formatted, strlen(formatted),
+                                           &changed, error, sizeof error) &&
+                     roundtrip.modules[STATUSBAR_CAVA].bar_style == STATUSBAR_CAVA_CENTERED &&
+                     roundtrip.modules[STATUSBAR_CAVA].bar_width == 2 &&
+                     roundtrip.modules[STATUSBAR_CAVA].bar_gap == 4 &&
+                     roundtrip.modules[STATUSBAR_CAVA].bar_height == 24,
+                     "[cava] native bar options round-trip through statusbar_format",
+                     &failures);
+    }
+    text = "[cava]\nbar_style = \"wave\"\n";
+    config_check(!statusbar_reload_text(&statusbar, text, strlen(text), &changed,
+                                        error, sizeof error),
+                 "invalid [cava] bar_style is refused on reload", &failures);
+    text = "[cava]\nbar_width = 0\n";
+    config_check(!statusbar_reload_text(&statusbar, text, strlen(text), &changed,
+                                        error, sizeof error),
+                 "out-of-range [cava] bar_width is refused on reload", &failures);
+    text = "[cava]\nbar_gap = 99\n";
+    config_check(!statusbar_reload_text(&statusbar, text, strlen(text), &changed,
+                                        error, sizeof error),
+                 "out-of-range [cava] bar_gap is refused on reload", &failures);
+    text = "[cava]\nbar_height = 999\n";
+    config_check(!statusbar_reload_text(&statusbar, text, strlen(text), &changed,
+                                        error, sizeof error),
+                 "out-of-range [cava] bar_height is refused on reload", &failures);
 
     /* Hybrid TOML loader (`termica.parse_toml` / `termica.load_toml`),
      * `config.statusbar` / `config.top_bar` overlays, and `$custom.<name>`. */

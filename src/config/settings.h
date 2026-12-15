@@ -76,6 +76,13 @@ typedef enum SettingsCursor : uint8_t {
     SETTINGS_CURSOR_BLOCK_HOLLOW
 } SettingsCursor;
 
+/* How terminal text glyphs are hinted and blended. */
+typedef enum SettingsFontRendering : uint8_t {
+    SETTINGS_FONT_RENDERING_GAMMA = 0,  /* gamma-corrected alpha (1.8), light hinting */
+    SETTINGS_FONT_RENDERING_STANDARD,   /* unmodified sRGB alpha, light hinting       */
+    SETTINGS_FONT_RENDERING_HIDPI       /* unhinted outlines, unmodified alpha        */
+} SettingsFontRendering;
+
 /* How much frame the window draws around the terminal. */
 typedef enum SettingsDecoration : uint8_t {
     SETTINGS_DECORATION_ROUNDED = 0,  /* the custom rounded panel  */
@@ -95,6 +102,9 @@ typedef struct SettingsAppIcon {
 typedef struct Settings {
     char           font[512];        /* empty = the built-in Lilex Nerd Font     */
     float          point_size;       /* default 11                               */
+    float          cell_height;      /* multiplier, default 1.0 (0.5..3.0)       */
+    float          cell_width;       /* multiplier, default 1.0 (0.5..3.0)       */
+    SettingsFontRendering font_rendering; /* default gamma (gamma, standard, hidpi) */
     bool           ligatures;        /* default true                             */
     char           font_fallback[SETTINGS_MAX_FALLBACKS][256];
     int            font_fallback_count;
@@ -182,6 +192,7 @@ bool settings_parse_shell(const char *str, SettingsShell *out);
 bool settings_parse_policy(const char *str, SettingsOsc52 *out);
 bool settings_parse_bell(const char *str, SettingsBell *out);
 bool settings_parse_cursor_shape(const char *str, SettingsCursor *out);
+bool settings_parse_font_rendering(const char *str, SettingsFontRendering *out);
 
 /* Config directory and named file paths (termica.lua, statusbar.toml, ...). */
 bool config_directory(char *out, size_t capacity);
