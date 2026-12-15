@@ -30,6 +30,7 @@
 
 .EXAMPLE
     pwsh -File tools\verify-v0.4.ps1
+    pwsh -File tools\verify-v0.4.ps1 -Only IP-306
 #>
 [CmdletBinding()]
 param(
@@ -221,6 +222,8 @@ config.terminal.command = { "pwsh", "-NoLogo", "-NoProfile", "-NoExit", "-Comman
 config.terminal.notifications = "allow"
 config.terminal.program_status_notifications = true
 config.terminal.command_blocks = true
+-- The checks type through send_text; IP-306 starts its own window with approvals on.
+config.terminal.agent_approval = "off"
 config.editor = { command = { "pwsh", "-NoLogo", "-NoProfile", "-WindowStyle", "Hidden", "-File", $(Lua-String $Recorder), "{path}", "{line}", "{column}" } }
 config.window.statusbar = true
 config.font.size = 11
@@ -1520,6 +1523,173 @@ return config
             }
         } finally {
             foreach ($p in $Started204) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
+            $script:Pipe = $MainPipe
+        }
+    }
+
+    # ------------------------------------------------------------- IP-306 --
+    if (Want 'IP-306') {
+        Start-Section 'IP-306' 'agent approval queue and run ledger'
+        # The main window runs with approvals off (it types through send_text);
+        # this section starts its own window with the default, approvals on.
+        Test-Case 'with agent_approval = "off", send_text runs as in 0.5 and is still recorded' {
+            $mark = "verify306-off-$PID"
+            Send-Shell "Write-Output $mark"
+            Wait-Until { (Read-Screen) -match $mark } 8000 'the typed command' | Out-Null
+            $hit = @((Get-State).approvals.ledger | Where-Object { $_.command -match $mark -and $_.state -eq 'sent' })
+            @(($hit.Count -ge 1), "ledger entries for the send: $($hit.Count)")
+        }
+        $A306 = Join-Path $OutDir 'appdata-306'
+        $C306 = Join-Path $A306 'termica'
+        $null = New-Item -ItemType Directory -Force $C306
+        $Pipe306 = "termica-verify306-$PID"
+        Set-Content -Encoding utf8 (Join-Path $C306 'termica.lua') @"
+local termica = require("termica")
+local config = termica.config_builder()
+config.terminal.ipc = true
+config.terminal.ipc_path = $(Lua-String "\\.\pipe\$Pipe306")
+config.terminal.command = { "pwsh", "-NoLogo", "-NoProfile", "-NoExit", "-Command", $(Lua-String ". '$Integration'") }
+config.terminal.agent_approval_timeout = 10
+config.font.size = 11
+return config
+"@
+        $LedgerFile = Join-Path $C306 'agent-ledger.jsonl'
+        $MainPipe = $Pipe
+        $Started306 = [System.Collections.Generic.List[object]]::new()
+        function Start-306 {
+            $saved = @{ A = $env:APPDATA; T = $env:TERMICA_AUTOMATION }
+            try {
+                $env:APPDATA = $A306; $env:TERMICA_AUTOMATION = '1'
+                $p = Start-Process -FilePath $Exe -WorkingDirectory $Repo -PassThru `
+                    -RedirectStandardError (Join-Path $OutDir "stderr-306-$($Started306.Count).txt")
+            } finally { $env:APPDATA = $saved.A; $env:TERMICA_AUTOMATION = $saved.T }
+            $Started306.Add($p)
+            $script:Pipe = $Pipe306
+            Wait-Until { Invoke-Termica 'ping' } 20000 'the IP-306 window' | Out-Null
+            Wait-Until { (Get-ActivePane).cwd } 20000 'its shell' | Out-Null
+            Wait-Prompt
+            return $p
+        }
+        function Get-Approvals { (Get-State).approvals }
+        function Get-Request([int] $Id) { @((Get-Approvals).requests) | Where-Object id -eq $Id | Select-Object -First 1 }
+        # Types into the pane as the user would; keys are never gated.
+        function Type-Line([string] $Line) { Send-Keys @("text:$Line"); Send-Keys @('Return') }
+        function Wait-Armed { Wait-Until { (Get-Approvals).armed } 3000 'the card''s keys to arm' | Out-Null }
+        try {
+            $w = Start-306
+            Test-Case 'by default approvals are on: send_text with submit returns pending and types nothing' {
+                $mark = "verify306-held-$PID"
+                $r = Invoke-Termica 'send_text' @{ text = "Write-Output $mark"; submit = $true }
+                Start-Sleep -Milliseconds 400
+                $q = Get-Request $r.pending
+                $typed = (Read-Screen) -match $mark
+                $script:Held = $r.pending
+                @(($r.pending -gt 0 -and $q.state -eq 'pending' -and -not $typed -and (Get-Approvals).card -eq $r.pending),
+                  "pending $($r.pending); state $($q.state); typed $typed")
+            }
+            Test-Case 'an approve key pressed within 500 ms of the card appearing does nothing' {
+                $armed = (Get-Approvals).armed
+                Send-Keys @('A')
+                $q = Get-Request $script:Held
+                @((-not $armed -and $q.state -eq 'pending'), "armed $armed; state $($q.state)")
+            }
+            Add-Shot 'ip306-card' 'The approval card for a held send_text'
+            Test-Case 'once armed, A approves and the text is typed' {
+                Wait-Armed
+                Send-Keys @('A')
+                $ok = Wait-Until { (Read-Screen) -match "verify306-held-$PID" } 8000 'the approved text'
+                $r = Invoke-Termica 'approval_status' @{ request_id = $script:Held }
+                @(($ok -and $r.state -eq 'approved' -and $r.decided_by -eq 'user'), "state $($r.state) by $($r.decided_by)")
+            }
+            Wait-Prompt
+            Test-Case 'D denies: nothing is sent' {
+                $mark = "verify306-denied-$PID"
+                $r = Invoke-Termica 'send_text' @{ text = "Write-Output $mark"; submit = $true }
+                Wait-Until { (Get-Approvals).card -eq $r.pending } 3000 'the card' | Out-Null
+                Wait-Armed
+                Send-Keys @('D')
+                Start-Sleep -Milliseconds 500
+                $s = Invoke-Termica 'approval_status' @{ request_id = $r.pending }
+                @(($s.state -eq 'denied' -and (Read-Screen) -notmatch $mark), "state $($s.state)")
+            }
+            Test-Case 'a request from outside termica says so, and cannot be cancelled from outside' {
+                $r = Invoke-Termica 'approval_request' @{ command = 'git status'; agent = 'verify'; cwd = $Repo }
+                $q = Get-Request $r.request_id
+                $cancel = 'accepted'
+                try { $null = Invoke-Termica 'approval_cancel' @{ request_id = $r.request_id } } catch { $cancel = $_.Exception.Message }
+                $after = Get-Request $r.request_id
+                $script:Outside = $r.request_id
+                @(($q.origin_pane -eq 0 -and $after.state -eq 'pending' -and $cancel -ne 'accepted'),
+                  "origin pane $($q.origin_pane); cancel '$cancel'; state $($after.state)")
+            }
+            Test-Case 'a pending request expires after the timeout and counts as denied' {
+                $s = Wait-Until { $x = Invoke-Termica 'approval_status' @{ request_id = $script:Outside }; if ($x.state -ne 'pending') { $x } } 15000 'the expiry'
+                @(($s.state -eq 'expired' -and $s.decided_by -eq 'timeout'), "state $($s.state) by $($s.decided_by)")
+            }
+            Test-Case 'no timer runs while nothing is pending' {
+                Start-Sleep -Milliseconds 300
+                $a = Get-Approvals
+                @((-not $a.timer -and @($a.requests | Where-Object state -eq 'pending').Count -eq 0), "timer $($a.timer)")
+            }
+            Test-Case 'the card shows a bidi override and a control character as <U+202E> and ^X' {
+                $cmd = "echo safe" + [char]0x202E + "txt.exe" + [char]0x18
+                $r = Invoke-Termica 'approval_request' @{ command = $cmd; agent = 'verify'; cwd = $Repo }
+                Wait-Until { (Get-Approvals).card -eq $r.request_id } 3000 'the card' | Out-Null
+                $script:Bidi = $r.request_id
+                "request $($r.request_id); see the screenshot"
+            }
+            Add-Shot 'ip306-bidi' 'The card shows <U+202E> and ^X in place of the raw characters'
+            Test-Case 'the origin is the pane whose process asked, even when it claims another tab' {
+                Wait-Armed; Send-Keys @('D')
+                $pane = (Get-ActivePane).id
+                Type-Line "`$env:TERMICA_TAB_ID = '999'; `$r = & '$Exe' ctl approve --json --agent verify -- Write-Output verify306-origin | ConvertFrom-Json; & '$Exe' ctl approval-report `$r.request_id 7 50"
+                $q = Wait-Until { @((Get-Approvals).requests) | Where-Object { $_.agent -eq 'verify' -and $_.state -eq 'pending' -and $_.origin_pane } | Select-Object -First 1 } 10000 'the request from the pane'
+                $script:FromPane = $q.id
+                @(($q.origin_pane -eq $pane), "origin pane $($q.origin_pane); active pane $pane")
+            }
+            Test-Case 'an approved command reports its exit code and duration to the ledger' {
+                Wait-Armed; Send-Keys @('A')
+                $e = Wait-Until { @((Get-Approvals).ledger) | Where-Object { $_.command -eq 'Write-Output verify306-origin' -and $null -ne $_.PSObject.Properties['exit_code'] } | Select-Object -First 1 } 10000 'the report'
+                @(($e.exit_code -eq 7 -and $e.duration_ms -eq 50 -and $e.state -eq 'approved'), "exit $($e.exit_code); duration $($e.duration_ms); state $($e.state)")
+            }
+            Wait-Prompt
+            Test-Case 'a pending request in a background tab: amber dot, and Ctrl+Shift+A reaches it' {
+                $first = (Get-ActivePane).id
+                $null = Invoke-Action 'new_tab'
+                Wait-Until { (Get-ActivePane).id -ne $first -and (Get-ActivePane).cwd } 15000 'the second tab' | Out-Null
+                Wait-Prompt
+                $bgPane = (Get-ActivePane).id
+                $bgTab = ((Get-State).tabs | Where-Object active).id
+                # The pause lets the test switch away before the request arrives.
+                Type-Line "Start-Sleep 2; & '$Exe' ctl approve --agent verify-bg -- Write-Output verify306-bg"
+                $null = Invoke-Termica 'focus_tab' @{ tab_index = 1 }
+                $q = Wait-Until { @((Get-Approvals).requests) | Where-Object { $_.agent -eq 'verify-bg' -and $_.state -eq 'pending' } | Select-Object -First 1 } 10000 'the background request'
+                $tab = Wait-Until { (Get-State).tabs | Where-Object { $_.id -eq $bgTab -and $_.activity -eq 'blocked' } } 3000 'the amber dot'
+                Add-Shot 'ip306-dot' 'The amber dot on the tab with a pending request'
+                Send-Keys @('Ctrl+Shift+A')
+                $reached = Wait-Until { (Get-ActivePane).id -eq $bgPane } 3000 'the pending pane'
+                Wait-Armed; Send-Keys @('D')
+                @(($q.origin_pane -eq $bgPane -and $tab -and $reached), "origin $($q.origin_pane); dot $($tab.activity); reached $([bool]$reached)")
+            }
+            Test-Case 'Ctrl+Shift+J opens the queue' {
+                Send-Keys @('Escape')
+                Send-Keys @('Ctrl+Shift+J')
+                $open = Wait-Until { (Get-Approvals).queue_open } 3000 'the queue'
+                Add-Shot 'ip306-queue' 'The approval queue'
+                Send-Keys @('Escape')
+                [bool]$open
+            }
+            Test-Case 'the ledger survives a restart' {
+                $before = @((Get-Content $LedgerFile -ErrorAction SilentlyContinue)).Count
+                try { $null = Invoke-Action 'quit' } catch { }
+                $null = $w.WaitForExit(15000)
+                $w2 = Start-306
+                $e = @((Get-Approvals).ledger) | Where-Object { $_.command -eq 'Write-Output verify306-origin' }
+                $script:W2 = $w2
+                @(($before -ge 5 -and @($e).Count -ge 1), "lines on disk $before; found after restart $(@($e).Count)")
+            }
+        } finally {
+            foreach ($p in $Started306) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
             $script:Pipe = $MainPipe
         }
     }
