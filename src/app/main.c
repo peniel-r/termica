@@ -1997,6 +1997,11 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                     sync_ipc(app);
                     sync_copilot_poll(app);
                 }
+                if (diff & SETTINGS_DIFF_CURSOR) {
+                    if (next.cursor_fx != old.cursor_fx)
+                        render_invalidate(app);
+                    app->needs_redraw = true;
+                }
                 if (diff & SETTINGS_DIFF_WINDOW) {
                     WindowDecoration decoration = (WindowDecoration)next.decoration;
                     if (app->zen_mode && decoration == WINDOW_DECORATION_NATIVE)
@@ -2148,7 +2153,8 @@ static void dispatch_event(App *app, const SDL_Event *event)
     case SDL_EVENT_USER:
         if (event->user.code == APP_EVENT_BLINK) {
             app->cursor_lit = !app->cursor_lit;
-            if (app->cursor_blinks)
+            if (app->cursor_blinks &&
+                !(app->settings.cursor_fx && app->settings.cursor_smooth_blink))
                 app->needs_redraw = true;
         } else if (event->user.code == APP_EVENT_AUTOSCROLL) {
             input_autoscroll_tick(app);
@@ -2275,6 +2281,7 @@ static void dispatch_event(App *app, const SDL_Event *event)
         chrome_statusbar_images_invalidate(app);
         render_free(app);
         lua_render_invalidate_textures(app->lua_render);
+        cursor_fx_invalidate_textures(&app->cursor_fx);
         glyphs_reset(&app->glyphs);
         glyphs_reset(&app->statusbar_glyphs);
         glyphs_reset(&app->top_bar_glyphs);
@@ -2976,6 +2983,7 @@ int main(int argc, char **argv)
     app.layout_ready = true;
     app.running = true;
     app.cursor_lit = true;
+    cursor_fx_init(&app.cursor_fx);
     app.last_time_second = -1;
     /* Read before the config: a light/dark theme pair is resolved while it
      * is parsed, and this is what later appearance changes compare to. */
@@ -3260,6 +3268,19 @@ int main(int argc, char **argv)
             if (wait_ms < 1)
                 wait_ms = 1;
         }
+        if (app.settings.cursor_fx && app.cursor_wake_ms > 0) {
+            uint64_t now = SDL_GetTicks();
+            if (now >= app.cursor_wake_ms) {
+                app.cursor_wake_ms = 0;
+                app.needs_redraw = true;
+            } else {
+                int wake_wait = (int)(app.cursor_wake_ms - now);
+                if (wake_wait < 1)
+                    wake_wait = 1;
+                if (wait_ms < 0 || wake_wait < wait_ms)
+                    wait_ms = wake_wait;
+            }
+        }
         if (app.running && app.needs_redraw) {
             uint64_t now = SDL_GetTicks();
             Session *active = app_active_session(&app);
@@ -3308,6 +3329,16 @@ int main(int argc, char **argv)
                 if ((app.needs_redraw || ui_layout_needs_frame(app.ui_layout)) &&
                     (wait_ms < 0 || min_frame_ms < (uint64_t)wait_ms))
                     wait_ms = (int)min_frame_ms;
+                if (!app.needs_redraw && app.settings.cursor_fx &&
+                    app.cursor_wake_ms > 0) {
+                    uint64_t next_now = SDL_GetTicks();
+                    int wake_wait = app.cursor_wake_ms > next_now
+                        ? (int)(app.cursor_wake_ms - next_now) : 1;
+                    if (wake_wait < 1)
+                        wake_wait = 1;
+                    if (wait_ms < 0 || wake_wait < wait_ms)
+                        wait_ms = wake_wait;
+                }
 
                 /* Arm one redraw for the next animation frame, if any. */
                 if (app.image_timer) {
@@ -3391,6 +3422,7 @@ cleanup:
     drop_reset(&app.drop);
     chrome_statusbar_images_invalidate(&app);
     render_free(&app);
+    cursor_fx_free(&app.cursor_fx);
     images_free(&app.images);
     glass_free(&app.glass);
     panel_free(&app.panel);

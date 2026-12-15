@@ -274,6 +274,8 @@ static size_t write_key(App *app, const SDL_KeyboardEvent *event)
                                  (uint32_t)unshifted, encoded, sizeof encoded);
     if (byte_count == 0)
         return 0;
+    app->cursor_lit = true;
+    cursor_fx_note_activity(&app->cursor_fx, SDL_GetTicks());
     session_jump_to_bottom(s);
     session_send(s, encoded, byte_count);
     /* Some shell integrations report B and D but omit C. Record the last
@@ -798,6 +800,8 @@ void input_handle_text_input(App *app, const SDL_TextInputEvent *event)
         session_clear_composing(s);
         return;
     }
+    app->cursor_lit = true;
+    cursor_fx_note_activity(&app->cursor_fx, SDL_GetTicks());
     session_send_text(s, event->text);
     /* A commit ends the composition. */
     session_clear_composing(s);
@@ -1504,6 +1508,7 @@ void input_handle_focus(App *app, bool gained)
     size_t bytes;
 
     app->swallow_text = false;
+    app->needs_redraw = true;
     if (app->lua_render) {
         lua_render_invalidate(app->lua_render);
         if (app->lua &&

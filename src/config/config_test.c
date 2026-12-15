@@ -1651,6 +1651,88 @@ int config_test(void)
                                         "return { window = { panel_radius = 25 } }\n",
                                         &diff, error, sizeof error) && ps.panel_radius == 0,
                      "window.panel_radius rejects values above 24", &failures);
+
+        lua_engine_destroy(ceng);
+    }
+
+    /* Neovide-style cursor animation & VFX settings in config.cursor. */
+    {
+        Settings cs = {};
+        LuaEngine *ceng = nullptr;
+        settings_default(&cs);
+        config_check(cs.cursor_fx && cs.cursor_antialiasing &&
+                     cs.cursor_animation_length == 0.15f &&
+                     cs.cursor_short_animation_length == 0.04f &&
+                     cs.cursor_trail_size == 1.0f &&
+                     cs.cursor_animate_in_insert_mode &&
+                     cs.cursor_unfocused_outline_width == 0.125f &&
+                     !cs.cursor_smooth_blink &&
+                     cs.cursor_vfx_mode == SETTINGS_CURSOR_VFX_NONE &&
+                     cs.cursor_vfx_opacity == 0.78f,
+                     "settings_default initializes cursor FX fields", &failures);
+
+        config_check(reload_lua_string(&cs, &ceng,
+                         "return { cursor = {\n"
+                         "  enabled = true,\n"
+                         "  shape = 'beam',\n"
+                         "  antialiasing = false,\n"
+                         "  animation_length = 0.25,\n"
+                         "  short_animation_length = 0.06,\n"
+                         "  trail_size = 0.8,\n"
+                         "  animate_in_insert_mode = false,\n"
+                         "  unfocused_outline_width = 0.2,\n"
+                         "  smooth_blink = true,\n"
+                         "  vfx_mode = 'railgun',\n"
+                         "  vfx_opacity = 0.9,\n"
+                         "  vfx_particle_lifetime = 1.2,\n"
+                         "  vfx_highlight_lifetime = 0.35,\n"
+                         "  vfx_particle_density = 8.5,\n"
+                         "  vfx_particle_speed = 25.0,\n"
+                         "  vfx_particle_phase = 2.5,\n"
+                         "  vfx_particle_curl = 1.75,\n"
+                         "} }\n",
+                         &diff, error, sizeof error) &&
+                     (diff & SETTINGS_DIFF_CURSOR) != 0 &&
+                     (diff & SETTINGS_DIFF_TERMINAL) != 0 &&
+                     cs.cursor_shape == SETTINGS_CURSOR_BAR &&
+                     !cs.cursor_antialiasing &&
+                     cs.cursor_animation_length == 0.25f &&
+                     cs.cursor_short_animation_length == 0.06f &&
+                     cs.cursor_trail_size == 0.8f &&
+                     !cs.cursor_animate_in_insert_mode &&
+                     cs.cursor_unfocused_outline_width == 0.2f &&
+                     cs.cursor_smooth_blink &&
+                     cs.cursor_vfx_mode == SETTINGS_CURSOR_VFX_RAILGUN &&
+                     cs.cursor_vfx_opacity == 0.9f &&
+                     cs.cursor_vfx_particle_lifetime == 1.2f &&
+                     cs.cursor_vfx_highlight_lifetime == 0.35f &&
+                     cs.cursor_vfx_particle_density == 8.5f &&
+                     cs.cursor_vfx_particle_speed == 25.0f &&
+                     cs.cursor_vfx_particle_phase == 2.5f &&
+                     cs.cursor_vfx_particle_curl == 1.75f,
+                     "config.cursor parses all animation and VFX fields", &failures);
+
+        config_check(reload_lua_string(&cs, &ceng,
+                         "return { cursor = { vfx_mode = { 'torpedo', 'sonicboom', 'wireframe' } } }\n",
+                         &diff, error, sizeof error) &&
+                     cs.cursor_vfx_mode == (SETTINGS_CURSOR_VFX_TORPEDO |
+                                            SETTINGS_CURSOR_VFX_SONIC_BOOM |
+                                            SETTINGS_CURSOR_VFX_WIREFRAME),
+                     "config.cursor.vfx_mode accepts an array of combined VFX modes", &failures);
+
+        config_check(!reload_lua_string(&cs, &ceng,
+                         "return { cursor = { vfx_mode = 'confetti' } }\n",
+                         &diff, error, sizeof error) &&
+                     cs.cursor_vfx_mode == (SETTINGS_CURSOR_VFX_TORPEDO |
+                                            SETTINGS_CURSOR_VFX_SONIC_BOOM |
+                                            SETTINGS_CURSOR_VFX_WIREFRAME),
+                     "config.cursor.vfx_mode rejects unknown VFX names", &failures);
+
+        config_check(!reload_lua_string(&cs, &ceng,
+                         "return { cursor = { trail_size = 1.5 } }\n",
+                         &diff, error, sizeof error),
+                     "config.cursor.trail_size rejects values > 1.0", &failures);
+
         lua_engine_destroy(ceng);
     }
 

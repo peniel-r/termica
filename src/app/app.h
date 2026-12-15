@@ -31,6 +31,7 @@
 #include "dialogs.h"
 #include "close_guard.h"
 #include "panel.h"
+#include "cursor_fx.h"
 #include "session.h"
 #include "settings.h"
 #include "statusbar.h"
@@ -137,6 +138,8 @@ typedef struct App {
     Panel            panel;
     Glass            glass;
     struct RenderCache *render_cache; /* private to render.c               */
+    CursorFx         cursor_fx;
+    uint64_t         cursor_wake_ms;
     struct ImageCache  *images;       /* private to image.c                */
 
     Layout           layout;

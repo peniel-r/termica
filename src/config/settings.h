@@ -36,7 +36,8 @@ enum {
     SETTINGS_DIFF_KEYS      = 1u << 2,
     SETTINGS_DIFF_WINDOW    = 1u << 3,
     SETTINGS_DIFF_TERMINAL  = 1u << 4,
-    SETTINGS_DIFF_LIGATURES = 1u << 5
+    SETTINGS_DIFF_LIGATURES = 1u << 5,
+    SETTINGS_DIFF_CURSOR    = 1u << 6
 };
 
 typedef struct SettingsEnv {
@@ -75,6 +76,17 @@ typedef enum SettingsCursor : uint8_t {
     SETTINGS_CURSOR_UNDERLINE,
     SETTINGS_CURSOR_BLOCK_HOLLOW
 } SettingsCursor;
+
+/* Neovide-style cursor visual effect modes (combinable as a bitmask). */
+enum : uint8_t {
+    SETTINGS_CURSOR_VFX_NONE       = 0,
+    SETTINGS_CURSOR_VFX_SONIC_BOOM = 1u << 0,
+    SETTINGS_CURSOR_VFX_RIPPLE     = 1u << 1,
+    SETTINGS_CURSOR_VFX_WIREFRAME  = 1u << 2,
+    SETTINGS_CURSOR_VFX_RAILGUN    = 1u << 3,
+    SETTINGS_CURSOR_VFX_TORPEDO    = 1u << 4,
+    SETTINGS_CURSOR_VFX_PIXIE_DUST = 1u << 5
+};
 
 /* How terminal text glyphs are hinted and blended. */
 typedef enum SettingsFontRendering : uint8_t {
@@ -138,6 +150,22 @@ typedef struct Settings {
     int            editor_command_argc;
     SettingsBell   bell;             /* default visual                           */
     SettingsCursor cursor_shape;     /* default auto: follow the program         */
+    bool           cursor_fx;                      /* default true: smooth cursor & VFX */
+    bool           cursor_antialiasing;            /* default true                      */
+    float          cursor_animation_length;        /* 0..5 s, default 0.15              */
+    float          cursor_short_animation_length;  /* 0..5 s, default 0.04              */
+    float          cursor_trail_size;              /* 0..1, default 1.0                 */
+    bool           cursor_animate_in_insert_mode;  /* default true                      */
+    float          cursor_unfocused_outline_width; /* 0..0.5 cells, default 0.125       */
+    bool           cursor_smooth_blink;            /* default false                     */
+    uint8_t        cursor_vfx_mode;                /* SETTINGS_CURSOR_VFX_* bitmask     */
+    float          cursor_vfx_opacity;             /* 0..1, default 0.78                */
+    float          cursor_vfx_particle_lifetime;   /* 0..10 s, default 0.5              */
+    float          cursor_vfx_highlight_lifetime;  /* 0..10 s, default 0.2              */
+    float          cursor_vfx_particle_density;    /* 0..100, default 0.7               */
+    float          cursor_vfx_particle_speed;      /* 0..2000 px/s, default 10.0        */
+    float          cursor_vfx_particle_phase;      /* 0..100, default 1.5               */
+    float          cursor_vfx_particle_curl;       /* 0..100, default 1.0               */
     int            scrollback_lines; /* 0..SETTINGS_SCROLLBACK_MAX               */
     bool           ipc;              /* opt-in local IPC server, default false   */
     char           ipc_path[256];    /* custom pipe/socket path, empty = auto    */
@@ -192,6 +220,7 @@ bool settings_parse_shell(const char *str, SettingsShell *out);
 bool settings_parse_policy(const char *str, SettingsOsc52 *out);
 bool settings_parse_bell(const char *str, SettingsBell *out);
 bool settings_parse_cursor_shape(const char *str, SettingsCursor *out);
+bool settings_parse_cursor_vfx(const char *str, uint8_t *out);
 bool settings_parse_font_rendering(const char *str, SettingsFontRendering *out);
 
 /* Config directory and named file paths (termica.lua, statusbar.toml, ...). */

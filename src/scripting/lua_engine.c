@@ -3846,6 +3846,173 @@ static bool extract_program_status(lua_State *L, int table_idx, Settings *s,
 }
 
 /* IP-104: config.editor = { command = { "code", "--goto", "{path}:{line}:{column}" } }. */
+static bool read_cursor_float(lua_State *L, double min_value, double max_value,
+                              float *out)
+{
+    if (!out || lua_type(L, -1) != LUA_TNUMBER)
+        return false;
+    double n = lua_tonumber(L, -1);
+    if (!isfinite(n) || n < min_value || n > max_value)
+        return false;
+    *out = (float)n;
+    return true;
+}
+
+static bool extract_cursor(lua_State *L, int table_idx, Settings *s,
+                           char *err, size_t cap)
+{
+    lua_pushnil(L);
+    while (lua_next(L, table_idx) != 0) {
+        if (lua_type(L, -2) == LUA_TSTRING) {
+            const char *key = lua_tostring(L, -2);
+            if (strcmp(key, "enabled") == 0) {
+                if (lua_type(L, -1) != LUA_TBOOLEAN) {
+                    set_error(err, cap, "invalid cursor.enabled");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->cursor_fx = lua_toboolean(L, -1) != 0;
+            } else if (strcmp(key, "shape") == 0) {
+                const char *str = nullptr;
+                if (!read_strict_string(L, -1, &str, nullptr) ||
+                    !settings_parse_cursor_shape(str, &s->cursor_shape)) {
+                    set_error(err, cap, "invalid cursor.shape");
+                    lua_pop(L, 2);
+                    return false;
+                }
+            } else if (strcmp(key, "antialiasing") == 0) {
+                if (lua_type(L, -1) != LUA_TBOOLEAN) {
+                    set_error(err, cap, "invalid cursor.antialiasing");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->cursor_antialiasing = lua_toboolean(L, -1) != 0;
+            } else if (strcmp(key, "animation_length") == 0) {
+                if (!read_cursor_float(L, 0.0, 5.0, &s->cursor_animation_length)) {
+                    set_error(err, cap, "invalid cursor.animation_length");
+                    lua_pop(L, 2);
+                    return false;
+                }
+            } else if (strcmp(key, "short_animation_length") == 0) {
+                if (!read_cursor_float(L, 0.0, 5.0, &s->cursor_short_animation_length)) {
+                    set_error(err, cap, "invalid cursor.short_animation_length");
+                    lua_pop(L, 2);
+                    return false;
+                }
+            } else if (strcmp(key, "trail_size") == 0) {
+                if (!read_cursor_float(L, 0.0, 1.0, &s->cursor_trail_size)) {
+                    set_error(err, cap, "invalid cursor.trail_size");
+                    lua_pop(L, 2);
+                    return false;
+                }
+            } else if (strcmp(key, "animate_in_insert_mode") == 0) {
+                if (lua_type(L, -1) != LUA_TBOOLEAN) {
+                    set_error(err, cap, "invalid cursor.animate_in_insert_mode");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->cursor_animate_in_insert_mode = lua_toboolean(L, -1) != 0;
+            } else if (strcmp(key, "unfocused_outline_width") == 0) {
+                if (!read_cursor_float(L, 0.0, 0.5, &s->cursor_unfocused_outline_width)) {
+                    set_error(err, cap, "invalid cursor.unfocused_outline_width");
+                    lua_pop(L, 2);
+                    return false;
+                }
+            } else if (strcmp(key, "smooth_blink") == 0) {
+                if (lua_type(L, -1) != LUA_TBOOLEAN) {
+                    set_error(err, cap, "invalid cursor.smooth_blink");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->cursor_smooth_blink = lua_toboolean(L, -1) != 0;
+            } else if (strcmp(key, "vfx_mode") == 0) {
+                uint8_t mask = SETTINGS_CURSOR_VFX_NONE;
+                if (lua_type(L, -1) == LUA_TSTRING) {
+                    const char *str = nullptr;
+                    if (!read_strict_string(L, -1, &str, nullptr) ||
+                        !settings_parse_cursor_vfx(str, &mask)) {
+                        set_error(err, cap, "invalid cursor.vfx_mode");
+                        lua_pop(L, 2);
+                        return false;
+                    }
+                } else if (lua_type(L, -1) == LUA_TTABLE) {
+                    int arr_idx = lua_absindex(L, -1);
+                    lua_Unsigned count = lua_rawlen(L, arr_idx);
+                    if (count > 8) {
+                        set_error(err, cap, "too many cursor.vfx_mode entries");
+                        lua_pop(L, 2);
+                        return false;
+                    }
+                    for (lua_Unsigned i = 1; i <= count; i++) {
+                        const char *str = nullptr;
+                        uint8_t bit = 0;
+                        lua_rawgeti(L, arr_idx, (lua_Integer)i);
+                        bool ok = read_strict_string(L, -1, &str, nullptr) &&
+                                  settings_parse_cursor_vfx(str, &bit);
+                        lua_pop(L, 1);
+                        if (!ok) {
+                            set_error(err, cap, "invalid cursor.vfx_mode entry");
+                            lua_pop(L, 2);
+                            return false;
+                        }
+                        mask |= bit;
+                    }
+                } else {
+                    set_error(err, cap, "invalid cursor.vfx_mode");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->cursor_vfx_mode = mask;
+            } else if (strcmp(key, "vfx_opacity") == 0) {
+                if (!read_cursor_float(L, 0.0, 1.0, &s->cursor_vfx_opacity)) {
+                    set_error(err, cap, "invalid cursor.vfx_opacity");
+                    lua_pop(L, 2);
+                    return false;
+                }
+            } else if (strcmp(key, "vfx_particle_lifetime") == 0) {
+                if (!read_cursor_float(L, 0.0, 10.0, &s->cursor_vfx_particle_lifetime)) {
+                    set_error(err, cap, "invalid cursor.vfx_particle_lifetime");
+                    lua_pop(L, 2);
+                    return false;
+                }
+            } else if (strcmp(key, "vfx_highlight_lifetime") == 0 ||
+                       strcmp(key, "vfx_particle_highlight_lifetime") == 0) {
+                if (!read_cursor_float(L, 0.0, 10.0, &s->cursor_vfx_highlight_lifetime)) {
+                    set_error(err, cap, "invalid cursor.vfx_highlight_lifetime");
+                    lua_pop(L, 2);
+                    return false;
+                }
+            } else if (strcmp(key, "vfx_particle_density") == 0) {
+                if (!read_cursor_float(L, 0.0, 100.0, &s->cursor_vfx_particle_density)) {
+                    set_error(err, cap, "invalid cursor.vfx_particle_density");
+                    lua_pop(L, 2);
+                    return false;
+                }
+            } else if (strcmp(key, "vfx_particle_speed") == 0) {
+                if (!read_cursor_float(L, 0.0, 2000.0, &s->cursor_vfx_particle_speed)) {
+                    set_error(err, cap, "invalid cursor.vfx_particle_speed");
+                    lua_pop(L, 2);
+                    return false;
+                }
+            } else if (strcmp(key, "vfx_particle_phase") == 0) {
+                if (!read_cursor_float(L, 0.0, 100.0, &s->cursor_vfx_particle_phase)) {
+                    set_error(err, cap, "invalid cursor.vfx_particle_phase");
+                    lua_pop(L, 2);
+                    return false;
+                }
+            } else if (strcmp(key, "vfx_particle_curl") == 0) {
+                if (!read_cursor_float(L, 0.0, 100.0, &s->cursor_vfx_particle_curl)) {
+                    set_error(err, cap, "invalid cursor.vfx_particle_curl");
+                    lua_pop(L, 2);
+                    return false;
+                }
+            }
+        }
+        lua_pop(L, 1);
+    }
+    return true;
+}
+
 static bool extract_editor(lua_State *L, int table_idx, Settings *s,
                            char *err, size_t cap)
 {
@@ -3906,7 +4073,7 @@ static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
     const char *top_theme = nullptr;
     bool colors_seen = false;
     static const char *const sections[] = {
-        "font", "window", "terminal", "colors", "keys", "program_status", "editor"
+        "font", "window", "terminal", "cursor", "colors", "keys", "program_status", "editor"
     };
 
     lua_getfield(L, cfg_idx, "theme");
@@ -3995,6 +4162,8 @@ static bool extract_config_table(lua_State *L, int cfg_idx, Settings *s,
                 ok = extract_window(L, abs_idx, s, err, cap);
             else if (strcmp(name, "terminal") == 0)
                 ok = extract_terminal(L, abs_idx, s, err, cap);
+            else if (strcmp(name, "cursor") == 0)
+                ok = extract_cursor(L, abs_idx, s, err, cap);
             else if (strcmp(name, "colors") == 0) {
                 colors_seen = true;
                 ok = extract_colors(L, abs_idx, top_theme, s, err, cap);

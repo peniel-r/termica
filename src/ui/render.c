@@ -1181,6 +1181,123 @@ static bool clip_pane(SDL_Renderer *renderer, const Pane *pane)
     return SDL_SetRenderClipRect(renderer, &clip);
 }
 
+static void build_cursor_target(const FrameContext *frame, Session *session,
+                                uint32_t pane_id,
+                                const GhosttyRenderStateCursor *cursor_state,
+                                bool cursor_valid, int cursor_column,
+                                int cursor_row, char *glyph_buf,
+                                size_t glyph_cap, CursorTarget *out)
+{
+    App *app = frame->app;
+    Term *term = &session->term;
+
+    *out = (CursorTarget){
+        .pane_id = pane_id,
+        .session = session,
+        .style = frame->cursor_style,
+        .cursor_color = frame->cursor_color,
+        .text_cover_color = frame->default_background,
+        .cell_w = (float)app->glyphs.cell_width,
+        .cell_h = (float)app->glyphs.cell_height,
+        .display_scale = app->display_scale > 0.0f ? app->display_scale : 1.0f,
+        .window_focused = app_window_focused(app),
+        .blinking = app->cursor_blinks,
+        .basic_lit = app->cursor_lit,
+        .visible = cursor_state->visible,
+    };
+
+    int target_col = cursor_column;
+    if (cursor_state->wide_tail && target_col > 0)
+        target_col--;
+
+    int display_row = cursor_row;
+    if (cursor_valid && frame->fold) {
+        display_row = (cursor_row >= 0 && cursor_row < frame->fold->rows)
+            ? frame->fold->display_of[cursor_row] : -1;
+    }
+    out->in_viewport = cursor_valid && display_row >= 0 &&
+                       display_row < frame->rows &&
+                       target_col >= 0 && target_col < frame->columns;
+    if (out->in_viewport) {
+        out->x = cell_x(frame, target_col);
+        out->y = cell_y(frame, display_row);
+    }
+
+    if (ghostty_render_state_get(term->render_state,
+            GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR,
+            &term->row_iterator) != GHOSTTY_SUCCESS)
+        return;
+
+    while (ghostty_render_state_row_iterator_next(term->row_iterator)) {
+        int32_t y = 0;
+        GhosttyRenderStateRowId id = {0};
+
+        if (ghostty_render_state_row_get(term->row_iterator,
+                GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &y) != GHOSTTY_SUCCESS ||
+            y < 0 || y >= frame->rows)
+            continue;
+
+        bool id_ok = ghostty_render_state_row_get(term->row_iterator,
+            GHOSTTY_RENDER_STATE_ROW_DATA_ID, &id) == GHOSTTY_SUCCESS;
+
+        if (id_ok && app->cursor_fx.prev_row_id_valid &&
+            id.bits[0] == app->cursor_fx.prev_row_id.bits[0] &&
+            id.bits[1] == app->cursor_fx.prev_row_id.bits[1]) {
+            int prev_disp = frame->fold
+                ? (y < frame->fold->rows ? frame->fold->display_of[y] : -1)
+                : (int)y;
+            if (prev_disp >= 0)
+                out->scroll_dy = cell_y(frame, prev_disp) - app->cursor_fx.prev_row_y;
+        }
+
+        if (out->in_viewport && (int)y == cursor_row) {
+            out->row_id = id;
+            out->row_id_valid = id_ok;
+            if (ghostty_render_state_row_get(term->row_iterator,
+                    GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
+                    &term->cell_iterator) == GHOSTTY_SUCCESS) {
+                int col = 0;
+                while (col <= target_col &&
+                       ghostty_render_state_row_cells_next(term->cell_iterator)) {
+                    GhosttyCell raw_cell = 0;
+                    GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+                    ghostty_render_state_row_cells_get(term->cell_iterator,
+                        GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &raw_cell);
+                    ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_WIDE, &wide);
+                    if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL) {
+                        col++;
+                        continue;
+                    }
+                    if (col == target_col) {
+                        GhosttyStyle style = {0};
+                        GhosttyBuffer grapheme = {
+                            .ptr = (uint8_t *)glyph_buf,
+                            .cap = glyph_cap
+                        };
+                        out->wide = wide == GHOSTTY_CELL_WIDE_WIDE;
+                        if (ghostty_render_state_row_cells_get(term->cell_iterator,
+                                GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE,
+                                &style) == GHOSTTY_SUCCESS) {
+                            out->glyph_bold = (style.flags & GHOSTTY_STYLE_FLAG_BOLD) != 0;
+                            out->glyph_italic = (style.flags & GHOSTTY_STYLE_FLAG_ITALIC) != 0;
+                            out->glyph_hidden = (style.flags & GHOSTTY_STYLE_FLAG_INVISIBLE) != 0;
+                        }
+                        if (ghostty_render_state_row_cells_get(term->cell_iterator,
+                                GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8,
+                                &grapheme) == GHOSTTY_SUCCESS &&
+                            grapheme.len > 0 && grapheme.len <= glyph_cap) {
+                            out->glyph_utf8 = glyph_buf;
+                            out->glyph_len = grapheme.len;
+                        }
+                        break;
+                    }
+                    col++;
+                }
+            }
+        }
+    }
+}
+
 static bool draw_unfocused_pane(App *app, const Pane *pane, uint64_t now_ms)
 {
     Session *session = pane->session;
@@ -1290,7 +1407,9 @@ void render_frame(App *app)
     default:
         break;
     }
-    cursor_drawn = cursor_valid && (!app->cursor_blinks || app->cursor_lit);
+    bool use_cursor_fx = app->settings.cursor_fx;
+    cursor_drawn = !use_cursor_fx && cursor_valid &&
+                   (!app->cursor_blinks || app->cursor_lit);
 
     /* Only the focused grid uses row textures. Build them before drawing to
      * the window so target failures can fall back without redrawing chrome. */
@@ -1341,6 +1460,27 @@ void render_frame(App *app)
                 cache->opacity = app->panel_opacity;
             }
             cache->search_open = session->search.open;
+        }
+
+        if (use_cursor_fx) {
+            char glyph_buf[128];
+            CursorTarget target;
+            bool jumped = false;
+            uint64_t wake_ms = 0;
+            build_cursor_target(&frame, session, pane_id,
+                                &cursor_state, cursor_valid, cursor_column,
+                                cursor_row, glyph_buf, sizeof glyph_buf,
+                                &target);
+            if (cursor_fx_step(&app->cursor_fx, &app->settings, &target,
+                               SDL_GetTicksNS(), now_ms, &jumped, &wake_ms))
+                app->needs_redraw = true;
+            app->cursor_wake_ms = wake_ms;
+            if (jumped)
+                app->cursor_lit = true;
+            cursor_fx_draw(&app->cursor_fx, renderer, &app->glyphs,
+                           &app->settings, &target);
+        } else {
+            app->cursor_wake_ms = 0;
         }
 
         /* The preedit stays visible during the cursor's blink-off phase. */

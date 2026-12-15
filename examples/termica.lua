@@ -35,6 +35,14 @@ config.terminal.bell = "visual"
 config.terminal.cursor_shape = "auto"
 config.terminal.scrollback_lines = 10000
 
+-- Neovide-style elastic cursor smear, smooth blink, and particle/highlight VFX:
+config.cursor.enabled = true
+config.cursor.animation_length = 0.15
+config.cursor.short_animation_length = 0.04
+config.cursor.trail_size = 1.0
+config.cursor.smooth_blink = false
+-- config.cursor.vfx_mode = "railgun" -- "railgun", "torpedo", "pixiedust", "sonicboom", "ripple", "wireframe", or { "railgun", "sonicboom" }
+
 config.colors.scheme = "dark"
 -- config.colors.cursor = "#88c0d0"
 

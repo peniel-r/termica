@@ -58,7 +58,7 @@ pub fn build(b: *std.Build) !void {
         "src/term/paste_guard.c", "src/term/paste_guard_test.c", "src/term/command_risk.c", "src/mux/approvals.c", "src/mux/agent_ledger.c", "src/app/agent_ledger_store.c", "src/app/approvals_ui.c", "src/term/shell_path.c", "src/term/shell_path_test.c",
         "src/ui/toast.c", "src/ui/ui_settings.c", "src/ui/glyph.c", "src/ui/glyph_atlas_test.c", "src/term/git.c",
         "src/ui/cava.c", "src/ui/style.c", "src/ui/glass.c", "src/ui/glass_test.c", "src/ui/panel.c",
-        "src/ui/geometry.c", "src/ui/window.c",
+        "src/ui/geometry.c", "src/ui/window.c", "src/ui/cursor_fx.c",
     }, .flags = c_flags });
     exe.root_module.addCMacro("TERMICA_VERSION", b.fmt("\"{s}\"", .{version}));
     exe.root_module.addCMacro("TERMICA_GENERATED_REVISION", "1");

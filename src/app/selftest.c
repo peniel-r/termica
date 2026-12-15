@@ -45,6 +45,7 @@
 #include "agent_ledger.h"
 #include "agent_ledger_store.h"
 #include "palette.h"
+#include "cursor_fx.h"
 #include "pathlink.h"
 #include "copy_motion.h"
 #include "export.h"
@@ -4027,6 +4028,7 @@ int term_selftest(void)
     failure_count += resources_selftest();
     failure_count += glass_selftest();
     failure_count += ui_selftest();
+    failure_count += cursor_fx_selftest();
     failure_count += ipc_selftest();
 #ifdef _WIN32
     test_pty();
