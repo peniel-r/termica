@@ -12,6 +12,7 @@
 #include "palette_ui.h"
 #include "tab_style.h"
 #include "toast.h"
+#include "i18n.h"
 #include "ui_render.h"
 
 #include <math.h>
@@ -127,7 +128,7 @@ static bool toggle_pin(App *app, uint32_t tab_id)
     if (!tab || !can_edit(app))
         return false;
     layout_set_tab_pinned(app->layout.workspaces[w], t, !tab->pinned);
-    toast_show(TOAST_INFO, tab->pinned ? "Tab pinned" : "Tab unpinned");
+    toast_show(TOAST_INFO, tab->pinned ? TR("Tab pinned") : TR("Tab unpinned"));
     commit(app);
     return true;
 }
@@ -159,11 +160,11 @@ static bool move_tab_to_workspace(App *app, uint32_t tab_id, int target)
     from = l->workspaces[w];
     to = l->workspaces[target];
     if (from->tab_count == 1) {
-        toast_show(TOAST_INFO, "This is the workspace's only tab");
+        toast_show(TOAST_INFO, TR("This is the workspace's only tab"));
         return false;
     }
     if (to->tab_count >= LAYOUT_MAX_TABS) {
-        toast_show(TOAST_WARNING, "That workspace has the most tabs it can hold");
+        toast_show(TOAST_WARNING, TR("That workspace has the most tabs it can hold"));
         return false;
     }
     memmove(&from->tabs[t], &from->tabs[t + 1], (size_t)(from->tab_count - t - 1) * sizeof from->tabs[0]);
@@ -198,7 +199,7 @@ static bool close_others(App *app, uint32_t keep_id)
                                                LAYOUT_MAX_PANES - pane_count);
     }
     if (count == 0) {
-        toast_show(TOAST_INFO, "No other unpinned tabs to close");
+        toast_show(TOAST_INFO, TR("No other unpinned tabs to close"));
         return false;
     }
     if (!app_confirm_close_panes(app, CLOSE_GUARD_OTHER_TABS, panes, pane_count))
@@ -229,18 +230,18 @@ static bool move_pane(App *app, PaneMove how)
     switch (how) {
     case MOVE_NEW_TAB:
         if (alone) {
-            toast_show(TOAST_INFO, "The pane is already alone in its tab");
+            toast_show(TOAST_INFO, TR("The pane is already alone in its tab"));
             return false;
         }
         if (ws->tab_count >= LAYOUT_MAX_TABS) {
-            toast_show(TOAST_WARNING, "This workspace has the most tabs it can hold");
+            toast_show(TOAST_WARNING, TR("This workspace has the most tabs it can hold"));
             return false;
         }
         break;
     case MOVE_NEXT_TAB:
     case MOVE_PREV_TAB:
         if (ws->tab_count < 2) {
-            toast_show(TOAST_INFO, "There is no other tab to move the pane to");
+            toast_show(TOAST_INFO, TR("There is no other tab to move the pane to"));
             return false;
         }
         dest = ws->tabs[(ws->active_tab + (how == MOVE_NEXT_TAB ? 1 : ws->tab_count - 1)) %
@@ -248,15 +249,15 @@ static bool move_pane(App *app, PaneMove how)
         break;
     case MOVE_NEXT_WORKSPACE:
         if (l->workspace_count < 2) {
-            toast_show(TOAST_INFO, "There is no other workspace");
+            toast_show(TOAST_INFO, TR("There is no other workspace"));
             return false;
         }
         if (alone && ws->tab_count == 1) {
-            toast_show(TOAST_INFO, "Moving the pane would leave its workspace empty");
+            toast_show(TOAST_INFO, TR("Moving the pane would leave its workspace empty"));
             return false;
         }
         if (l->workspaces[(w + 1) % l->workspace_count]->tab_count >= LAYOUT_MAX_TABS) {
-            toast_show(TOAST_WARNING, "That workspace has the most tabs it can hold");
+            toast_show(TOAST_WARNING, TR("That workspace has the most tabs it can hold"));
             return false;
         }
         break;
@@ -367,7 +368,7 @@ static bool presets_save(App *app)
     ok = text && export_write_file(path, text, strlen(text), error, sizeof error);
     free(text);
     if (!ok)
-        toast_show(TOAST_WARNING, "Could not save layout_presets.toml");
+        toast_show(TOAST_WARNING, TR("Could not save layout_presets.toml"));
     return ok;
 }
 
@@ -407,7 +408,7 @@ static bool arrange(App *app, const char *shape_text, int need)
         return false;
     count = layout_tab_pane_count(tab);
     if (need - count > LAYOUT_MAX_PANES - app->layout.pane_count) {
-        toast_show(TOAST_WARNING, "Not enough room for the panes this layout needs");
+        toast_show(TOAST_WARNING, TR("Not enough room for the panes this layout needs"));
         return false;
     }
     if (count >= need)
@@ -443,7 +444,7 @@ void tab_ui_layout_changed(App *app)
     if (count == t->pending_need)
         apply_shape_text(app, tab, t->pending_shape, pending_focus);
     else
-        toast_show(TOAST_WARNING, "Could not add the panes the layout needs");
+        toast_show(TOAST_WARNING, TR("Could not add the panes the layout needs"));
 }
 
 static bool apply_builtin(App *app, LayoutPreset preset)
@@ -478,7 +479,7 @@ bool tab_ui_apply_preset_name(App *app, const char *name)
     if (count > p->items[index].panes) {
         char msg[192];
 
-        snprintf(msg, sizeof msg, "\"%s\" has %d panes and this tab has %d: close or move some first",
+        snprintf(msg, sizeof msg, TR("\"%s\" has %d panes and this tab has %d: close or move some first"),
                  p->items[index].name, p->items[index].panes, count);
         toast_show(TOAST_INFO, msg);
         return false;
@@ -493,7 +494,7 @@ bool tab_ui_delete_preset(App *app, const char *name)
     if (!p || !layout_presets_remove(p, name))
         return false;
     if (presets_save(app))
-        toast_show(TOAST_INFO, "Layout deleted");
+        toast_show(TOAST_INFO, TR("Layout deleted"));
     return true;
 }
 
@@ -507,16 +508,16 @@ void tab_ui_prompt_done(App *app, const char *text)
     if (!p || !tab)
         return;
     if (presets_broken) {
-        toast_show(TOAST_WARNING, "Fix layout_presets.toml before saving to it");
+        toast_show(TOAST_WARNING, TR("Fix layout_presets.toml before saving to it"));
         return;
     }
     if (!layout_shape_format(tab->root, shape, sizeof shape) ||
         !layout_presets_set(p, text, shape, error, sizeof error)) {
-        toast_show(TOAST_WARNING, error[0] ? error : "Could not save the layout");
+        toast_show(TOAST_WARNING, error[0] ? error : TR("Could not save the layout"));
         return;
     }
     if (presets_save(app)) {
-        snprintf(msg, sizeof msg, "Saved layout \"%s\"", text);
+        snprintf(msg, sizeof msg, TR("Saved layout \"%s\""), text);
         toast_show(TOAST_INFO, msg);
     }
 }
@@ -753,26 +754,26 @@ bool tab_ui_menu_open(App *app, uint32_t tab_id, float px, float py)
     t->menu_x = px;
     t->menu_y = py;
     if (can_edit(app)) {
-        add_row(t, TAB_MENU_RENAME, 0, "Rename");
+        add_row(t, TAB_MENU_RENAME, 0, TR("Rename"));
         if (tab->title[0])
-            add_row(t, TAB_MENU_RESET_NAME, 0, "Reset name");
-        add_row(t, TAB_MENU_COLORS, 0, "Colour");
-        add_row(t, TAB_MENU_ICONS, 0, "Icon");
-        add_row(t, TAB_MENU_PIN, 0, tab->pinned ? "Unpin tab" : "Pin tab");
+            add_row(t, TAB_MENU_RESET_NAME, 0, TR("Reset name"));
+        add_row(t, TAB_MENU_COLORS, 0, TR("Colour"));
+        add_row(t, TAB_MENU_ICONS, 0, TR("Icon"));
+        add_row(t, TAB_MENU_PIN, 0, tab->pinned ? TR("Unpin tab") : TR("Pin tab"));
     }
-    add_row(t, TAB_MENU_DUPLICATE, 0, "Duplicate tab");
+    add_row(t, TAB_MENU_DUPLICATE, 0, TR("Duplicate tab"));
     if (can_edit(app) && ws->tab_count > 1)
         for (int k = 0; k < l->workspace_count; k++) {
             if (k == w)
                 continue;
-            snprintf(label, sizeof label, "Move to %s", l->workspaces[k]->name);
+            snprintf(label, sizeof label, TR("Move to %s"), l->workspaces[k]->name);
             add_row(t, TAB_MENU_MOVE_WORKSPACE, k, label);
         }
     for (int k = 0; k < ws->tab_count; k++)
         others = others || (ws->tabs[k] != tab && !ws->tabs[k]->pinned);
     if (others && can_edit(app))
-        add_row(t, TAB_MENU_CLOSE_OTHERS, 0, "Close other tabs");
-    add_row(t, TAB_MENU_CLOSE, 0, "Close tab");
+        add_row(t, TAB_MENU_CLOSE_OTHERS, 0, TR("Close other tabs"));
+    add_row(t, TAB_MENU_CLOSE, 0, TR("Close tab"));
     t->selected = 0;
     t->column = 0;
     t->menu_open = true;
@@ -1112,7 +1113,7 @@ bool tab_ui_action(App *app, KeyAction action)
     switch (action) {
     case KEY_ACTION_RENAME_TAB:
         if (!chrome_tab_strip_visible(app)) {
-            toast_show(TOAST_INFO, "Show the tab bar to rename tabs");
+            toast_show(TOAST_INFO, TR("Show the tab bar to rename tabs"));
             return false;
         }
         return tab_ui_rename_begin(app, tab->id);
@@ -1152,7 +1153,7 @@ bool tab_ui_action(App *app, KeyAction action)
         return apply_builtin(app, LAYOUT_PRESET_COLUMNS);
     case KEY_ACTION_SAVE_LAYOUT_PRESET:
         app->tab_ui.prompt_save = true;
-        palette_ui_prompt(app, "Name for this layout (Enter saves, Escape cancels)");
+        palette_ui_prompt(app, TR("Name for this layout (Enter saves, Escape cancels)"));
         return true;
     default:
         return false;

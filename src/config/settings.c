@@ -37,6 +37,9 @@ void settings_default(Settings *settings)
         .panel_radius     = 10,
         .statusbar        = true,
         .top_bar          = false,
+        .language         = "auto",
+        .high_contrast    = 0, /* A11Y_AUTO: follow Windows (IP-301) */
+        .reduced_motion   = 0, /* A11Y_AUTO */
         .copy_on_select   = false,
     .program_status_notifications = true,
     .program_status_width = 32,
@@ -46,6 +49,22 @@ void settings_default(Settings *settings)
         .notifications    = SETTINGS_OSC52_DENY,
         .bell             = SETTINGS_BELL_VISUAL,
         .cursor_shape     = SETTINGS_CURSOR_AUTO,
+        .cursor_fx                      = true,
+        .cursor_antialiasing            = true,
+        .cursor_animation_length        = 0.15f,
+        .cursor_short_animation_length  = 0.04f,
+        .cursor_trail_size              = 1.0f,
+        .cursor_animate_in_insert_mode  = true,
+        .cursor_unfocused_outline_width = 0.125f,
+        .cursor_smooth_blink            = false,
+        .cursor_vfx_mode                = SETTINGS_CURSOR_VFX_NONE,
+        .cursor_vfx_opacity             = 0.78f,
+        .cursor_vfx_particle_lifetime   = 0.5f,
+        .cursor_vfx_highlight_lifetime  = 0.2f,
+        .cursor_vfx_particle_density    = 0.7f,
+        .cursor_vfx_particle_speed      = 10.0f,
+        .cursor_vfx_particle_phase      = 1.5f,
+        .cursor_vfx_particle_curl       = 1.0f,
         .scrollback_lines = SETTINGS_SCROLLBACK_DEFAULT,
         .ipc              = false,
         .copilot_poll_seconds = 60,
@@ -53,6 +72,9 @@ void settings_default(Settings *settings)
         .autosave_seconds = 60,
         .record_input     = false,
         .command_blocks   = false,
+        .agent_approval   = true,
+        .agent_approval_timeout = 120,
+        .agent_ledger     = true,
     };
     colors_preset(&settings->colors, "dark");
     keys_default(&settings->keys);
@@ -223,6 +245,44 @@ bool settings_parse_cursor_shape(const char *str, SettingsCursor *out)
     return false;
 }
 
+bool settings_parse_cursor_vfx(const char *str, uint8_t *out)
+{
+    if (!str || !out)
+        return false;
+    if (str[0] == '\0' || strcmp(str, "none") == 0 ||
+        strcmp(str, "disabled") == 0 || strcmp(str, "off") == 0) {
+        *out = SETTINGS_CURSOR_VFX_NONE;
+        return true;
+    }
+    if (strcmp(str, "sonicboom") == 0 || strcmp(str, "sonic_boom") == 0 ||
+        strcmp(str, "sonic-boom") == 0) {
+        *out = SETTINGS_CURSOR_VFX_SONIC_BOOM;
+        return true;
+    }
+    if (strcmp(str, "ripple") == 0) {
+        *out = SETTINGS_CURSOR_VFX_RIPPLE;
+        return true;
+    }
+    if (strcmp(str, "wireframe") == 0) {
+        *out = SETTINGS_CURSOR_VFX_WIREFRAME;
+        return true;
+    }
+    if (strcmp(str, "railgun") == 0) {
+        *out = SETTINGS_CURSOR_VFX_RAILGUN;
+        return true;
+    }
+    if (strcmp(str, "torpedo") == 0) {
+        *out = SETTINGS_CURSOR_VFX_TORPEDO;
+        return true;
+    }
+    if (strcmp(str, "pixiedust") == 0 || strcmp(str, "pixie_dust") == 0 ||
+        strcmp(str, "pixie-dust") == 0) {
+        *out = SETTINGS_CURSOR_VFX_PIXIE_DUST;
+        return true;
+    }
+    return false;
+}
+
 bool settings_parse_font_rendering(const char *str, SettingsFontRendering *out)
 {
     if (!str || !out)
@@ -284,6 +344,9 @@ unsigned settings_diff(const Settings *old, const Settings *next)
         old->panel_radius != next->panel_radius ||
         old->statusbar != next->statusbar ||
         old->top_bar != next->top_bar ||
+        strcmp(old->language, next->language) != 0 ||
+        old->high_contrast != next->high_contrast ||
+        old->reduced_motion != next->reduced_motion ||
         old->program_status_width != next->program_status_width ||
         old->program_status_marquee != next->program_status_marquee ||
         old->program_status_icon_count != next->program_status_icon_count ||
@@ -304,7 +367,10 @@ unsigned settings_diff(const Settings *old, const Settings *next)
         old->ipc != next->ipc ||
         strcmp(old->ipc_path, next->ipc_path) != 0 ||
         strcmp(old->copilot_host, next->copilot_host) != 0 ||
-        old->copilot_poll_seconds != next->copilot_poll_seconds)
+        old->copilot_poll_seconds != next->copilot_poll_seconds ||
+        old->agent_approval != next->agent_approval ||
+        old->agent_approval_timeout != next->agent_approval_timeout ||
+        old->agent_ledger != next->agent_ledger)
         diff |= SETTINGS_DIFF_TERMINAL;
     for (int i = 0; i < old->command_argc && i < next->command_argc; i++) {
         if (strcmp(old->command[i], next->command[i]))
@@ -315,6 +381,23 @@ unsigned settings_diff(const Settings *old, const Settings *next)
             strcmp(old->env[i].value, next->env[i].value))
             diff |= SETTINGS_DIFF_TERMINAL;
     }
+    if (old->cursor_fx != next->cursor_fx ||
+        old->cursor_antialiasing != next->cursor_antialiasing ||
+        old->cursor_animation_length != next->cursor_animation_length ||
+        old->cursor_short_animation_length != next->cursor_short_animation_length ||
+        old->cursor_trail_size != next->cursor_trail_size ||
+        old->cursor_animate_in_insert_mode != next->cursor_animate_in_insert_mode ||
+        old->cursor_unfocused_outline_width != next->cursor_unfocused_outline_width ||
+        old->cursor_smooth_blink != next->cursor_smooth_blink ||
+        old->cursor_vfx_mode != next->cursor_vfx_mode ||
+        old->cursor_vfx_opacity != next->cursor_vfx_opacity ||
+        old->cursor_vfx_particle_lifetime != next->cursor_vfx_particle_lifetime ||
+        old->cursor_vfx_highlight_lifetime != next->cursor_vfx_highlight_lifetime ||
+        old->cursor_vfx_particle_density != next->cursor_vfx_particle_density ||
+        old->cursor_vfx_particle_speed != next->cursor_vfx_particle_speed ||
+        old->cursor_vfx_particle_phase != next->cursor_vfx_particle_phase ||
+        old->cursor_vfx_particle_curl != next->cursor_vfx_particle_curl)
+        diff |= SETTINGS_DIFF_CURSOR;
     return diff;
 }
 
@@ -423,9 +506,10 @@ bool settings_load_lua(Settings *settings, LuaEngine **engine_out,
     }
 
     if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE) {
-        if (engine_out)
+        if (engine_out) {
+            lua_engine_load_plugins(engine);   /* IP-303: plugins need no termica.lua */
             *engine_out = engine;
-        else
+        } else
             lua_engine_destroy(engine);
         return false;
     }
@@ -444,9 +528,10 @@ bool settings_load_lua(Settings *settings, LuaEngine **engine_out,
         return false;
     }
 
-    if (engine_out)
+    if (engine_out) {
+        lua_engine_load_plugins(engine);
         *engine_out = engine;
-    else
+    } else
         lua_engine_destroy(engine);
     return true;
 }
@@ -486,6 +571,7 @@ bool settings_evaluate_lua(Settings *out_settings, LuaEngine **out_engine,
         return false;
     }
 
+    lua_engine_load_plugins(candidate_engine);
     *out_engine = candidate_engine;
     return true;
 }

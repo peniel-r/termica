@@ -8,6 +8,7 @@
 #include "app.h"
 #include "chrome.h"
 #include "toast.h"
+#include "i18n.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,8 +17,17 @@
 #define BLOCK_COPY_MAX (8u * 1024u * 1024u)
 
 static const char *const button_labels[BLOCK_BUTTON_COUNT] = {
-    "cmd", "out", "all", "rerun", "fold",
+    N_("cmd"), N_("out"), N_("all"), N_("rerun"), N_("fold"),
 };
+
+/* Columns a UTF-8 label takes (one per code point). */
+static size_t utf8_cols(const char *s)
+{
+    size_t n = 0;
+    for (; *s; s++)
+        n += ((unsigned char)*s & 0xC0) != 0x80;
+    return n;
+}
 
 static Session *focused_session(App *app)
 {
@@ -50,18 +60,16 @@ char *blocks_ui_all_text(Session *s, const Block *block)
     return all;
 }
 
-static void copy_text(const char *text, const char *what)
+/* Copies text, or says it is empty; both messages are whole sentences so
+ * they translate (IP-302). */
+static void copy_text(const char *text, const char *copied, const char *empty)
 {
-    char msg[96];
-
     if (!text || !text[0]) {
-        snprintf(msg, sizeof msg, "Nothing to copy: the %s is empty", what);
-        toast_show(TOAST_WARNING, msg);
+        toast_show(TOAST_WARNING, empty);
         return;
     }
     SDL_SetClipboardText(text);
-    snprintf(msg, sizeof msg, "Copied the %s", what);
-    toast_show(TOAST_INFO, msg);
+    toast_show(TOAST_INFO, copied);
 }
 
 /* ---- finding blocks ---------------------------------------------------------- */
@@ -83,22 +91,22 @@ static Block *last_done(TermBlocks *b, bool failed_only)
 static void rerun(App *app, Session *s, const Block *block)
 {
     if (!block || !block->command[0]) {
-        toast_show(TOAST_WARNING, "No command to run again");
+        toast_show(TOAST_WARNING, TR("No command to run again"));
         return;
     }
     if (block->command_truncated) {
-        toast_show(TOAST_WARNING, "Not running: the command is longer than 1 KiB and was cut");
+        toast_show(TOAST_WARNING, TR("Not running: the command is longer than 1 KiB and was cut"));
         return;
     }
     if (term_alternate_screen(&s->term)) {
-        toast_show(TOAST_WARNING, "Not running: a full-screen program is open");
+        toast_show(TOAST_WARNING, TR("Not running: a full-screen program is open"));
         return;
     }
     {
         Block *newest = blocks_newest(&s->term.blocks, 0);
 
         if (newest && newest->state == BLOCK_RUNNING) {
-            toast_show(TOAST_WARNING, "Not running: a command is still running");
+            toast_show(TOAST_WARNING, TR("Not running: a command is still running"));
             return;
         }
     }
@@ -204,8 +212,7 @@ static void fold_successful(Session *s, bool fold)
         }
     }
     if (!changed)
-        toast_show(TOAST_INFO, fold ? "No successful command output to fold"
-                                    : "Nothing is folded");
+        toast_show(TOAST_INFO, fold ? TR("No successful command output to fold") : TR("Nothing is folded"));
 }
 
 /* ---- actions ------------------------------------------------------------------ */
@@ -226,13 +233,15 @@ bool blocks_ui_action(App *app, KeyAction action)
         if (!s)
             break;
         block = last_done(&s->term.blocks, false);
-        copy_text(block ? block->command : nullptr, "last command");
+        copy_text(block ? block->command : nullptr, TR("Copied the last command"),
+                  TR("Nothing to copy: the last command is empty"));
         break;
     case KEY_ACTION_COPY_LAST_OUTPUT:
         if (!s)
             break;
         text = blocks_ui_output_text(s, last_done(&s->term.blocks, false));
-        copy_text(text, "last command's output");
+        copy_text(text, TR("Copied the last command's output"),
+                  TR("Nothing to copy: the last command's output is empty"));
         free(text);
         break;
     case KEY_ACTION_COPY_LAST_FAILURE:
@@ -240,11 +249,12 @@ bool blocks_ui_action(App *app, KeyAction action)
             break;
         block = last_done(&s->term.blocks, true);
         if (!block) {
-            toast_show(TOAST_INFO, "No failed command");
+            toast_show(TOAST_INFO, TR("No failed command"));
             break;
         }
         text = blocks_ui_all_text(s, block);
-        copy_text(text, "failed command and its output");
+        copy_text(text, TR("Copied the failed command and its output"),
+                  TR("Nothing to copy: the failed command and its output are empty"));
         free(text);
         break;
     case KEY_ACTION_RERUN_LAST_COMMAND:
@@ -254,7 +264,7 @@ bool blocks_ui_action(App *app, KeyAction action)
     case KEY_ACTION_FOLD_SUCCESSFUL:
     case KEY_ACTION_UNFOLD_ALL:
         if (!app->settings.command_blocks) {
-            toast_show(TOAST_INFO, "Folding needs command blocks: set config.terminal.command_blocks = true");
+            toast_show(TOAST_INFO, TR("Folding needs command blocks: set config.terminal.command_blocks = true"));
             break;
         }
         if (s)
@@ -316,9 +326,9 @@ static void summary_text(const Block *block, const BlockRows *rows, char *out, s
     if (block->ended_ms >= block->started_ms)
         format_duration(block->ended_ms - block->started_ms, duration, sizeof duration);
     if (block->has_exit)
-        snprintf(exit_text, sizeof exit_text, " \xC2\xB7 exit %d", block->exit_code);
-    snprintf(out, size, "\xE2\x96\xB8 %llu line%s%s%s%s", (unsigned long long)lines,
-             lines == 1 ? "" : "s", exit_text, duration[0] ? " \xC2\xB7 " : "", duration);
+        snprintf(exit_text, sizeof exit_text, TR(" \xC2\xB7 exit %d"), block->exit_code);
+    snprintf(out, size, TRN(lines, "\xE2\x96\xB8 %llu line%s%s%s", "\xE2\x96\xB8 %llu lines%s%s%s"),
+             (unsigned long long)lines, exit_text, duration[0] ? " \xC2\xB7 " : "", duration);
 }
 
 void blocks_ui_draw(App *app, Session *s, float grid_left, float grid_top, int columns,
@@ -417,9 +427,9 @@ void blocks_ui_draw(App *app, Session *s, float grid_left, float grid_top, int c
 
             ui->hover_id = block->id;
             for (int k = BLOCK_BUTTON_COUNT - 1; k >= 0; k--) {
-                const char *label = k == BLOCK_BUTTON_FOLD && block->folded ? "unfold"
-                                                                            : button_labels[k];
-                float w = (float)(strlen(label) + 2) * cw;
+                const char *label = TR(k == BLOCK_BUTTON_FOLD && block->folded ? N_("unfold")
+                                                                               : button_labels[k]);
+                float w = (float)(utf8_cols(label) + 2) * cw;
 
                 x -= w + 2.0f;
                 ui->buttons[k] = (SDL_FRect){ x, y, w, ch };
@@ -451,16 +461,18 @@ bool blocks_ui_mouse_down(App *app, float x, float y)
                 continue;
             switch ((BlockButton)k) {
             case BLOCK_BUTTON_COMMAND:
-                copy_text(block->command, "command");
+                copy_text(block->command, TR("Copied the command"),
+                  TR("Nothing to copy: the command is empty"));
                 break;
             case BLOCK_BUTTON_OUTPUT:
                 text = blocks_ui_output_text(s, block);
-                copy_text(text, "output");
+                copy_text(text, TR("Copied the output"), TR("Nothing to copy: the output is empty"));
                 free(text);
                 break;
             case BLOCK_BUTTON_ALL:
                 text = blocks_ui_all_text(s, block);
-                copy_text(text, "command and its output");
+                copy_text(text, TR("Copied the command and its output"),
+                  TR("Nothing to copy: the command and its output are empty"));
                 free(text);
                 break;
             case BLOCK_BUTTON_RERUN:

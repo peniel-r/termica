@@ -2,6 +2,7 @@
  * termica - close confirmation text (IP-002). See close_guard.h.
  */
 #include "close_guard.h"
+#include "i18n.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -64,23 +65,39 @@ void close_guard_sanitize_title(const char *title, char *out, size_t capacity)
 const char *close_guard_button(CloseGuardScope scope)
 {
     switch (scope) {
-    case CLOSE_GUARD_PANE:   return "Close pane";
-    case CLOSE_GUARD_TAB:    return "Close tab";
-    case CLOSE_GUARD_WINDOW: return "Quit";
-    case CLOSE_GUARD_OTHER_TABS: return "Close tabs";
+    case CLOSE_GUARD_PANE:   return TR("Close pane");
+    case CLOSE_GUARD_TAB:    return TR("Close tab");
+    case CLOSE_GUARD_WINDOW: return TR("Quit");
+    case CLOSE_GUARD_OTHER_TABS: return TR("Close tabs");
     }
-    return "Close";
+    return TR("Close");
 }
 
-static const char *scope_place(CloseGuardScope scope)
+/* Whole sentences per scope, so they translate (IP-302). */
+static const char *one_running(CloseGuardScope scope)
 {
     switch (scope) {
-    case CLOSE_GUARD_PANE:   return "this pane";
-    case CLOSE_GUARD_TAB:    return "this tab";
-    case CLOSE_GUARD_WINDOW: return "this window";
-    case CLOSE_GUARD_OTHER_TABS: return "the other tabs";
+    case CLOSE_GUARD_TAB:    return TR("%s is still running in this tab. Closing ends it.");
+    case CLOSE_GUARD_WINDOW: return TR("%s is still running in this window. Quitting ends it.");
+    case CLOSE_GUARD_OTHER_TABS:
+        return TR("%s is still running in the other tabs. Closing ends it.");
+    case CLOSE_GUARD_PANE:   break;
     }
-    return "this pane";
+    return TR("%s is still running in this pane. Closing ends it.");
+}
+
+static const char *many_running(CloseGuardScope scope)
+{
+    switch (scope) {
+    case CLOSE_GUARD_TAB:
+        return TR("%d panes in this tab have running programs%s%s. Closing ends them.");
+    case CLOSE_GUARD_WINDOW:
+        return TR("%d panes in this window have running programs%s%s. Quitting ends them.");
+    case CLOSE_GUARD_OTHER_TABS:
+        return TR("%d panes in the other tabs have running programs%s%s. Closing ends them.");
+    case CLOSE_GUARD_PANE:   break;
+    }
+    return TR("%d panes in this pane have running programs%s%s. Closing ends them.");
 }
 
 void close_guard_describe(CloseGuardScope scope, int busy_count,
@@ -96,9 +113,9 @@ void close_guard_describe(CloseGuardScope scope, int busy_count,
         busy_count = 1;
     if (heading && heading_capacity)
         snprintf(heading, heading_capacity, "%s",
-                 scope == CLOSE_GUARD_WINDOW ? "Quit termica?"
-                 : scope == CLOSE_GUARD_TAB  ? "Close tab?"
-                 : scope == CLOSE_GUARD_OTHER_TABS ? "Close other tabs?" : "Close pane?");
+                 scope == CLOSE_GUARD_WINDOW ? TR("Quit termica?")
+                 : scope == CLOSE_GUARD_TAB  ? TR("Close tab?")
+                 : scope == CLOSE_GUARD_OTHER_TABS ? TR("Close other tabs?") : TR("Close pane?"));
     if (!body || body_capacity == 0)
         return;
 
@@ -118,18 +135,12 @@ void close_guard_describe(CloseGuardScope scope, int busy_count,
         named++;
     }
     if (named && busy_count > named)
-        snprintf(names + used, sizeof names - used, " and %d more",
+        snprintf(names + used, sizeof names - used, TR(" and %d more"),
                  busy_count - named);
 
     if (busy_count == 1)
-        snprintf(body, body_capacity,
-                 "%s is still running in %s. %s ends it.",
-                 named ? names : "A program", scope_place(scope),
-                 scope == CLOSE_GUARD_WINDOW ? "Quitting" : "Closing");
+        snprintf(body, body_capacity, one_running(scope), named ? names : TR("A program"));
     else
-        snprintf(body, body_capacity,
-                 "%d panes in %s have running programs%s%s. %s ends them.",
-                 busy_count, scope_place(scope), named ? ": " : "",
-                 named ? names : "",
-                 scope == CLOSE_GUARD_WINDOW ? "Quitting" : "Closing");
+        snprintf(body, body_capacity, many_running(scope), busy_count, named ? ": " : "",
+                 named ? names : "");
 }

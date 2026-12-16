@@ -38,6 +38,10 @@ typedef enum PaletteKind : uint8_t {
     PALETTE_LAYOUT,       /* key holds "layout:<name>"            */
     PALETTE_LAYOUT_DELETE,/* key holds "layout-delete:<name>"     */
     PALETTE_NOTIFICATION, /* value = inbox entry id (IP-203)      */
+    PALETTE_APPROVAL,     /* value = request id, or -pane id (IP-306) */
+    PALETTE_LEDGER,       /* key holds "ledger:<entry id>" (IP-306) */
+    PALETTE_POLICY,       /* key holds "policy:<row>" (IP-307)    */
+    PALETTE_SSH_HOST,     /* key holds "ssh:<alias>" (IP-304)     */
     PALETTE_KIND_COUNT
 } PaletteKind;
 
@@ -63,6 +67,7 @@ typedef struct Palette {
     int           scroll;           /* first visible result              */
     char          mru[PALETTE_MRU_MAX][PALETTE_KEY_MAX];
     int           mru_count;
+    bool          keep_order;       /* list entries as added, unscored   */
 } Palette;
 
 void palette_free(Palette *p);

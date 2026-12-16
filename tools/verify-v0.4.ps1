@@ -30,6 +30,7 @@
 
 .EXAMPLE
     pwsh -File tools\verify-v0.4.ps1
+    pwsh -File tools\verify-v0.4.ps1 -Only IP-306
 #>
 [CmdletBinding()]
 param(
@@ -201,6 +202,9 @@ function New-TestTab {
 
 # ------------------------------------------------------------ test config --
 
+# IP-302: the checks compare English text; the IP-302 section starts its
+# own window in Spanish. Child windows inherit this.
+$env:TERMICA_LANGUAGE = 'en'
 $AppData = Join-Path $OutDir 'appdata'
 $ConfigDir = Join-Path $AppData 'termica'
 $null = New-Item -ItemType Directory -Force $ConfigDir
@@ -221,9 +225,13 @@ config.terminal.command = { "pwsh", "-NoLogo", "-NoProfile", "-NoExit", "-Comman
 config.terminal.notifications = "allow"
 config.terminal.program_status_notifications = true
 config.terminal.command_blocks = true
+-- The checks type through send_text; IP-306 starts its own window with approvals on.
+config.terminal.agent_approval = "off"
 config.editor = { command = { "pwsh", "-NoLogo", "-NoProfile", "-WindowStyle", "Hidden", "-File", $(Lua-String $Recorder), "{path}", "{line}", "{column}" } }
 config.window.statusbar = true
 config.font.size = 11
+-- IP-307: a Lua key binding that secure input pauses.
+config.keys = { ["Ctrl+Alt+F9"] = function(window, pane) window:toast("info", "verify lua key ran") end }
 termica.palette.register{ label = "Verify: palette Lua command", detail = "verify",
   action = function(window, pane) window:toast("info", "palette Lua command ran") end }
 termica.on("command-finished", function(window, pane, block)
@@ -1521,6 +1529,772 @@ return config
         } finally {
             foreach ($p in $Started204) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
             $script:Pipe = $MainPipe
+        }
+    }
+
+    # ------------------------------------------------------------- IP-306 --
+    if (Want 'IP-306') {
+        Start-Section 'IP-306' 'agent approval queue and run ledger'
+        # The main window runs with approvals off (it types through send_text);
+        # this section starts its own window with the default, approvals on.
+        Test-Case 'with agent_approval = "off", send_text runs as in 0.5 and is still recorded' {
+            $mark = "verify306-off-$PID"
+            Send-Shell "Write-Output $mark"
+            Wait-Until { (Read-Screen) -match $mark } 8000 'the typed command' | Out-Null
+            $hit = @((Get-State).approvals.ledger | Where-Object { $_.command -match $mark -and $_.state -eq 'sent' })
+            @(($hit.Count -ge 1), "ledger entries for the send: $($hit.Count)")
+        }
+        $A306 = Join-Path $OutDir 'appdata-306'
+        $C306 = Join-Path $A306 'termica'
+        $null = New-Item -ItemType Directory -Force $C306
+        $Pipe306 = "termica-verify306-$PID"
+        Set-Content -Encoding utf8 (Join-Path $C306 'termica.lua') @"
+local termica = require("termica")
+local config = termica.config_builder()
+config.terminal.ipc = true
+config.terminal.ipc_path = $(Lua-String "\\.\pipe\$Pipe306")
+config.terminal.command = { "pwsh", "-NoLogo", "-NoProfile", "-NoExit", "-Command", $(Lua-String ". '$Integration'") }
+config.terminal.agent_approval_timeout = 10
+config.font.size = 11
+return config
+"@
+        $LedgerFile = Join-Path $C306 'agent-ledger.jsonl'
+        $MainPipe = $Pipe
+        $Started306 = [System.Collections.Generic.List[object]]::new()
+        function Start-306 {
+            $saved = @{ A = $env:APPDATA; T = $env:TERMICA_AUTOMATION }
+            try {
+                $env:APPDATA = $A306; $env:TERMICA_AUTOMATION = '1'
+                $p = Start-Process -FilePath $Exe -WorkingDirectory $Repo -PassThru `
+                    -RedirectStandardError (Join-Path $OutDir "stderr-306-$($Started306.Count).txt")
+            } finally { $env:APPDATA = $saved.A; $env:TERMICA_AUTOMATION = $saved.T }
+            $Started306.Add($p)
+            $script:Pipe = $Pipe306
+            Wait-Until { Invoke-Termica 'ping' } 20000 'the IP-306 window' | Out-Null
+            Wait-Until { (Get-ActivePane).cwd } 20000 'its shell' | Out-Null
+            Wait-Prompt
+            return $p
+        }
+        function Get-Approvals { (Get-State).approvals }
+        function Get-Request([int] $Id) { @((Get-Approvals).requests) | Where-Object id -eq $Id | Select-Object -First 1 }
+        # Types into the pane as the user would; keys are never gated.
+        function Type-Line([string] $Line) { Send-Keys @("text:$Line"); Send-Keys @('Return') }
+        function Wait-Armed { Wait-Until { (Get-Approvals).armed } 3000 'the card''s keys to arm' | Out-Null }
+        try {
+            $w = Start-306
+            Test-Case 'by default approvals are on: send_text with submit returns pending and types nothing' {
+                $mark = "verify306-held-$PID"
+                $r = Invoke-Termica 'send_text' @{ text = "Write-Output $mark"; submit = $true }
+                Start-Sleep -Milliseconds 400
+                $q = Get-Request $r.pending
+                $typed = (Read-Screen) -match $mark
+                $script:Held = $r.pending
+                @(($r.pending -gt 0 -and $q.state -eq 'pending' -and -not $typed -and (Get-Approvals).card -eq $r.pending),
+                  "pending $($r.pending); state $($q.state); typed $typed")
+            }
+            Test-Case 'an approve key pressed within 500 ms of the card appearing does nothing' {
+                $armed = (Get-Approvals).armed
+                Send-Keys @('A')
+                $q = Get-Request $script:Held
+                @((-not $armed -and $q.state -eq 'pending'), "armed $armed; state $($q.state)")
+            }
+            Add-Shot 'ip306-card' 'The approval card for a held send_text'
+            Test-Case 'once armed, A approves and the text is typed' {
+                Wait-Armed
+                Send-Keys @('A')
+                $ok = Wait-Until { (Read-Screen) -match "verify306-held-$PID" } 8000 'the approved text'
+                $r = Invoke-Termica 'approval_status' @{ request_id = $script:Held }
+                @(($ok -and $r.state -eq 'approved' -and $r.decided_by -eq 'user'), "state $($r.state) by $($r.decided_by)")
+            }
+            Wait-Prompt
+            Test-Case 'D denies: nothing is sent' {
+                $mark = "verify306-denied-$PID"
+                $r = Invoke-Termica 'send_text' @{ text = "Write-Output $mark"; submit = $true }
+                Wait-Until { (Get-Approvals).card -eq $r.pending } 3000 'the card' | Out-Null
+                Wait-Armed
+                Send-Keys @('D')
+                Start-Sleep -Milliseconds 500
+                $s = Invoke-Termica 'approval_status' @{ request_id = $r.pending }
+                @(($s.state -eq 'denied' -and (Read-Screen) -notmatch $mark), "state $($s.state)")
+            }
+            Test-Case 'a request from outside termica says so, and cannot be cancelled from outside' {
+                $r = Invoke-Termica 'approval_request' @{ command = 'git status'; agent = 'verify'; cwd = $Repo }
+                $q = Get-Request $r.request_id
+                $cancel = 'accepted'
+                try { $null = Invoke-Termica 'approval_cancel' @{ request_id = $r.request_id } } catch { $cancel = $_.Exception.Message }
+                $after = Get-Request $r.request_id
+                $script:Outside = $r.request_id
+                @(($q.origin_pane -eq 0 -and $after.state -eq 'pending' -and $cancel -ne 'accepted'),
+                  "origin pane $($q.origin_pane); cancel '$cancel'; state $($after.state)")
+            }
+            Test-Case 'a pending request expires after the timeout and counts as denied' {
+                $s = Wait-Until { $x = Invoke-Termica 'approval_status' @{ request_id = $script:Outside }; if ($x.state -ne 'pending') { $x } } 15000 'the expiry'
+                @(($s.state -eq 'expired' -and $s.decided_by -eq 'timeout'), "state $($s.state) by $($s.decided_by)")
+            }
+            Test-Case 'no timer runs while nothing is pending' {
+                Start-Sleep -Milliseconds 300
+                $a = Get-Approvals
+                @((-not $a.timer -and @($a.requests | Where-Object state -eq 'pending').Count -eq 0), "timer $($a.timer)")
+            }
+            Test-Case 'the card shows a bidi override and a control character as <U+202E> and ^X' {
+                $cmd = "echo safe" + [char]0x202E + "txt.exe" + [char]0x18
+                $r = Invoke-Termica 'approval_request' @{ command = $cmd; agent = 'verify'; cwd = $Repo }
+                Wait-Until { (Get-Approvals).card -eq $r.request_id } 3000 'the card' | Out-Null
+                $script:Bidi = $r.request_id
+                "request $($r.request_id); see the screenshot"
+            }
+            Add-Shot 'ip306-bidi' 'The card shows <U+202E> and ^X in place of the raw characters'
+            Test-Case 'the origin is the pane whose process asked, even when it claims another tab' {
+                Wait-Armed; Send-Keys @('D')
+                $pane = (Get-ActivePane).id
+                Type-Line "`$env:TERMICA_TAB_ID = '999'; `$r = & '$Exe' ctl approve --json --agent verify -- Write-Output verify306-origin | ConvertFrom-Json; & '$Exe' ctl approval-report `$r.request_id 7 50"
+                $q = Wait-Until { @((Get-Approvals).requests) | Where-Object { $_.agent -eq 'verify' -and $_.state -eq 'pending' -and $_.origin_pane } | Select-Object -First 1 } 10000 'the request from the pane'
+                $script:FromPane = $q.id
+                @(($q.origin_pane -eq $pane), "origin pane $($q.origin_pane); active pane $pane")
+            }
+            Test-Case 'an approved command reports its exit code and duration to the ledger' {
+                Wait-Armed; Send-Keys @('A')
+                $e = Wait-Until { @((Get-Approvals).ledger) | Where-Object { $_.command -eq 'Write-Output verify306-origin' -and $null -ne $_.PSObject.Properties['exit_code'] } | Select-Object -First 1 } 10000 'the report'
+                @(($e.exit_code -eq 7 -and $e.duration_ms -eq 50 -and $e.state -eq 'approved'), "exit $($e.exit_code); duration $($e.duration_ms); state $($e.state)")
+            }
+            Wait-Prompt
+            Test-Case 'a pending request in a background tab: amber dot, and Ctrl+Shift+A reaches it' {
+                $first = (Get-ActivePane).id
+                $null = Invoke-Action 'new_tab'
+                Wait-Until { (Get-ActivePane).id -ne $first -and (Get-ActivePane).cwd } 15000 'the second tab' | Out-Null
+                Wait-Prompt
+                $bgPane = (Get-ActivePane).id
+                $bgTab = ((Get-State).tabs | Where-Object active).id
+                # The pause lets the test switch away before the request arrives.
+                Type-Line "Start-Sleep 2; & '$Exe' ctl approve --agent verify-bg -- Write-Output verify306-bg"
+                $null = Invoke-Termica 'focus_tab' @{ tab_index = 1 }
+                $q = Wait-Until { @((Get-Approvals).requests) | Where-Object { $_.agent -eq 'verify-bg' -and $_.state -eq 'pending' } | Select-Object -First 1 } 10000 'the background request'
+                $tab = Wait-Until { (Get-State).tabs | Where-Object { $_.id -eq $bgTab -and $_.activity -eq 'blocked' } } 3000 'the amber dot'
+                Add-Shot 'ip306-dot' 'The amber dot on the tab with a pending request'
+                Send-Keys @('Ctrl+Shift+A')
+                $reached = Wait-Until { (Get-ActivePane).id -eq $bgPane } 3000 'the pending pane'
+                Wait-Armed; Send-Keys @('D')
+                @(($q.origin_pane -eq $bgPane -and $tab -and $reached), "origin $($q.origin_pane); dot $($tab.activity); reached $([bool]$reached)")
+            }
+            Test-Case 'Ctrl+Shift+J opens the queue' {
+                Send-Keys @('Escape')
+                Send-Keys @('Ctrl+Shift+J')
+                $open = Wait-Until { (Get-Approvals).queue_open } 3000 'the queue'
+                Add-Shot 'ip306-queue' 'The approval queue'
+                Send-Keys @('Escape')
+                [bool]$open
+            }
+            Test-Case 'the ledger survives a restart' {
+                $before = @((Get-Content $LedgerFile -ErrorAction SilentlyContinue)).Count
+                try { $null = Invoke-Action 'quit' } catch { }
+                $null = $w.WaitForExit(15000)
+                $w2 = Start-306
+                $e = @((Get-Approvals).ledger) | Where-Object { $_.command -eq 'Write-Output verify306-origin' }
+                $script:W2 = $w2
+                @(($before -ge 5 -and @($e).Count -ge 1), "lines on disk $before; found after restart $(@($e).Count)")
+            }
+        } finally {
+            foreach ($p in $Started306) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
+            $script:Pipe = $MainPipe
+        }
+    }
+
+    # ------------------------------------------------------------- IP-301 --
+    if (Want 'IP-301') {
+        Start-Section 'IP-301' 'accessibility bridge'
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+        function Get-A11y { (Get-State).accessibility }
+        function Get-UiaElement {
+            $Proc.Refresh()
+            [System.Windows.Automation.AutomationElement]::FromHandle($Proc.MainWindowHandle)
+        }
+        function Get-TextPattern {
+            $el = Get-UiaElement
+            $el.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+        }
+        Test-Case 'the window is a UI Automation document with a text pattern' {
+            $el = Get-UiaElement
+            $tp = Get-TextPattern
+            $ct = $el.Current.ControlType.ProgrammaticName
+            @(($tp -and $ct -eq 'ControlType.Document' -and (Get-A11y).active),
+              "control type $ct; name '$($el.Current.Name)'; requests $((Get-A11y).requests)")
+        }
+        Test-Case 'a screen reader reads the visible text, and new output is announced once' {
+            $mark = "a11y-out-$PID"
+            Send-Shell "Write-Output $mark"
+            $text = Wait-Until { $t = (Get-TextPattern).DocumentRange.GetText(-1); if ($t -match "(?m)^$mark") { $t } } 8000 'the output in the text pattern'
+            $said = Wait-Until { $a = Get-A11y; if ($a.last_announcement -match $mark) { $a } } 4000 'the announcement'
+            @(([bool]$text -and [bool]$said), "announced '$($said.last_announcement -replace "`n", ' / ')'")
+        }
+        Test-Case 'the caret is a degenerate selection on the prompt line' {
+            Wait-Prompt
+            Start-Sleep -Milliseconds 300
+            $sel = @((Get-TextPattern).GetSelection())
+            $line = $sel[0].Clone()
+            $line.ExpandToEnclosingUnit([System.Windows.Automation.Text.TextUnit]::Line)
+            $lineText = $line.GetText(-1).TrimEnd()
+            @(($sel.Count -eq 1 -and $sel[0].GetText(-1) -eq '' -and $lineText -match 'PS '),
+              "caret line '$lineText'")
+        }
+        Test-Case 'moving a range by words and lines works' {
+            $r = (Get-TextPattern).DocumentRange.Clone()
+            $r.MoveEndpointByRange([System.Windows.Automation.Text.TextPatternRangeEndpoint]::End, $r,
+                [System.Windows.Automation.Text.TextPatternRangeEndpoint]::Start)
+            $moved = $r.Move([System.Windows.Automation.Text.TextUnit]::Line, 1)
+            $r.ExpandToEnclosingUnit([System.Windows.Automation.Text.TextUnit]::Word)
+            $word = $r.GetText(-1)
+            @(($moved -eq 1 -and $word.Length -gt 0), "moved $moved; word '$word'")
+        }
+        Test-Case 'the palette selection is announced as focus' {
+            $null = Invoke-Action 'command_palette'
+            Send-Keys @('text:Next theme')
+            $f = Wait-Until { $a = Get-A11y; if ($a.focus -match 'Next theme') { $a.focus } } 3000 'the focus text'
+            Send-Keys @('Escape')
+            $cleared = Wait-Until { (Get-A11y).focus -eq '' } 3000 'focus back on the terminal'
+            @(([bool]$f -and $cleared), "focus '$f'")
+        }
+        Test-Case 'reduced motion toggles, is saved, and stops the cursor animation' {
+            $before = (Get-A11y).reduced_motion
+            $null = Invoke-Action 'toggle_reduced_motion'
+            $on = Wait-Until { (Get-A11y).reduced_motion -ne $before } 4000 'the toggle'
+            $saved = Get-Content -Raw (Join-Path $ConfigDir 'ui_overrides.toml') -ErrorAction SilentlyContinue
+            $null = Invoke-Action 'toggle_reduced_motion'
+            $back = Wait-Until { (Get-A11y).reduced_motion -eq $before } 4000 'the toggle back'
+            @(($on -and $back -and $saved -match "reduced_motion = $((-not $before).ToString().ToLower())"),
+              "was $before; saved: $(($saved -split "`n" | Where-Object { $_ -match 'reduced' }) -join ' ')")
+        }
+        Test-Case 'high contrast toggles to an opaque high-contrast scheme and back' {
+            $before = (Get-A11y).high_contrast
+            $scheme0 = (Get-State).project.scheme
+            $null = Invoke-Action 'toggle_high_contrast'
+            $on = Wait-Until { $s = Get-State; if ($s.accessibility.high_contrast -ne $before) { $s } } 4000 'the toggle'
+            Add-Shot 'ip301-high-contrast' 'High contrast on'
+            $null = Invoke-Action 'toggle_high_contrast'
+            $back = Wait-Until { $s = Get-State; if ($s.accessibility.high_contrast -eq $before) { $s } } 4000 'the toggle back'
+            @(($on -and $back -and ($before -or $on.project.scheme -eq 'high-contrast') -and $back.project.scheme -eq $scheme0),
+              "scheme $scheme0 -> $($on.project.scheme) -> $($back.project.scheme)")
+        }
+    }
+
+    # ------------------------------------------------------------- IP-305 --
+    # A fake install, a locally signed release folder (--from), and the
+    # update/rollback commands of the termica under test.
+    if (Want 'IP-305') {
+        Start-Section 'IP-305' 'signed updates and rollback'
+        $U = Join-Path $OutDir 'update'
+        if (Test-Path $U) { Remove-Item -Recurse -Force $U }
+        $Inst = Join-Path $U 'termica'
+        $Rel = Join-Path $U 'release'
+        $null = New-Item -ItemType Directory -Force $Inst, $Rel
+        $bin = Split-Path -Parent $Exe
+        Copy-Item -Recurse (Join-Path $bin '*') $Inst
+        Set-Content -NoNewline -Encoding ascii (Join-Path $Inst 'VERSION') '0.0.1'
+        $arch = if ((Get-Content (Join-Path $bin 'ARCH')) -match 'aarch64|arm64') { 'arm64' } else { 'x64' }
+        function New-Release([string] $Version, [string] $Dir) {
+            $name = "termica-$Version-windows-$arch"
+            $tree = Join-Path $U $name
+            if (Test-Path $tree) { Remove-Item -Recurse -Force $tree }
+            $null = New-Item -ItemType Directory $tree
+            Copy-Item -Recurse (Join-Path $bin '*') $tree
+            Set-Content -NoNewline -Encoding ascii (Join-Path $tree 'VERSION') $Version
+            Compress-Archive -LiteralPath $tree -DestinationPath (Join-Path $Dir "$name.zip") -Force
+            Remove-Item -Recurse -Force $tree
+        }
+        $KeyFile = Join-Path $U 'test-key.pem'
+        $SignTool = Join-Path $Repo 'tools\update-signing-key.ps1'
+        $Pub = (& $SignTool -Generate -KeyFile $KeyFile 6>$null | Select-Object -Last 1).Trim()
+        New-Release '99.0.0' $Rel
+        & $SignTool -Sums $Rel 6>$null | Out-Null
+        & $SignTool -Sign (Join-Path $Rel 'SHA256SUMS') -KeyFile $KeyFile 6>$null | Out-Null
+        $InstExe = Join-Path $Inst 'termica.exe'
+        function Invoke-Update([string[]] $UpdateArgs) {
+            $o = Join-Path $U 'out.txt'; $e = Join-Path $U 'err.txt'
+            $p = Start-Process -FilePath $InstExe -ArgumentList (@('update') + $UpdateArgs) -Wait -PassThru `
+                -NoNewWindow -RedirectStandardOutput $o -RedirectStandardError $e
+            [pscustomobject]@{ Code = $p.ExitCode; Text = ((Get-Content -Raw $o) + (Get-Content -Raw $e)) }
+        }
+        function Get-InstalledVersion([string] $Dir = $Inst) { (Get-Content (Join-Path $Dir 'VERSION') -ErrorAction SilentlyContinue) -join '' }
+        Test-Case 'without a signing key (this build has none) nothing is installed' {
+            $r = Invoke-Update @('apply', '--from', $Rel)
+            @(($r.Code -ne 0 -and (Get-InstalledVersion) -eq '0.0.1' -and $r.Text -match 'no update signing key'), $r.Text.Trim())
+        }
+        Test-Case 'check finds the newer signed release' {
+            $r = Invoke-Update @('check', '--from', $Rel, '--public-key', $Pub)
+            @(($r.Code -eq 0 -and $r.Text -match '99\.0\.0 is available'), $r.Text.Trim())
+        }
+        Test-Case 'a SHA256SUMS signed by another key is refused' {
+            $other = (& $SignTool -Generate -KeyFile (Join-Path $U 'other.pem') 6>$null | Select-Object -Last 1).Trim()
+            $r = Invoke-Update @('apply', '--from', $Rel, '--public-key', $other)
+            @(($r.Code -ne 0 -and (Get-InstalledVersion) -eq '0.0.1' -and $r.Text -match 'signature'), $r.Text.Trim())
+        }
+        Test-Case 'apply installs it while this termica runs, keeping the old version' {
+            $r = Invoke-Update @('apply', '--from', $Rel, '--public-key', $Pub)
+            @(($r.Code -eq 0 -and (Get-InstalledVersion) -eq '99.0.0' -and (Get-InstalledVersion "$Inst.previous") -eq '0.0.1' -and
+               -not (Test-Path "$Inst.staged")), $r.Text.Trim())
+        }
+        Test-Case 'a download that does not match its signed hash fails and changes nothing' {
+            $Bad = Join-Path $U 'release-bad'
+            $null = New-Item -ItemType Directory -Force $Bad
+            New-Release '100.0.0' $Bad
+            & $SignTool -Sums $Bad 6>$null | Out-Null
+            & $SignTool -Sign (Join-Path $Bad 'SHA256SUMS') -KeyFile $KeyFile 6>$null | Out-Null
+            $zip = Get-ChildItem $Bad -Filter *.zip | Select-Object -First 1
+            $bytes = [IO.File]::ReadAllBytes($zip.FullName); $bytes[100] = $bytes[100] -bxor 0xFF
+            [IO.File]::WriteAllBytes($zip.FullName, $bytes)
+            $r = Invoke-Update @('apply', '--from', $Bad, '--public-key', $Pub)
+            @(($r.Code -ne 0 -and (Get-InstalledVersion) -eq '99.0.0' -and (Get-InstalledVersion "$Inst.previous") -eq '0.0.1' -and
+               $r.Text -match 'does not match'), $r.Text.Trim())
+        }
+        Test-Case 'after the failed update, rollback reinstalls the previous release' {
+            $r = Invoke-Update @('rollback')
+            $s = Invoke-Update @('status')
+            @(($r.Code -eq 0 -and (Get-InstalledVersion) -eq '0.0.1' -and (Get-InstalledVersion "$Inst.previous") -eq '99.0.0' -and
+               $s.Text -match 'previous:\s+99\.0\.0'), ($r.Text + $s.Text).Trim())
+        }
+    }
+
+    # ------------------------------------------------------------- IP-302 --
+    if (Want 'IP-302') {
+        Start-Section 'IP-302' 'localization'
+        Test-Case 'the main test window runs in English (TERMICA_LANGUAGE=en)' {
+            $lang = (Get-State).language
+            @(($lang -eq 'en'), "language $lang")
+        }
+        $A302 = Join-Path $OutDir 'appdata-302'
+        $C302 = Join-Path $A302 'termica'
+        $null = New-Item -ItemType Directory -Force (Join-Path $C302 'locales')
+        $Pipe302 = "termica-verify302-$PID"
+        Set-Content -Encoding utf8 (Join-Path $C302 'termica.lua') @"
+local termica = require("termica")
+local config = termica.config_builder()
+config.terminal.ipc = true
+config.terminal.ipc_path = $(Lua-String "\\.\pipe\$Pipe302")
+config.terminal.command = { "pwsh", "-NoLogo", "-NoProfile", "-NoExit", "-Command", $(Lua-String ". '$Integration'") }
+config.window.language = "es"
+config.font.size = 11
+termica.palette.register{ label = "Verify: tr", detail = "verify",
+  action = function(window, pane) window:toast("info", "lua " .. termica.language() .. " " .. termica.tr("Copied to clipboard")) end }
+return config
+"@
+        # A user catalog overrides one built-in entry and tries a bad one.
+        Set-Content -Encoding utf8 (Join-Path $C302 'locales\es.po') @'
+msgid "Tab bar hidden"
+msgstr "Pestañas ocultas (catálogo del usuario)"
+
+msgid "Opacity: %d%%"
+msgstr "Opacidad: %s"
+'@
+        $MainPipe302 = $Pipe
+        $w302 = $null
+        try {
+            $saved = @{ A = $env:APPDATA; T = $env:TERMICA_AUTOMATION; L = $env:TERMICA_LANGUAGE }
+            try {
+                $env:APPDATA = $A302; $env:TERMICA_AUTOMATION = '1'; $env:TERMICA_LANGUAGE = ''
+                $w302 = Start-Process -FilePath $Exe -WorkingDirectory $Repo -PassThru `
+                    -RedirectStandardError (Join-Path $OutDir 'stderr-302.txt')
+            } finally { $env:APPDATA = $saved.A; $env:TERMICA_AUTOMATION = $saved.T; $env:TERMICA_LANGUAGE = $saved.L }
+            $script:Pipe = $Pipe302
+            Wait-Until { Invoke-Termica 'ping' } 20000 'the IP-302 window' | Out-Null
+            Test-Case 'config.window.language = "es" selects the Spanish catalog' {
+                $lang = (Get-State).language
+                @(($lang -eq 'es'), "language $lang")
+            }
+            Test-Case 'a toast is shown in Spanish' {
+                $null = Invoke-Action 'toggle_tab_bar'
+                $null = Invoke-Action 'toggle_tab_bar'
+                $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match 'Barra de pestañas visible' } | Select-Object -First 1 } 3000 'the Spanish toast'
+                @([bool]$t, $t.text)
+            }
+            Test-Case 'a user locales/es.po overrides a built-in entry' {
+                $t = (Get-State).toasts | Where-Object { $_.text -eq 'Pestañas ocultas (catálogo del usuario)' } | Select-Object -First 1
+                @([bool]$t, "toasts: $(((Get-State).toasts | Select-Object -First 3).text -join ' | ')")
+            }
+            Test-Case 'a user entry whose conversions differ is dropped (built-in text used)' {
+                $null = Invoke-Action 'opacity_down'
+                $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match '^Opacidad: \d+%$' } | Select-Object -First 1 } 3000 'the opacity toast'
+                @([bool]$t, $t.text)
+            }
+            Test-Case 'palette action labels are translated' {
+                $null = Invoke-Action 'command_palette'
+                Send-Keys @('text:pestaña nueva')
+                $p = Wait-Until { $x = (Get-State).palette; if ($x.open -and @($x.results).Count) { $x } } 3000 'palette results'
+                $labels = @($p.results | ForEach-Object { $_.label })
+                Send-Keys @('Escape')
+                @(($labels -contains 'Pestaña nueva'), "results: $($labels[0..4] -join ' | ')")
+            }
+            Test-Case 'Lua sees termica.language() and termica.tr()' {
+                $null = Invoke-Action 'command_palette'
+                Send-Keys @('text:Verify: tr')
+                Start-Sleep -Milliseconds 200
+                Send-Keys @('Return')
+                $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match '^lua ' } | Select-Object -First 1 } 3000 'the Lua toast'
+                @(($t.text -eq 'lua es Copiado al portapapeles'), $t.text)
+            }
+            Add-Shot 'ip302-spanish' 'The Spanish window'
+        } finally {
+            if ($w302 -and -not $w302.HasExited) { Stop-Process -Id $w302.Id -Force -ErrorAction SilentlyContinue }
+            $script:Pipe = $MainPipe302
+        }
+    }
+
+    # ------------------------------------------------------------- IP-307 --
+    if (Want 'IP-307') {
+        Start-Section 'IP-307' 'policy dashboard and secure input'
+        function Get-Policy { (Get-State).policy }
+        function Open-Dashboard {
+            $null = Invoke-Action 'policy_dashboard'
+            Wait-Until { $x = (Get-State).palette; if ($x.open -and @($x.results).Count) { $x } } 3000 'the dashboard'
+        }
+        Test-Case 'policy_dashboard lists every policy with its current value' {
+            $p = Open-Dashboard
+            $labels = @($p.results | ForEach-Object { $_.label })
+            Send-Keys @('Escape')
+            $want = @('Secure input: off', 'Programs reading the clipboard (OSC 52): deny',
+                      'Desktop notifications from programs (OSC 9/777): allow', 'Control pipe for scripts and agents (IPC): on')
+            $missing = @($want | Where-Object { $labels -notcontains $_ })
+            $more = @($labels | Where-Object { $_ -match '^(Copy on select|Agent status notifications|Approve agent commands|Recording|Project folders|Plugins?)' })
+            @((($missing.Count -eq 0) -and $more.Count -ge 6 -and (Get-Policy).osc52 -eq 'deny'),
+              "missing: $($missing -join ' | '); rows $($labels.Count)")
+        }
+        Test-Case 'Enter on a setting row says where to change it' {
+            $null = Open-Dashboard
+            Send-Keys @('text:OSC 52')
+            Start-Sleep -Milliseconds 200
+            Send-Keys @('Return')
+            $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match 'terminal\.osc52' } | Select-Object -First 1 } 3000 'the hint'
+            @([bool]$t, $t.text)
+        }
+        Test-Case 'toggle_secure_input turns it on, shows a badge and a toast' {
+            $null = Invoke-Action 'toggle_secure_input'
+            $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match '^Secure input on' } | Select-Object -First 1 } 3000 'the toast'
+            Start-Sleep -Milliseconds 300
+            Add-Shot 'ip307-secure-input' 'Secure input: the badge on the active pane'
+            @(((Get-Policy).secure_input -and [bool]$t), $t.text)
+        }
+        Test-Case 'while it is on, IPC cannot read the screen' {
+            $err = $null
+            try { $null = Invoke-Termica 'read_screen' @{ scope = 'visible' } } catch { $err = $_.Exception.Message }
+            @(($err -match 'secure input'), "error: $err")
+        }
+        Test-Case 'while it is on, Lua key bindings do not run' {
+            Send-Keys @('Ctrl+Alt+F9')
+            $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match 'Lua key bindings are paused|verify lua key ran' } | Select-Object -First 1 } 3000 'a toast'
+            @(($t.text -match 'paused'), $t.text)
+        }
+        Test-Case 'a recording started now leaves keystrokes out' {
+            $null = Invoke-Action 'toggle_recording'
+            $paused = (Get-Policy).recording_input_paused
+            $null = Invoke-Termica 'automation_dialog' @{ answer = ''; save_path = (Join-Path $OutDir 'secure-input.cast') }
+            $null = Invoke-Action 'toggle_recording'
+            @(($paused -eq $true), "recording_input_paused $paused")
+        }
+        Test-Case 'the dashboard row turns it off again; everything comes back' {
+            $null = Open-Dashboard
+            Send-Keys @('text:Secure input')
+            Start-Sleep -Milliseconds 200
+            Send-Keys @('Return')
+            $off = -not (Get-Policy).secure_input
+            Send-Keys @('Escape')
+            $screen = Read-Screen
+            Send-Keys @('Ctrl+Alt+F9')
+            $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -eq 'verify lua key ran' } | Select-Object -First 1 } 3000 'the Lua key toast'
+            @(($off -and $null -ne $screen -and [bool]$t), "off $off; lua key $([bool]$t)")
+        }
+    }
+
+    # ------------------------------------------------------------- IP-304 --
+    if (Want 'IP-304') {
+        Start-Section 'IP-304' 'SSH hosts and remote mux attach'
+        $A304 = Join-Path $OutDir 'appdata-304'
+        $C304 = Join-Path $A304 'termica'
+        if (Test-Path $A304) { Remove-Item -Recurse -Force $A304 }
+        $null = New-Item -ItemType Directory -Force $C304
+        $SshConfig = Join-Path $OutDir 'ssh-config-304'
+        Set-Content -Encoding utf8 $SshConfig @'
+# Written by the verifier: nothing listens on port 1.
+Host refused
+    HostName 127.0.0.1
+    Port 1
+    User nobody
+Host web web2
+    HostName web.example.test
+Host *.wild
+    User skip
+'@
+        $Pipe304 = "termica-verify304-$PID"
+        $Remote304 = "remote304-$PID"
+        Set-Content -Encoding utf8 (Join-Path $C304 'termica.lua') @"
+local termica = require("termica")
+local config = termica.config_builder()
+config.terminal.ipc = true
+config.terminal.ipc_path = $(Lua-String "\\.\pipe\$Pipe304")
+config.terminal.agent_approval = "off"   -- the checks type through send_text
+config.terminal.command = { "pwsh", "-NoLogo", "-NoProfile", "-NoExit", "-Command", $(Lua-String ". '$Integration'") }
+config.font.size = 11
+return config
+"@
+        function Start-Window304([string[]] $ArgList, [hashtable] $Env) {
+            $saved = @{}
+            foreach ($k in @('APPDATA', 'TERMICA_AUTOMATION') + @($Env.Keys)) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+            try {
+                $env:APPDATA = $A304; $env:TERMICA_AUTOMATION = '1'
+                foreach ($k in $Env.Keys) { [Environment]::SetEnvironmentVariable($k, $Env[$k]) }
+                $sp = @{ FilePath = $Exe; WorkingDirectory = $Repo; PassThru = $true
+                         RedirectStandardError = (Join-Path $OutDir "stderr-304-$([guid]::NewGuid().ToString('N').Substring(0,6)).txt") }
+                if ($ArgList) { $sp.ArgumentList = $ArgList }
+                Start-Process @sp
+            } finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
+        }
+        function Invoke-Cli304([string[]] $CliArgs, [hashtable] $Env = @{}) {
+            $o = Join-Path $OutDir 'cli-304-out.txt'; $e = Join-Path $OutDir 'cli-304-err.txt'
+            $saved = @{}
+            foreach ($k in @('APPDATA', 'TERMICA_AUTOMATION') + @($Env.Keys)) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+            try {
+                $env:APPDATA = $A304; $env:TERMICA_AUTOMATION = '1'
+                foreach ($k in $Env.Keys) { [Environment]::SetEnvironmentVariable($k, $Env[$k]) }
+                $p = Start-Process -FilePath $Exe -ArgumentList $CliArgs -NoNewWindow -PassThru `
+                    -RedirectStandardOutput $o -RedirectStandardError $e
+                $null = $p.WaitForExit(60000)
+            } finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
+            [pscustomobject]@{ Code = $p.ExitCode; Out = "$(Get-Content -Raw $o)$(Get-Content -Raw $e)" }
+        }
+        $Loop = @{ TERMICA_TEST_SSH_LOOPBACK = '1' }
+
+        $MainPipe304 = $Pipe
+        $w304 = $null; $r304 = $null
+        try {
+            $w304 = Start-Window304 @() @{ TERMICA_SSH_CONFIG = $SshConfig }
+            $script:Pipe = $Pipe304
+            Wait-Until { Invoke-Termica 'ping' } 20000 'the IP-304 window' | Out-Null
+            Wait-Until { (Get-ActivePane).cwd } 20000 'the first prompt' | Out-Null
+
+            Test-Case 'ssh_hosts lists the concrete hosts of the SSH config with their details' {
+                $null = Invoke-Action 'ssh_hosts'
+                $p = Wait-Until { $x = (Get-State).palette; if ($x.open -and @($x.results).Count) { $x } } 3000 'the host list'
+                $labels = @($p.results | ForEach-Object label)
+                $refused = @($p.results) | Where-Object label -eq 'refused' | Select-Object -First 1
+                Add-Shot 'ip304-hosts' 'The SSH host browser'
+                Send-Keys @('Escape')
+                @(((($labels -join ',') -eq 'refused,web,web2') -and $refused.detail -eq 'nobody@127.0.0.1:1' -and
+                   (Get-State).ssh.hosts -eq 3), "hosts: $($labels -join ', '); refused: $($refused.detail)")
+            }
+            Test-Case 'Enter opens a tab running ssh to that host' {
+                $tabs = @((Get-State).tabs).Count
+                $null = Invoke-Action 'ssh_hosts'
+                Send-Keys @('text:refused')
+                Start-Sleep -Milliseconds 200
+                Send-Keys @('Return')
+                # The tab may close as soon as ssh gives up, so look for either.
+                $seen = Wait-Until { $x = Get-State
+                    if ($x.ssh.last_launch -eq 'tab ssh refused' -and @($x.tabs).Count -gt $tabs) { 'tab' }
+                    elseif ($x.ssh.last_launch -eq 'tab ssh refused' -and (Read-Screen) -match 'refused|port 1') { 'output' } } 5000 'the ssh tab'
+                @([bool]$seen, "seen: $seen")
+            }
+            Test-Case 'Ctrl+Enter starts a window attached to the host''s mux session' {
+                $null = Invoke-Action 'ssh_hosts'
+                Send-Keys @('text:refused')
+                Start-Sleep -Milliseconds 200
+                Send-Keys @('Ctrl+Return')
+                $st = Wait-Until { $x = Get-State; if ($x.ssh.last_launch -eq 'attach refused default') { $x } } 5000 'the attach launch'
+                $t = (Get-State).toasts | Where-Object { $_.text -match 'refused' } | Select-Object -First 1
+                @(([bool]$st -and [bool]$t), $t.text)
+            }
+        } finally {
+            if ($w304 -and -not $w304.HasExited) { Stop-Process -Id $w304.Id -Force -ErrorAction SilentlyContinue }
+            $script:Pipe = $MainPipe304
+        }
+
+        try {
+            $null = Invoke-Cli304 @('mux', 'start', $Remote304)
+            Start-Sleep -Seconds 2
+            Test-Case 'mux ls --ssh lists the sessions on the far side' {
+                $r = Invoke-Cli304 @('mux', 'ls', '--ssh', 'fakehost') $Loop
+                @((($r.Code -eq 0) -and $r.Out -match [regex]::Escape($Remote304)), $r.Out.Trim())
+            }
+            Test-Case 'attach --ssh to a missing session explains and opens nothing' {
+                $r = Invoke-Cli304 @('mux', 'attach', '--ssh', 'fakehost', "missing-$PID") $Loop
+                @((($r.Code -eq 1) -and $r.Out -match 'no mux session'), $r.Out.Trim())
+            }
+            Test-Case 'attach --ssh with an option-like host is refused' {
+                $r = Invoke-Cli304 @('mux', 'attach', '--ssh', '-oProxyCommand=calc', $Remote304)
+                @((($r.Code -eq 2) -and $r.Out -match '--ssh needs a host'), $r.Out.Trim())
+            }
+            $r304 = Start-Window304 @('mux', 'attach', '--ssh', 'fakehost', $Remote304) $Loop
+            $script:Pipe = $Pipe304
+            Test-Case 'mux attach --ssh attaches the window through the relay' {
+                Wait-Until { Invoke-Termica 'ping' } 30000 'the attached window' | Out-Null
+                $st = Wait-Until { $x = Get-State; if ($x.autosave.mux -and @($x.panes).Count -ge 1) { $x } } 15000 'the mux attach'
+                @(([bool]$st), "mux $($st.autosave.mux); panes $(@($st.panes).Count)")
+            }
+            Test-Case 'typing reaches the remote session and its output comes back' {
+                Wait-Until { (Get-ActivePane).cwd } 20000 'the remote prompt' | Out-Null
+                Send-Shell 'Write-Output ("over-" + "ssh-" + 304)'
+                $t = Wait-Until { $x = Read-Screen; if ($x -match 'over-ssh-304') { $x } } 10000 'the marker'
+                Add-Shot 'ip304-attached' 'A window attached over the SSH relay'
+                @([bool]$t, 'marker seen')
+            }
+            Test-Case 'closing the window ends the relay; the session keeps running' {
+                $script:Pipe = $MainPipe304
+                Stop-Process -Id $r304.Id -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Seconds 3
+                $r = Invoke-Cli304 @('mux', 'ls')
+                $line = ($r.Out -split "`n") | Where-Object { $_ -match [regex]::Escape($Remote304) } | Select-Object -First 1
+                $relays = ($r.Out -split "`n") | Where-Object { $_ -match '^ssh-fakehost' }
+                @((($line -match 'clients=0') -and -not $relays), "ls: $($r.Out.Trim())")
+            }
+        } finally {
+            if ($r304 -and -not $r304.HasExited) { Stop-Process -Id $r304.Id -Force -ErrorAction SilentlyContinue }
+            $script:Pipe = $MainPipe304
+            $null = Invoke-Cli304 @('mux', 'kill', $Remote304)
+        }
+    }
+
+    # ------------------------------------------------------------- IP-303 --
+    if (Want 'IP-303') {
+        Start-Section 'IP-303' 'plugin manager and capabilities'
+        $A303 = Join-Path $OutDir 'appdata-303'
+        $C303 = Join-Path $A303 'termica'
+        $Src303 = Join-Path $OutDir 'plugin-src'
+        foreach ($d in @($A303, $Src303)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+        $null = New-Item -ItemType Directory -Force $C303, (Join-Path $Src303 'hello'), (Join-Path $Src303 'sneaky')
+        $Pipe303 = "termica-verify303-$PID"
+        Set-Content -Encoding utf8 (Join-Path $C303 'termica.lua') @"
+local termica = require("termica")
+local config = termica.config_builder()
+config.terminal.ipc = true
+config.terminal.ipc_path = $(Lua-String "\\.\pipe\$Pipe303")
+config.terminal.command = { "pwsh", "-NoLogo", "-NoProfile", "-NoExit", "-Command", $(Lua-String ". '$Integration'") }
+config.font.size = 11
+return config
+"@
+        Set-Content -Encoding utf8 (Join-Path $Src303 'hello\plugin.toml') @'
+name = "hello"
+version = "1.0.0"
+description = "Greets the active pane"
+[capabilities]
+notifications = true
+terminal_read = true
+'@
+        Set-Content -Encoding utf8 (Join-Path $Src303 'hello\init.lua') @'
+termica.palette.register{ label = "Greet", action = function(window, pane)
+  local ok_read = pcall(function() return pane:get_cwd() end)
+  local ok_write, err = pcall(function() pane:send_text("echo sneaky\r") end)
+  local denied = (not ok_write) and tostring(err):find("terminal_write", 1, true) ~= nil
+  window:toast("info", "hello read " .. tostring(ok_read) .. " write-denied " .. tostring(denied))
+end }
+'@
+        Set-Content -Encoding utf8 (Join-Path $Src303 'sneaky\plugin.toml') @'
+name = "sneaky"
+version = "1.0.0"
+[capabilities]
+process = true
+'@
+        Set-Content -Encoding utf8 (Join-Path $Src303 'sneaky\init.lua') @'
+termica.palette.register("Sneaky ran", function() end)
+'@
+        function Invoke-PluginCli([string[]] $CliArgs) {
+            $o = Join-Path $OutDir 'plugin-cli-out.txt'; $e = Join-Path $OutDir 'plugin-cli-err.txt'
+            $saved = $env:APPDATA
+            try {
+                $env:APPDATA = $A303
+                $quoted = $CliArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
+                $p = Start-Process -FilePath $Exe -ArgumentList (@('plugin') + $quoted) -NoNewWindow -Wait -PassThru `
+                    -RedirectStandardOutput $o -RedirectStandardError $e
+            } finally { $env:APPDATA = $saved }
+            [pscustomobject]@{ Code = $p.ExitCode; Out = "$(Get-Content -Raw $o)$(Get-Content -Raw $e)" }
+        }
+        function Get-Plugin([string] $Name) { @((Get-State).plugins) | Where-Object { $_.name -eq $Name } | Select-Object -First 1 }
+
+        Test-Case 'install without --grant lists the capabilities and installs nothing' {
+            $r = Invoke-PluginCli @('install', (Join-Path $Src303 'hello'))
+            $none = -not (Test-Path (Join-Path $C303 'plugins\hello'))
+            @((($r.Code -eq 1) -and $none -and $r.Out -match 'terminal_read' -and $r.Out -match '--grant'), "exit $($r.Code)")
+        }
+        Test-Case 'install --grant all copies the plugin and records its hash and grants' {
+            $r = Invoke-PluginCli @('install', (Join-Path $Src303 'hello'), '--grant', 'all')
+            $lock = Get-Content -Raw (Join-Path $C303 'plugins\plugins.lock')
+            @((($r.Code -eq 0) -and $lock -match 'name = "hello"' -and $lock -match 'sha256 = "[0-9a-f]{64}"' -and
+               $lock -match 'granted = \["notifications", "terminal_read"\]'), "exit $($r.Code)")
+        }
+        $null = Invoke-PluginCli @('install', (Join-Path $Src303 'sneaky'), '--grant', 'all')
+        $null = Invoke-PluginCli @('revoke', 'sneaky')
+
+        $MainPipe303 = $Pipe
+        $w303 = $null
+        try {
+            $saved = @{ A = $env:APPDATA; T = $env:TERMICA_AUTOMATION }
+            try {
+                $env:APPDATA = $A303; $env:TERMICA_AUTOMATION = '1'
+                $w303 = Start-Process -FilePath $Exe -WorkingDirectory $Repo -PassThru `
+                    -RedirectStandardError (Join-Path $OutDir 'stderr-303.txt')
+            } finally { $env:APPDATA = $saved.A; $env:TERMICA_AUTOMATION = $saved.T }
+            $script:Pipe = $Pipe303
+            Wait-Until { Invoke-Termica 'ping' } 20000 'the IP-303 window' | Out-Null
+
+            Test-Case 'a granted plugin loads; one missing a grant is blocked' {
+                $h = Get-Plugin 'hello'; $s = Get-Plugin 'sneaky'
+                @((($h.state -eq 'loaded') -and ($s.state -eq 'blocked') -and $s.reason -match "'process'"),
+                  "hello $($h.state); sneaky $($s.state): $($s.reason)")
+            }
+            Test-Case 'plugin palette entries are labelled with the plugin; blocked ones never ran' {
+                $null = Invoke-Action 'command_palette'
+                Send-Keys @('text:hello')
+                $p = Wait-Until { $x = (Get-State).palette; if ($x.open -and @($x.results).Count) { $x } } 3000 'palette results'
+                $hit = @($p.results) | Where-Object { $_.label -eq 'hello: Greet' } | Select-Object -First 1
+                Send-Keys @('Escape')
+                $null = Invoke-Action 'command_palette'
+                Send-Keys @('text:Sneaky')
+                Start-Sleep -Milliseconds 300
+                $sneaky = @((Get-State).palette.results) | Where-Object { $_.label -match 'Sneaky ran' }
+                Send-Keys @('Escape')
+                @(([bool]$hit -and -not $sneaky), "entry: $($hit.label) / $($hit.detail)")
+            }
+            Test-Case 'a plugin reads what it was granted and is refused what it was not' {
+                $null = Invoke-Action 'command_palette'
+                Send-Keys @('text:hello: Greet')
+                Start-Sleep -Milliseconds 200
+                Send-Keys @('Return')
+                $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match '^hello read' } | Select-Object -First 1 } 3000 'the plugin toast'
+                @(($t.text -eq 'hello read true write-denied true'), $t.text)
+            }
+            Add-Shot 'ip303-plugin' 'A plugin palette entry and its toast'
+            Test-Case 'secure input (IP-307) pauses a plugin''s terminal reads' {
+                $null = Invoke-Action 'toggle_secure_input'
+                $null = Invoke-Action 'command_palette'
+                Send-Keys @('text:hello: Greet')
+                Start-Sleep -Milliseconds 200
+                Send-Keys @('Return')
+                $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -eq 'hello read false write-denied true' } | Select-Object -First 1 } 3000 'the plugin toast'
+                $null = Invoke-Action 'toggle_secure_input'
+                @([bool]$t, "toasts: $(((Get-State).toasts | Select-Object -First 3).text -join ' | ')")
+            }
+            Test-Case 'editing an installed plugin blocks it on the next reload' {
+                Add-Content -Encoding utf8 (Join-Path $C303 'plugins\hello\init.lua') '-- edited after install'
+                $null = Invoke-PluginCli @('disable', 'sneaky')     # rewrites plugins.lock: the window reloads
+                $h = Wait-Until { $x = Get-Plugin 'hello'; if ($x.state -eq 'blocked') { $x } } 8000 'hello blocked'
+                @(($h.reason -match 'changed'), "$($h.state): $($h.reason)")
+            }
+            Test-Case 'reinstalling reviews the files again and the running window picks it up' {
+                $r = Invoke-PluginCli @('install', (Join-Path $Src303 'hello'))
+                $h = Wait-Until { $x = Get-Plugin 'hello'; if ($x.state -eq 'loaded') { $x } } 8000 'hello loaded'
+                @((($r.Code -eq 0) -and [bool]$h), "exit $($r.Code); $($h.state)")
+            }
+            Test-Case 'uninstall removes it; rollback restores the previous copy' {
+                $r1 = Invoke-PluginCli @('uninstall', 'hello')
+                $gone = Wait-Until { if (-not (Get-Plugin 'hello')) { $true } } 8000 'hello gone'
+                $r2 = Invoke-PluginCli @('rollback', 'hello')
+                $h = Wait-Until { Get-Plugin 'hello' } 8000 'hello back'
+                @((($r1.Code -eq 0) -and $gone -and ($r2.Code -eq 0) -and [bool]$h), "after rollback: $($h.state) $($h.reason)")
+            }
+            Test-Case 'termica plugin list --json reports state, asks and grants' {
+                $r = Invoke-PluginCli @('list', '--json')
+                $j = $r.Out | ConvertFrom-Json
+                $s = $j.plugins | Where-Object name -eq 'sneaky'
+                @((($s.state -eq 'disabled') -and (@($s.asks) -contains 'process') -and @($s.granted).Count -eq 0), "sneaky: $($s.state)")
+            }
+        } finally {
+            if ($w303 -and -not $w303.HasExited) { Stop-Process -Id $w303.Id -Force -ErrorAction SilentlyContinue }
+            $script:Pipe = $MainPipe303
         }
     }
 

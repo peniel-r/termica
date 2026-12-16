@@ -88,6 +88,8 @@ void project_ui_tick(App *app);
 /* revoke_project_trust: forget the answer for the active workspace's
  * project (or the focused pane's folder). */
 void project_ui_revoke(App *app);
+/* IP-307: folders trusted (with or without children) and refused. */
+void project_ui_trust_counts(App *app, int *trusted, int *refused);
 
 void project_ui_free(App *app);
 

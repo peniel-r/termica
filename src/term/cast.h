@@ -26,6 +26,7 @@ typedef struct CastWriter {
     uint8_t   carry[2][4];   /* per stream: output, input */
     uint8_t   carry_len[2];
     bool      record_input;
+    bool      input_paused;  /* IP-307: secure input drops keystrokes */
     uint16_t  cols, rows;    /* last size, so a refit to the same size is not an event */
     bool      failed;        /* a write failed; later events are dropped */
     uint64_t  events;

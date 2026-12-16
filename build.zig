@@ -55,10 +55,10 @@ pub fn build(b: *std.Build) !void {
         "src/app/selftest.c", "src/platform/clipboard.c", "src/config/config_watch.c", "src/config/config_test.c",
         "src/platform/desktop_signal.c", "src/platform/desktop_signal_test.c", "src/platform/appearance.c", "src/platform/diagnostics.c", "src/platform/diagnostics_test.c",
         "src/term/hyperlink.c", "src/term/hyperlink_test.c", "src/term/search.c", "src/term/search_test.c",
-        "src/term/paste_guard.c", "src/term/paste_guard_test.c", "src/term/shell_path.c", "src/term/shell_path_test.c",
-        "src/ui/toast.c", "src/ui/ui_settings.c", "src/ui/glyph.c", "src/ui/glyph_atlas_test.c", "src/term/git.c",
+        "src/term/paste_guard.c", "src/term/paste_guard_test.c", "src/term/command_risk.c", "src/mux/approvals.c", "src/mux/agent_ledger.c", "src/app/agent_ledger_store.c", "src/app/approvals_ui.c", "src/term/shell_path.c", "src/term/shell_path_test.c",
+        "src/ui/toast.c", "src/ui/ui_settings.c", "src/config/i18n.c", "src/config/i18n_es.c", "src/ui/a11y.c", "src/platform/uia.c", "src/app/a11y_app.c", "src/app/update.c", "src/config/plugin.c", "src/app/plugin_cli.c", "src/app/policy_ui.c", "src/config/ssh_config.c", "src/mux/ssh_mux.c", "src/app/ssh_ui.c", "src/ui/glyph.c", "src/ui/glyph_atlas_test.c", "src/term/git.c",
         "src/ui/cava.c", "src/ui/style.c", "src/ui/glass.c", "src/ui/glass_test.c", "src/ui/panel.c",
-        "src/ui/geometry.c", "src/ui/window.c",
+        "src/ui/geometry.c", "src/ui/window.c", "src/ui/cursor_fx.c",
     }, .flags = c_flags });
     exe.root_module.addCMacro("TERMICA_VERSION", b.fmt("\"{s}\"", .{version}));
     exe.root_module.addCMacro("TERMICA_GENERATED_REVISION", "1");
@@ -93,7 +93,7 @@ pub fn build(b: *std.Build) !void {
             .install_subdir = "licenses/mingw-w64-headers",
         });
         exe.subsystem = .windows;
-        for ([_][]const u8{ "dwmapi", "comctl32", "shell32", "ole32", "dbghelp", "api-ms-win-core-winrt-l1-1-0", "api-ms-win-core-winrt-string-l1-1-0" }) |name|
+        for ([_][]const u8{ "dwmapi", "comctl32", "shell32", "ole32", "oleaut32", "uiautomationcore", "winhttp", "bcrypt", "dbghelp", "api-ms-win-core-winrt-l1-1-0", "api-ms-win-core-winrt-string-l1-1-0" }) |name|
             exe.root_module.linkSystemLibrary(name, .{});
         addWindowTest(b, graphics, target, optimize);
         const fonts = b.addConfigHeader(.{ .style = .{ .autoconf_at = b.path("src/app/fonts.rc.in") }, .include_path = "termica_fonts.rc" }, .{
@@ -182,6 +182,12 @@ pub fn build(b: *std.Build) !void {
         .source_dir = b.path("integrations"),
         .install_dir = .prefix,
         .install_subdir = "integrations",
+    });
+    // IP-302: the Spanish catalog and the template for new translations.
+    b.installDirectory(.{
+        .source_dir = b.path("locales"),
+        .install_dir = .prefix,
+        .install_subdir = "locales",
     });
     // Shell integration scripts, dot-sourced from the user's profile.
     b.installDirectory(.{

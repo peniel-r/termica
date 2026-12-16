@@ -2,6 +2,7 @@
  * termica - paste safety gate (IP-001). See paste_guard.h.
  */
 #include "paste_guard.h"
+#include "i18n.h"
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -239,8 +240,7 @@ static void preview_into(Out *out, const char *text, size_t length)
     if (line >= PASTE_GUARD_PREVIEW_LINES &&
         info.lines > PASTE_GUARD_PREVIEW_LINES) {
         size_t more = info.lines - PASTE_GUARD_PREVIEW_LINES;
-        out_printf(out, "\n\xE2\x80\xA6 %zu more line%s", more,
-                   more == 1 ? "" : "s");
+        out_printf(out, TRN(more, "\n\xE2\x80\xA6 %zu more line", "\n\xE2\x80\xA6 %zu more lines"), more);
     }
 }
 
@@ -261,7 +261,7 @@ size_t paste_guard_preview(const char *text, size_t length, char *out,
 static void size_text(size_t bytes, char *out, size_t capacity)
 {
     if (bytes < 1024)
-        snprintf(out, capacity, "%zu byte%s", bytes, bytes == 1 ? "" : "s");
+        snprintf(out, capacity, TRN(bytes, "%zu byte", "%zu bytes"), bytes);
     else if (bytes < 1024 * 1024)
         snprintf(out, capacity, "%.1f KB", (double)bytes / 1024.0);
     else
@@ -280,42 +280,51 @@ size_t paste_guard_describe(const char *text, size_t length,
     out[0] = '\0';
 
     size_text(info->bytes, size, sizeof size);
-    out_printf(&o, "The clipboard holds %zu line%s (%s).\n\n", info->lines,
-               info->lines == 1 ? "" : "s", size);
+    out_printf(&o, TRN(info->lines, "The clipboard holds %zu line (%s).\n\n",
+                       "The clipboard holds %zu lines (%s).\n\n"), info->lines, size);
 
     if (!bracketed && info->line_breaks)
-        out_printf(&o, "- It has %zu line break%s, and this program has not "
-                   "turned on bracketed paste, so each line runs as a "
-                   "command.\n", info->line_breaks,
-                   info->line_breaks == 1 ? "" : "s");
+        out_printf(&o, TRN(info->line_breaks,
+                           "- It has %zu line break, and this program has not "
+                           "turned on bracketed paste, so each line runs as a "
+                           "command.\n",
+                           "- It has %zu line breaks, and this program has not "
+                           "turned on bracketed paste, so each line runs as a "
+                           "command.\n"), info->line_breaks);
     else if (!bracketed && info->trailing_break)
-        out_puts(&o, "- It ends with a line break, which presses Enter.\n");
+        out_puts(&o, TR("- It ends with a line break, which presses Enter.\n"));
     if (info->end_marker)
-        out_puts(&o, "- It contains a bracketed-paste end marker (ESC [201~), "
-                 "which can break out of a paste. The escape is replaced "
-                 "with a space.\n");
+        out_puts(&o, TR("- It contains a bracketed-paste end marker (ESC [201~), "
+                        "which can break out of a paste. The escape is replaced "
+                        "with a space.\n"));
     if (info->control_chars)
-        out_printf(&o, "- It has %zu control character%s (shown as ^X or "
-                   "<U+XXXX>). Escape and other C0 controls are replaced "
-                   "with spaces.\n", info->control_chars,
-                   info->control_chars == 1 ? "" : "s");
+        out_printf(&o, TRN(info->control_chars,
+                           "- It has %zu control character (shown as ^X or "
+                           "<U+XXXX>). Escape and other C0 controls are replaced "
+                           "with spaces.\n",
+                           "- It has %zu control characters (shown as ^X or "
+                           "<U+XXXX>). Escape and other C0 controls are replaced "
+                           "with spaces.\n"), info->control_chars);
     if (info->bidi_chars)
-        out_printf(&o, "- %zu hidden text-direction character%s can make the "
-                   "text look different from what runs (shown as "
-                   "<U+XXXX>).\n", info->bidi_chars,
-                   info->bidi_chars == 1 ? "" : "s");
+        out_printf(&o, TRN(info->bidi_chars,
+                           "- %zu hidden text-direction character can make the "
+                           "text look different from what runs (shown as "
+                           "<U+XXXX>).\n",
+                           "- %zu hidden text-direction characters can make the "
+                           "text look different from what runs (shown as "
+                           "<U+XXXX>).\n"), info->bidi_chars);
     if (info->invalid_utf8)
-        out_puts(&o, "- Some bytes are not valid UTF-8 (shown as ?).\n");
+        out_puts(&o, TR("- Some bytes are not valid UTF-8 (shown as ?).\n"));
 
-    out_puts(&o, "\nPreview:\n");
+    out_puts(&o, TR("\nPreview:\n"));
     preview_into(&o, text, length);
     out_puts(&o, "\n\n");
 
     if (paste_guard_can_insert_without_running(info, bracketed))
-        out_puts(&o, "Paste inserts the text without pressing Enter. "
-                 "Paste and run presses Enter after it.");
+        out_puts(&o, TR("Paste inserts the text without pressing Enter. "
+                        "Paste and run presses Enter after it."));
     else
-        out_puts(&o, "This text cannot be inserted here without running: "
-                 "Paste and run sends every line.");
+        out_puts(&o, TR("This text cannot be inserted here without running: "
+                        "Paste and run sends every line."));
     return o.length;
 }

@@ -84,9 +84,9 @@ Runs `zig build -Drelease=true --prefix <stage>`, checks staged `bin/VERSION` an
 
 ### Published releases (GitHub Actions)
 
-[`.github/workflows/release.yml`](../.github/workflows/release.yml) runs `scripts/package.ps1` for x64 (`windows-latest`) and arm64 (`windows-11-arm`), each with the full staged self test, on every pull request to `main` and every push to `main` or `docs/improvements-plan`. The zips are kept as workflow artifacts.
+[`.github/workflows/release.yml`](../.github/workflows/release.yml) runs `scripts/package.ps1` for x64 (`windows-latest`) and arm64 (`windows-11-arm`), each with the full staged self test, on every pull request to `main` and every push to `main` or `feat/app-improvements`. The zips are kept as workflow artifacts.
 
-To publish a release, bump `.version` in `build.zig.zon` in the release pull request from `docs/improvements-plan` to `main`. When it merges, the workflow creates the GitHub Release `v<version>` with both zips and their `.sha256` files and generated notes. A push to `main` whose version is already released publishes nothing. To rebuild the assets of an existing release, run the workflow manually on `main` with **replace_assets** checked.
+To publish a release, bump `.version` in `build.zig.zon` in the release pull request from `feat/app-improvements` to `main`. When it merges, the workflow creates the GitHub Release `v<version>` with both zips and their `.sha256` files and generated notes. A push to `main` whose version is already released publishes nothing. To rebuild the assets of an existing release, run the workflow manually on `main` with **replace_assets** checked.
 
 ## Linux, macOS, and WSLg
 

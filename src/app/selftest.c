@@ -40,7 +40,18 @@
 #include "spawn_profile.h"
 #include "attention.h"
 #include "program_status.h"
+#include "command_risk.h"
+#include "i18n.h"
+#include "a11y.h"
+#include "update.h"
+#include "plugin.h"
+#include "ssh_config.h"
+#include "ssh_mux.h"
+#include "approvals.h"
+#include "agent_ledger.h"
+#include "agent_ledger_store.h"
 #include "palette.h"
+#include "cursor_fx.h"
 #include "pathlink.h"
 #include "copy_motion.h"
 #include "export.h"
@@ -4010,6 +4021,17 @@ int term_selftest(void)
     failure_count += spawn_profile_selftest();
     failure_count += attention_selftest();
     failure_count += program_status_selftest();
+    failure_count += command_risk_selftest();
+    failure_count += i18n_selftest();
+    failure_count += a11y_selftest();
+    failure_count += update_selftest();
+    failure_count += plugin_selftest();
+    failure_count += lua_engine_plugin_selftest();
+    failure_count += ssh_config_selftest();
+    failure_count += ssh_mux_selftest();
+    failure_count += approvals_selftest();
+    failure_count += agent_ledger_selftest();
+    failure_count += agent_ledger_store_selftest();
     failure_count += palette_selftest();
     failure_count += pathlink_selftest();
     failure_count += copy_motion_selftest();
@@ -4019,6 +4041,7 @@ int term_selftest(void)
     failure_count += resources_selftest();
     failure_count += glass_selftest();
     failure_count += ui_selftest();
+    failure_count += cursor_fx_selftest();
     failure_count += ipc_selftest();
 #ifdef _WIN32
     test_pty();

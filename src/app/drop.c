@@ -8,6 +8,7 @@
 #include "session.h"
 #include "settings.h"
 #include "toast.h"
+#include "i18n.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,12 +88,12 @@ static const char *reason_text(ShellQuoteResult reason)
 {
     switch (reason) {
     case SHELL_QUOTE_CONTROL:
-        return "names with control or text-direction characters are never "
-               "inserted";
+        return TR("names with control or text-direction characters are never "
+                  "inserted");
     case SHELL_QUOTE_UNMAPPABLE:
-        return "this shell cannot address that path";
+        return TR("this shell cannot address that path");
     case SHELL_QUOTE_TOO_LONG:
-        return "too many or too long";
+        return TR("too many or too long");
     default:
         return "";
     }
@@ -115,14 +116,14 @@ static void open_tab_at(App *app, const char *path)
     if (!is_directory(path)) {
         if (!shell_path_parent(path, parent, sizeof parent) ||
             !is_directory(parent)) {
-            toast_show(TOAST_WARNING, "Dropped item has no folder to open");
+            toast_show(TOAST_WARNING, TR("Dropped item has no folder to open"));
             return;
         }
         folder = parent;
     }
     opts.cwd = folder;
     if (!app_new_tab_ex(app, &opts, true, nullptr))
-        toast_show(TOAST_WARNING, "Could not open a tab in the dropped folder");
+        toast_show(TOAST_WARNING, TR("Could not open a tab in the dropped folder"));
 }
 
 static void insert_paths(App *app, DropState *drop, float x, float y)
@@ -150,7 +151,7 @@ static void insert_paths(App *app, DropState *drop, float x, float y)
         app_focus_pane(app, pane->id);
     s = app_active_session(app);
     if (!s || s->shell_exited || (!s->pty && !s->remote_send)) {
-        toast_show(TOAST_WARNING, "No running program to receive the paths");
+        toast_show(TOAST_WARNING, TR("No running program to receive the paths"));
         return;
     }
 
@@ -160,7 +161,7 @@ static void insert_paths(App *app, DropState *drop, float x, float y)
 
     text = malloc(DROP_TEXT_MAX);
     if (!text) {
-        toast_show(TOAST_ERROR, "Out of memory");
+        toast_show(TOAST_ERROR, TR("Out of memory"));
         return;
     }
     written = shell_format_paths(kind, windows,
@@ -180,8 +181,9 @@ static void insert_paths(App *app, DropState *drop, float x, float y)
     if (skipped > 0) {
         char message[200];
 
-        snprintf(message, sizeof message, "Skipped %d dropped item%s: %s",
-                 skipped, skipped == 1 ? "" : "s", reason_text(reason));
+        snprintf(message, sizeof message,
+                 TRN(skipped, "Skipped %d dropped item: %s", "Skipped %d dropped items: %s"),
+                 skipped, reason_text(reason));
         toast_show(TOAST_WARNING, message);
     }
     if (written > 0)
@@ -213,7 +215,7 @@ void drop_handle_event(App *app, const SDL_DropEvent *event)
             else
                 insert_paths(app, drop, event->x, event->y);
         } else if (drop->overflow > 0) {
-            toast_show(TOAST_WARNING, "Dropped items could not be read");
+            toast_show(TOAST_WARNING, TR("Dropped items could not be read"));
         }
         drop_reset(drop);
         break;

@@ -2,6 +2,7 @@
  * anchor keeps results aligned through scrollback eviction; the active tail
  * is rescanned after output, and a resize or screen switch restarts the scan. */
 #include "search.h"
+#include "i18n.h"
 
 #define PCRE2_CODE_UNIT_WIDTH 8
 #include <pcre2.h>
@@ -204,7 +205,7 @@ static bool match_step(Search *s, SearchWork *w, bool *finished)
         return true;
     }
     if (rc < 0) {
-        snprintf(s->error, sizeof s->error, "Regex match error %d", rc);
+        snprintf(s->error, sizeof s->error, TR("Regex match error %d"), rc);
         return false;
     }
     ov = pcre2_get_ovector_pointer(w->data);
@@ -254,7 +255,7 @@ static bool search_start(Search *s, Term *term)
         PCRE2_UCHAR message[96];
         if (pcre2_get_error_message(error_code, message, sizeof message) < 0)
             snprintf((char *)message, sizeof message, "error %d", error_code);
-        snprintf(s->error, sizeof s->error, "Regex at %zu: %s",
+        snprintf(s->error, sizeof s->error, TR("Regex at %zu: %s"),
                  (size_t)error_offset, (char *)message);
         return false;
     }
@@ -489,7 +490,7 @@ done:
         s->selected = SIZE_MAX;
         s->running = false;
         if (!s->error[0])
-            snprintf(s->error, sizeof s->error, "Search unavailable");
+            snprintf(s->error, sizeof s->error, "%s", TR("Search unavailable"));
         work_free(s->work);
         s->work = NULL;
     }

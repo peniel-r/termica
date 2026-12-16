@@ -31,12 +31,14 @@
 #include "dialogs.h"
 #include "close_guard.h"
 #include "panel.h"
+#include "cursor_fx.h"
 #include "session.h"
 #include "settings.h"
 #include "statusbar.h"
 #include "resources.h"
 #include "ui_settings.h"
 #include "window.h"
+#include "a11y_app.h"
 
 typedef struct LuaEngine LuaEngine;
 typedef struct LuaRenderState LuaRenderState;
@@ -84,7 +86,8 @@ enum {
     APP_EVENT_GLASS      = 10,
     APP_EVENT_FS         = 11,
     APP_EVENT_NOTIFY_CLICK = 12,  /* data1: the notification's tag (IP-108) */
-    APP_EVENT_PATH_PROBE   = 13   /* data1: a finished path check (IP-104)  */
+    APP_EVENT_PATH_PROBE   = 13,  /* data1: a finished path check (IP-104)  */
+    APP_EVENT_APPROVALS    = 14   /* the approval queue's timer (IP-306)    */
 };
 
 /* IP-108: a desktop notification termica showed, and the pane it names. */
@@ -136,6 +139,8 @@ typedef struct App {
     Panel            panel;
     Glass            glass;
     struct RenderCache *render_cache; /* private to render.c               */
+    CursorFx         cursor_fx;
+    uint64_t         cursor_wake_ms;
     struct ImageCache  *images;       /* private to image.c                */
 
     Layout           layout;
@@ -152,6 +157,12 @@ typedef struct App {
     AutosaveState    autosave;             /* IP-204 layout autosave      */
     int              palette_prompt;       /* IP-202: the palette asks for text */
     bool             palette_inbox;        /* IP-203: the palette shows the inbox */
+    bool             palette_approvals;    /* IP-306: ...the approval queue */
+    bool             palette_ledger;       /* IP-306: ...the agent run ledger */
+    bool             palette_policy;       /* IP-307: ...security and privacy */
+    bool             palette_ssh;          /* IP-304: ...SSH hosts         */
+    bool             secure_input;         /* IP-307: see policy_ui.h      */
+    struct ApprovalsUi *approvals;         /* IP-306 approval queue       */
     Inbox            inbox;                /* IP-203 notification inbox   */
     Recording        recording;            /* IP-205 asciinema recording  */
     uint32_t         snapshot_pane;        /* IP-205: capture this pane next frame */
@@ -159,6 +170,7 @@ typedef struct App {
     char             automation_answer[64];    /* next app_ask answer (tests) */
     char             automation_save_path[1024]; /* next save dialog path (tests) */
     CopyModeState    copy_mode;            /* IP-105                      */
+    AppA11y          a11y;                 /* IP-301 accessibility        */
     HintState        hints;                /* IP-105                      */
     BlocksUiState    blocks_ui;            /* IP-102                      */
     char             recent_dirs[20][512]; /* OSC 7 folders, newest first */
@@ -339,6 +351,9 @@ bool app_tab_progress(const App *app, int index, GhosttyTerminalProgressState *s
 bool app_take_program_status(App *app, Pane *pane, uint32_t pane_id,
                              bool window_focused, uint8_t *reasons);
 bool app_next_attention(App *app);
+/* IP-306: raise attention reasons on a pane (cleared at once when the user
+ * is looking at it). */
+void app_raise_attention(App *app, Pane *pane, uint8_t reasons);
 /* IP-108: whether the window has input focus (automation may force it). */
 bool app_window_focused(const App *app);
 /* IP-108: show a desktop notification for a pane and remember it, so a

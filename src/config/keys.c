@@ -205,6 +205,14 @@ static const NamedAction ACTION_NAMES[] = {
     { "clear_notifications", KEY_ACTION_CLEAR_NOTIFICATIONS, "Clear the notification inbox" },
     { "toggle_recording", KEY_ACTION_TOGGLE_RECORDING, "Start or stop recording the pane (asciinema)" },
     { "save_screen",      KEY_ACTION_SAVE_SCREEN, "Save the visible screen as text, HTML or PNG" },
+    { "approval_queue",   KEY_ACTION_APPROVAL_QUEUE, "Open the agent approval queue" },
+    { "agent_ledger",     KEY_ACTION_AGENT_LEDGER, "Search the agent run ledger" },
+    { "export_agent_ledger", KEY_ACTION_EXPORT_AGENT_LEDGER, "Export the agent run ledger as JSON Lines or CSV" },
+    { "toggle_high_contrast", KEY_ACTION_TOGGLE_HIGH_CONTRAST, "Turn high contrast on or off" },
+    { "toggle_reduced_motion", KEY_ACTION_TOGGLE_REDUCED_MOTION, "Turn reduced motion on or off" },
+    { "policy_dashboard", KEY_ACTION_POLICY_DASHBOARD, "Show security and privacy settings" },
+    { "toggle_secure_input", KEY_ACTION_TOGGLE_SECURE_INPUT, "Turn secure input on or off (for passwords)" },
+    { "ssh_hosts", KEY_ACTION_SSH_HOSTS, "Browse SSH hosts" },
 };
 static void fold_token(const char *text, size_t length, char *out,
                        size_t capacity)
@@ -591,6 +599,7 @@ void keys_default(KeyMap *map)
     keys_set(map, SDL_SCANCODE_PAGEDOWN, csa,           KEY_ACTION_MOVE_TAB_RIGHT);
     keys_set(map, SDL_SCANCODE_E,        cs,            KEY_ACTION_EQUALIZE_PANES);
     keys_set(map, SDL_SCANCODE_I,        cs,            KEY_ACTION_NOTIFICATION_INBOX);
+    keys_set(map, SDL_SCANCODE_J,        cs,            KEY_ACTION_APPROVAL_QUEUE);
 
     /* Panes: Ctrl+Shift+Arrow splits, Alt+Shift+Arrow moves focus,
      * Ctrl+Alt+Shift+Arrow resizes. */

@@ -37,6 +37,13 @@ const char *ipc_path(const IpcServer *server);
 /* Drain and execute pending IPC requests on the main UI thread. */
 void ipc_pump(IpcServer *server, App *app);
 
+/* IP-306: carry out an approved send_text or new_tab from its stored
+ * params, against the tab pinned when it was asked. Fills the request's
+ * result fields. False (with a reason) when the target has gone. */
+struct ApprovalRequest;
+bool ipc_replay_approved(App *app, struct ApprovalRequest *request, char *error,
+                         size_t error_cap);
+
 /* Discover an active Termica IPC endpoint (TERMICA_IPC_SOCKET env, else the
  * active discovery file). Returns true on success. */
 bool ipc_discover_path(char *out, size_t cap);

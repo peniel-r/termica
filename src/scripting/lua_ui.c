@@ -5,6 +5,7 @@
 #include "app.h"
 #include "session.h"
 #include "toast.h"
+#include "i18n.h"
 
 #include <lauxlib.h>
 #include <stdio.h>
@@ -1038,7 +1039,7 @@ static bool on_build_panel(App *app, UiLayoutState *state,
         const char *err = lua_tostring(L, -1);
         fprintf(stderr, "lua panel '%s' on_build: %s\n",
                 panel->id, err ? err : "error");
-        toast_show(TOAST_WARNING, "Lua panel build failed; disabled until reload");
+        toast_show(TOAST_WARNING, TR("Lua panel build failed; disabled until reload"));
         disable_panel_callback(ui, L, panel->id, callback, true);
     }
     lua_settop(L, callback - 1);
@@ -1101,7 +1102,7 @@ static bool on_panel_event(App *app, const UiEvent *ev, void *user_data)
         const char *err = lua_tostring(L, -1);
         fprintf(stderr, "lua panel '%s' on_event: %s\n",
                 panel_id, err ? err : "error");
-        toast_show(TOAST_WARNING, "Lua panel event failed; disabled until reload");
+        toast_show(TOAST_WARNING, TR("Lua panel event failed; disabled until reload"));
         disable_panel_callback(ui, L, panel_id, callback, false);
     }
     bool consumed = status == LUA_OK && lua_toboolean(L, -1);
@@ -1285,7 +1286,7 @@ bool lua_ui_poll_fs(App *app)
                 if (status != LUA_OK) {
                     const char *err = lua_tostring(L, -1);
                     fprintf(stderr, "lua fs callback: %s\n", err ? err : "error");
-                    toast_show(TOAST_WARNING, "Lua filesystem callback failed");
+                    toast_show(TOAST_WARNING, TR("Lua filesystem callback failed"));
                     lua_pop(L, 1);
                 }
             } else {

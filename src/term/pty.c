@@ -1302,6 +1302,22 @@ bool pty_has_child_processes(Pty *pty)
     return info.ActiveProcesses > 1;
 }
 
+bool pty_owns_process(Pty *pty, uint32_t pid)
+{
+    HANDLE process;
+    BOOL in_job = FALSE;
+
+    if (!pty || !pty->job || !pid)
+        return false;
+    process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process)
+        return false;
+    if (!IsProcessInJob(process, pty->job, &in_job))
+        in_job = FALSE;
+    CloseHandle(process);
+    return in_job != FALSE;
+}
+
 /* ------------------------------------------------------------------------- */
 /* Close                                                                      */
 /* ------------------------------------------------------------------------- */

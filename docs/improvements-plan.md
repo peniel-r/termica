@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Plan version | **1.1** |
+| Plan version | **1.3** |
 | Status | **Active** |
-| Date | 2026-12-12 |
+| Date | 2026-12-15 |
 | Baseline | `0.3.1-dev` |
 | Scope | `v0.3.x` through `v1.0` |
 | Platform focus | **Windows 11** (see [section 2.1](#21-platform-scope)) |
@@ -22,6 +22,8 @@ promises of a date.
 |---|---|---|
 | 1.0 | 2026-12-12 | Initial improvements plan: priorities, `v0.3.x` through `v1.0`, feature specs, gates, and risks. |
 | 1.1 | 2026-12-12 | Windows 11 becomes the only gated platform; Windows 10, Linux and macOS gates are deferred. Adds item status (IP-001–IP-003 done), documents the integration branch, merges duplicate items (IP-005/IP-202, IP-008/IP-205), adds missing dependencies, allows additive config keys in `v0.3.x`, requires a spec before P1 work starts, and notes the perf baseline and reference machine. |
+| 1.2 | 2026-12-14 | Adds the IP-306 spec and its decisions (approvals on by default, allow rules in `.termica.toml`, ledger on disk, adapters for seven harnesses, `Ctrl+Shift+J`); IP-306 now depends on IP-201 and is effort L. |
+| 1.3 | 2026-12-15 | Adds specs and decisions for IP-301, IP-302, IP-303, IP-304, IP-305 and IP-307 and records their status. |
 
 Plan versions use `major.minor`: a **major** revision changes milestone scope
 or ordering; a **minor** revision adds or refines work items without changing
@@ -920,7 +922,7 @@ turning the config directory into an unaudited program store.
 | IP-303 | P2 | **Plugin manager and capabilities** | Plugins install with a manifest and explicit filesystem/network/process permissions; unsafe APIs are denied by default. | L | — |
 | IP-304 | P2 | **SSH host manager and remote mux** | SSH config hosts are browsable; remote mux attach works over an authenticated transport. | L | IP-204 |
 | IP-305 | P2 | **Signed updates and rollback** | Update checks, signature/hash verification, staged install, and rollback to the previous version. | M | CI release job (`release.yml`, done) |
-| IP-306 | P1 | **Agent approval queue and run ledger** | Agent-proposed commands can be approved or denied with cwd and risk context; the ledger is searchable and exportable. | M–L | IP-101, IP-102 |
+| IP-306 | P1 | **Agent approval queue and run ledger** | Agent-proposed commands can be approved or denied with cwd and risk context; the ledger is searchable and exportable. | L | IP-101, IP-102, IP-201 |
 | IP-307 | P2 | **Policy dashboard and secure input** | One place shows clipboard, notification, OSC 52, project-trust, and plugin policies; sensitive input mode is explicit. | M | IP-303 |
 
 ### IP-301 — Accessibility bridge
@@ -945,6 +947,82 @@ Acceptance:
 - High contrast and reduced motion are configurable and persist.
 - No feature requires a mouse.
 
+Status: **done** on `feat/app-improvements` (2026-12-15), apart from the
+manual NVDA/Narrator matrix, which needs a person with a screen reader
+(`docs/accessibility.md` holds the table to fill in).
+
+### IP-301 decisions (2026-12-15)
+
+1. **Model:** one UI Automation document per window with a text pattern
+   over the active pane's visible screen (ADR-030). No per-cell element
+   tree; bounding rectangles and text attributes are not exposed yet.
+2. **Caret and selection:** the terminal cursor when the viewport is at
+   the bottom; in copy mode (IP-105) the copy cursor and its visual
+   selection, which is how a keyboard user selects.
+3. **Speech:** termica announces new lines through UIA notifications: not
+   the row being typed on (readers echo keys), not full-screen programs,
+   not while scrolled back. More than 12 lines become a count and the
+   last three. Toasts are notifications; drawn overlays (palette, tab
+   menu, rename, copy mode, hints, find, approval card) announce their
+   focused item and are part of the window's name.
+4. **Cost:** nothing runs until a UIA client asks for the window; then the
+   snapshot is rebuilt at most every 120 ms.
+5. **High contrast and reduced motion:** `"auto"` by default, following
+   Windows (contrast themes; "Animation effects"). High contrast uses the
+   system colours with a palette chosen for the background and an opaque
+   window; forced on, a built-in white-on-black scheme. Reduced motion
+   stops cursor animation and VFX, blinking, the status marquee, animated
+   images, and replaces the live Liquid Glass backdrop with Mica. Toggles
+   persist in `ui_overrides.toml`.
+6. **Testing:** the verifier reads the window through the .NET UI
+   Automation client (the same API readers use); the reader matrix stays
+   manual.
+
+### IP-302 — Localization
+
+Status: **done** on `feat/app-improvements` (2026-12-15).
+
+- Messages are English source text wrapped in `TR("...")`; counts use
+  `TRN(n, singular, plural)` and table entries `N_("...")`. The English
+  text is the catalog key (gettext style), so an untranslated message reads
+  as it did before.
+- `tools/i18n.py` extracts the messages into `locales/termica.pot` and
+  generates `src/config/i18n_es.c` from `locales/es.po`. `--check` fails on
+  a stale catalog, a missing translation, an obsolete entry, or a
+  translation whose `%` conversions differ from its msgid.
+- At run time a catalog is a hash table published atomically, so the IPC
+  and pty threads can translate while the main thread switches language.
+  Old tables are not freed.
+- `config.window.language` (`"auto"` follows the Windows display language;
+  only the primary subtag counts) and `TERMICA_LANGUAGE` select the
+  language. A user catalog at `<config>/locales/<lang>.po` adds to and
+  overrides the built-in one.
+- Lua: `termica.tr(text)` and `termica.language()`.
+
+Acceptance:
+
+- `--selftest` covers placeholder parity, the built-in catalog, `.po`
+  parsing and fallbacks.
+- The IP-302 verifier section starts a window with `language = "es"` and
+  checks a translated toast, a user override, a dropped unsafe entry,
+  translated palette labels and the Lua API.
+
+### IP-302 decisions (2026-12-15)
+
+1. **Scope:** chrome a person reads is translated: toasts, dialogs, the
+   palette, the tab menu, the approval card, paste review, close prompts.
+   Config validation errors, CLI and `doctor` output, IPC/MCP replies,
+   logs and stored data stay in English; they name keys or are parsed.
+2. **Shipped locale:** Spanish, built in. Others come as user `.po` files.
+3. **Plurals:** two msgids per counted message (`n == 1` or not). This
+   fits English and Spanish; languages with more plural forms need
+   `msgid_plural` support later.
+4. **Safety:** a translation is a format string, so any entry whose
+   conversions differ from the msgid is dropped at load and rejected by
+   the checker; `%n` is never accepted.
+5. **Default:** `"auto"`, so a Spanish Windows shows Spanish without
+   configuration. The verifier pins `TERMICA_LANGUAGE=en`.
+
 ### IP-303 — Plugin manager and capabilities
 
 Termica's config Lua currently has full `io`/`os` access and a 32 MiB cap. That
@@ -968,6 +1046,400 @@ Acceptance:
 - Updating a plugin with new capabilities requires re-approval.
 - Removing a plugin leaves no watched files or scheduled callbacks behind.
 
+Status: **done** on `feat/app-improvements` (2026-12-15). `--selftest`
+covers the manifest, lockfile, grants, path checks and the sandbox; the
+IP-303 verifier section (11 cases) installs, blocks, reinstalls, removes
+and rolls back plugins against a running window. User guide:
+[docs/plugins.md](plugins.md). ADR-032 records the threat model.
+
+### IP-303 decisions (2026-12-15)
+
+1. **Layout:** a plugin is `<config>/plugins/<name>/` with `plugin.toml`
+   (`name`, `version`, `min_termica`, `entry`, `description`,
+   `[capabilities]`). `plugins/plugins.lock` records each plugin's source,
+   a SHA-256 over all its files, enabled, and the granted capabilities.
+2. **Capabilities:** `terminal_read`, `terminal_write`, `process`,
+   `clipboard`, `notifications`, `filesystem = [roots]`,
+   `network = [hosts]`. termica has no Lua network API, so `network` is
+   recorded and shown but grants nothing yet; `process` is described as
+   the strongest grant because a program can reach anything.
+3. **Integrity:** a plugin runs only while its files hash to the locked
+   value and every capability it asks for is granted. An edited plugin, a
+   folder copied in by hand, a missing grant or a too-old termica blocks
+   it, says why, and shows one toast; nothing partial runs.
+4. **Grants without prompts:** `termica plugin install` prints what the
+   plugin asks for and installs only with `--grant all` or a list (a GUI
+   exe cannot read a console prompt reliably). An update keeps the grants
+   that still apply; anything new blocks it until granted. `grant` and
+   `revoke` change grants later.
+5. **Sources:** a local folder, or `--from https://…zip --sha256 HEX`
+   (pinned; downloaded with the updater's WinHTTP code, unpacked with
+   `tar.exe`). No registry yet.
+6. **Sandbox:** each plugin runs in its own `_ENV` with copies of the safe
+   standard libraries, `io.open`/`io.lines`/`os.remove` limited to granted
+   roots (its own folder read-only), no `debug`, `package`, `dofile`,
+   `loadfile`, `os.execute`/`getenv`, text-only `load`, a private
+   `require` for its own modules, and a `termica` facade. Window and pane
+   objects are wrapped so each method checks its capability. Every refusal
+   raises an error naming the capability and the `termica plugin grant`
+   command.
+7. **Coexistence with the config:** plugins load after `termica.lua` and
+   cannot change settings. Palette entries are prefixed `<plugin>: ` with
+   "plugin <name>" in the detail; logs are prefixed `[<plugin>]`. Events
+   (not render hooks or tab titles) go through one dispatcher per event:
+   plugin handlers first, each in `pcall` and switched off on error, then
+   the config's own handler, whose return value is kept.
+8. **Unload:** every change rewrites `plugins.lock`, which the config
+   watcher follows; the reload rebuilds the Lua VM, so a removed or
+   disabled plugin leaves no callbacks, palette entries or watches.
+9. **Rollback:** install and uninstall move the replaced copy and its lock
+   entry to `plugins/.previous/`; `rollback` swaps them back (twice is a
+   no-op).
+
+### IP-304 — SSH host manager and remote mux
+
+Status: **done** on `feat/app-improvements` (2026-12-15). `--selftest`
+covers the SSH config parser, relay naming, remote command quoting and
+frame headers; the IP-304 verifier section (11 cases) drives the host
+browser and attaches a window to a mux session through the relay, with a
+loopback transport in place of ssh. User guide:
+[docs/multiplexer.md](multiplexer.md#sessions-on-another-machine-ssh).
+ADR-033 records the transport and trust boundary.
+
+- `ssh_hosts` lists `~/.ssh/config` hosts (with `Include`); Enter opens an
+  `ssh HOST` tab, Ctrl+Enter a window attached to the host's `default`
+  session.
+- `termica mux attach --ssh HOST [SESSION]` and `termica mux ls --ssh HOST`,
+  with `--remote-termica PATH`.
+
+Acceptance: hosts are listed without wildcards; attach over the transport
+replays the session, carries input and output, and leaves the session
+running when the window closes; a missing session or a bad host is
+reported without opening a window.
+
+### IP-304 decisions (2026-12-15)
+
+1. **Transport is the user's OpenSSH client**, run as
+   `ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -- HOST termica mux
+   proxy SESSION`. No termica network listener; SSH does authentication,
+   host keys, jump hosts and agents. BatchMode means keys or an agent are
+   required and an unknown host key fails instead of prompting invisibly.
+2. **Relay, not a new client:** a hidden `termica mux relay` exposes the
+   SSH stream as a local, current-user-only mux pipe for one connection,
+   so the existing attach path, protocol and replica code are unchanged.
+   Frames cross SSH as `type, length, payload` with READY/ERROR control
+   frames; the proxy connects to the real session only when the client's
+   HELLO arrives (the server expects it within two seconds).
+3. **Inputs are validated** before they reach ssh: host (no leading `-`,
+   whitespace or shell characters), session name (`[A-Za-z0-9_-]`), and the
+   remote termica path (quoted if it has spaces, no shell metacharacters).
+4. **Windows only** for now; other platforms print how to use
+   `ssh -t HOST termica mux attach`.
+5. **Testing:** with `TERMICA_AUTOMATION=1` and
+   `TERMICA_TEST_SSH_LOOPBACK=1` the relay runs `termica mux proxy` locally
+   instead of ssh, which exercises everything but ssh itself.
+6. **IP-207** (read-only observers over an authenticated transport) can
+   build on this relay; it stays deferred.
+### IP-305 — Signed updates and rollback
+
+Status: **done** on `feat/app-improvements` (2026-12-15). Releases are
+signed once the maintainer generates the key (`tools/update-signing-key.ps1`)
+and sets the `TERMICA_UPDATE_SIGNING_KEY` secret and `src/app/update_key.h`.
+
+- `termica update status | check | apply | rollback`, with `--version`,
+  `--from <https URL | folder>` and `--public-key`.
+- Trust: `SHA256SUMS` signed with ECDSA P-256 (DER, from openssl in the
+  publish job), verified with CNG against a compiled-in public key; the
+  zip must match its signed SHA-256. HTTPS only (WinHTTP).
+- Install: extract with `%SystemRoot%\System32\tar.exe` into
+  `<install>.staged`, move replaced entries to `<install>.previous` and
+  the new ones in; undo on any failure. A manifest in `.previous` lists
+  the entries that belong to the installed version, so rollback swaps
+  exactly those back.
+
+Acceptance (the IP-305 verifier section, against a locally signed
+release folder): no key, a wrong key and a tampered zip install nothing;
+`apply` installs while the updating termica runs and keeps the old
+version; rollback after a failed update reinstalls the previous release.
+
+### IP-305 decisions (2026-12-15)
+
+1. **No background checks:** nothing touches the network unless the user
+   runs `termica update`. A palette entry or notification can come later.
+2. **Signature scheme:** one ECDSA P-256 signature over `SHA256SUMS`, not
+   Authenticode: it needs no certificate purchase and verifies with CNG.
+   ADR-031 records the trust model.
+3. **Swap, not installer:** files move within the install volume; no
+   service, no elevation, no reboot. Running windows keep the old files.
+4. **Downgrades** only when the user names `--version`.
+5. **Key:** generated by the maintainer (user action); until then the
+   updater refuses and says why.
+
+### IP-306 — Agent approval queue and run ledger
+
+Agents already tell termica they are waiting (OSC 7501 `blocked:permission`,
+`AGENT_STATE=approval` user variables), and IP-101/IP-108 make that visible
+and reachable. But termica cannot answer them: the approval happens inside
+each harness's own TUI, and the one path where termica runs model output
+itself, IPC `send_text` and `new_tab` with a command, runs it with no check.
+This item gives agents one place to ask, one place for the user to decide,
+and a record of what was asked, decided and run. It follows the non-goal in
+section 15: termica does not silently execute model output.
+
+Design:
+
+- **Scope.** Two kinds of request, one queue:
+  - *Commands termica would run for an agent:* IPC/MCP `send_text` whose
+    text holds `\r` or `\n` or uses `submit`, and `new_tab` with a
+    `command`. termica runs these, so it enforces the decision.
+  - *Commands a harness would run itself* (for example Claude Code's Bash
+    tool): the harness asks termica through a new `termica ctl approve`
+    from its hook and obeys the answer. termica can only advise here; the
+    adapter in `integrations/` makes it binding for that harness (see
+    *Integrations*).
+  - Programs that only report `blocked` through OSC 7501 are listed in the
+    queue as *waiting in pane*, with *Go to pane* and no approve button,
+    because nothing termica could send would be a safe answer.
+- **Who decides.** Only the user, through keys or clicks in the window that
+  received the request. No IPC or MCP method approves or denies, so an
+  agent cannot answer its own request. The one exception is the automation
+  IPC (`TERMICA_AUTOMATION=1`, never by default), which drives the real key
+  handlers for `tools/verify-v0.4.ps1`; while it is on, the queue shows an
+  "automation can answer" line. Lua can read the queue but not decide in
+  this version.
+- **Origin.** The IPC listener records the client's process id
+  (`GetNamedPipeClientProcessId`) with each request. On the main thread the
+  request's *origin pane* is the pane whose PTY job object holds that
+  process (`IsProcessInJob` against each `pty->job`; ADR-005 jobs allow no
+  breakaway, so harness hooks and `termica ctl mcp` stay inside their
+  tab's job). A request from no pane is shown as "from outside termica". The
+  claimed `TERMICA_TAB_ID` is never trusted for the origin. The *target
+  tab* of `send_text` is shown separately and highlighted when it differs
+  from the origin, because today a `send_text` without `tab_id` goes to the
+  active tab.
+- **Request model.** A pure module `src/mux/approvals.{h,c}` (no SDL, unit
+  tested like `inbox`). Per window, at most **32** pending requests and
+  **8** per origin pane; one over the cap is denied at once with "queue
+  full" and still recorded. A request holds: `id` (uint32, grows, never 0),
+  `kind` (`command`, `send_text`, `new_tab`, `prompt`), `source` (`hook`,
+  `ipc`, `mcp`, `osc7501`), origin pane and tab, target tab, `agent` (the
+  request's value, else the origin pane's `AGENT_NAME`, else the OSC 7501
+  `app`), `command` (up to 4 KiB, bigger is denied as too long), `cwd` (the
+  request's, and the origin pane's OSC 7 directory when they differ),
+  `shell`, `reason` (256 bytes), risk, `created_ms`, `deadline_ms`, state.
+  Agent, reason and cwd are sanitised once on store with
+  `program_status_sanitize`.
+- **Risk context.** A pure classifier `src/term/command_risk.{h,c}` gives
+  a level (`low`, `review`, `high`) and named flags, shown on the card and
+  stored in the ledger. It reuses `paste_guard_inspect` (line breaks,
+  control, bidi and invalid bytes: always `high`) and the IP-205 `redact`
+  scanner (a secret in the command: `review`, and the secret is masked in
+  the card). Its own patterns cover PowerShell, cmd and POSIX shells:
+  recursive or forced deletes, `format`/`diskpart`, `git push --force`,
+  `git reset --hard`, `git clean -fdx`, downloads piped to a shell
+  (`iwr … | iex`, `curl … | sh`), elevation (`sudo`, `-Verb RunAs`),
+  registry and service changes, and a `cwd` outside the origin pane's
+  directory or a project workspace root. The classifier only explains; it
+  never approves. Anything it cannot parse is `review`.
+- **The card.** A non-modal overlay drawn in the window's style (like the
+  tab menu), never `app_ask`, which blocks the main thread. It shows the
+  agent, origin tab and target tab, cwd, risk level and flags, the reason,
+  and the command through `paste_guard_preview`, so control and bidi
+  characters appear as `^X` and `<U+XXXX>` instead of being hidden. Keys:
+  `A` approve once, `S` approve this exact command in this cwd for this
+  agent until the window closes, `D` deny, `Tab` next request, `G` go to
+  the origin pane, Escape closes and leaves it pending. Approve keys arm
+  500 ms after a card appears or changes, so typing in the terminal cannot
+  run through it, and Enter alone never approves. A `high` request has no
+  `S`.
+- **Getting there.** A pending request raises `ATTENTION_BLOCKED` on its
+  origin pane, adds an `INBOX_BLOCKED` entry, and while the window is
+  unfocused sends the IP-101 desktop notification, so the amber dot,
+  `next_attention` (`Ctrl+Shift+A`), the routing toast and the inbox all
+  reach it with no new path. Going to a pane with a pending request opens
+  its card. A new action `approval_queue` (`Ctrl+Shift+J`, in the palette)
+  opens the queue: pending requests first, oldest first. A notification
+  click focuses the pane and opens the card; it never approves.
+- **Flow for `termica ctl approve`.** The IPC server answers one connection
+  at a time and waits for the main thread, so a request never blocks it:
+  1. `approval_request` (`command`, `cwd`, `shell`, `agent`, `reason`,
+     `timeout_s`) returns `{ request_id }` at once.
+  2. The client polls `approval_status` every 250 ms and gets `pending`,
+     `approved`, `denied`, `expired` or `cancelled`, with `decided_by`
+     (`user`, `session_rule`, `project_rule`, `timeout`, `queue_full`,
+     `closed`).
+  3. `approval_cancel` withdraws a request; only its origin pane's
+     processes may cancel it.
+  4. `approval_report` (`request_id`, `exit_code`, `duration_ms`) lets a
+     harness record how a command it ran itself ended.
+- **`termica ctl approve`.** `termica ctl approve [--cwd D] [--agent A]
+  [--reason R] [--timeout S] [--json] -- <command>` wraps steps 1 and 2
+  above and exits 0 approved, 1 denied, 2
+  expired or cancelled, 3 when termica or IPC is unavailable. The adapter
+  never maps an error to *allow*: on exit 2 or 3 it hands the decision back
+  to the harness's own prompt.
+- **Flow for `send_text` and `new_tab`.** With approval on, a gated call is
+  queued and the IPC reply is `{ "pending": request_id }`. `termica ctl
+  send-text`/`new-tab` and the MCP tools poll like `approve`, so the agent
+  sees one call that returns once the user decides; denied returns an error
+  naming the decision. Text without a line break is not gated but is
+  recorded. A gated `\r` on its own shows the target pane's current input
+  line, read from the grid as IP-102 does without `cmdline_url`. Before
+  sending an approved request termica checks again that the target tab
+  still exists and is not in the alternate screen or running a command; if
+  it is, the request becomes `cancelled` ("target busy").
+- **Expiry and cleanup.** A request expires at its deadline
+  (`terminal.agent_approval_timeout`, default 120 s, 10 to 3600; a request
+  may ask for less, not more). Closing its origin pane or the window
+  cancels it. Session rules (`S`) live in memory only and end with the
+  window; saved rules come only from project files (next item). Requests are not synced through the mux; each window keeps its
+  own, like the inbox.
+- **Project rules (`.termica.toml`).** Saved allow rules live in the
+  IP-201 project file, so they are reviewed and trusted with the rest of
+  the project. Schema version 2 adds one optional table; version 1 files
+  still load, and a version 2 file on an older termica is refused as
+  today. Up to 32 rules. A rule applies only to a request whose origin
+  pane is in that project's workspace and whose cwd is inside the project
+  folder (or the rule's `cwd`). `prefix` matches on a word boundary and
+  only for a single-line command with no `;`, `&`, `|`, `` ` ``, `$(` or
+  redirection; anything else needs an exact `command`. A rule never
+  matches a `high` request, which always goes to the card. The trust
+  prompt lists every rule, and because trust is path plus content hash, an
+  edited rule asks again. A rule-approved request is recorded with
+  `decided_by = "project_rule"`, the rule's number and the file's hash. A
+  project file cannot turn approvals off; only the user's own
+  `termica.lua` can. Example:
+
+  ```toml
+  version = 2
+
+  [[agents.allow]]
+  command = "zig build test"   # exact match
+  [[agents.allow]]
+  prefix = "git status"        # this command, with or without arguments
+  agent  = "claude"            # optional: only this agent
+  cwd    = "."                 # optional: relative, may not leave the project
+  ```
+
+- **Run ledger.** Every request and every ungated `send_text` becomes a
+  ledger entry when it is decided. Each entry: `v` (1), `id`, `created`,
+  `decided` (ISO 8601 UTC), `kind`, `source`, `agent`, `origin_tab`,
+  `target_tab`, `cwd`, `shell`, `command` (masked by `redact` before it is
+  written), `command_sha256` (of the unmasked text, so a repeat can be
+  matched without keeping it), `reason`, `risk` `{ level, flags[] }`,
+  `state` (`approved`, `denied`, `expired`, `cancelled`, `sent`,
+  `observed`), `decided_by`, and when known `block_id`, `exit_code`,
+  `duration_ms`. When an approved command runs in a termica pane with shell
+  integration, the next OSC 133 C in the target pane within 10 s whose
+  command matches is linked, and its 133 D fills `exit_code` and
+  `duration_ms`; for a hook request they come from `approval_report`, or
+  stay empty. OSC 7501 waits are `observed` entries with the app and
+  message.
+- **Ledger storage.** On disk by default: `agent-ledger.jsonl` in the
+  config folder, one JSON object per line, appended off the UI thread
+  through a 16 KiB buffer flushed at most once a second and at exit. At 4
+  MiB it rotates to `agent-ledger.1.jsonl` (one old file kept), so the
+  bound is about 8 MiB. `terminal.agent_ledger = false` keeps it in memory
+  only (last 500 entries). A line that does not parse is skipped when
+  read, never fatal.
+- **Search and export.** `agent_ledger` (palette, unbound) opens a palette
+  mode over the ledger, newest first, with the palette's fuzzy match and
+  filters `agent:`, `state:`, `risk:`, `tab:` and `cwd:`; Enter shows the
+  entry, `G` goes to its pane when it still exists. `export_agent_ledger`
+  saves the ledger, or the current search result, as JSON Lines or CSV
+  through `app_save_dialog`, after the IP-205 redaction preview.
+- **Config.** `terminal.agent_approval` = `"ask"` (the default: gate as
+  above) or `"off"` (no gating, ledger still records),
+  `agent_approval_timeout`, `agent_ledger` (default `true`). The keys are
+  additive, but the default changes what IPC `send_text` with `submit`
+  and `new_tab` with a command do, so 0.6 ships a migration note in the
+  CHANGELOG and `docs/agent-integrations.md`: agents that type into tabs
+  now wait for approval, and `agent_approval = "off"` restores the old
+  behaviour.
+- **Lua.** `window:approval_queue()` returns pending requests as
+  `{ id, kind, agent, origin_tab, target_tab, cwd, command, risk, created_ms }`;
+  events `approval-requested` and `approval-decided`; `termica.agent_ledger(query, limit)`
+  returns ledger entries. No decide function.
+- **Integrations.** Every harness termica integrates with gets an
+  adapter in 0.6, through a shared `approve` action in
+  `integrations/lib/termica-agent.ps1` and `.sh`, which runs `termica ctl
+  approve --json` and turns the answer into the harness's own decision.
+  An adapter never turns an error or a timeout into *allow*. Where the
+  harness has no way to block a tool call before it runs, the adapter
+  reports the call to the ledger as `observed` and the harness keeps its
+  own prompt; the adapter's README line says so.
+
+  | Harness | Today in `integrations/` | IP-306 adapter |
+  |---|---|---|
+  | Claude Code | `PreToolUse`/`PostToolUse` command hooks | `PreToolUse` (matcher `Bash`) returns the decision; `PostToolUse` sends `approval_report` *(decision output assumed)* |
+  | GitHub Copilot CLI | `preToolUse`/`postToolUse` command hooks | Same shape as Claude Code *(whether `preToolUse` can deny assumed)* |
+  | OpenCode | Plugin: `tool.execute.before`/`after`, `permission.updated` event | `tool.execute.before` asks termica and blocks a denied call *(blocking from this hook, or a `permission` hook, assumed)* |
+  | Pi | Extension: `tool_call`/`tool_result` events | `tool_call` handler asks and blocks *(that a handler can block assumed; the repo's handlers return nothing)* |
+  | Oh My Pi | Extension: same events as Pi | As Pi *(same assumption)* |
+  | Codex CLI | `notify` hook (after a turn) and MCP | No pre-run hook found in the repo: observe-only unless Codex offers one *(assumed)* |
+  | Antigravity CLI | Launch wrapper `agy-termica.ps1`/`.sh` | Wrapper sees no tool calls: observe-only unless `agy` offers a hook *(assumed)* |
+
+- **Manual fixture.** `tools/approval-demo.ps1` sends a low, a review and a
+  high request through `termica ctl approve`, a gated `send_text`, and an
+  OSC 7501 `blocked:permission` record, with pauses.
+
+Acceptance:
+
+- Self tests (`approvals`, `command_risk`): caps (33rd pending and 9th per
+  pane are denied as queue full), expiry, cancel on pane close, session
+  rule matching (exact command, cwd and agent only), the risk level and
+  flags for a table of PowerShell, cmd and POSIX commands, and ledger
+  lines that round-trip through the JSON parser with the secret masked.
+- No IPC or MCP method changes a request's state except `approval_cancel`
+  from the origin pane; a test calls each method with a pending id and the
+  state stays `pending`.
+- A request whose process is in pane A's job shows pane A as origin even
+  when it claims pane B's `TERMICA_TAB_ID`; a request from outside
+  termica says so.
+- With approval on, `send_text` with `submit` from an agent pane runs
+  nothing until approved; denied sends nothing and the caller gets an
+  error; expired after the timeout counts as denied.
+- The card shows a bidi override and a control character in a command as
+  `<U+202E>` and `^X`; an approve key pressed within 500 ms of the card
+  appearing does nothing.
+- A pending request in a background tab gives the amber dot, the routing
+  toast while focused and one desktop notification while unfocused;
+  `Ctrl+Shift+A` reaches it.
+- An approved command run in a shell-integrated pane gets its block's exit
+  code and duration in the ledger.
+- The ledger survives a restart, rotates at 4 MiB, finds an entry by
+  agent, state and text, and exports JSON Lines and CSV with secrets
+  masked.
+- With a default config, approvals are on: a gated `send_text` waits;
+  with `agent_approval = "off"` it runs as in 0.5 and is still recorded.
+- Project rules: a trusted version 2 file auto-approves a matching exact
+  and prefix command from a pane in its workspace; the same command from
+  another workspace, with a `;` or `|`, or with `high` risk goes to the
+  card; editing a rule brings back the trust prompt, which lists the
+  rules; a version 1 file still loads.
+- `termica ctl approve` exits 3 within 2 s when termica is not running,
+  and each adapter then falls back to its harness's own prompt.
+- Adapter matrix, recorded by hand with each harness's version: for every
+  harness with a blocking adapter, an approved command runs, a denied one
+  does not, and a stopped termica falls back to the harness's prompt; for
+  observe-only harnesses, the call appears in the ledger as `observed`.
+- `tools/verify-v0.4.ps1` IP-306 section drives the queue through the
+  automation IPC; no throughput or idle-CPU regression (no timer runs while
+  nothing is pending).
+
+### IP-306 decisions (2026-12-14)
+
+The user answered the spec's open questions on review; each is part of the
+section above.
+
+1. **Default:** approvals are on (`"ask"`), with a migration note.
+2. **Remembered rules:** saved allow rules are configured in the
+   workspace TOML (`.termica.toml`, schema version 2).
+3. **Ledger:** kept on disk by default.
+4. **Harnesses:** adapters for OpenCode, Codex CLI, Copilot CLI, Pi, Oh My
+   Pi and Antigravity CLI as well as Claude Code.
+5. **Shortcut:** `Ctrl+Shift+J` opens the queue.
+
 ### v0.6 exit criteria
 
 - Accessibility manual matrix is recorded with the platform and screen-reader
@@ -979,6 +1451,43 @@ Acceptance:
 
 ---
 
+### IP-307 — Policy dashboard and secure input
+
+Status: **done** on `feat/app-improvements` (2026-12-15). The IP-307
+verifier section (7 cases) and one IP-303 case cover it; `--selftest`
+checks that a paused cast writer drops input. User guide:
+[docs/security.md](security.md).
+
+- `policy_dashboard` opens the palette on one list: secure input, OSC 52
+  clipboard reads, copy on select, OSC 9/777 and OSC 7501 notifications,
+  agent approval, the IPC pipe, recording and `record_input`, project
+  trust counts, and each plugin with its state and grants. Enter explains
+  where a setting changes, why a plugin is blocked, forgets the current
+  project's trust answer, or toggles secure input.
+- `toggle_secure_input`: while on, keystrokes are left out of recordings,
+  Lua key bindings do not run, plugins cannot read the terminal or receive
+  events carrying its text, `read_screen` over IPC/MCP fails, and a badge
+  stays on the active pane.
+
+Acceptance: the dashboard shows the live values; with secure input on, a
+recording started then leaves keystrokes out, `read_screen` and a Lua key
+binding are refused, a plugin's terminal read fails; turning it off
+restores all of them.
+
+### IP-307 decisions (2026-12-15)
+
+1. **Read-only dashboard:** the settings stay in `termica.lua` (one source
+   of truth, live reload); the dashboard shows them and says which key to
+   change, rather than writing overrides.
+2. **Secure input is explicit and per window:** no automatic detection
+   (ConPTY gives no reliable "echo off" signal); never saved, so it cannot
+   stay on unnoticed across restarts. The badge is drawn on the active pane
+   like the REC badge.
+3. **What it pauses** is everything in termica that could capture what you
+   type or read it back: recording input, Lua key bindings, plugin terminal
+   reads and text-carrying events, and IPC screen reads. It does not change
+   what the program in the pane receives and is not an OS keyboard guard.
+4. Policy values are in `automation_state.policy`.
 ## 9. v1.0 — Stable
 
 `v1.0` is a quality statement, not a feature theme.
@@ -1078,10 +1587,11 @@ and emit a migration note. A key is never silently reinterpreted.
 
 ### Branches and commits
 
-- **Integration branch:** `docs/improvements-plan` holds both this plan and
-  all finished items. Plan revisions are committed there directly.
+- **Integration branch:** `feat/app-improvements` (named`n  `docs/improvements-plan` until 2026-12-14) holds both this plan and all
+  finished items. Plan revisions are committed there directly. Item branches
+  are deleted once merged; the remote keeps only `main` and this branch.
 - **Item branches:** one per item, named `feat/ip-101-program-status` or
-  `fix/ip-001-paste-guard`, branched from `docs/improvements-plan`. When
+  `fix/ip-001-paste-guard`, branched from `feat/app-improvements`. When
   the per-item gates (section 11) pass, the item merges back with `--no-ff`
   and both branches are pushed.
 - **To `main`:** the integration branch merges into `main` through one pull
@@ -1090,7 +1600,7 @@ and emit a migration note. A key is never silently reinterpreted.
   `build.zig.zon`; when it merges, `.github/workflows/release.yml` publishes
   the GitHub Release `v<version>` with the x64 and arm64 zips. The same
   workflow builds and self-tests both zips on every push to
-  `docs/improvements-plan` and every pull request to `main`.
+  `feat/app-improvements` and every pull request to `main`.
 - Release stabilization: `release/v0.4`, with only fixes and docs.
 - Commit prefixes follow the existing history: `feat(ip-101): ...`,
   `fix(ip-001): ...`, `docs: ...`, `test: ...`, `refactor: ...`.

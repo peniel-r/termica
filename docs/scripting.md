@@ -47,6 +47,8 @@ Live reloads are debounced (50 ms) and evaluated transactionally in a fresh Lua 
 | `termica.list_themes()` | Every theme as `{ id, name, variant, background, foreground, colors = { 16 "#rrggbb" } }` |
 | `termica.preview_theme(name)` | Shows a theme without saving it; returns `true` or `false, err` |
 | `termica.get_appearance()` | The system appearance, `"light"` or `"dark"` |
+| `termica.language()` | The UI language in use, such as `"en"` or `"es"` ([localization.md](localization.md)) |
+| `termica.tr(text)` | The translation of an English chrome string in the current language, or `text` itself when there is none; never formats |
 
 ## Key bindings & callbacks
 

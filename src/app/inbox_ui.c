@@ -5,6 +5,7 @@
 #include "palette.h"
 #include "palette_ui.h"
 #include "toast.h"
+#include "i18n.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -65,13 +66,13 @@ static void source_name(App *app, const InboxEntry *e, char *out, size_t cap)
             if (ws->tabs[t]->id != tab_id)
                 continue;
             if (w == app->layout.active_workspace)
-                snprintf(out, cap, "Tab %d", t + 1);
+                snprintf(out, cap, TR("Tab %d"), t + 1);
             else
-                snprintf(out, cap, "%s \xC2\xB7 Tab %d", ws->name, t + 1);
+                snprintf(out, cap, TR("%s \xC2\xB7 Tab %d"), ws->name, t + 1);
             return;
         }
     }
-    snprintf(out, cap, "closed");
+    snprintf(out, cap, "%s", TR("closed"));
 }
 
 void inbox_ui_fill(App *app, Palette *p)
@@ -103,7 +104,7 @@ bool inbox_ui_jump(App *app, uint32_t id)
     (void)inbox_mark_read(&app->inbox, id);
     Pane *pane = layout_find_pane(&app->layout, pane_id);
     if (!pane || !pane->session || !app_focus_tab_id(app, pane->session->tab_id)) {
-        toast_show(TOAST_INFO, "The pane that sent this notification was closed");
+        toast_show(TOAST_INFO, TR("The pane that sent this notification was closed"));
         app->needs_redraw = true;
         return false;
     }
@@ -120,7 +121,7 @@ void inbox_ui_mark_all_read(App *app)
     int n = inbox_mark_all_read(&app->inbox);
     changed(app);
     if (!app->palette.open)
-        toast_show(TOAST_INFO, n ? "Notifications marked read" : "No unread notifications");
+        toast_show(TOAST_INFO, n ? TR("Notifications marked read") : TR("No unread notifications"));
 }
 
 void inbox_ui_clear(App *app)
@@ -128,7 +129,7 @@ void inbox_ui_clear(App *app)
     inbox_clear(&app->inbox);
     changed(app);
     if (!app->palette.open)
-        toast_show(TOAST_INFO, "Notification inbox cleared");
+        toast_show(TOAST_INFO, TR("Notification inbox cleared"));
 }
 
 void inbox_ui_dismiss(App *app, uint32_t id)

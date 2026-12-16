@@ -3,10 +3,13 @@
  * See session.h.
  */
 #include "session.h"
+#include "i18n.h"
 
 #include "paste_guard.h"
+#include "i18n.h"
 #include "settings.h"
 #include "cast.h"
+#include "i18n.h"
 
 #include <SDL3/SDL.h>
 
@@ -82,6 +85,14 @@ void session_show_message(Session *s, const char *text)
     search_output_changed(&s->search, &s->term);
 }
 
+/* A start-up error in red (IP-302: the text is translated by the caller). */
+static void show_error(Session *s, const char *text)
+{
+    char line[512];
+    SDL_snprintf(line, sizeof line, "\x1b[31m%s\x1b[0m\r\n", text);
+    session_show_message(s, line);
+}
+
 void session_spawn_shell(Session *s, const Settings *settings, uint16_t columns,
                          uint16_t rows, PtyNotifyFn on_output,
                          void *output_userdata)
@@ -115,7 +126,7 @@ void session_spawn_shell_ex(Session *s, const Settings *settings,
                                                        : SETTINGS_MAX_ARGS;
         command = pty_build_command_line(opts->command, n);
         if (!command) {
-            session_show_message(s, "\x1b[31minvalid command for new tab\x1b[0m\r\n");
+            show_error(s, TR("invalid command for new tab"));
         }
     } else if (settings && settings->command_argc > 0) {
         const char *argv[SETTINGS_MAX_ARGS];
@@ -124,9 +135,7 @@ void session_spawn_shell_ex(Session *s, const Settings *settings,
             argv[i] = settings->command[i];
         command = pty_build_command_line(argv, settings->command_argc);
         if (!command) {
-            session_show_message(s,
-                                 "\x1b[31minvalid [terminal] command in "
-                                 "settings\x1b[0m\r\n");
+            show_error(s, TR("invalid [terminal] command in settings"));
         }
     } else {
         int shell_setting = settings ? (int)settings->shell
@@ -135,14 +144,10 @@ void session_spawn_shell_ex(Session *s, const Settings *settings,
         command = pty_shell_for(shell_setting);
         if (!command) {
             if (shell_setting == SETTINGS_SHELL_AUTO)
-                session_show_message(s,
-                                     "\x1b[31mno shell found: pwsh.exe, "
-                                     "powershell.exe and cmd.exe are all "
-                                     "missing\x1b[0m\r\n");
+                show_error(s, TR("no shell found: pwsh.exe, powershell.exe and cmd.exe "
+                                 "are all missing"));
             else
-                session_show_message(s,
-                                     "\x1b[31mthe shell named in the settings "
-                                     "is not installed\x1b[0m\r\n");
+                show_error(s, TR("the shell named in the settings is not installed"));
         }
     }
 #else
@@ -262,12 +267,10 @@ void session_spawn_shell_ex(Session *s, const Settings *settings,
         free(default_shell);
 #endif
         if (!s->pty) {
-            char message[400];
+            char text[400];
 
-            SDL_snprintf(message, sizeof message,
-                         "\x1b[31mcould not start a shell: %s\x1b[0m\r\n",
-                         error);
-            session_show_message(s, message);
+            SDL_snprintf(text, sizeof text, TR("could not start a shell: %s"), error);
+            show_error(s, text);
         }
     }
 
@@ -499,19 +502,19 @@ static PasteChoice confirm_paste(SDL_Window *window, const char *text,
     buttons[count++] = (SDL_MessageBoxButtonData){
         SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT |
             (can_insert ? 0 : SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT),
-        PASTE_CHOICE_CANCEL, "Cancel"
+        PASTE_CHOICE_CANCEL, TR("Cancel")
     };
     buttons[count++] = (SDL_MessageBoxButtonData){
-        0, PASTE_CHOICE_RUN, "Paste and run"
+        0, PASTE_CHOICE_RUN, TR("Paste and run")
     };
     if (can_insert)
         buttons[count++] = (SDL_MessageBoxButtonData){
-            SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, PASTE_CHOICE_INSERT, "Paste"
+            SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, PASTE_CHOICE_INSERT, TR("Paste")
         };
 
     paste_guard_describe(text, length, info, bracketed, detail, sizeof detail);
     const SDL_MessageBoxData box = {
-        SDL_MESSAGEBOX_WARNING, window, "Review paste", detail,
+        SDL_MESSAGEBOX_WARNING, window, TR("Review paste"), detail,
         count, buttons, NULL
     };
     if (!SDL_ShowMessageBox(&box, &pressed))

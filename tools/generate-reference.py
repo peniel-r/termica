@@ -61,14 +61,18 @@ def settings_reference(settings, lua_engine, header):
     tables = {
         'font': ['face', 'size', 'cell_height', 'cell_width', 'rendering', 'ligatures', 'fallback'],
         'window': ['opacity', 'corner_radius', 'backdrop', 'decoration', 'title_bar', 'tab_bar',
-                   'pane_cards', 'pane_gap', 'pane_padding', 'pane_radius', 'panel_radius', 'statusbar', 'top_bar'],
+                   'pane_cards', 'pane_gap', 'pane_padding', 'pane_radius', 'panel_radius', 'statusbar', 'top_bar', 'language', 'high_contrast', 'reduced_motion'],
         'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'program_status_notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines', 'ipc', 'ipc_path', 'copilot_host', 'copilot_poll_seconds', 'autosave', 'autosave_seconds', 'attach', 'record_input', 'command_blocks'],
+        'cursor': ['enabled', 'shape', 'antialiasing', 'animation_length', 'short_animation_length',
+                   'trail_size', 'animate_in_insert_mode', 'unfocused_outline_width', 'smooth_blink',
+                   'vfx_mode', 'vfx_opacity', 'vfx_particle_lifetime', 'vfx_highlight_lifetime',
+                   'vfx_particle_density', 'vfx_particle_speed', 'vfx_particle_phase', 'vfx_particle_curl'],
         'program_status': ['icons', 'width', 'marquee'],
         'editor': ['command'],
         'colors': ['scheme', 'palette', 'foreground', 'background', 'cursor', 'accent', 'selection_foreground', 'selection_fg', 'selection_background', 'selection_bg'],
     }
     extract_tbl = function(lua_engine, 'extract_config_table')
-    dispatched = set(re.findall(r'"(font|window|terminal|program_status|editor|colors|keys)"', extract_tbl))
+    dispatched = set(re.findall(r'"(font|window|terminal|cursor|program_status|editor|colors|keys)"', extract_tbl))
     if dispatched != set(tables) | {'keys'}:
         raise ValueError('settings table dispatch changed; update reference')
     for sec, expected in tables.items():
@@ -106,6 +110,9 @@ def settings_reference(settings, lua_engine, header):
         'window.panel_radius': ('panel_radius', 'Number from 0 to 24 logical px, rounded to the nearest integer. Corner radius for docked and floating Lua panels; `0` makes them square.'),
         'window.statusbar': ('statusbar', 'Boolean; show or hide the fixed bottom status bar.'),
         'window.top_bar': ('top_bar', 'Boolean; show or hide the fixed top bar.'),
+        'window.high_contrast': ('high_contrast', '`"auto"` follows Windows high contrast (Settings > Accessibility > Contrast themes) and uses its colours; `true` forces a built-in white-on-black scheme with an opaque window; `false` keeps your theme. `Ctrl+Shift+P` > "Turn high contrast on or off" (`toggle_high_contrast`) saves the choice. See [accessibility.md](accessibility.md).'),
+        'window.reduced_motion': ('reduced_motion', '`"auto"` follows Windows "Animation effects"; `true` stops the cursor animation and effects, cursor blinking, the status marquee and animated images, and shows Mica instead of the live Liquid Glass backdrop; `false` keeps them. `toggle_reduced_motion` saves the choice.'),
+        'window.language': ('language', 'Language of menus, dialogs, toasts and the palette: `"auto"` follows the Windows display language; or a tag such as `"en"` or `"es"` (only the primary subtag is used, so `"es-MX"` selects Spanish). English and Spanish are built in; `<config>/locales/<language>.po` adds or overrides translations. Config errors and CLI output stay in English. See [localization.md](localization.md).'),
         'terminal.copy_on_select': ('copy_on_select', 'Boolean; copy selected text automatically.'),
         'terminal.shell': ('shell', '`auto` selects pwsh, then powershell, then cmd; or choose `pwsh`, `powershell`, or `cmd`.'),
         'terminal.osc52': ('osc52', '`ask`, `allow`, or `deny` for OSC 52 clipboard reads and writes.'),
@@ -126,6 +133,23 @@ def settings_reference(settings, lua_engine, header):
         'terminal.autosave_seconds': ('autosave_seconds', 'Integer from 5 to 3600, default 60: how often the autosave checks for layout changes. Unchanged layouts are not rewritten.'),
         'terminal.record_input': ('record_input', 'Boolean, default `false`. Also record keystrokes (asciinema `"i"` events) in `toggle_recording` casts. Off by default because typed passwords would be saved; clipboard contents and environment variables are never recorded.'),
         'terminal.attach': (None, 'Mux session name (letters, digits, `-`, `_`); a plain launch attaches to it when its daemon is running, otherwise opens a normal window. Empty (default) turns this off.'),
+        'cursor.enabled': ('cursor_fx', 'Boolean; enable smooth spring cursor animation, smooth blink, and visual effects. `false` snaps immediately with classic rendering.'),
+        'cursor.shape': ('cursor_shape', 'Alias for `terminal.cursor_shape`: `auto` follows DECSCUSR; otherwise `block`, `bar` (`beam`), `underline` (`underscore`), or `block_hollow` (`hollow`, `outline`).'),
+        'cursor.antialiasing': ('cursor_antialiasing', 'Boolean; feather diagonal edges of the stretched cursor polygon during motion.'),
+        'cursor.animation_length': ('cursor_animation_length', 'Number from 0 to 5 seconds; critically-damped spring settle time for cursor jumps (`0` disables motion smear).'),
+        'cursor.short_animation_length': ('cursor_short_animation_length', 'Number from 0 to 5 seconds; faster settle time for horizontal steps of at most 2 columns (typing).'),
+        'cursor.trail_size': ('cursor_trail_size', 'Number from 0 to 1; how much leading corners outrun trailing corners (`0` moves rigidly, `1` stretches fully from origin to target).'),
+        'cursor.animate_in_insert_mode': ('cursor_animate_in_insert_mode', 'Boolean; when `false`, bar/beam cursors (`DECSCUSR` insert mode) snap without smear.'),
+        'cursor.unfocused_outline_width': ('cursor_unfocused_outline_width', 'Number from 0 to 0.5 cells; outline thickness for unfocused block cursors and `block_hollow`.'),
+        'cursor.smooth_blink': ('cursor_smooth_blink', 'Boolean; smoothly fade cursor opacity in and out when terminal cursor blinking is active.'),
+        'cursor.vfx_mode': ('cursor_vfx_mode', '`"none"` (also `""`, `"disabled"`, `"off"`), a mode string—`"railgun"`, `"torpedo"`, `"pixiedust"`, `"sonicboom"`, `"ripple"`, or `"wireframe"`—or an array of up to 8 mode strings (e.g. `{ "railgun", "sonicboom" }`).'),
+        'cursor.vfx_opacity': ('cursor_vfx_opacity', 'Number from 0 to 1; peak opacity of cursor particles and point highlights.'),
+        'cursor.vfx_particle_lifetime': ('cursor_vfx_particle_lifetime', 'Number from 0 to 10 seconds; lifetime of trail particles (`railgun`, `torpedo`, `pixiedust`).'),
+        'cursor.vfx_highlight_lifetime': ('cursor_vfx_highlight_lifetime', 'Number from 0 to 10 seconds (also `vfx_particle_highlight_lifetime`); expansion duration of `sonicboom`, `ripple`, and `wireframe` highlights.'),
+        'cursor.vfx_particle_density': ('cursor_vfx_particle_density', 'Number from 0 to 100; particles spawned per cell height of cursor travel.'),
+        'cursor.vfx_particle_speed': ('cursor_vfx_particle_speed', 'Number from 0 to 2000 logical px/s; base initial speed of trail particles.'),
+        'cursor.vfx_particle_phase': ('cursor_vfx_particle_phase', 'Number from 0 to 100; helical phase frequency along travel distance in `railgun` mode.'),
+        'cursor.vfx_particle_curl': ('cursor_vfx_particle_curl', 'Number from 0 to 100; angular velocity curl multiplier curving particle trajectories.'),
         'program_status.icons': ('icons', 'Table of up to 32 `app = "icon"` entries, usually one Nerd Font glyph each, shown before the message in place of the app name. They override the built-in icons (cargo, npm, node, docker, git, go, python, java, zig, brew, terraform, kubectl, dotnet, make, claude-code, codex, copilot and others); `""` shows the name instead. App names are the OSC 7501 `app` value: letters, digits, `_ . + -`, at most 32.'),
         'program_status.width': ('program_status_width', 'Integer from 0 to 200: the most columns the message takes in `$program_status`; `0` means no limit.'),
         'program_status.marquee': ('program_status_marquee', 'Boolean; a longer message scrolls from right to left (holding 1.5 s at the start). `false` cuts it with an ellipsis instead.'),
@@ -153,8 +177,11 @@ def settings_reference(settings, lua_engine, header):
         'notifications': '"deny"',
         'bell': '"visual"',
         'cursor_shape': '"auto"',
+        'cursor_vfx_mode': '"none"',
         'backdrop': '"mica"',
         'decoration': '"native"',
+        'high_contrast': '"auto"',
+        'reduced_motion': '"auto"',
     }
 
     def default(field):

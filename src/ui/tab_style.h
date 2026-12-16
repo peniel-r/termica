@@ -19,6 +19,8 @@ typedef struct TabRgb {
 
 /* "none" for 0, NULL past the end. */
 const char *tab_color_name(int index);
+/* The English label ("Red", "None"), for TR() in the palette. */
+const char *tab_color_label(int index);
 bool tab_color_rgb(int index, TabRgb *out);
 /* By name, case-insensitive; "none" or "" is 0. -1 when unknown. */
 int tab_color_parse(const char *name);

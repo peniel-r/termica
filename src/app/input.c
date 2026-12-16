@@ -3,6 +3,8 @@
  * See input.h.
  */
 #include "input.h"
+#include "policy_ui.h"
+#include "ssh_ui.h"
 
 #include "chrome.h"
 #include "hyperlink.h"
@@ -10,8 +12,10 @@
 #include "lua_render.h"
 #include "copy_mode.h"
 #include "palette_ui.h"
+#include "approvals_ui.h"
 #include "pathlink_open.h"
 #include "toast.h"
+#include "i18n.h"
 #include "ui_layout.h"
 #include "ui_settings.h"
 
@@ -169,15 +173,15 @@ static GhosttyMods ghostty_modifiers_for(SDL_Keymod modifiers)
  * denies. */
 static bool confirm_clipboard_write(App *app, const char *name)
 {
-    static const SDL_MessageBoxButtonData buttons[] = {
-        { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 1, "Deny" },
-        { SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Copy" }
+    const SDL_MessageBoxButtonData buttons[] = {
+        { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 1, TR("Deny") },
+        { SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, TR("Copy") }
     };
     char detail[512];
     const SDL_MessageBoxData box = {
         SDL_MESSAGEBOX_WARNING,
         app->window,
-        "Allow clipboard write?",
+        TR("Allow clipboard write?"),
         detail,
         SDL_arraysize(buttons),
         buttons,
@@ -187,10 +191,10 @@ static bool confirm_clipboard_write(App *app, const char *name)
 
     if (name && name[0])
         snprintf(detail, sizeof detail,
-                 "\"%s\" wants to replace the clipboard contents.", name);
+                 TR("\"%s\" wants to replace the clipboard contents."), name);
     else
         snprintf(detail, sizeof detail,
-                 "The program wants to replace the clipboard contents.");
+                 "%s", TR("The program wants to replace the clipboard contents."));
 
     if (!SDL_ShowMessageBox(&box, &pressed))
         return false;
@@ -273,6 +277,8 @@ static size_t write_key(App *app, const SDL_KeyboardEvent *event)
                                  (uint32_t)unshifted, encoded, sizeof encoded);
     if (byte_count == 0)
         return 0;
+    app->cursor_lit = true;
+    cursor_fx_note_activity(&app->cursor_fx, SDL_GetTicks());
     session_jump_to_bottom(s);
     session_send(s, encoded, byte_count);
     /* Some shell integrations report B and D but omit C. Record the last
@@ -361,7 +367,7 @@ static void toast_active_tab(App *app)
     if (!s)
         return;
     chrome_tab_label(s, app_tab_index(app), label, sizeof label);
-    snprintf(message, sizeof message, "Tab %d: %s", app_tab_index(app) + 1, label);
+    snprintf(message, sizeof message, TR("Tab %d: %s"), app_tab_index(app) + 1, label);
     toast_show(TOAST_INFO, message);
     app->needs_redraw = true;
 }
@@ -385,7 +391,7 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
             if (app_reopen_closed_tab(app))
                 toast_active_tab(app);
             else if (!app->closed_tabs.count)
-                toast_show(TOAST_INFO, "No closed tab to reopen");
+                toast_show(TOAST_INFO, TR("No closed tab to reopen"));
             app->needs_redraw = true;
         }
         return true;
@@ -406,7 +412,7 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
             if (app_next_attention(app))
                 toast_active_tab(app);
             else
-                toast_show(TOAST_INFO, "No tab needs attention");
+                toast_show(TOAST_INFO, TR("No tab needs attention"));
         }
         return true;
     case KEY_ACTION_SAVE_SCROLLBACK:
@@ -444,7 +450,7 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
     case KEY_ACTION_SPLIT_RIGHT: case KEY_ACTION_SPLIT_DOWN:
         if (!repeat && !app_split_pane(app, action == KEY_ACTION_SPLIT_RIGHT
                                               ? SPLIT_LEFT_RIGHT : SPLIT_TOP_BOTTOM))
-            toast_show(TOAST_WARNING, "Could not split pane");
+            toast_show(TOAST_WARNING, TR("Could not split pane"));
         return true;
     case KEY_ACTION_PANE_CLOSE:
         if (!repeat)
@@ -468,13 +474,13 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
     case KEY_ACTION_TOGGLE_TAB_BAR:
         if (!repeat) {
             app_toggle_tab_bar(app);
-            toast_show(TOAST_INFO, app->settings.tab_bar ? "Tab bar enabled" : "Tab bar hidden");
+            toast_show(TOAST_INFO, app->settings.tab_bar ? TR("Tab bar enabled") : TR("Tab bar hidden"));
             ui_settings_save(app, "tab_bar");
         }
         return true;
     case KEY_ACTION_COPY:
         if (!repeat && session_copy_selection(s)) {
-            toast_show(TOAST_INFO, "Copied to clipboard");
+            toast_show(TOAST_INFO, TR("Copied to clipboard"));
             app->needs_redraw = true;
         }
         return true;
@@ -522,7 +528,7 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
         if (app->panel_opacity != old) {
             char msg[48];
             int pct = (int)(app->panel_opacity * 100.0f + 0.5f);
-            snprintf(msg, sizeof msg, "Opacity: %d%%", pct);
+            snprintf(msg, sizeof msg, TR("Opacity: %d%%"), pct);
             toast_show(TOAST_INFO, msg);
             ui_settings_save(app, "opacity");
         }
@@ -532,7 +538,7 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
     case KEY_ACTION_CYCLE_BACKDROP:
         if (!repeat) {
             static const char *const labels[] = {
-                "Panel", "Mica", "Mica Alt", "Acrylic", "Glass", "Glass Dark"
+                N_("Panel"), N_("Mica"), N_("Mica Alt"), N_("Acrylic"), N_("Glass"), N_("Glass Dark")
             };
             WindowBackdrop old = app->backdrop;
             int step;
@@ -562,12 +568,12 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
                 const char *name =
                     (int)app->backdrop >= 0 &&
                     (int)app->backdrop < (int)SDL_arraysize(labels)
-                        ? labels[app->backdrop] : "Unknown";
-                snprintf(msg, sizeof msg, "Backdrop: %s", name);
+                        ? TR(labels[app->backdrop]) : TR("Unknown");
+                snprintf(msg, sizeof msg, TR("Backdrop: %s"), name);
                 toast_show(TOAST_INFO, msg);
                 ui_settings_save(app, "backdrop");
             } else {
-                toast_show(TOAST_WARNING, "No other backdrop available");
+                toast_show(TOAST_WARNING, TR("No other backdrop available"));
             }
             app->needs_redraw = true;
         }
@@ -631,6 +637,35 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
         if (!repeat)
             inbox_ui_open(app);
         return true;
+    case KEY_ACTION_APPROVAL_QUEUE:
+        if (!repeat)
+            approvals_ui_open_queue(app);
+        return true;
+    case KEY_ACTION_AGENT_LEDGER:
+        if (!repeat)
+            approvals_ui_open_ledger(app);
+        return true;
+    case KEY_ACTION_EXPORT_AGENT_LEDGER:
+        if (!repeat)
+            approvals_ui_export_ledger(app);
+        return true;
+    case KEY_ACTION_TOGGLE_HIGH_CONTRAST:
+    case KEY_ACTION_TOGGLE_REDUCED_MOTION:
+        if (!repeat)
+            a11y_app_toggle(app, action == KEY_ACTION_TOGGLE_HIGH_CONTRAST);
+        return true;
+    case KEY_ACTION_POLICY_DASHBOARD:          /* IP-307 */
+        if (!repeat)
+            policy_ui_open(app);
+        return true;
+    case KEY_ACTION_SSH_HOSTS:                 /* IP-304 */
+        if (!repeat)
+            ssh_ui_open(app);
+        return true;
+    case KEY_ACTION_TOGGLE_SECURE_INPUT:
+        if (!repeat)
+            policy_ui_set_secure_input(app, !app->secure_input);
+        return true;
     case KEY_ACTION_MARK_NOTIFICATIONS_READ:
         if (!repeat)
             inbox_ui_mark_all_read(app);
@@ -660,12 +695,14 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
             tab_ui_action(app, action);
         return true;
     case KEY_ACTION_LUA_CALLBACK:
-        if (!repeat && app->lua) {
+        if (!repeat && app->lua && app->secure_input) {
+            toast_show(TOAST_INFO, TR("Lua key bindings are paused while secure input is on"));
+        } else if (!repeat && app->lua) {
             char err[256] = "";
             if (!lua_engine_call_key_action(app->lua, app, lua_ref,
                                             err, sizeof err)) {
                 fprintf(stderr, "lua key callback: %s\n", err);
-                toast_show(TOAST_ERROR, err[0] ? err : "Lua key callback failed");
+                toast_show(TOAST_ERROR, err[0] ? err : TR("Lua key callback failed"));
             }
             app->needs_redraw = true;
         }
@@ -694,6 +731,9 @@ void input_handle_key_down(App *app, const SDL_KeyboardEvent *event)
         palette_ui_key(app, event);
         return;
     }
+    /* IP-306: the approval card takes plain keys; shortcuts go on. */
+    if (approvals_ui_key(app, event))
+        return;
     if (tab_ui_key(app, event))
         return;
     if (action == KEY_ACTION_SEARCH) {
@@ -748,7 +788,7 @@ void input_handle_text_input(App *app, const SDL_TextInputEvent *event)
         app->swallow_text = false;
         return;
     }
-    if (tab_ui_text(app, event->text)) {
+    if (approvals_ui_text(app, event->text) || tab_ui_text(app, event->text)) {
         session_clear_composing(s);
         app->swallow_text = false;
         return;
@@ -782,6 +822,8 @@ void input_handle_text_input(App *app, const SDL_TextInputEvent *event)
         session_clear_composing(s);
         return;
     }
+    app->cursor_lit = true;
+    cursor_fx_note_activity(&app->cursor_fx, SDL_GetTicks());
     session_send_text(s, event->text);
     /* A commit ends the composition. */
     session_clear_composing(s);
@@ -1141,6 +1183,8 @@ void input_handle_mouse_button(App *app, const SDL_MouseButtonEvent *event)
     }
     if (palette_ui_mouse_down(app, event->x, event->y))
         return;
+    if (event->button == SDL_BUTTON_LEFT && approvals_ui_mouse_down(app, event->x, event->y))
+        return;
     if (event->button == SDL_BUTTON_LEFT && blocks_ui_mouse_down(app, event->x, event->y))
         return;
 
@@ -1486,6 +1530,7 @@ void input_handle_focus(App *app, bool gained)
     size_t bytes;
 
     app->swallow_text = false;
+    app->needs_redraw = true;
     if (app->lua_render) {
         lua_render_invalidate(app->lua_render);
         if (app->lua &&

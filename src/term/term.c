@@ -1739,6 +1739,27 @@ bool term_viewport_at_bottom(Term *term)
     return active;
 }
 
+char *term_current_input(Term *term, size_t max_bytes)
+{
+    Block *block = term ? blocks_newest(&term->blocks, 0) : nullptr;
+    GhosttyTerminalScrollbar bar = { 0 };
+    uint64_t iy = 0;
+    int ix = 0;
+    char *text;
+    size_t n;
+
+    if (!block || block->state != BLOCK_INPUT || !blocks_ref_point(block->input, &ix, &iy) ||
+        !term_scrollbar(term, &bar) || bar.total == 0 || iy >= bar.total)
+        return nullptr;
+    text = term_screen_range_text(term, iy, ix, bar.total - 1, max_bytes);
+    if (!text)
+        return nullptr;
+    n = strlen(text);
+    while (n > 0 && (text[n - 1] == ' ' || text[n - 1] == '\n'))
+        text[--n] = '\0';
+    return text;
+}
+
 bool term_scrollbar(Term *term, GhosttyTerminalScrollbar *out)
 {
     if (!term->handle || !out)

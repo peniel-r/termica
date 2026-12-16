@@ -4,16 +4,26 @@
  * Strict C23.
  */
 #include "automation.h"
+#include "policy_ui.h"
+#include "ssh_ui.h"
+#include "i18n.h"
+#include "approvals_ui.h"
 
 #include "attention.h"
+#include "i18n.h"
 #include "chrome.h"
 #include "tab_style.h"
+#include "i18n.h"
 #include "input.h"
 #include "keys.h"
+#include "i18n.h"
 #include "layout.h"
+#include "lua_engine.h"
 #include "program_status.h"
+#include "i18n.h"
 #include "session.h"
 #include "term.h"
+#include "i18n.h"
 #include "toast.h"
 
 #include <SDL3/SDL.h>
@@ -295,7 +305,8 @@ static void state_blocks(App *app, Session *s, JsonBuf *out)
 /* The palette, copy mode, hints and link hover (IP-103 to IP-105). */
 static const char *const PALETTE_KIND_NAMES[] = {
     "action", "lua", "theme", "shell", "tab", "workspace", "directory",
-    "tab_color", "tab_icon", "layout", "layout_delete", "notification"
+    "tab_color", "tab_icon", "layout", "layout_delete", "notification", "approval",
+    "ledger", "policy", "ssh_host"
 };
 static_assert(sizeof PALETTE_KIND_NAMES / sizeof PALETTE_KIND_NAMES[0] == PALETTE_KIND_COUNT,
               "a name for every palette kind");
@@ -544,6 +555,38 @@ static void state_overlays(App *app, JsonBuf *out)
     jbuf_append_int(out, (int64_t)app->recording.cast.output_bytes);
     jbuf_append(out, "}");
 
+    /* IP-306 */
+    jbuf_append(out, ",\"approvals\":");
+    approvals_ui_state_json(app, out);
+
+    /* IP-301 */
+    a11y_app_state_json(app, out);
+
+    /* IP-307 */
+    policy_ui_state_json(app, out);
+    /* IP-304 */
+    ssh_ui_state_json(app, out);
+
+    /* IP-303 */
+    jbuf_append(out, ",\"plugins\":[");
+    for (int i = 0; i < lua_engine_plugin_count(app->lua); i++) {
+        LuaPluginInfo info;
+        if (!lua_engine_plugin_info(app->lua, i, &info))
+            continue;
+        jbuf_append(out, i ? ",{\"name\":" : "{\"name\":");
+        jbuf_append_cstr(out, info.name);
+        jbuf_append(out, ",\"version\":");
+        jbuf_append_cstr(out, info.version);
+        jbuf_append(out, ",\"state\":");
+        jbuf_append_cstr(out, info.state);
+        jbuf_append(out, ",\"reason\":");
+        jbuf_append_cstr(out, info.reason);
+        jbuf_append(out, ",\"granted\":");
+        jbuf_append_cstr(out, info.granted);
+        jbuf_append(out, "}");
+    }
+    jbuf_append(out, "]");
+
     /* IP-203: newest first, as the inbox lists them. */
     jbuf_append(out, ",\"inbox\":{\"open\":");
     jbuf_append_bool(out, app->palette.open && app->palette_inbox);
@@ -746,6 +789,8 @@ static void state_json(App *app, JsonBuf *out)
     jbuf_append_int(out, app->rows);
     jbuf_append(out, ",\"search_open\":");
     jbuf_append_bool(out, active && active->search.open);
+    jbuf_append(out, ",\"language\":");          /* IP-302 */
+    jbuf_append_cstr(out, i18n_language());
     jbuf_append(out, ",\"panes\":");
     state_panes(app, out);
 

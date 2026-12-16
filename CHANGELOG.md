@@ -6,6 +6,124 @@ comes from `.version` in `build.zig.zon`.
 
 ## Unreleased
 
+### Added
+
+- Remote mux over SSH (IP-304). `termica mux attach --ssh HOST [SESSION]`
+  attaches a window to a mux session on another machine through your
+  OpenSSH client (keys or an agent; nothing new listens on the network),
+  and `termica mux ls --ssh HOST` lists them. **Browse SSH hosts**
+  (`ssh_hosts`) lists the hosts in `~/.ssh/config`: Enter opens an SSH
+  tab, Ctrl+Enter attaches to the host's `default` session. See
+  `docs/multiplexer.md`.
+- Security and privacy dashboard (IP-307). `policy_dashboard` in the
+  palette lists what programs, agents and plugins may do: OSC 52
+  clipboard reads, copy on select, notifications, agent approval, the IPC
+  pipe, recording, project trust and each plugin's grants, with where to
+  change each. `toggle_secure_input` is for typing secrets: while it is on,
+  keystrokes are left out of recordings, Lua key bindings, plugins and
+  IPC `read_screen` cannot see the terminal, and a badge shows it. See
+  `docs/security.md`.
+- Plugins (IP-303). `termica plugin install PATH` (or `--from https://…zip
+  --sha256 HEX`) shows the capabilities a plugin asks for in its
+  `plugin.toml` (terminal read/write, process, clipboard, notifications,
+  filesystem roots, network hosts) and installs it only with `--grant`.
+  `plugins/plugins.lock` pins each plugin's files by SHA-256; an edited
+  plugin, a missing grant or a hand-copied folder does not run. Plugins run
+  in a Lua sandbox where anything not granted fails with an error naming
+  the capability; their palette commands are prefixed with the plugin name
+  and their event handlers run beside `termica.lua`'s own. `list`, `grant`,
+  `revoke`, `enable`, `disable`, `uninstall` and `rollback` manage them,
+  and a running termica reloads after each change. See `docs/plugins.md`.
+- Signed updates and rollback (IP-305). `termica update check` and
+  `termica update apply` fetch a release only when you run them, verify
+  the ECDSA P-256 signature of its `SHA256SUMS` with the key built into
+  termica and the zip's SHA-256 against it, then stage it next to the
+  install folder and swap it in while termica keeps running.
+  `termica update rollback` returns to the previous version (and back);
+  `termica update status` shows both. `--version` picks a release,
+  `--from` reads one from another https URL or a folder. See
+  `docs/updating.md`.
+- Releases carry `SHA256SUMS` and, when the repository has the
+  `TERMICA_UPDATE_SIGNING_KEY` secret, `SHA256SUMS.sig`.
+  `tools/update-signing-key.ps1` makes the key pair and signs locally.
+
+- Screen reader support (IP-301). termica exposes the active pane to UI
+  Automation as a document, so NVDA, Narrator and JAWS can review the
+  visible screen by character, word and line, with the terminal cursor as
+  the caret (the copy-mode cursor and selection in copy mode). New output
+  and the next prompt are announced as they appear, without the line you
+  are typing on; toasts are announced; the command palette, tab menu,
+  copy mode, hints, find bar and approval card announce their focused item.
+- High contrast: `window.high_contrast` (`"auto"` by default) follows the
+  Windows contrast themes with their colours and an opaque window; `true`
+  forces a built-in white-on-black scheme. Reduced motion:
+  `window.reduced_motion` (`"auto"` follows Windows "Animation effects")
+  stops cursor animation and effects, blinking, the status marquee,
+  animated images and the live Liquid Glass backdrop. The palette commands
+  `toggle_high_contrast` and `toggle_reduced_motion` remember the choice.
+  See `docs/accessibility.md`.
+
+- Localization (IP-302). Menus, dialogs, toasts, the command palette, the
+  tab menu, the approval card and queue, the paste review and the close
+  confirmation now appear in your language. English and Spanish are built
+  in. The new `window.language` setting is `"auto"` by default, which
+  follows the Windows display language; set it to a tag such as `"es"`
+  (`"es-MX"` also works). `TERMICA_LANGUAGE` overrides it for one launch.
+- User translations: a gettext `.po` file at
+  `<config>/locales/<language>.po` adds a language or overrides built-in
+  entries. termica drops any entry whose `%` conversions differ from the
+  English text, so a catalog cannot change how a message is formatted.
+  The release zip ships `locales/termica.pot` as a template. See
+  `docs/localization.md`.
+- In Lua, `termica.language()` returns the language and `termica.tr(text)`
+  translates a chrome string. `automation_state` reports `language`.
+
+### Changed
+
+- Configuration errors, command-line output and IPC replies stay in
+  English, as they name config keys and are read by scripts.
+
+## 0.5.3 — 2026-12-15
+
+### Added
+
+- Agent approval queue and run ledger (IP-306). Agents now ask before
+  termica runs a command for them: IPC and MCP `send_text` with a line
+  break and `new_tab` with a command wait on a card in the window, and
+  harness hooks ask through the new `termica ctl approve` (exit 0
+  approved, 1 denied, 2 expired or cancelled, 3 termica unavailable or
+  approvals off) or `termica ctl hook`. Only keys in the window decide:
+  `A` approve, `S` approve this command for the session, `D` deny, `G` go
+  to the pane, `Tab` next; the keys arm 500 ms after the card appears. The
+  card shows the agent, origin and target tab, folder, a risk level with
+  its reasons, and the command with control and bidi characters made
+  visible. `Ctrl+Shift+J` (`approval_queue`) lists pending requests.
+- Run ledger: every request, decision and ungated `send_text` is kept in
+  `agent-ledger.jsonl` in the config folder (rotates at 4 MiB, secrets
+  masked), with the exit code and duration of approved commands where
+  known. `agent_ledger` searches it in the palette (`agent:`, `state:`,
+  `risk:`, `tab:`, `cwd:`) and `export_agent_ledger` saves JSON Lines or
+  CSV.
+- New settings `terminal.agent_approval` (`"ask"`, default, or `"off"`),
+  `terminal.agent_approval_timeout` (default 120 s) and
+  `terminal.agent_ledger` (default `true`).
+- Project files (`.termica.toml`) version 2 accept `[[agents.allow]]`
+  rules that approve an exact command or a simple command prefix from
+  panes in that project. Version 1 files still load.
+- Lua: `window:approval_queue()`, `termica.agent_ledger(query, limit)`,
+  and the `approval-requested` and `approval-decided` events.
+- Approval adapters for Claude Code, Copilot CLI, Codex, Antigravity CLI,
+  OpenCode, Pi and Oh My Pi in `integrations/`, and
+  `tools/approval-demo.ps1`.
+
+### Changed
+
+- **Migration:** with the default `terminal.agent_approval = "ask"`, an
+  agent that types a command into a tab through `termica ctl send-text`,
+  `new-tab` or the MCP tools now waits until you approve it in the window.
+  Set `config.terminal.agent_approval = "off"` to get the 0.5 behaviour
+  back; calls are still recorded in the ledger.
+
 ## 0.5.2 — 2026-12-14
 
 Fixes from the 0.5.0 user verification, and the kit used for it. Command

@@ -44,6 +44,10 @@
 #include "lua_engine.h"
 #include "lua_ui.h"
 #include "toast.h"
+#include "i18n.h"
+#include "update.h"
+#include "plugin_cli.h"
+#include "ssh_mux.h"
 #include "ui_internal.h"
 #include "console.h"
 #include "embed.h"
@@ -51,6 +55,7 @@
 #include "font_lookup.h"
 #include "input.h"
 #include "palette_ui.h"
+#include "approvals_ui.h"
 #include "pathlink_open.h"
 #include "image.h"
 #include "lua_engine.h"
@@ -227,7 +232,7 @@ void app_set_font_size(App *app, float point_size)
 
     if (!open_grid_font(app, &app->settings, &next, point_size,
                         app->display_scale)) {
-        toast_show(TOAST_ERROR, "Could not load font at requested size");
+        toast_show(TOAST_ERROR, TR("Could not load font at requested size"));
         return;
     }
     glyphs_close(&app->glyphs);
@@ -236,7 +241,7 @@ void app_set_font_size(App *app, float point_size)
     app->current_point_size = point_size;
     {
         char msg[48];
-        snprintf(msg, sizeof msg, "Font size: %.0f pt", (double)point_size);
+        snprintf(msg, sizeof msg, TR("Font size: %.0f pt"), (double)point_size);
         toast_show(TOAST_INFO, msg);
     }
     fit_grid(app);
@@ -346,6 +351,8 @@ bool app_set_session_user_var(App *app, Session *s, const char *key, const char 
 static void release_pane(Pane *pane, void *ctx)
 {
     (void)ctx;
+    /* IP-306: whatever closed it, its pending requests are cancelled. */
+    approvals_ui_pane_released(pane->id);
     if (!pane->session)
         return;
     session_free(pane->session);
@@ -430,6 +437,7 @@ static void focus_changed(App *app)
     refresh_git_for_active(app);
     project_ui_workspace_changed(app);
     lua_engine_emit_pane_focus_changed(app->lua, app, s);
+    approvals_ui_focus_changed(app);
 }
 
 static void send_mux_layout(App *app);
@@ -500,7 +508,7 @@ bool app_new_tab_ex(App *app, const SessionSpawnOptions *opts, bool activate,
     }
     if (!ws || ws->tab_count >= LAYOUT_MAX_TABS ||
         app->layout.pane_count >= LAYOUT_MAX_PANES) {
-        toast_show(TOAST_WARNING, "Maximum number of panes or tabs reached");
+        toast_show(TOAST_WARNING, TR("Maximum number of panes or tabs reached"));
         return false;
     }
     Session *s = create_session(app, 80, 24);
@@ -594,7 +602,7 @@ static void sync_ipc(App *app)
     app->ipc = ipc_start(app->settings.ipc_path[0] ? app->settings.ipc_path : NULL,
                          err, sizeof err);
     if (!app->ipc)
-        toast_show(TOAST_WARNING, err[0] ? err : "Could not start local IPC server");
+        toast_show(TOAST_WARNING, err[0] ? err : TR("Could not start local IPC server"));
 }
 
 static int SDLCALL stop_zen_poller(void *poll)
@@ -633,7 +641,7 @@ static void sync_copilot_poll(App *app)
     copilot_poll_stop(app->copilot_poll);
     app->copilot_poll = copilot_poll_start(host, interval);
     if (!app->copilot_poll)
-        toast_show(TOAST_WARNING, "Could not start Copilot usage poller");
+        toast_show(TOAST_WARNING, TR("Could not start Copilot usage poller"));
 }
 
 static const char *pane_cwd(const Pane *pane, void *ctx)
@@ -1000,7 +1008,7 @@ bool app_reopen_closed_tab(App *app)
        ? layout->workspaces[workspace] : NULL;
     if (!ws || ws->tab_count >= LAYOUT_MAX_TABS ||
         layout->pane_count + closed->pane_count > LAYOUT_MAX_PANES) {
-        toast_show(TOAST_WARNING, "Maximum number of panes or tabs reached");
+        toast_show(TOAST_WARNING, TR("Maximum number of panes or tabs reached"));
         closed_tabs_put_back(&app->closed_tabs, closed);
         return false;
     }
@@ -1065,7 +1073,7 @@ bool app_reopen_closed_tab(App *app)
         spawn_session(app, members[i], &opts);
     }
     if (!complete)
-        toast_show(TOAST_WARNING, "Reopened the tab with fewer panes");
+        toast_show(TOAST_WARNING, TR("Reopened the tab with fewer panes"));
     closed_tab_free(closed);
     return true;
 }
@@ -1211,27 +1219,27 @@ void app_pane_action(App *app, KeyAction action)
         break;
     case KEY_ACTION_SESSION_SAVE:
         if (session_store_save(layout, NULL, app->session_name))
-            toast_show(TOAST_INFO, "Session layout saved");
+            toast_show(TOAST_INFO, TR("Session layout saved"));
         else
-            toast_show(TOAST_ERROR, "Could not save session layout");
+            toast_show(TOAST_ERROR, TR("Could not save session layout"));
         break;
     case KEY_ACTION_SESSION_RESTORE: {
         if (app->mux) {
-            toast_show(TOAST_INFO, "Detach instead of replacing a live mux session");
+            toast_show(TOAST_INFO, TR("Detach instead of replacing a live mux session"));
             return;
         }
         const SDL_MessageBoxButtonData buttons[] = {
-            { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel" },
-            { 0, 1, "Restore" }
+            { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, TR("Cancel") },
+            { 0, 1, TR("Restore") }
         };
         const SDL_MessageBoxData box = {
-            SDL_MESSAGEBOX_WARNING, app->window, "Restore session?",
-            "Restoring replaces the current layout and starts new shells.",
+            SDL_MESSAGEBOX_WARNING, app->window, TR("Restore session?"),
+            TR("Restoring replaces the current layout and starts new shells."),
             SDL_arraysize(buttons), buttons, NULL
         };
         int choice = 0;
         if (SDL_ShowMessageBox(&box, &choice) && choice == 1 && !app_restore_session(app, app->session_name))
-            toast_show(TOAST_ERROR, "Could not restore saved session");
+            toast_show(TOAST_ERROR, TR("Could not restore saved session"));
         break;
     }
     default:
@@ -1305,13 +1313,15 @@ static void follow_system_appearance(App *app)
     if (light == app->appearance_light)
         return;
     app->appearance_light = light;
-    if (!app->settings.theme_follow_system)
+    /* IP-301: high contrast owns the colours (and clears follow-system). */
+    if (!app->settings.theme_follow_system || app->a11y.high_contrast)
         return;
     name = settings_appearance_theme(&app->settings, light);
     if (app_preview_theme(app, name, error, sizeof error)) {
         char message[192];
-        snprintf(message, sizeof message, "Theme: %s (Windows %s mode)", name,
-                 light ? "light" : "dark");
+        snprintf(message, sizeof message,
+                 light ? TR("Theme: %s (Windows light mode)") : TR("Theme: %s (Windows dark mode)"),
+                 name);
         toast_show(TOAST_INFO, message);
     } else if (error[0]) {
         toast_show(TOAST_ERROR, error);
@@ -1353,7 +1363,7 @@ void app_cycle_theme(App *app, int delta)
         char msg[192];
         const char *label = list[next_idx].name[0]
             ? list[next_idx].name : list[next_idx].id;
-        snprintf(msg, sizeof msg, "Theme: %s", label);
+        snprintf(msg, sizeof msg, TR("Theme: %s"), label);
         toast_show(TOAST_INFO, msg);
     } else if (err[0]) {
         toast_show(TOAST_ERROR, err);
@@ -1397,18 +1407,18 @@ static bool apply_mux_event(App *app, const MuxEvent *event)
             /* Dropped before the first state: most likely a daemon from
              * another termica version (the protocol changed in IP-202). */
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "termica",
-                "Could not attach to the mux session.\n\n"
-                "If it was started by a different version of termica, stop it with\n"
-                "    termica mux kill <name>\n"
-                "and attach again. Its shells end when it stops.", app->window);
+                TR("Could not attach to the mux session.\n\n"
+                   "If it was started by a different version of termica, stop it with\n"
+                   "    termica mux kill <name>\n"
+                   "and attach again. Its shells end when it stops."), app->window);
         } else if (app->mux_ready && app_tab_count(app) > 0) {
             /* The daemon went away under a working window (for example
              * 	ermica mux kill): say so instead of vanishing. */
-            static const char *const buttons[] = { "Close" };
+            const char *const buttons[] = { TR("Close") };
             char message[256];
             snprintf(message, sizeof message,
-                     "The mux session '%s' ended, so its shells have closed.\n\n"
-                     "This window will close.", app->mux_name[0] ? app->mux_name : "?");
+                     TR("The mux session '%s' ended, so its shells have closed.\n\n"
+                        "This window will close."), app->mux_name[0] ? app->mux_name : "?");
             fprintf(stderr, "Mux session '%s' ended\n", app->mux_name);
             app_ask(app, "termica", message, buttons, 1);
         }
@@ -1418,8 +1428,8 @@ static bool apply_mux_event(App *app, const MuxEvent *event)
         uint8_t controller;
         if (mux_read_u32(&r, &version) && version != MUX_PROTO_VERSION)
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "termica",
-                "This mux session was started by a different version of termica.\n\n"
-                "Stop it with\n    termica mux kill <name>\nand attach again.", app->window);
+                TR("This mux session was started by a different version of termica.\n\n"
+                   "Stop it with\n    termica mux kill <name>\nand attach again."), app->window);
         r.pos = 0;
         if (!mux_read_u32(&r, &version) || version != MUX_PROTO_VERSION ||
             !mux_read_str(&r, NULL, 0) || !mux_read_u8(&r, &controller) ||
@@ -1428,7 +1438,7 @@ static bool apply_mux_event(App *app, const MuxEvent *event)
         app->mux_controller = controller != 0;
         if (app->mux_ready)
             app_refit_layout(app);
-        toast_show(TOAST_INFO, controller ? "Mux: you control this session" : "Mux: observing session");
+        toast_show(TOAST_INFO, controller ? TR("Mux: you control this session") : TR("Mux: observing session"));
         return true;
     }
     case MUX_MSG_ERROR: {
@@ -1557,7 +1567,9 @@ static int run_mux_cli(const char *exe, const char *command, const char *name)
         fprintf(stderr, "Could not start mux session '%s'\n", name);
         return 1;
     }
-    fprintf(stderr, "Usage: termica mux {start|serve|attach|ls|kill} [name]\n");
+    fprintf(stderr, "Usage: termica mux {start|serve|attach|ls|kill} [name]\n"
+                    "       termica mux attach --ssh HOST [name] [--remote-termica PATH]\n"
+                    "       termica mux ls --ssh HOST [--remote-termica PATH]\n");
     return 1;
 }
 
@@ -1690,7 +1702,7 @@ void app_toggle_zen_mode(App *app)
     if (!window_set_decoration(window, decoration, title)) {
         if (enter && maximized)
             SDL_MaximizeWindow(window);
-        toast_show(TOAST_WARNING, "Unable to change Zen mode decoration");
+        toast_show(TOAST_WARNING, TR("Unable to change Zen mode decoration"));
         app->needs_redraw = true;
         return;
     }
@@ -1898,7 +1910,7 @@ static bool compose_effective_bar(App *app, bool top_bar, bool *out_changed,
 static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                          const char *font_override, bool size_override)
 {
-    char error[256] = "Configuration reload failed";
+    char error[256] = "";
     unsigned reload_bar_fonts = 0;
     bool refit = false;
 
@@ -1907,7 +1919,7 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
         LuaEngine *next_lua = nullptr;
 
         if (!settings_evaluate_lua(&next_base, &next_lua, error, sizeof error)) {
-            toast_show(TOAST_ERROR, error);
+            toast_show(TOAST_ERROR, error[0] ? error : TR("Configuration reload failed"));
         } else {
             UiOverrides next_ov = app->ui_overrides;
             bool ov_changed = ui_overrides_reconcile(&next_ov,
@@ -1922,6 +1934,7 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
             bool font_ok = true;
 
             ui_overrides_apply(&next_ov, &next);
+            a11y_app_apply(app, &next);   /* IP-301 */
             diff = settings_diff(&old, &next);
             next_size = size_override ? app->base_point_size : next.point_size;
             SDL_strlcpy(old_path, app->font_path, sizeof old_path);
@@ -1944,11 +1957,13 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
             if (!font_ok) {
                 lua_engine_destroy(next_lua);
                 SDL_strlcpy(app->font_path, old_path, sizeof app->font_path);
-                toast_show(TOAST_ERROR, "Configuration reload: unable to open font");
+                toast_show(TOAST_ERROR, TR("Configuration reload: unable to open font"));
             } else {
                 int i;
                 bool warned = false;
 
+                if (strcmp(app->settings.language, next.language) != 0)
+                    i18n_set_language(next.language);   /* IP-302 */
                 app->settings = next;
                 app->lua_base_settings = next_base;
                 app->ui_overrides = next_ov;
@@ -1993,6 +2008,11 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                     sync_ipc(app);
                     sync_copilot_poll(app);
                 }
+                if (diff & SETTINGS_DIFF_CURSOR) {
+                    if (next.cursor_fx != old.cursor_fx)
+                        render_invalidate(app);
+                    app->needs_redraw = true;
+                }
                 if (diff & SETTINGS_DIFF_WINDOW) {
                     WindowDecoration decoration = (WindowDecoration)next.decoration;
                     if (app->zen_mode && decoration == WINDOW_DECORATION_NATIVE)
@@ -2001,7 +2021,7 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                                      decoration != WINDOW_DECORATION_NATIVE;
                     if ((decoration != app->decoration || title_bar != app->title_bar) &&
                         !window_set_decoration(app->window, decoration, title_bar)) {
-                        toast_show(TOAST_WARNING, "Configuration reload: unable to change window frame");
+                        toast_show(TOAST_WARNING, TR("Configuration reload: unable to change window frame"));
                         warned = true;
                     } else {
                         app->decoration = decoration;
@@ -2055,8 +2075,9 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                         refit = true;
                     }
                 }
-                if (!warned)
-                    toast_show(TOAST_INFO, "Configuration reloaded");
+                if (!warned && !app->a11y.quiet_reload)
+                    toast_show(TOAST_INFO, TR("Configuration reloaded"));
+                app->a11y.quiet_reload = false;
                 lua_engine_emit_simple_event(app->lua, app,
                                              LUA_HOOK_CONFIG_RELOADED);
                 app->needs_redraw = true;
@@ -2070,7 +2091,7 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                               error, sizeof error) ||
             !compose_effective_bar(app, false, &eff_changed,
                                    error, sizeof error))
-            toast_show(TOAST_ERROR, error);
+            toast_show(TOAST_ERROR, error[0] ? error : TR("Configuration reload failed"));
         else if (base_changed || eff_changed) {
             chrome_bar_images_invalidate(&app->statusbar_runtime);
             reload_bar_fonts |= CONFIG_WATCH_STATUSBAR;
@@ -2085,7 +2106,7 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                             error, sizeof error) ||
             !compose_effective_bar(app, true, &eff_changed,
                                    error, sizeof error))
-            toast_show(TOAST_ERROR, error);
+            toast_show(TOAST_ERROR, error[0] ? error : TR("Configuration reload failed"));
         else if (base_changed || eff_changed) {
             chrome_bar_images_invalidate(&app->top_bar_runtime);
             reload_bar_fonts |= CONFIG_WATCH_TOP_BAR;
@@ -2143,8 +2164,10 @@ static void dispatch_event(App *app, const SDL_Event *event)
         break;
     case SDL_EVENT_USER:
         if (event->user.code == APP_EVENT_BLINK) {
-            app->cursor_lit = !app->cursor_lit;
-            if (app->cursor_blinks)
+            /* IP-301: with reduced motion the cursor stays lit. */
+            app->cursor_lit = app->a11y.reduced_motion || !app->cursor_lit;
+            if (app->cursor_blinks &&
+                !(app->settings.cursor_fx && app->settings.cursor_smooth_blink))
                 app->needs_redraw = true;
         } else if (event->user.code == APP_EVENT_AUTOSCROLL) {
             input_autoscroll_tick(app);
@@ -2169,6 +2192,8 @@ static void dispatch_event(App *app, const SDL_Event *event)
             app->needs_redraw = true;
         } else if (event->user.code == APP_EVENT_IPC) {
             ipc_pump(app->ipc, app);
+        } else if (event->user.code == APP_EVENT_APPROVALS) {
+            approvals_ui_tick(app);
         } else if (event->user.code == APP_EVENT_GLASS) {
             if (glass_tick(&app->glass, app->window,
                            app->backdrop != WINDOW_BACKDROP_PANEL,
@@ -2184,9 +2209,11 @@ static void dispatch_event(App *app, const SDL_Event *event)
         }
         break;
     case SDL_EVENT_KEY_DOWN:
+        a11y_app_key(app);
         input_handle_key_down(app, &event->key);
         break;
     case SDL_EVENT_TEXT_INPUT:
+        a11y_app_key(app);
         input_handle_text_input(app, &event->text);
         break;
     case SDL_EVENT_TEXT_EDITING:
@@ -2269,6 +2296,7 @@ static void dispatch_event(App *app, const SDL_Event *event)
         chrome_statusbar_images_invalidate(app);
         render_free(app);
         lua_render_invalidate_textures(app->lua_render);
+        cursor_fx_invalidate_textures(&app->cursor_fx);
         glyphs_reset(&app->glyphs);
         glyphs_reset(&app->statusbar_glyphs);
         glyphs_reset(&app->top_bar_glyphs);
@@ -2303,15 +2331,15 @@ static void dispatch_event(App *app, const SDL_Event *event)
  * runs only after the terminal's parser has returned to the main loop. */
 static bool notification_allowed(App *app, const TermNotification *item)
 {
-    static const SDL_MessageBoxButtonData buttons[] = {
+    const SDL_MessageBoxButtonData buttons[] = {
         { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT |
-          SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Deny" },
-        { 0, 0, "Allow" }
+          SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, TR("Deny") },
+        { 0, 0, TR("Allow") }
     };
     char detail[512];
     int pressed = 1;
     const SDL_MessageBoxData box = {
-        SDL_MESSAGEBOX_WARNING, app->window, "Allow notification?", detail,
+        SDL_MESSAGEBOX_WARNING, app->window, TR("Allow notification?"), detail,
         SDL_arraysize(buttons), buttons, NULL
     };
 
@@ -2319,7 +2347,7 @@ static bool notification_allowed(App *app, const TermNotification *item)
         return false;
     if (app->settings.notifications == SETTINGS_OSC52_ALLOW)
         return true;
-    snprintf(detail, sizeof detail, "A program requests a notification:\n%.400s",
+    snprintf(detail, sizeof detail, TR("A program requests a notification:\n%.400s"),
              item->title[0] ? item->title : item->body);
     return SDL_ShowMessageBox(&box, &pressed) && pressed == 0;
 }
@@ -2361,6 +2389,12 @@ static void update_attention(App *app, Pane *pane, uint8_t reasons,
         if (chrome_tab_strip_visible(app))
             app->needs_redraw = true;
     }
+}
+
+void app_raise_attention(App *app, Pane *pane, uint8_t reasons)
+{
+    if (pane && pane->session)
+        update_attention(app, pane, reasons, app_window_focused(app));
 }
 
 uint8_t app_tab_attention(const App *app, int index)
@@ -2573,11 +2607,11 @@ static bool program_status_summary(const Session *s, char *out, size_t cap)
     r = &ps->records[top];
     app_name = program_status_app(ps, top);
     text = r->message[0] ? r->message : r->title[0] ? r->title
-         : r->state == PROGRAM_STATUS_ERROR ? "failed"
-         : r->kind == PROGRAM_STATUS_KIND_PERMISSION ? "needs your approval"
-         : r->kind == PROGRAM_STATUS_KIND_QUESTION ? "has a question"
-         : r->kind == PROGRAM_STATUS_KIND_AUTH ? "needs you to sign in"
-         : "needs you";
+         : r->state == PROGRAM_STATUS_ERROR ? TR("failed")
+         : r->kind == PROGRAM_STATUS_KIND_PERMISSION ? TR("needs your approval")
+         : r->kind == PROGRAM_STATUS_KIND_QUESTION ? TR("has a question")
+         : r->kind == PROGRAM_STATUS_KIND_AUTH ? TR("needs you to sign in")
+         : TR("needs you");
     snprintf(out, cap, "%s%s%s", app_name, app_name[0] ? ": " : "", text);
     return true;
 }
@@ -2602,10 +2636,10 @@ static void notify_program_status(App *app, Pane *pane)
         return;
     s->status_notified_ms = now;
 
-    snprintf(title, sizeof title, "termica \xC2\xB7 Tab %d", session_tab_number(app, s));
+    snprintf(title, sizeof title, TR("termica \xC2\xB7 Tab %d"), session_tab_number(app, s));
     program_status_summary(s, body, sizeof body);
     if (!app_notify_desktop(app, pane->id, title, body))
-        toast_show(TOAST_WARNING, "The desktop could not display the notification");
+        toast_show(TOAST_WARNING, TR("The desktop could not display the notification"));
 }
 
 /* IP-108: a background pane became blocked while the window is focused. The
@@ -2625,10 +2659,10 @@ static void route_program_status(App *app, Session *s)
     s->status_routed_ms = now;
     if (keys_chord_for_action(&app->settings.keys, KEY_ACTION_NEXT_ATTENTION,
                               chord, sizeof chord))
-        snprintf(message, sizeof message, "Tab %d \xC2\xB7 %s \xE2\x80\x94 %s",
+        snprintf(message, sizeof message, TR("Tab %d \xC2\xB7 %s \xE2\x80\x94 %s"),
                  session_tab_number(app, s), summary, chord);
     else
-        snprintf(message, sizeof message, "Tab %d \xC2\xB7 %s",
+        snprintf(message, sizeof message, TR("Tab %d \xC2\xB7 %s"),
                  session_tab_number(app, s), summary);
     toast_show(TOAST_WARNING, message);
 }
@@ -2661,6 +2695,11 @@ bool app_take_program_status(App *app, Pane *pane, uint32_t pane_id,
                 summary[0] = '\0';
             inbox_ui_record(app, pane, blocked ? INBOX_BLOCKED : INBOX_FAILED,
                             blocked ? "Blocked" : "Failed", summary, watched);
+            /* IP-306: a program that waits in its pane goes in the ledger. */
+            int top = program_status_top(ps);
+            if (blocked && top >= 0)
+                approvals_ui_observed(app, pane, program_status_app(ps, top),
+                                      ps->records[top].message);
         }
         if (raised & PROGRAM_STATUS_RAISED(PROGRAM_STATUS_BLOCKED))
             *reasons |= ATTENTION_BLOCKED;
@@ -2730,7 +2769,7 @@ static bool sync_session_and_git(App *app)
                 bool allowed = (!app->mux || app->mux_controller) && notification_allowed(app, &notification);
                 if (allowed && !app_notify_desktop(app, ids[i], notification.title,
                                                    notification.body))
-                    toast_show(TOAST_WARNING, "The desktop could not display the notification");
+                    toast_show(TOAST_WARNING, TR("The desktop could not display the notification"));
             }
         }
         {
@@ -2775,6 +2814,9 @@ static bool sync_session_and_git(App *app)
             }
             app->needs_redraw = true;
         }
+        /* IP-306: a command termica typed for an agent gets its block. */
+        if (layout_find_pane(&app->layout, ids[i]))
+            approvals_ui_pane_output(app, layout_find_pane(&app->layout, ids[i]));
         if (s->term.bell_rang) {
             if (s != active_before) {
                 /* Consumed now: flashing later, when the pane is next
@@ -2935,11 +2977,31 @@ int main(int argc, char **argv)
         return theme_cli_main(argc, argv);
     if (argc > 1 && strcmp(argv[1], "doctor") == 0)
         return doctor_cli_main(argc, argv);
+    if (argc > 1 && strcmp(argv[1], "update") == 0)   /* IP-305 */
+        return update_cli_main(argc, argv);
+    if (argc > 1 && strcmp(argv[1], "plugin") == 0)   /* IP-303 */
+        return plugin_cli_main(argc, argv);
     if (argc > 1 && strcmp(argv[1], "mux") == 0) {
         const char *command = argc > 2 ? argv[2] : "";
         const char *name = argc > 3 ? argv[3] : "default";
+        bool over_ssh = false;                       /* IP-304 */
+        for (int i = 3; i < argc; i++)
+            over_ssh |= strcmp(argv[i], "--ssh") == 0;
+        if (strcmp(command, "proxy") == 0)
+            return ssh_mux_proxy_main(name);
+        if (strcmp(command, "relay") == 0)
+            return ssh_mux_relay_main(argc, argv);
+        if (over_ssh && strcmp(command, "ls") == 0)
+            return ssh_mux_ls(argv[0], argc, argv);
         if (strcmp(command, "attach") != 0)
             return run_mux_cli(argv[0], command, name);
+        if (over_ssh) {
+            static char relay_name[64];
+            int rc = ssh_mux_attach_prepare(argv[0], argc, argv, relay_name, sizeof relay_name);
+            if (rc)
+                return rc;
+            name = relay_name;
+        }
         attach_name = name;
     }
 
@@ -2956,6 +3018,7 @@ int main(int argc, char **argv)
     app.layout_ready = true;
     app.running = true;
     app.cursor_lit = true;
+    cursor_fx_init(&app.cursor_fx);
     app.last_time_second = -1;
     /* Read before the config: a light/dark theme pair is resolved while it
      * is parsed, and this is what later appearance changes compare to. */
@@ -2966,6 +3029,9 @@ int main(int argc, char **argv)
     ui_overrides_load(&app.ui_overrides);
     app.settings = app.lua_base_settings;
     ui_overrides_apply(&app.ui_overrides, &app.settings);
+    a11y_app_apply(&app, &app.settings);   /* IP-301 */
+    /* IP-302: before any chrome string, dialog or toast. */
+    i18n_set_language(app.settings.language);
     statusbar_load(&app.base_statusbar);
     top_bar_load(&app.base_top_bar);
     (void)compose_effective_bar(&app, false, nullptr, nullptr, 0);
@@ -3114,6 +3180,8 @@ int main(int argc, char **argv)
         statusbar_busy_frames(app.busy_frames, STATUSBAR_MAX_FRAMES);
     sync_cava(&app);
     app.resource_startup_directory = SDL_GetCurrentDirectory();
+    approvals_ui_init(&app);
+    a11y_app_init(&app);
     sync_ipc(&app);
     sync_copilot_poll(&app);
 
@@ -3132,7 +3200,7 @@ int main(int argc, char **argv)
                                      error, sizeof error);
         if (!app.mux && auto_attach) {
             fprintf(stderr, "%s\n", error);
-            toast_show(TOAST_WARNING, "Could not attach to the mux session; opened a new window");
+            toast_show(TOAST_WARNING, TR("Could not attach to the mux session; opened a new window"));
             attach_name = NULL;
         } else if (!app.mux) {
             fprintf(stderr, "%s\n", error);
@@ -3156,7 +3224,7 @@ int main(int argc, char **argv)
     chrome_statusbar_tick(&app);
     watch = config_watch_start();
     if (!watch)
-        toast_show(TOAST_WARNING, "Configuration watcher could not start");
+        toast_show(TOAST_WARNING, TR("Configuration watcher could not start"));
     else
         sync_watch_extra_paths(watch, &app);
     if (startup_lua_err[0])
@@ -3219,6 +3287,7 @@ int main(int argc, char **argv)
         }
         if (toast_tick())
             app.needs_redraw = true;
+        a11y_app_tick(&app);
         if (lua_engine_statusbar_is_dirty(app.lua) &&
             lua_engine_tick_statusbar(app.lua, &app,
                                       &app.statusbar, !app.zen_mode && app.settings.statusbar,
@@ -3238,6 +3307,19 @@ int main(int argc, char **argv)
                 ? (int)(app.config_debounce_until_ms - now) : 1;
             if (wait_ms < 1)
                 wait_ms = 1;
+        }
+        if (app.settings.cursor_fx && app.cursor_wake_ms > 0) {
+            uint64_t now = SDL_GetTicks();
+            if (now >= app.cursor_wake_ms) {
+                app.cursor_wake_ms = 0;
+                app.needs_redraw = true;
+            } else {
+                int wake_wait = (int)(app.cursor_wake_ms - now);
+                if (wake_wait < 1)
+                    wake_wait = 1;
+                if (wait_ms < 0 || wake_wait < wait_ms)
+                    wait_ms = wake_wait;
+            }
         }
         if (app.running && app.needs_redraw) {
             uint64_t now = SDL_GetTicks();
@@ -3287,6 +3369,16 @@ int main(int argc, char **argv)
                 if ((app.needs_redraw || ui_layout_needs_frame(app.ui_layout)) &&
                     (wait_ms < 0 || min_frame_ms < (uint64_t)wait_ms))
                     wait_ms = (int)min_frame_ms;
+                if (!app.needs_redraw && app.settings.cursor_fx &&
+                    app.cursor_wake_ms > 0) {
+                    uint64_t next_now = SDL_GetTicks();
+                    int wake_wait = app.cursor_wake_ms > next_now
+                        ? (int)(app.cursor_wake_ms - next_now) : 1;
+                    if (wake_wait < 1)
+                        wake_wait = 1;
+                    if (wait_ms < 0 || wake_wait < wait_ms)
+                        wait_ms = wake_wait;
+                }
 
                 /* Arm one redraw for the next animation frame, if any. */
                 if (app.image_timer) {
@@ -3328,6 +3420,9 @@ cleanup:
     config_watch_stop(watch);
     ipc_stop(app.ipc);
     app.ipc = NULL;
+    /* Pending requests are cancelled and the ledger written out. */
+    approvals_ui_shutdown(&app);
+    a11y_app_shutdown(&app);
     mux_client_detach(app.mux);
     app.mux = NULL;
     copilot_poll_stop(app.copilot_poll);
@@ -3368,6 +3463,7 @@ cleanup:
     drop_reset(&app.drop);
     chrome_statusbar_images_invalidate(&app);
     render_free(&app);
+    cursor_fx_free(&app.cursor_fx);
     images_free(&app.images);
     glass_free(&app.glass);
     panel_free(&app.panel);

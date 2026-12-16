@@ -1,5 +1,5 @@
 {
-  "_comment": "Merge into ~/.claude/settings.json (replace <TERMICA_REPO> with your local path; on Unix use sh <TERMICA_REPO>/integrations/lib/termica-agent.sh)",
+  "_comment": "Merge into ~/.claude/settings.json (replace <TERMICA_REPO> with your local path; on Unix use sh <TERMICA_REPO>/integrations/lib/termica-agent.sh). The Bash|PowerShell entries ask Termica's approval queue before a shell command runs (IP-306); with Termica closed or approvals off they print nothing and Claude Code's own permission flow applies.",
   "hooks": {
     "UserPromptSubmit": [
       {
@@ -13,6 +13,16 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 approve claude pre",
+            "timeout": 600
+          }
+        ]
+      },
+      {
         "matcher": "*",
         "hooks": [
           {
@@ -24,11 +34,31 @@
     ],
     "PostToolUse": [
       {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 approve claude post"
+          }
+        ]
+      },
+      {
         "matcher": "*",
         "hooks": [
           {
             "type": "command",
             "command": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 state claude thinking"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pwsh -NoProfile -File <TERMICA_REPO>/integrations/lib/termica-agent.ps1 approve claude post-failure"
           }
         ]
       }

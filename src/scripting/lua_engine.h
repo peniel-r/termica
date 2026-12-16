@@ -30,6 +30,8 @@ enum LuaHookKind : uint8_t {
     LUA_HOOK_PANE_CWD_CHANGED,
     LUA_HOOK_PROGRAM_STATUS_CHANGED,
     LUA_HOOK_COMMAND_FINISHED,
+    LUA_HOOK_APPROVAL_REQUESTED,   /* IP-306 */
+    LUA_HOOK_APPROVAL_DECIDED,
     LUA_HOOK_COUNT
 };
 
@@ -76,6 +78,23 @@ int lua_engine_watched_paths(const LuaEngine *engine,
 
 /* Return and clear the deferred reload flag requested by Lua code. */
 bool lua_engine_take_reload_request(LuaEngine *engine);
+
+/* IP-303: loads the plugins in <config_dir>/plugins that plugins.lock lets
+ * run, each in its own sandbox, after termica.lua. Shows one toast when
+ * some did not load. */
+void lua_engine_load_plugins(LuaEngine *engine);
+
+typedef struct LuaPluginInfo {
+    const char *name;
+    const char *version;
+    const char *state;       /* loaded, disabled, blocked, failed */
+    const char *reason;      /* why it did not load, or "" */
+    const char *granted;     /* comma-separated grants, or "" */
+} LuaPluginInfo;
+
+int  lua_engine_plugin_count(const LuaEngine *engine);
+bool lua_engine_plugin_info(const LuaEngine *engine, int index, LuaPluginInfo *out);
+int  lua_engine_plugin_selftest(void);
 
 /* Invoke a Lua keybinding callback (registry ref from KeyBinding.lua_ref)
  * with (window, pane) proxies under the hook execution budget. */
@@ -129,6 +148,11 @@ void lua_engine_emit_pane_focus_changed(LuaEngine *engine, App *app,
 /* IP-102: invoke `command-finished` with (window, pane, block). */
 void lua_engine_emit_command_finished(LuaEngine *engine, App *app, Session *session,
                                       const Block *block);
+/* IP-306: `approval-requested` (decided false) or `approval-decided` with
+ * (window, request). */
+struct ApprovalRequest;
+void lua_engine_emit_approval(LuaEngine *engine, App *app, bool decided,
+                              const struct ApprovalRequest *request);
 
 /* Invoke `pane-cwd-changed` hook with (window, pane, cwd). */
 /* IP-101: once per pane per output batch when its OSC 7501 records changed;

@@ -4,6 +4,7 @@
  * Strict C23.
  */
 #include "tab_style.h"
+#include "i18n.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -11,16 +12,17 @@
 
 static const struct {
     const char *name;
+    const char *label;   /* shown in the palette; a catalog entry (IP-302) */
     TabRgb      rgb;
 } COLORS[TAB_COLOR_COUNT] = {
-    { "red",    { 247, 118, 142 } },
-    { "orange", { 255, 158, 100 } },
-    { "yellow", { 224, 175, 104 } },
-    { "green",  { 158, 206, 106 } },
-    { "teal",   { 115, 218, 202 } },
-    { "blue",   { 122, 162, 247 } },
-    { "purple", { 187, 154, 247 } },
-    { "pink",   { 245, 163, 199 } },
+    { "red",    N_("Red"),    { 247, 118, 142 } },
+    { "orange", N_("Orange"), { 255, 158, 100 } },
+    { "yellow", N_("Yellow"), { 224, 175, 104 } },
+    { "green",  N_("Green"),  { 158, 206, 106 } },
+    { "teal",   N_("Teal"),   { 115, 218, 202 } },
+    { "blue",   N_("Blue"),   { 122, 162, 247 } },
+    { "purple", N_("Purple"), { 187, 154, 247 } },
+    { "pink",   N_("Pink"),   { 245, 163, 199 } },
 };
 
 /* Font Awesome glyphs from the bundled Symbols Nerd Font. */
@@ -64,6 +66,15 @@ const char *tab_color_name(int index)
     if (index < 1 || index > TAB_COLOR_COUNT)
         return nullptr;
     return COLORS[index - 1].name;
+}
+
+const char *tab_color_label(int index)
+{
+    if (index == 0)
+        return N_("None");
+    if (index < 1 || index > TAB_COLOR_COUNT)
+        return nullptr;
+    return COLORS[index - 1].label;
 }
 
 bool tab_color_rgb(int index, TabRgb *out)

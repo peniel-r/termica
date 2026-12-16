@@ -4,6 +4,15 @@
 #   pwsh -NoProfile -File integrations/lib/termica-agent.ps1 state claude thinking "edit main.c"
 #   pwsh -NoProfile -File integrations/lib/termica-agent.ps1 notify "Claude" "Approval needed" warning
 #   pwsh -NoProfile -File integrations/lib/termica-agent.ps1 clear
+#   pwsh -NoProfile -File integrations/lib/termica-agent.ps1 approve claude pre [timeout_s]
+#
+# `approve <harness> <pre|post|post-failure> [timeout_s]` (IP-306) passes the
+# harness's hook payload on stdin to `termica ctl hook`, which asks the user in
+# Termica's approval queue and prints the decision in the harness's format.
+# Harnesses: claude, codex, copilot, antigravity. When Termica is not
+# running, approvals are off or nobody answers in time, it prints nothing
+# and the harness's own permission flow applies. It never prints an allow
+# the user or a project rule did not give.
 
 param(
     [Parameter(Position = 0)] [string]$Action,
@@ -82,8 +91,25 @@ function Set-TermicaAgentState {
     }
 }
 
+function Invoke-TermicaApprovalHook {
+    param([string]$Harness, [string]$Phase = "pre", [string]$Timeout = "")
+    $payload = [Console]::In.ReadToEnd()
+    if (-not (Get-Command termica -ErrorAction SilentlyContinue)) { return }
+    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $cmdArgs = @("ctl", "hook", $Harness, $Phase)
+    if ($Timeout) { $cmdArgs += @("--timeout", $Timeout) }
+    try {
+        $out = $payload | & termica @cmdArgs 2>$null
+        if ($out) { [Console]::Out.Write(($out -join "`n") + "`n") }
+    } catch {
+        # Any failure leaves the harness's own permission flow in place.
+    }
+}
+
 if ($Action) {
     switch ($Action) {
+        "approve"  { Invoke-TermicaApprovalHook -Harness $Arg1 -Phase $(if ($Arg2) { $Arg2 } else { "pre" }) -Timeout $Arg3; exit 0 }
         "state"    { Set-TermicaAgentState -Agent $Arg1 -State $Arg2 -Task $Arg3 -Model $Arg4 }
         "notify"   { Send-TermicaNotification -Title $Arg1 -Body $Arg2 -Level $(if ($Arg3) { $Arg3 } else { "info" }) }
         "progress" { Set-TermicaProgress -State $Arg1 -Percent $(if ($Arg2) { [int]$Arg2 } else { -1 }) }

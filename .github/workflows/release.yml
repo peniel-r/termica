@@ -4,13 +4,13 @@ name: Release
 # main and every push to main or the integration branch. When a push to main
 # carries a version (build.zig.zon) that has no GitHub Release yet, the zips
 # are published as release v<version>. A release is one pull request from
-# docs/improvements-plan to main that bumps .version in build.zig.zon.
+# feat/app-improvements to main that bumps .version in build.zig.zon.
 
 on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, docs/improvements-plan]
+    branches: [main, feat/app-improvements]
   workflow_dispatch:
     inputs:
       replace_assets:
@@ -83,6 +83,11 @@ jobs:
         shell: pwsh
         run: python tools/generate-reference.py --check
 
+      - name: Check message catalogs
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: python tools/i18n.py --check
+
       - name: Build, self-test and zip
         shell: pwsh
         run: >-
@@ -115,6 +120,31 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      # IP-305: termica update installs only packages listed in a SHA256SUMS
+      # signed with the key whose public half is in src/app/update_key.h.
+      - name: Checksums and signature
+        shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.TERMICA_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum termica-*.zip > SHA256SUMS
+          cat SHA256SUMS
+          if [ -n "$SIGNING_KEY" ]; then
+            key="$RUNNER_TEMP/update-key.pem"
+            umask 077
+            printf '%s\n' "$SIGNING_KEY" > "$key"
+            openssl dgst -sha256 -sign "$key" -out SHA256SUMS.sig SHA256SUMS
+            openssl pkey -in "$key" -pubout -out "$RUNNER_TEMP/update-key.pub"
+            openssl dgst -sha256 -verify "$RUNNER_TEMP/update-key.pub" -signature SHA256SUMS.sig SHA256SUMS
+            rm -f "$key"
+            echo "Signed SHA256SUMS." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::TERMICA_UPDATE_SIGNING_KEY is not set; SHA256SUMS is unsigned and termica update will refuse this release."
+            echo "SHA256SUMS is unsigned (no TERMICA_UPDATE_SIGNING_KEY secret)." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Create or update the release
         shell: bash

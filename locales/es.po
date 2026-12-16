@@ -1,0 +1,1638 @@
+# Spanish catalog for termica (IP-302).
+# Source of src/config/i18n_es.c: edit here, then run python tools/i18n.py.
+# Keep every %-conversion of a msgid, in the same order, in its msgstr.
+
+msgid ""
+msgstr ""
+"Language: es\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Tab %d"
+msgstr "Pestaña %d"
+
+msgid "%s · Tab %d"
+msgstr "%s · Pestaña %d"
+
+msgid "a closed tab"
+msgstr "una pestaña cerrada"
+
+msgid "no tab"
+msgstr "ninguna pestaña"
+
+msgid "That pane has closed"
+msgstr "Ese panel se ha cerrado"
+
+msgid "%s asks to run: %s"
+msgstr "%s pide ejecutar: %s"
+
+msgid "An agent"
+msgstr "Un agente"
+
+msgid "(the current input line)"
+msgstr "(la línea de entrada actual)"
+
+msgid "Approval needed"
+msgstr "Se necesita aprobación"
+
+msgid "approval needed"
+msgstr "se necesita aprobación"
+
+msgid "The desktop could not display the notification"
+msgstr "El escritorio no pudo mostrar la notificación"
+
+msgid "From outside termica"
+msgstr "Desde fuera de termica"
+
+msgid "That tab has closed"
+msgstr "Esa pestaña se ha cerrado"
+
+msgid "This request came from outside termica"
+msgstr "Esta solicitud llegó desde fuera de termica"
+
+msgid "From"
+msgstr "Desde"
+
+msgid "Types in"
+msgstr "Escribe en"
+
+msgid "Starts"
+msgstr "Abre"
+
+msgid "Runs in"
+msgstr "Se ejecuta en"
+
+msgid "Folder"
+msgstr "Carpeta"
+
+msgid "Risk"
+msgstr "Riesgo"
+
+msgid "Reason"
+msgstr "Motivo"
+
+msgid "Request"
+msgstr "Solicitud"
+
+msgid "Tabs"
+msgstr "Pestañas"
+
+msgid "%s wants to run a command  (%d of %d)"
+msgstr "%s quiere ejecutar un comando  (%d de %d)"
+
+msgid "outside termica"
+msgstr "fuera de termica"
+
+msgid "%s  (not the tab that asked)"
+msgstr "%s  (no es la pestaña que lo pidió)"
+
+msgid "a new tab"
+msgstr "una pestaña nueva"
+
+msgid "the agent's own tool (termica only advises)"
+msgstr "la propia herramienta del agente (termica solo aconseja)"
+
+msgid "%s  (pane is in %s)"
+msgstr "%s  (el panel está en %s)"
+
+msgid "unknown"
+msgstr "desconocida"
+
+msgid "none given"
+msgstr "no se indicó"
+
+msgid "%s via %s, decided by %s"
+msgstr "%s vía %s, decidido por %s"
+
+msgid "   exit %ld after %llu ms"
+msgstr "   salida %ld tras %llu ms"
+
+msgid "… (more lines)"
+msgstr "… (más líneas)"
+
+msgid "A approve once"
+msgstr "A aprobar una vez"
+
+msgid "S approve for this window"
+msgstr "S aprobar en esta ventana"
+
+msgid "D deny"
+msgstr "D denegar"
+
+msgid "Tab next"
+msgstr "Tab siguiente"
+
+msgid "G go to pane"
+msgstr "G ir al panel"
+
+msgid "Expires in %llu s.  Escape leaves it waiting."
+msgstr "Caduca en %llu s.  Escape lo deja en espera."
+
+msgid "Expires in %llu s.  Escape leaves it waiting.  Keys arm in a moment."
+msgstr "Caduca en %llu s.  Escape lo deja en espera.  Las teclas se activan en un momento."
+
+msgid "G go to tab   Escape close"
+msgstr "G ir a la pestaña   Escape cerrar"
+
+msgid "Automation is on (TERMICA_AUTOMATION=1): it can answer this queue."
+msgstr "La automatización está activa (TERMICA_AUTOMATION=1): puede responder a esta cola."
+
+msgid "agent"
+msgstr "agente"
+
+msgid "(current input line)"
+msgstr "(línea de entrada actual)"
+
+msgid "waiting for you"
+msgstr "esperándote"
+
+msgid "waiting in pane · %s"
+msgstr "esperando en el panel · %s"
+
+msgid "outside"
+msgstr "fuera"
+
+msgid "The save dialog failed: %s"
+msgstr "El cuadro de guardar falló: %s"
+
+msgid "Could not export the ledger: out of memory"
+msgstr "No se pudo exportar el registro: memoria insuficiente"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Save as is"
+msgstr "Guardar tal cual"
+
+msgid "Redact and save"
+msgstr "Ocultar y guardar"
+
+msgid "Possible secrets"
+msgstr "Posibles secretos"
+
+msgid "Not saved"
+msgstr "No se guardó"
+
+msgid "Could not save %s: %s"
+msgstr "No se pudo guardar %s: %s"
+
+msgid "Found %d possible secret:\n\n%s\nRedact replaces each with [REDACTED]."
+msgstr "Se encontró %d posible secreto:\n\n%s\nOcultar reemplaza cada uno por [REDACTED]."
+
+msgid "Found %d possible secrets:\n\n%s\nRedact replaces each with [REDACTED]."
+msgstr "Se encontraron %d posibles secretos:\n\n%s\nOcultar reemplaza cada uno por [REDACTED]."
+
+msgid "Saved %d ledger entry to %s (secrets redacted)"
+msgstr "Se guardó %d entrada del registro en %s (secretos ocultos)"
+
+msgid "Saved %d ledger entries to %s (secrets redacted)"
+msgstr "Se guardaron %d entradas del registro en %s (secretos ocultos)"
+
+msgid "Saved %d ledger entry to %s"
+msgstr "Se guardó %d entrada del registro en %s"
+
+msgid "Saved %d ledger entries to %s"
+msgstr "Se guardaron %d entradas del registro en %s"
+
+msgid "Could not restore the autosaved layout"
+msgstr "No se pudo restaurar el diseño guardado automáticamente"
+
+msgid "cmd"
+msgstr "orden"
+
+msgid "out"
+msgstr "salida"
+
+msgid "all"
+msgstr "todo"
+
+msgid "rerun"
+msgstr "repetir"
+
+msgid "fold"
+msgstr "plegar"
+
+msgid "No command to run again"
+msgstr "No hay ningún comando que repetir"
+
+msgid "Not running: the command is longer than 1 KiB and was cut"
+msgstr "No se ejecuta: el comando ocupa más de 1 KiB y se cortó"
+
+msgid "Not running: a full-screen program is open"
+msgstr "No se ejecuta: hay un programa a pantalla completa abierto"
+
+msgid "Not running: a command is still running"
+msgstr "No se ejecuta: todavía hay un comando en ejecución"
+
+msgid "No successful command output to fold"
+msgstr "No hay salida de comandos correctos que plegar"
+
+msgid "Nothing is folded"
+msgstr "No hay nada plegado"
+
+msgid "Copied the last command"
+msgstr "Se copió el último comando"
+
+msgid "Nothing to copy: the last command is empty"
+msgstr "Nada que copiar: el último comando está vacío"
+
+msgid "Copied the last command's output"
+msgstr "Se copió la salida del último comando"
+
+msgid "Nothing to copy: the last command's output is empty"
+msgstr "Nada que copiar: la salida del último comando está vacía"
+
+msgid "No failed command"
+msgstr "No hay ningún comando fallido"
+
+msgid "Copied the failed command and its output"
+msgstr "Se copió el comando fallido y su salida"
+
+msgid "Nothing to copy: the failed command and its output are empty"
+msgstr "Nada que copiar: el comando fallido y su salida están vacíos"
+
+msgid "Folding needs command blocks: set config.terminal.command_blocks = true"
+msgstr "Plegar requiere los bloques de comandos: establece config.terminal.command_blocks = true"
+
+msgid " · exit %d"
+msgstr " · salida %d"
+
+msgid "unfold"
+msgstr "desplegar"
+
+msgid "Copied the command"
+msgstr "Se copió el comando"
+
+msgid "Nothing to copy: the command is empty"
+msgstr "Nada que copiar: el comando está vacío"
+
+msgid "Copied the output"
+msgstr "Se copió la salida"
+
+msgid "Nothing to copy: the output is empty"
+msgstr "Nada que copiar: la salida está vacía"
+
+msgid "Copied the command and its output"
+msgstr "Se copió el comando y su salida"
+
+msgid "Nothing to copy: the command and its output are empty"
+msgstr "Nada que copiar: el comando y su salida están vacíos"
+
+msgid "▸ %llu line%s%s%s"
+msgstr "▸ %llu línea%s%s%s"
+
+msgid "▸ %llu lines%s%s%s"
+msgstr "▸ %llu líneas%s%s%s"
+
+msgid "Close pane"
+msgstr "Cerrar panel"
+
+msgid "Close tab"
+msgstr "Cerrar pestaña"
+
+msgid "Quit"
+msgstr "Salir"
+
+msgid "Close tabs"
+msgstr "Cerrar pestañas"
+
+msgid "Close"
+msgstr "Cerrar"
+
+msgid "%s is still running in this tab. Closing ends it."
+msgstr "%s todavía se está ejecutando en esta pestaña. Al cerrar, terminará."
+
+msgid "%s is still running in this window. Quitting ends it."
+msgstr "%s todavía se está ejecutando en esta ventana. Al salir, terminará."
+
+msgid "%s is still running in the other tabs. Closing ends it."
+msgstr "%s todavía se está ejecutando en las otras pestañas. Al cerrar, terminará."
+
+msgid "%s is still running in this pane. Closing ends it."
+msgstr "%s todavía se está ejecutando en este panel. Al cerrar, terminará."
+
+msgid "%d panes in this tab have running programs%s%s. Closing ends them."
+msgstr "%d paneles de esta pestaña tienen programas en ejecución%s%s. Al cerrar, terminarán."
+
+msgid "%d panes in this window have running programs%s%s. Quitting ends them."
+msgstr "%d paneles de esta ventana tienen programas en ejecución%s%s. Al salir, terminarán."
+
+msgid "%d panes in the other tabs have running programs%s%s. Closing ends them."
+msgstr "%d paneles de las otras pestañas tienen programas en ejecución%s%s. Al cerrar, terminarán."
+
+msgid "%d panes in this pane have running programs%s%s. Closing ends them."
+msgstr "%d paneles de este panel tienen programas en ejecución%s%s. Al cerrar, terminarán."
+
+msgid "Quit termica?"
+msgstr "¿Salir de termica?"
+
+msgid "Close tab?"
+msgstr "¿Cerrar la pestaña?"
+
+msgid "Close other tabs?"
+msgstr "¿Cerrar las otras pestañas?"
+
+msgid "Close pane?"
+msgstr "¿Cerrar el panel?"
+
+msgid " and %d more"
+msgstr " y %d más"
+
+msgid "A program"
+msgstr "Un programa"
+
+msgid "Copied"
+msgstr "Copiado"
+
+msgid "Nothing to pick on screen"
+msgstr "No hay nada que elegir en la pantalla"
+
+msgid "Copied the link"
+msgstr "Se copió el enlace"
+
+msgid "Copied the path"
+msgstr "Se copió la ruta"
+
+msgid "Copied the hash"
+msgstr "Se copió el hash"
+
+msgid "Copied the UUID"
+msgstr "Se copió el UUID"
+
+msgid "Copied the address"
+msgstr "Se copió la dirección"
+
+msgid "Copied the text"
+msgstr "Se copió el texto"
+
+msgid "Could not open the link"
+msgstr "No se pudo abrir el enlace"
+
+msgid "Not a file path that can be opened"
+msgstr "No es una ruta de archivo que se pueda abrir"
+
+msgid "names with control or text-direction characters are never inserted"
+msgstr "los nombres con caracteres de control o de dirección del texto nunca se insertan"
+
+msgid "this shell cannot address that path"
+msgstr "este shell no puede usar esa ruta"
+
+msgid "too many or too long"
+msgstr "demasiados o demasiado largos"
+
+msgid "Dropped item has no folder to open"
+msgstr "El elemento soltado no tiene una carpeta que abrir"
+
+msgid "Could not open a tab in the dropped folder"
+msgstr "No se pudo abrir una pestaña en la carpeta soltada"
+
+msgid "No running program to receive the paths"
+msgstr "No hay ningún programa en ejecución que reciba las rutas"
+
+msgid "Out of memory"
+msgstr "Memoria insuficiente"
+
+msgid "Dropped items could not be read"
+msgstr "No se pudieron leer los elementos soltados"
+
+msgid "Skipped %d dropped item: %s"
+msgstr "Se omitió %d elemento soltado: %s"
+
+msgid "Skipped %d dropped items: %s"
+msgstr "Se omitieron %d elementos soltados: %s"
+
+msgid "closed"
+msgstr "cerrado"
+
+msgid "The pane that sent this notification was closed"
+msgstr "El panel que envió esta notificación se cerró"
+
+msgid "Notifications marked read"
+msgstr "Notificaciones marcadas como leídas"
+
+msgid "No unread notifications"
+msgstr "No hay notificaciones sin leer"
+
+msgid "Notification inbox cleared"
+msgstr "Bandeja de notificaciones vaciada"
+
+msgid "Deny"
+msgstr "Denegar"
+
+msgid "Copy"
+msgstr "Copiar"
+
+msgid "Allow clipboard write?"
+msgstr "¿Permitir escribir en el portapapeles?"
+
+msgid "\"%s\" wants to replace the clipboard contents."
+msgstr "\"%s\" quiere reemplazar el contenido del portapapeles."
+
+msgid "The program wants to replace the clipboard contents."
+msgstr "El programa quiere reemplazar el contenido del portapapeles."
+
+msgid "Tab %d: %s"
+msgstr "Pestaña %d: %s"
+
+msgid "No closed tab to reopen"
+msgstr "No hay ninguna pestaña cerrada que reabrir"
+
+msgid "No tab needs attention"
+msgstr "Ninguna pestaña necesita atención"
+
+msgid "Could not split pane"
+msgstr "No se pudo dividir el panel"
+
+msgid "Tab bar enabled"
+msgstr "Barra de pestañas visible"
+
+msgid "Tab bar hidden"
+msgstr "Barra de pestañas oculta"
+
+msgid "Copied to clipboard"
+msgstr "Copiado al portapapeles"
+
+msgid "Opacity: %d%%"
+msgstr "Opacidad: %d%%"
+
+msgid "Panel"
+msgstr "Panel"
+
+msgid "Mica"
+msgstr "Mica"
+
+msgid "Mica Alt"
+msgstr "Mica alternativo"
+
+msgid "Acrylic"
+msgstr "Acrílico"
+
+msgid "Glass"
+msgstr "Cristal"
+
+msgid "Glass Dark"
+msgstr "Cristal oscuro"
+
+msgid "Unknown"
+msgstr "Desconocido"
+
+msgid "Backdrop: %s"
+msgstr "Fondo: %s"
+
+msgid "No other backdrop available"
+msgstr "No hay otro fondo disponible"
+
+msgid "Lua key callback failed"
+msgstr "Falló la función Lua de la tecla"
+
+msgid "Could not load font at requested size"
+msgstr "No se pudo cargar la fuente con el tamaño pedido"
+
+msgid "Font size: %.0f pt"
+msgstr "Tamaño de fuente: %.0f pt"
+
+msgid "Maximum number of panes or tabs reached"
+msgstr "Se alcanzó el número máximo de paneles o pestañas"
+
+msgid "Could not start local IPC server"
+msgstr "No se pudo iniciar el servidor IPC local"
+
+msgid "Could not start Copilot usage poller"
+msgstr "No se pudo iniciar la consulta de uso de Copilot"
+
+msgid "Reopened the tab with fewer panes"
+msgstr "Se reabrió la pestaña con menos paneles"
+
+msgid "Session layout saved"
+msgstr "Diseño de la sesión guardado"
+
+msgid "Could not save session layout"
+msgstr "No se pudo guardar el diseño de la sesión"
+
+msgid "Detach instead of replacing a live mux session"
+msgstr "Desconéctate en lugar de reemplazar una sesión mux activa"
+
+msgid "Restore"
+msgstr "Restaurar"
+
+msgid "Restore session?"
+msgstr "¿Restaurar la sesión?"
+
+msgid "Restoring replaces the current layout and starts new shells."
+msgstr "Restaurar reemplaza el diseño actual e inicia shells nuevos."
+
+msgid "Could not restore saved session"
+msgstr "No se pudo restaurar la sesión guardada"
+
+msgid "Theme: %s (Windows light mode)"
+msgstr "Tema: %s (modo claro de Windows)"
+
+msgid "Theme: %s (Windows dark mode)"
+msgstr "Tema: %s (modo oscuro de Windows)"
+
+msgid "Theme: %s"
+msgstr "Tema: %s"
+
+msgid "Could not attach to the mux session.\n\nIf it was started by a different version of termica, stop it with\n    termica mux kill <name>\nand attach again. Its shells end when it stops."
+msgstr "No se pudo conectar a la sesión mux.\n\nSi la inició otra versión de termica, detenla con\n    termica mux kill <nombre>\ny vuelve a conectarte. Sus shells terminan cuando se detiene."
+
+msgid "The mux session '%s' ended, so its shells have closed.\n\nThis window will close."
+msgstr "La sesión mux '%s' terminó, así que sus shells se cerraron.\n\nEsta ventana se cerrará."
+
+msgid "This mux session was started by a different version of termica.\n\nStop it with\n    termica mux kill <name>\nand attach again."
+msgstr "Esta sesión mux la inició otra versión de termica.\n\nDetenla con\n    termica mux kill <nombre>\ny vuelve a conectarte."
+
+msgid "Mux: you control this session"
+msgstr "Mux: controlas esta sesión"
+
+msgid "Mux: observing session"
+msgstr "Mux: observando la sesión"
+
+msgid "Unable to change Zen mode decoration"
+msgstr "No se pudo cambiar el marco del modo zen"
+
+msgid "Configuration reload failed"
+msgstr "Falló la recarga de la configuración"
+
+msgid "Configuration reload: unable to open font"
+msgstr "Recarga de la configuración: no se pudo abrir la fuente"
+
+msgid "Configuration reload: unable to change window frame"
+msgstr "Recarga de la configuración: no se pudo cambiar el marco de la ventana"
+
+msgid "Configuration reloaded"
+msgstr "Configuración recargada"
+
+msgid "Allow"
+msgstr "Permitir"
+
+msgid "Allow notification?"
+msgstr "¿Permitir la notificación?"
+
+msgid "A program requests a notification:\n%.400s"
+msgstr "Un programa pide mostrar una notificación:\n%.400s"
+
+msgid "failed"
+msgstr "falló"
+
+msgid "needs your approval"
+msgstr "necesita tu aprobación"
+
+msgid "has a question"
+msgstr "tiene una pregunta"
+
+msgid "needs you to sign in"
+msgstr "necesita que inicies sesión"
+
+msgid "needs you"
+msgstr "te necesita"
+
+msgid "termica · Tab %d"
+msgstr "termica · Pestaña %d"
+
+msgid "Tab %d · %s — %s"
+msgstr "Pestaña %d · %s — %s"
+
+msgid "Tab %d · %s"
+msgstr "Pestaña %d · %s"
+
+msgid "Could not attach to the mux session; opened a new window"
+msgstr "No se pudo conectar a la sesión mux; se abrió una ventana nueva"
+
+msgid "Configuration watcher could not start"
+msgstr "No se pudo iniciar la vigilancia de la configuración"
+
+msgid "New tab: PowerShell 7"
+msgstr "Pestaña nueva: PowerShell 7"
+
+msgid "New tab: Windows PowerShell"
+msgstr "Pestaña nueva: Windows PowerShell"
+
+msgid "New tab: Command Prompt"
+msgstr "Pestaña nueva: Símbolo del sistema"
+
+msgid "New tab: bash"
+msgstr "Pestaña nueva: bash"
+
+msgid "New tab: zsh"
+msgstr "Pestaña nueva: zsh"
+
+msgid "New tab: fish"
+msgstr "Pestaña nueva: fish"
+
+msgid "theme"
+msgstr "tema"
+
+msgid "Workspace: %s"
+msgstr "Espacio de trabajo: %s"
+
+msgid "unnamed"
+msgstr "sin nombre"
+
+msgid "current"
+msgstr "actual"
+
+msgid "Tab colour: %s"
+msgstr "Color de pestaña: %s"
+
+msgid "Tab icon: %s"
+msgstr "Icono de pestaña: %s"
+
+msgid "none"
+msgstr "ninguno"
+
+msgid "Layout: %s"
+msgstr "Diseño: %s"
+
+msgid "saved layout"
+msgstr "diseño guardado"
+
+msgid "Delete layout: %s"
+msgstr "Eliminar diseño: %s"
+
+msgid "new tab here"
+msgstr "pestaña nueva aquí"
+
+msgid "The palette command failed"
+msgstr "Falló el comando de la paleta"
+
+msgid "Could not apply the theme"
+msgstr "No se pudo aplicar el tema"
+
+msgid "%d unread  Enter go to  Del dismiss  Ctrl+R all read"
+msgstr "%d sin leer  Intro ir  Supr descartar  Ctrl+R todo leído"
+
+msgid "Enter open the request or go to the pane  Esc close"
+msgstr "Intro abrir la solicitud o ir al panel  Esc cerrar"
+
+msgid "agent: state: risk: tab: cwd:  Enter view  Ctrl+G go to tab  Ctrl+S export"
+msgstr "agent: state: risk: tab: cwd:  Intro ver  Ctrl+G ir a la pestaña  Ctrl+S exportar"
+
+msgid "Type a command  > actions  # themes  @ tabs  / folders"
+msgstr "Escribe un comando  > acciones  # temas  @ pestañas  / carpetas"
+
+msgid "Enter: save   Escape: cancel"
+msgstr "Intro: guardar   Escape: cancelar"
+
+msgid "No notifications"
+msgstr "No hay notificaciones"
+
+msgid "Nothing is waiting for approval"
+msgstr "Nada espera aprobación"
+
+msgid "No agent runs recorded yet"
+msgstr "Todavía no hay ejecuciones de agentes registradas"
+
+msgid "No matches"
+msgstr "Sin coincidencias"
+
+msgid "Not opening a network or device path"
+msgstr "No se abre una ruta de red o de dispositivo"
+
+msgid "Not passing a path containing a percent sign to a batch-file editor"
+msgstr "No se pasa una ruta con un signo de porcentaje a un editor que es un archivo por lotes"
+
+msgid "Could not start config.editor.command"
+msgstr "No se pudo iniciar config.editor.command"
+
+msgid "No such file: %.200s"
+msgstr "No existe el archivo: %.200s"
+
+msgid "Could not open the folder"
+msgstr "No se pudo abrir la carpeta"
+
+msgid "Not running a program: set config.editor.command to open it in an editor"
+msgstr "No se ejecuta un programa: establece config.editor.command para abrirlo en un editor"
+
+msgid "No app opens this file type: pick one, or set config.editor.command"
+msgstr "Ninguna aplicación abre este tipo de archivo: elige una o establece config.editor.command"
+
+msgid "No app is set to open this file"
+msgstr "No hay ninguna aplicación configurada para abrir este archivo"
+
+msgid "trusted_projects.toml is invalid (%s): no project is trusted until it is fixed"
+msgstr "trusted_projects.toml no es válido (%s): ningún proyecto es de confianza hasta que se corrija"
+
+msgid "Could not save trusted_projects.toml"
+msgstr "No se pudo guardar trusted_projects.toml"
+
+msgid "Project theme \"%s\": %s"
+msgstr "Tema del proyecto \"%s\": %s"
+
+msgid "not found"
+msgstr "no encontrado"
+
+msgid "Too many workspaces to open the project"
+msgstr "Hay demasiados espacios de trabajo para abrir el proyecto"
+
+msgid "Could not open the project workspace"
+msgstr "No se pudo abrir el espacio de trabajo del proyecto"
+
+msgid "Opened the project with fewer tabs"
+msgstr "Se abrió el proyecto con menos pestañas"
+
+msgid "Project %s"
+msgstr "Proyecto %s"
+
+msgid "Trust and open"
+msgstr "Confiar y abrir"
+
+msgid "Trust folder and below"
+msgstr "Confiar en la carpeta y subcarpetas"
+
+msgid "Not now"
+msgstr "Ahora no"
+
+msgid "Never for this folder"
+msgstr "Nunca para esta carpeta"
+
+msgid "Open project workspace?"
+msgstr "¿Abrir el espacio de trabajo del proyecto?"
+
+msgid "%s\n\n%s\nTrust it only if you trust this folder: its commands run in your shell.\n\"Trust folder and below\" also trusts the project files in its subfolders, including later edits."
+msgstr "%s\n\n%s\nConfía solo si confías en esta carpeta: sus comandos se ejecutan en tu shell.\n\"Confiar en la carpeta y subcarpetas\" también confía en los archivos de proyecto de sus subcarpetas, incluidas las ediciones posteriores."
+
+msgid "This project's .termica.toml has changed since you trusted it."
+msgstr "El .termica.toml de este proyecto cambió desde que confiaste en él."
+
+msgid "This folder has a .termica.toml project file."
+msgstr "Esta carpeta tiene un archivo de proyecto .termica.toml."
+
+msgid "Project workspaces are not available in a mux session"
+msgstr "Los espacios de trabajo de proyecto no están disponibles en una sesión mux"
+
+msgid "The project's .termica.toml is too large to read"
+msgstr "El .termica.toml del proyecto es demasiado grande para leerlo"
+
+msgid "Not in a project folder"
+msgstr "No estás en una carpeta de proyecto"
+
+msgid "No saved answer for %s"
+msgstr "No hay respuesta guardada para %s"
+
+msgid "Forgot the trust answer for %s"
+msgstr "Se olvidó la respuesta de confianza para %s"
+
+msgid "Could not create the recordings folder"
+msgstr "No se pudo crear la carpeta de grabaciones"
+
+msgid "Could not start recording: the file cannot be written"
+msgstr "No se pudo empezar a grabar: no se puede escribir el archivo"
+
+msgid "Recording this pane, with keystrokes · %s stops"
+msgstr "Grabando este panel, con pulsaciones · %s detiene"
+
+msgid "Recording this pane · %s stops"
+msgstr "Grabando este panel · %s detiene"
+
+msgid "Recording this pane, with keystrokes"
+msgstr "Grabando este panel, con pulsaciones"
+
+msgid "Recording this pane"
+msgstr "Grabando este panel"
+
+msgid "Recording kept in %s"
+msgstr "Grabación conservada en %s"
+
+msgid "Saved the recording to %s (%d redacted)"
+msgstr "Grabación guardada en %s (%d ocultos)"
+
+msgid "Saved the recording to %s"
+msgstr "Grabación guardada en %s"
+
+msgid "Could not save the recording: %s"
+msgstr "No se pudo guardar la grabación: %s"
+
+msgid "out of memory"
+msgstr "memoria insuficiente"
+
+msgid "The recording could not be written completely: %s"
+msgstr "La grabación no se pudo escribir por completo: %s"
+
+msgid "The recorded pane closed; recording kept in %s"
+msgstr "El panel grabado se cerró; grabación conservada en %s"
+
+msgid "The recorded pane closed; the recording is incomplete: %s"
+msgstr "El panel grabado se cerró; la grabación está incompleta: %s"
+
+msgid "Save anyway"
+msgstr "Guardar de todos modos"
+
+msgid "PNG snapshots are of the visible screen: use save_screen"
+msgstr "Las capturas PNG son de la pantalla visible: usa save_screen"
+
+msgid "Could not save: out of memory"
+msgstr "No se pudo guardar: memoria insuficiente"
+
+msgid "Could not save: export failed"
+msgstr "No se pudo guardar: falló la exportación"
+
+msgid "Saved a snapshot to %s"
+msgstr "Captura guardada en %s"
+
+msgid "A save dialog is already open"
+msgstr "Ya hay un cuadro de guardar abierto"
+
+msgid "The pane has no text to save"
+msgstr "El panel no tiene texto que guardar"
+
+msgid "The pane has no text to copy"
+msgstr "El panel no tiene texto que copiar"
+
+msgid "Could not copy the scrollback"
+msgstr "No se pudo copiar el historial"
+
+msgid "%d possible secret is visible in this snapshot:\n\n%s\nA PNG cannot be redacted."
+msgstr "Hay %d posible secreto visible en esta captura:\n\n%s\nUn PNG no se puede ocultar."
+
+msgid "%d possible secrets are visible in this snapshot:\n\n%s\nA PNG cannot be redacted."
+msgstr "Hay %d posibles secretos visibles en esta captura:\n\n%s\nUn PNG no se puede ocultar."
+
+msgid "Saved %d line to %s (%d redacted)"
+msgstr "Se guardó %d línea en %s (%d ocultos)"
+
+msgid "Saved %d lines to %s (%d redacted)"
+msgstr "Se guardaron %d líneas en %s (%d ocultos)"
+
+msgid "Saved %d line to %s"
+msgstr "Se guardó %d línea en %s"
+
+msgid "Saved %d lines to %s"
+msgstr "Se guardaron %d líneas en %s"
+
+msgid "Copied %d line"
+msgstr "Se copió %d línea"
+
+msgid "Copied %d lines"
+msgstr "Se copiaron %d líneas"
+
+msgid "Tab pinned"
+msgstr "Pestaña anclada"
+
+msgid "Tab unpinned"
+msgstr "Pestaña desanclada"
+
+msgid "This is the workspace's only tab"
+msgstr "Es la única pestaña del espacio de trabajo"
+
+msgid "That workspace has the most tabs it can hold"
+msgstr "Ese espacio de trabajo ya tiene el máximo de pestañas"
+
+msgid "No other unpinned tabs to close"
+msgstr "No hay otras pestañas sin anclar que cerrar"
+
+msgid "The pane is already alone in its tab"
+msgstr "El panel ya está solo en su pestaña"
+
+msgid "This workspace has the most tabs it can hold"
+msgstr "Este espacio de trabajo ya tiene el máximo de pestañas"
+
+msgid "There is no other tab to move the pane to"
+msgstr "No hay otra pestaña a la que mover el panel"
+
+msgid "There is no other workspace"
+msgstr "No hay otro espacio de trabajo"
+
+msgid "Moving the pane would leave its workspace empty"
+msgstr "Mover el panel dejaría vacío su espacio de trabajo"
+
+msgid "Could not save layout_presets.toml"
+msgstr "No se pudo guardar layout_presets.toml"
+
+msgid "Not enough room for the panes this layout needs"
+msgstr "No hay espacio para los paneles que necesita este diseño"
+
+msgid "Could not add the panes the layout needs"
+msgstr "No se pudieron añadir los paneles que necesita el diseño"
+
+msgid "\"%s\" has %d panes and this tab has %d: close or move some first"
+msgstr "\"%s\" tiene %d paneles y esta pestaña tiene %d: cierra o mueve algunos antes"
+
+msgid "Layout deleted"
+msgstr "Diseño eliminado"
+
+msgid "Fix layout_presets.toml before saving to it"
+msgstr "Corrige layout_presets.toml antes de guardar en él"
+
+msgid "Could not save the layout"
+msgstr "No se pudo guardar el diseño"
+
+msgid "Saved layout \"%s\""
+msgstr "Diseño \"%s\" guardado"
+
+msgid "Rename"
+msgstr "Cambiar nombre"
+
+msgid "Reset name"
+msgstr "Restablecer nombre"
+
+msgid "Colour"
+msgstr "Color"
+
+msgid "Icon"
+msgstr "Icono"
+
+msgid "Unpin tab"
+msgstr "Desanclar pestaña"
+
+msgid "Pin tab"
+msgstr "Anclar pestaña"
+
+msgid "Duplicate tab"
+msgstr "Duplicar pestaña"
+
+msgid "Move to %s"
+msgstr "Mover a %s"
+
+msgid "Close other tabs"
+msgstr "Cerrar las otras pestañas"
+
+msgid "Show the tab bar to rename tabs"
+msgstr "Muestra la barra de pestañas para cambiarles el nombre"
+
+msgid "Name for this layout (Enter saves, Escape cancels)"
+msgstr "Nombre de este diseño (Intro guarda, Escape cancela)"
+
+msgid "invalid command for new tab"
+msgstr "comando no válido para la pestaña nueva"
+
+msgid "invalid [terminal] command in settings"
+msgstr "comando [terminal] no válido en la configuración"
+
+msgid "no shell found: pwsh.exe, powershell.exe and cmd.exe are all missing"
+msgstr "no se encontró ningún shell: faltan pwsh.exe, powershell.exe y cmd.exe"
+
+msgid "the shell named in the settings is not installed"
+msgstr "el shell indicado en la configuración no está instalado"
+
+msgid "could not start a shell: %s"
+msgstr "no se pudo iniciar un shell: %s"
+
+msgid "Paste and run"
+msgstr "Pegar y ejecutar"
+
+msgid "Paste"
+msgstr "Pegar"
+
+msgid "Review paste"
+msgstr "Revisar lo que se pega"
+
+msgid "Allow clipboard read?"
+msgstr "¿Permitir leer el portapapeles?"
+
+msgid "\"%s\" wants to read the clipboard contents."
+msgstr "\"%s\" quiere leer el contenido del portapapeles."
+
+msgid "The program wants to read the clipboard contents."
+msgstr "El programa quiere leer el contenido del portapapeles."
+
+msgid "Lua format-tab-title failed; disabled until reload"
+msgstr "Falló format-tab-title de Lua; desactivado hasta recargar"
+
+msgid "The theme picker failed to open"
+msgstr "No se pudo abrir el selector de temas"
+
+msgid "Lua event handler failed"
+msgstr "Falló el controlador de eventos Lua"
+
+msgid "Lua user-var-changed failed; disabled until reload"
+msgstr "Falló user-var-changed de Lua; desactivado hasta recargar"
+
+msgid "Lua pane-focus-changed failed; disabled until reload"
+msgstr "Falló pane-focus-changed de Lua; desactivado hasta recargar"
+
+msgid "Lua command-finished failed; disabled until reload"
+msgstr "Falló command-finished de Lua; desactivado hasta recargar"
+
+msgid "Lua %s failed; disabled until reload"
+msgstr "Falló %s de Lua; desactivado hasta recargar"
+
+msgid "Lua pane-cwd-changed failed; disabled until reload"
+msgstr "Falló pane-cwd-changed de Lua; desactivado hasta recargar"
+
+msgid "Lua program-status-changed failed; disabled until reload"
+msgstr "Falló program-status-changed de Lua; desactivado hasta recargar"
+
+msgid "Lua render hook failed; disabled until reload"
+msgstr "Falló el gancho de dibujo Lua; desactivado hasta recargar"
+
+msgid "Lua panel build failed; disabled until reload"
+msgstr "Falló la construcción del panel Lua; desactivado hasta recargar"
+
+msgid "Lua panel event failed; disabled until reload"
+msgstr "Falló un evento del panel Lua; desactivado hasta recargar"
+
+msgid "Lua filesystem callback failed"
+msgstr "Falló la función Lua del sistema de archivos"
+
+msgid "has a line break"
+msgstr "tiene un salto de línea"
+
+msgid "has control characters"
+msgstr "tiene caracteres de control"
+
+msgid "has bidi characters"
+msgstr "tiene caracteres bidireccionales"
+
+msgid "has invalid bytes"
+msgstr "tiene bytes no válidos"
+
+msgid "contains a secret"
+msgstr "contiene un secreto"
+
+msgid "deletes recursively"
+msgstr "elimina de forma recursiva"
+
+msgid "forces a delete"
+msgstr "fuerza un borrado"
+
+msgid "formats or writes a disk"
+msgstr "formatea o escribe un disco"
+
+msgid "force-pushes"
+msgstr "hace push forzado"
+
+msgid "discards changes (reset --hard)"
+msgstr "descarta cambios (reset --hard)"
+
+msgid "deletes untracked files (git clean)"
+msgstr "elimina archivos sin seguimiento (git clean)"
+
+msgid "runs a download"
+msgstr "ejecuta una descarga"
+
+msgid "asks for elevation"
+msgstr "pide elevación"
+
+msgid "changes the registry"
+msgstr "cambia el registro"
+
+msgid "changes a service"
+msgstr "cambia un servicio"
+
+msgid "chains or redirects commands"
+msgstr "encadena o redirige comandos"
+
+msgid "runs outside the pane's folder"
+msgstr "se ejecuta fuera de la carpeta del panel"
+
+msgid "could not be read"
+msgstr "no se pudo leer"
+
+msgid "is empty"
+msgstr "está vacío"
+
+msgid "- It ends with a line break, which presses Enter.\n"
+msgstr "- Termina con un salto de línea, que pulsa Intro.\n"
+
+msgid "- It contains a bracketed-paste end marker (ESC [201~), which can break out of a paste. The escape is replaced with a space.\n"
+msgstr "- Contiene un marcador de fin de pegado entre corchetes (ESC [201~), que puede escapar del pegado. El escape se reemplaza por un espacio.\n"
+
+msgid "- Some bytes are not valid UTF-8 (shown as ?).\n"
+msgstr "- Algunos bytes no son UTF-8 válido (se muestran como ?).\n"
+
+msgid "\nPreview:\n"
+msgstr "\nVista previa:\n"
+
+msgid "Paste inserts the text without pressing Enter. Paste and run presses Enter after it."
+msgstr "Pegar inserta el texto sin pulsar Intro. Pegar y ejecutar pulsa Intro después."
+
+msgid "This text cannot be inserted here without running: Paste and run sends every line."
+msgstr "Este texto no se puede insertar aquí sin ejecutarse: Pegar y ejecutar envía cada línea."
+
+msgid "\n… %zu more line"
+msgstr "\n… %zu línea más"
+
+msgid "\n… %zu more lines"
+msgstr "\n… %zu líneas más"
+
+msgid "%zu byte"
+msgstr "%zu byte"
+
+msgid "%zu bytes"
+msgstr "%zu bytes"
+
+msgid "The clipboard holds %zu line (%s).\n\n"
+msgstr "El portapapeles contiene %zu línea (%s).\n\n"
+
+msgid "The clipboard holds %zu lines (%s).\n\n"
+msgstr "El portapapeles contiene %zu líneas (%s).\n\n"
+
+msgid "- It has %zu line break, and this program has not turned on bracketed paste, so each line runs as a command.\n"
+msgstr "- Tiene %zu salto de línea y este programa no activó el pegado entre corchetes, así que cada línea se ejecuta como un comando.\n"
+
+msgid "- It has %zu line breaks, and this program has not turned on bracketed paste, so each line runs as a command.\n"
+msgstr "- Tiene %zu saltos de línea y este programa no activó el pegado entre corchetes, así que cada línea se ejecuta como un comando.\n"
+
+msgid "- It has %zu control character (shown as ^X or <U+XXXX>). Escape and other C0 controls are replaced with spaces.\n"
+msgstr "- Tiene %zu carácter de control (se muestra como ^X o <U+XXXX>). Escape y los demás controles C0 se reemplazan por espacios.\n"
+
+msgid "- It has %zu control characters (shown as ^X or <U+XXXX>). Escape and other C0 controls are replaced with spaces.\n"
+msgstr "- Tiene %zu caracteres de control (se muestran como ^X o <U+XXXX>). Escape y los demás controles C0 se reemplazan por espacios.\n"
+
+msgid "- %zu hidden text-direction character can make the text look different from what runs (shown as <U+XXXX>).\n"
+msgstr "- %zu carácter oculto de dirección del texto puede hacer que el texto parezca distinto de lo que se ejecuta (se muestra como <U+XXXX>).\n"
+
+msgid "- %zu hidden text-direction characters can make the text look different from what runs (shown as <U+XXXX>).\n"
+msgstr "- %zu caracteres ocultos de dirección del texto pueden hacer que el texto parezca distinto de lo que se ejecuta (se muestran como <U+XXXX>).\n"
+
+msgid "AWS access key"
+msgstr "Clave de acceso de AWS"
+
+msgid "GitHub token"
+msgstr "Token de GitHub"
+
+msgid "Slack token"
+msgstr "Token de Slack"
+
+msgid "Google API key"
+msgstr "Clave de API de Google"
+
+msgid "API key"
+msgstr "Clave de API"
+
+msgid "JSON web token"
+msgstr "JSON Web Token"
+
+msgid "Private key"
+msgstr "Clave privada"
+
+msgid "Bearer token"
+msgstr "Token Bearer"
+
+msgid "Password or secret"
+msgstr "Contraseña o secreto"
+
+msgid "Secret"
+msgstr "Secreto"
+
+msgid "line %d  %s  %s%s\n"
+msgstr "línea %d  %s  %s%s\n"
+
+msgid "and %d more\n"
+msgstr "y %d más\n"
+
+msgid "Regex match error %d"
+msgstr "Error al buscar con la expresión regular %d"
+
+msgid "Regex at %zu: %s"
+msgstr "Expresión regular en %zu: %s"
+
+msgid "Search unavailable"
+msgstr "Búsqueda no disponible"
+
+msgid "Searching..."
+msgstr "Buscando..."
+
+msgid "Red"
+msgstr "Rojo"
+
+msgid "Orange"
+msgstr "Naranja"
+
+msgid "Yellow"
+msgstr "Amarillo"
+
+msgid "Green"
+msgstr "Verde"
+
+msgid "Teal"
+msgstr "Verde azulado"
+
+msgid "Blue"
+msgstr "Azul"
+
+msgid "Purple"
+msgstr "Morado"
+
+msgid "Pink"
+msgstr "Rosa"
+
+msgid "None"
+msgstr "Ninguno"
+
+msgid "Could not save window override; change applies to this session only"
+msgstr "No se pudo guardar el ajuste de la ventana; el cambio solo se aplica a esta sesión"
+
+msgid "Copy the selection"
+msgstr "Copiar la selección"
+
+msgid "Scroll up one line"
+msgstr "Subir una línea"
+
+msgid "Scroll down one line"
+msgstr "Bajar una línea"
+
+msgid "Scroll up one page"
+msgstr "Subir una página"
+
+msgid "Scroll down one page"
+msgstr "Bajar una página"
+
+msgid "Scroll to the top"
+msgstr "Ir al principio"
+
+msgid "Scroll to the bottom"
+msgstr "Ir al final"
+
+msgid "Increase window opacity"
+msgstr "Aumentar la opacidad de la ventana"
+
+msgid "Decrease window opacity"
+msgstr "Reducir la opacidad de la ventana"
+
+msgid "Next window backdrop"
+msgstr "Siguiente fondo de ventana"
+
+msgid "Next theme"
+msgstr "Siguiente tema"
+
+msgid "Increase font size"
+msgstr "Aumentar el tamaño de fuente"
+
+msgid "Decrease font size"
+msgstr "Reducir el tamaño de fuente"
+
+msgid "Reset font size"
+msgstr "Restablecer el tamaño de fuente"
+
+msgid "New tab"
+msgstr "Pestaña nueva"
+
+msgid "Reopen closed tab"
+msgstr "Reabrir la pestaña cerrada"
+
+msgid "New tab in this folder"
+msgstr "Pestaña nueva en esta carpeta"
+
+msgid "Go to the pane that needs attention"
+msgstr "Ir al panel que necesita atención"
+
+msgid "Save scrollback to a file"
+msgstr "Guardar el historial en un archivo"
+
+msgid "Copy scrollback"
+msgstr "Copiar el historial"
+
+msgid "Choose a theme"
+msgstr "Elegir un tema"
+
+msgid "Next tab"
+msgstr "Pestaña siguiente"
+
+msgid "Previous tab"
+msgstr "Pestaña anterior"
+
+msgid "Show or hide the tab bar"
+msgstr "Mostrar u ocultar la barra de pestañas"
+
+msgid "Toggle zen mode"
+msgstr "Activar o desactivar el modo zen"
+
+msgid "Find in scrollback"
+msgstr "Buscar en el historial"
+
+msgid "Split pane right"
+msgstr "Dividir el panel a la derecha"
+
+msgid "Split pane down"
+msgstr "Dividir el panel hacia abajo"
+
+msgid "Focus the pane to the left"
+msgstr "Ir al panel de la izquierda"
+
+msgid "Focus the pane to the right"
+msgstr "Ir al panel de la derecha"
+
+msgid "Focus the pane above"
+msgstr "Ir al panel de arriba"
+
+msgid "Focus the pane below"
+msgstr "Ir al panel de abajo"
+
+msgid "Move the divider left"
+msgstr "Mover el divisor a la izquierda"
+
+msgid "Move the divider right"
+msgstr "Mover el divisor a la derecha"
+
+msgid "Move the divider up"
+msgstr "Mover el divisor hacia arriba"
+
+msgid "Move the divider down"
+msgstr "Mover el divisor hacia abajo"
+
+msgid "Swap with the next pane"
+msgstr "Intercambiar con el panel siguiente"
+
+msgid "Swap with the previous pane"
+msgstr "Intercambiar con el panel anterior"
+
+msgid "Zoom or unzoom the pane"
+msgstr "Ampliar o reducir el panel"
+
+msgid "New workspace"
+msgstr "Espacio de trabajo nuevo"
+
+msgid "Next workspace"
+msgstr "Espacio de trabajo siguiente"
+
+msgid "Previous workspace"
+msgstr "Espacio de trabajo anterior"
+
+msgid "Save the session"
+msgstr "Guardar la sesión"
+
+msgid "Restore the saved session"
+msgstr "Restaurar la sesión guardada"
+
+msgid "Open the command palette"
+msgstr "Abrir la paleta de comandos"
+
+msgid "Select text with the keyboard (copy mode)"
+msgstr "Seleccionar texto con el teclado (modo copia)"
+
+msgid "Label links, paths and hashes to copy or open"
+msgstr "Etiquetar enlaces, rutas y hashes para copiarlos o abrirlos"
+
+msgid "Jump to the previous prompt"
+msgstr "Saltar al indicador anterior"
+
+msgid "Jump to the next prompt"
+msgstr "Saltar al indicador siguiente"
+
+msgid "Copy the last command"
+msgstr "Copiar el último comando"
+
+msgid "Copy the last command's output"
+msgstr "Copiar la salida del último comando"
+
+msgid "Copy the last failed command and its output"
+msgstr "Copiar el último comando fallido y su salida"
+
+msgid "Run the last command again"
+msgstr "Volver a ejecutar el último comando"
+
+msgid "Fold the output of successful commands"
+msgstr "Plegar la salida de los comandos correctos"
+
+msgid "Unfold all command output"
+msgstr "Desplegar toda la salida de comandos"
+
+msgid "Forget the trust answer for this project folder"
+msgstr "Olvidar la respuesta de confianza de esta carpeta de proyecto"
+
+msgid "Rename tab"
+msgstr "Cambiar el nombre de la pestaña"
+
+msgid "Reset tab name to automatic"
+msgstr "Restablecer el nombre automático de la pestaña"
+
+msgid "Tab menu"
+msgstr "Menú de la pestaña"
+
+msgid "Pin or unpin tab"
+msgstr "Anclar o desanclar la pestaña"
+
+msgid "Move tab left"
+msgstr "Mover la pestaña a la izquierda"
+
+msgid "Move tab right"
+msgstr "Mover la pestaña a la derecha"
+
+msgid "Move pane to a new tab"
+msgstr "Mover el panel a una pestaña nueva"
+
+msgid "Move pane to the next tab"
+msgstr "Mover el panel a la pestaña siguiente"
+
+msgid "Move pane to the previous tab"
+msgstr "Mover el panel a la pestaña anterior"
+
+msgid "Move pane to the next workspace"
+msgstr "Mover el panel al espacio de trabajo siguiente"
+
+msgid "Rotate panes"
+msgstr "Rotar los paneles"
+
+msgid "Rotate panes backwards"
+msgstr "Rotar los paneles hacia atrás"
+
+msgid "Equalize pane sizes"
+msgstr "Igualar el tamaño de los paneles"
+
+msgid "Layout: 2x2 grid"
+msgstr "Diseño: cuadrícula 2x2"
+
+msgid "Layout: main and stack"
+msgstr "Diseño: principal y pila"
+
+msgid "Layout: three columns"
+msgstr "Diseño: tres columnas"
+
+msgid "Save this tab's layout as a preset"
+msgstr "Guardar el diseño de esta pestaña como predefinido"
+
+msgid "Open the notification inbox"
+msgstr "Abrir la bandeja de notificaciones"
+
+msgid "Mark all notifications read"
+msgstr "Marcar todas las notificaciones como leídas"
+
+msgid "Clear the notification inbox"
+msgstr "Vaciar la bandeja de notificaciones"
+
+msgid "Start or stop recording the pane (asciinema)"
+msgstr "Empezar o detener la grabación del panel (asciinema)"
+
+msgid "Save the visible screen as text, HTML or PNG"
+msgstr "Guardar la pantalla visible como texto, HTML o PNG"
+
+msgid "Open the agent approval queue"
+msgstr "Abrir la cola de aprobación de agentes"
+
+msgid "Search the agent run ledger"
+msgstr "Buscar en el registro de ejecuciones de agentes"
+
+msgid "Export the agent run ledger as JSON Lines or CSV"
+msgstr "Exportar el registro de ejecuciones de agentes como JSON Lines o CSV"
+
+msgid "High contrast on"
+msgstr "Alto contraste activado"
+
+msgid "High contrast off"
+msgstr "Alto contraste desactivado"
+
+msgid "Reduced motion on"
+msgstr "Movimiento reducido activado"
+
+msgid "Reduced motion off"
+msgstr "Movimiento reducido desactivado"
+
+msgid "terminal"
+msgstr "terminal"
+
+msgid "Turn high contrast on or off"
+msgstr "Activar o desactivar el alto contraste"
+
+msgid "Turn reduced motion on or off"
+msgstr "Activar o desactivar el movimiento reducido"
+
+msgid "plugins.lock is damaged; no plugin was loaded"
+msgstr "plugins.lock está dañado; no se cargó ningún complemento"
+
+msgid "%d plugin did not load; run `termica plugin list`"
+msgstr "%d complemento no se cargó; ejecuta `termica plugin list`"
+
+msgid "%d plugins did not load; run `termica plugin list`"
+msgstr "%d complementos no se cargaron; ejecuta `termica plugin list`"
+
+msgid "Lua key bindings are paused while secure input is on"
+msgstr "Los atajos de Lua están en pausa mientras la entrada segura está activada"
+
+msgid "ask"
+msgstr "preguntar"
+
+msgid "allow"
+msgstr "permitir"
+
+msgid "deny"
+msgstr "denegar"
+
+msgid "on"
+msgstr "activado"
+
+msgid "off"
+msgstr "desactivado"
+
+msgid "loaded"
+msgstr "cargado"
+
+msgid "disabled"
+msgstr "desactivado"
+
+msgid "blocked"
+msgstr "bloqueado"
+
+msgid "Secure input: %s"
+msgstr "Entrada segura: %s"
+
+msgid "Enter turns it on or off"
+msgstr "Intro la activa o desactiva"
+
+msgid "Programs reading the clipboard (OSC 52): %s"
+msgstr "Programas que leen el portapapeles (OSC 52): %s"
+
+msgid "Copy on select: %s"
+msgstr "Copiar al seleccionar: %s"
+
+msgid "Desktop notifications from programs (OSC 9/777): %s"
+msgstr "Notificaciones de escritorio de programas (OSC 9/777): %s"
+
+msgid "Agent status notifications (OSC 7501): %s"
+msgstr "Notificaciones de estado de agentes (OSC 7501): %s"
+
+msgid "Approve agent commands before they run: %s"
+msgstr "Aprobar los comandos de agentes antes de ejecutarlos: %s"
+
+msgid "Control pipe for scripts and agents (IPC): %s"
+msgstr "Canal de control para scripts y agentes (IPC): %s"
+
+msgid "Recording: this window is recording a pane"
+msgstr "Grabación: esta ventana está grabando un panel"
+
+msgid "Recording: off"
+msgstr "Grabación: desactivada"
+
+msgid "keystrokes included (terminal.record_input)"
+msgstr "con pulsaciones (terminal.record_input)"
+
+msgid "keystrokes left out (terminal.record_input)"
+msgstr "sin pulsaciones (terminal.record_input)"
+
+msgid "Project folders: %d trusted, %d refused"
+msgstr "Carpetas de proyecto: %d de confianza, %d rechazadas"
+
+msgid "Enter forgets the answer for this project"
+msgstr "Intro olvida la respuesta para este proyecto"
+
+msgid "Plugins: none installed"
+msgstr "Complementos: ninguno instalado"
+
+msgid "Plugin %s %s: %s"
+msgstr "Complemento %s %s: %s"
+
+msgid "no capabilities"
+msgstr "sin permisos"
+
+msgid "Change what %s may do with `termica plugin revoke %s` or `termica plugin disable %s`"
+msgstr "Cambia lo que %s puede hacer con `termica plugin revoke %s` o `termica plugin disable %s`"
+
+msgid "Install plugins with `termica plugin install`; see docs/plugins.md"
+msgstr "Instala complementos con `termica plugin install`; consulta docs/plugins.md"
+
+msgid "Change %s in termica.lua; it reloads by itself"
+msgstr "Cambia %s en termica.lua; se recarga solo"
+
+msgid "Secure input on: keystrokes are not recorded, and Lua key bindings, plugins and IPC cannot read the terminal"
+msgstr "Entrada segura activada: no se graban las pulsaciones, y los atajos de Lua, los complementos y el IPC no pueden leer la terminal"
+
+msgid "Secure input off"
+msgstr "Entrada segura desactivada"
+
+msgid "Secure input"
+msgstr "Entrada segura"
+
+msgid "Show security and privacy settings"
+msgstr "Mostrar la configuración de seguridad y privacidad"
+
+msgid "Turn secure input on or off (for passwords)"
+msgstr "Activar o desactivar la entrada segura (para contraseñas)"
+
+msgid "No hosts in ~/.ssh/config"
+msgstr "No hay hosts en ~/.ssh/config"
+
+msgid "ssh was not found; install the OpenSSH client"
+msgstr "No se encontró ssh; instala el cliente OpenSSH"
+
+msgid "Connecting to the default session on %s..."
+msgstr "Conectando con la sesión default en %s..."
+
+msgid "Could not start termica mux attach"
+msgstr "No se pudo iniciar termica mux attach"
+
+msgid "Remote mux attach is only built for Windows so far"
+msgstr "Por ahora, conectar a un mux remoto solo está disponible en Windows"
+
+msgid "Browse SSH hosts"
+msgstr "Explorar hosts SSH"
+
+# Names that reach TR() from data tables: risk levels and ledger states.
+# @dynamic
+msgid "low"
+msgstr "bajo"
+
+msgid "review"
+msgstr "revisar"
+
+msgid "high"
+msgstr "alto"
+
+msgid "approved"
+msgstr "aprobado"
+
+msgid "denied"
+msgstr "denegado"
+
+msgid "expired"
+msgstr "caducado"
+
+msgid "cancelled"
+msgstr "cancelado"
+
+msgid "sent"
+msgstr "enviado"
+
+msgid "observed"
+msgstr "observado"
+
+# @end

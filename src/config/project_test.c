@@ -76,8 +76,50 @@ int project_selftest(void)
           "a file with only the version is valid");
     check(!parse("name = \"x\"\n", &c, error) && strstr(error, "version"),
           "a missing version is an error");
-    check(!parse("version = 2\n", &c, error) && strstr(error, "not supported"),
+    check(!parse("version = 3\n", &c, error) && strstr(error, "not supported"),
           "a newer version is refused");
+    check(parse("version = 1\n[[tabs]]\ncwd = \"src\"\n", &c, error) && c.version == 1 &&
+              c.agent_rule_count == 0,
+          "a version 1 file still loads");
+    check(parse("version = 2\n"
+                "[[agents.allow]]\ncommand = \"zig build test\"\n"
+                "[[agents.allow]]\nprefix = \"git status\"\nagent = \"claude\"\ncwd = \".\"\n",
+                &c, error) &&
+              c.version == 2 && c.agent_rule_count == 2 &&
+              strcmp(c.agent_rules[0].command, "zig build test") == 0 &&
+              strcmp(c.agent_rules[1].prefix, "git status") == 0 &&
+              strcmp(c.agent_rules[1].agent, "claude") == 0 && strcmp(c.agent_rules[1].cwd, ".") == 0,
+          "version 2 loads [[agents.allow]] rules");
+    check(!parse("version = 1\n[[agents.allow]]\ncommand = \"make\"\n", &c, error) &&
+              strstr(error, "version = 2"),
+          "agent rules need version 2");
+    check(!parse("version = 2\n[[agents.allow]]\ncommand = \"make\"\nprefix = \"make\"\n", &c, error) &&
+              !parse("version = 2\n[[agents.allow]]\nagent = \"claude\"\n", &c, error),
+          "a rule has exactly one of command or prefix");
+    check(!parse("version = 2\n[[agents.allow]]\nprefix = \"git\"\ncwd = \"../x\"\n", &c, error) &&
+              !parse("version = 2\n[[agents.allow]]\ncommand = \"a\nb\"\n", &c, error) &&
+              !parse("version = 2\n[[agents.allow]]\nprefix = \"git \"\n", &c, error),
+          "a rule stays in the project, on one line, with no trailing space");
+    check(!parse("version = 2\n[agents]\napproval = \"off\"\n", &c, error) &&
+              strstr(error, "unknown key"),
+          "a project file cannot turn approvals off");
+    {
+        static char many[8192];
+        size_t used = (size_t)snprintf(many, sizeof many, "version = 2\n");
+        for (int i = 0; i < 33; i++)
+            used += (size_t)snprintf(many + used, sizeof many - used,
+                                     "[[agents.allow]]\ncommand = \"make %d\"\n", i);
+        check(!parse(many, &c, error) && strstr(error, "at most 32"),
+              "at most 32 agent rules");
+    }
+    check(parse("version = 2\n[[agents.allow]]\ncommand = \"zig build test\"\n"
+                "[[agents.allow]]\nprefix = \"git status\"\nagent = \"claude\"\n", &c, error),
+          "rules for the trust prompt parse");
+    project_describe(&c, "C:\\src\\app", hex, out, sizeof out);
+    check(strstr(out, "1. exactly: zig build test in the project folder") &&
+              strstr(out, "2. starting with: git status (agent claude)") &&
+              strstr(out, "high-risk command still asks"),
+          "the trust prompt lists every agent rule");
     check(!parse("version = 1\ncolour = \"red\"\n", &c, error) && strstr(error, "line 2") &&
               strstr(error, "colour"),
           "an unknown key names its line");

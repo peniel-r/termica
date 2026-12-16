@@ -45,6 +45,25 @@ function termica.config_builder()
       cwd = "",
       env = {},
     },
+    cursor = {
+      enabled = true,
+      shape = "auto",
+      antialiasing = true,
+      animation_length = 0.15,
+      short_animation_length = 0.04,
+      trail_size = 1.0,
+      animate_in_insert_mode = true,
+      unfocused_outline_width = 0.125,
+      smooth_blink = false,
+      vfx_mode = "none",
+      vfx_opacity = 0.78,
+      vfx_particle_lifetime = 0.5,
+      vfx_highlight_lifetime = 0.2,
+      vfx_particle_density = 0.7,
+      vfx_particle_speed = 10.0,
+      vfx_particle_phase = 1.5,
+      vfx_particle_curl = 1.0,
+    },
     -- $program_status in the bars: icons replace app names, long messages
     -- scroll within width columns (0 = no limit).
     program_status = {
