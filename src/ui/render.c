@@ -1047,6 +1047,9 @@ static void tick_images(App *app, Term *term, uint64_t now_ms)
 {
     uint64_t next_ms = 0;
 
+    /* IP-301: with reduced motion animated images keep their frame. */
+    if (app->a11y.reduced_motion)
+        return;
     /* Ticking invalidates image handles; do it before capturing this state. */
     if (term_animation_tick(term, now_ms, &next_ms)) {
         if (!next_ms)

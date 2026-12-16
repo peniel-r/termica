@@ -32,6 +32,8 @@ static SDL_Color toast_border_color(ToastKind kind)
     }
 }
 
+static ToastListener toast_listener;
+
 void toast_show(ToastKind kind, const char *message)
 {
     toast_kind = kind;
@@ -43,6 +45,13 @@ void toast_show(ToastKind kind, const char *message)
     history_kind[history_head] = kind;
     if (history_count < TOAST_HISTORY)
         history_count++;
+    if (toast_listener)
+        toast_listener(kind, toast_message);
+}
+
+void toast_set_listener(ToastListener listener)
+{
+    toast_listener = listener;
 }
 
 bool toast_history(int index, ToastKind *kind, const char **message)

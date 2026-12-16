@@ -38,6 +38,7 @@
 #include "resources.h"
 #include "ui_settings.h"
 #include "window.h"
+#include "a11y_app.h"
 
 typedef struct LuaEngine LuaEngine;
 typedef struct LuaRenderState LuaRenderState;
@@ -166,6 +167,7 @@ typedef struct App {
     char             automation_answer[64];    /* next app_ask answer (tests) */
     char             automation_save_path[1024]; /* next save dialog path (tests) */
     CopyModeState    copy_mode;            /* IP-105                      */
+    AppA11y          a11y;                 /* IP-301 accessibility        */
     HintState        hints;                /* IP-105                      */
     BlocksUiState    blocks_ui;            /* IP-102                      */
     char             recent_dirs[20][512]; /* OSC 7 folders, newest first */

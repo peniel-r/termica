@@ -208,6 +208,8 @@ static const NamedAction ACTION_NAMES[] = {
     { "approval_queue",   KEY_ACTION_APPROVAL_QUEUE, "Open the agent approval queue" },
     { "agent_ledger",     KEY_ACTION_AGENT_LEDGER, "Search the agent run ledger" },
     { "export_agent_ledger", KEY_ACTION_EXPORT_AGENT_LEDGER, "Export the agent run ledger as JSON Lines or CSV" },
+    { "toggle_high_contrast", KEY_ACTION_TOGGLE_HIGH_CONTRAST, "Turn high contrast on or off" },
+    { "toggle_reduced_motion", KEY_ACTION_TOGGLE_REDUCED_MOTION, "Turn reduced motion on or off" },
 };
 static void fold_token(const char *text, size_t length, char *out,
                        size_t capacity)

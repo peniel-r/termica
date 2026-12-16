@@ -14,6 +14,10 @@ typedef enum {
 void toast_show(ToastKind kind, const char *message);
 bool toast_tick(void);
 
+/* IP-301: told of every toast, for screen readers. */
+typedef void (*ToastListener)(ToastKind kind, const char *message);
+void toast_set_listener(ToastListener listener);
+
 /* The last TOAST_HISTORY messages, newest first (index 0); false past the
  * end. For automation and tests. */
 #define TOAST_HISTORY 16

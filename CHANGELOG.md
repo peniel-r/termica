@@ -8,6 +8,22 @@ comes from `.version` in `build.zig.zon`.
 
 ### Added
 
+- Screen reader support (IP-301). termica exposes the active pane to UI
+  Automation as a document, so NVDA, Narrator and JAWS can review the
+  visible screen by character, word and line, with the terminal cursor as
+  the caret (the copy-mode cursor and selection in copy mode). New output
+  and the next prompt are announced as they appear, without the line you
+  are typing on; toasts are announced; the command palette, tab menu,
+  copy mode, hints, find bar and approval card announce their focused item.
+- High contrast: `window.high_contrast` (`"auto"` by default) follows the
+  Windows contrast themes with their colours and an opaque window; `true`
+  forces a built-in white-on-black scheme. Reduced motion:
+  `window.reduced_motion` (`"auto"` follows Windows "Animation effects")
+  stops cursor animation and effects, blinking, the status marquee,
+  animated images and the live Liquid Glass backdrop. The palette commands
+  `toggle_high_contrast` and `toggle_reduced_motion` remember the choice.
+  See `docs/accessibility.md`.
+
 - Localization (IP-302). Menus, dialogs, toasts, the command palette, the
   tab menu, the approval card and queue, the paste review and the close
   confirmation now appear in your language. English and Spanish are built

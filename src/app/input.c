@@ -647,6 +647,11 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
         if (!repeat)
             approvals_ui_export_ledger(app);
         return true;
+    case KEY_ACTION_TOGGLE_HIGH_CONTRAST:
+    case KEY_ACTION_TOGGLE_REDUCED_MOTION:
+        if (!repeat)
+            a11y_app_toggle(app, action == KEY_ACTION_TOGGLE_HIGH_CONTRAST);
+        return true;
     case KEY_ACTION_MARK_NOTIFICATIONS_READ:
         if (!repeat)
             inbox_ui_mark_all_read(app);

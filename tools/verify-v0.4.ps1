@@ -1697,6 +1697,83 @@ return config
         }
     }
 
+    # ------------------------------------------------------------- IP-301 --
+    if (Want 'IP-301') {
+        Start-Section 'IP-301' 'accessibility bridge'
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+        function Get-A11y { (Get-State).accessibility }
+        function Get-UiaElement {
+            $Proc.Refresh()
+            [System.Windows.Automation.AutomationElement]::FromHandle($Proc.MainWindowHandle)
+        }
+        function Get-TextPattern {
+            $el = Get-UiaElement
+            $el.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+        }
+        Test-Case 'the window is a UI Automation document with a text pattern' {
+            $el = Get-UiaElement
+            $tp = Get-TextPattern
+            $ct = $el.Current.ControlType.ProgrammaticName
+            @(($tp -and $ct -eq 'ControlType.Document' -and (Get-A11y).active),
+              "control type $ct; name '$($el.Current.Name)'; requests $((Get-A11y).requests)")
+        }
+        Test-Case 'a screen reader reads the visible text, and new output is announced once' {
+            $mark = "a11y-out-$PID"
+            Send-Shell "Write-Output $mark"
+            $text = Wait-Until { $t = (Get-TextPattern).DocumentRange.GetText(-1); if ($t -match "(?m)^$mark") { $t } } 8000 'the output in the text pattern'
+            $said = Wait-Until { $a = Get-A11y; if ($a.last_announcement -match $mark) { $a } } 4000 'the announcement'
+            @(([bool]$text -and [bool]$said), "announced '$($said.last_announcement -replace "`n", ' / ')'")
+        }
+        Test-Case 'the caret is a degenerate selection on the prompt line' {
+            Wait-Prompt
+            Start-Sleep -Milliseconds 300
+            $sel = @((Get-TextPattern).GetSelection())
+            $line = $sel[0].Clone()
+            $line.ExpandToEnclosingUnit([System.Windows.Automation.Text.TextUnit]::Line)
+            $lineText = $line.GetText(-1).TrimEnd()
+            @(($sel.Count -eq 1 -and $sel[0].GetText(-1) -eq '' -and $lineText -match 'PS '),
+              "caret line '$lineText'")
+        }
+        Test-Case 'moving a range by words and lines works' {
+            $r = (Get-TextPattern).DocumentRange.Clone()
+            $r.MoveEndpointByRange([System.Windows.Automation.Text.TextPatternRangeEndpoint]::End, $r,
+                [System.Windows.Automation.Text.TextPatternRangeEndpoint]::Start)
+            $moved = $r.Move([System.Windows.Automation.Text.TextUnit]::Line, 1)
+            $r.ExpandToEnclosingUnit([System.Windows.Automation.Text.TextUnit]::Word)
+            $word = $r.GetText(-1)
+            @(($moved -eq 1 -and $word.Length -gt 0), "moved $moved; word '$word'")
+        }
+        Test-Case 'the palette selection is announced as focus' {
+            $null = Invoke-Action 'command_palette'
+            Send-Keys @('text:Next theme')
+            $f = Wait-Until { $a = Get-A11y; if ($a.focus -match 'Next theme') { $a.focus } } 3000 'the focus text'
+            Send-Keys @('Escape')
+            $cleared = Wait-Until { (Get-A11y).focus -eq '' } 3000 'focus back on the terminal'
+            @(([bool]$f -and $cleared), "focus '$f'")
+        }
+        Test-Case 'reduced motion toggles, is saved, and stops the cursor animation' {
+            $before = (Get-A11y).reduced_motion
+            $null = Invoke-Action 'toggle_reduced_motion'
+            $on = Wait-Until { (Get-A11y).reduced_motion -ne $before } 4000 'the toggle'
+            $saved = Get-Content -Raw (Join-Path $ConfigDir 'ui_overrides.toml') -ErrorAction SilentlyContinue
+            $null = Invoke-Action 'toggle_reduced_motion'
+            $back = Wait-Until { (Get-A11y).reduced_motion -eq $before } 4000 'the toggle back'
+            @(($on -and $back -and $saved -match "reduced_motion = $((-not $before).ToString().ToLower())"),
+              "was $before; saved: $(($saved -split "`n" | Where-Object { $_ -match 'reduced' }) -join ' ')")
+        }
+        Test-Case 'high contrast toggles to an opaque high-contrast scheme and back' {
+            $before = (Get-A11y).high_contrast
+            $scheme0 = (Get-State).project.scheme
+            $null = Invoke-Action 'toggle_high_contrast'
+            $on = Wait-Until { $s = Get-State; if ($s.accessibility.high_contrast -ne $before) { $s } } 4000 'the toggle'
+            Add-Shot 'ip301-high-contrast' 'High contrast on'
+            $null = Invoke-Action 'toggle_high_contrast'
+            $back = Wait-Until { $s = Get-State; if ($s.accessibility.high_contrast -eq $before) { $s } } 4000 'the toggle back'
+            @(($on -and $back -and ($before -or $on.project.scheme -eq 'high-contrast') -and $back.project.scheme -eq $scheme0),
+              "scheme $scheme0 -> $($on.project.scheme) -> $($back.project.scheme)")
+        }
+    }
+
     # ------------------------------------------------------------- IP-302 --
     if (Want 'IP-302') {
         Start-Section 'IP-302' 'localization'

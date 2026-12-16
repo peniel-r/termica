@@ -11,6 +11,7 @@
 #include "toast.h"
 #include "i18n.h"
 #include "theme.h"
+#include "a11y.h"
 #include "tomlc17.h"
 
 #include <SDL3/SDL.h>
@@ -25,7 +26,8 @@ constexpr size_t UI_OVERRIDES_MAX_BYTES = 16384;
 static bool overrides_empty(const UiOverrides *ov)
 {
     return !ov->has_opacity && !ov->has_backdrop && !ov->has_statusbar &&
-           !ov->has_top_bar && !ov->has_tab_bar && !ov->has_theme;
+           !ov->has_top_bar && !ov->has_tab_bar && !ov->has_theme &&
+           !ov->has_high_contrast && !ov->has_reduced_motion;
 }
 
 static bool toml_number(toml_datum_t value, double *out)
@@ -103,6 +105,14 @@ bool ui_overrides_load_path(const char *path, UiOverrides *out)
                        val.type == TOML_BOOLEAN) {
                 out->has_tab_bar = true;
                 out->tab_bar = val.u.boolean;
+            } else if (strcmp(key, "high_contrast") == 0 &&
+                       val.type == TOML_BOOLEAN) {
+                out->has_high_contrast = true;
+                out->high_contrast = val.u.boolean ? A11Y_ON : A11Y_OFF;
+            } else if (strcmp(key, "reduced_motion") == 0 &&
+                       val.type == TOML_BOOLEAN) {
+                out->has_reduced_motion = true;
+                out->reduced_motion = val.u.boolean ? A11Y_ON : A11Y_OFF;
             }
         }
     }
@@ -189,6 +199,16 @@ bool ui_overrides_save_path(const char *path, const UiOverrides *ov)
                                  "tab_bar = %s\n",
                                  ov->tab_bar ? "true" : "false");
     }
+    if (ov->has_high_contrast && used < sizeof buf) {
+        used += (size_t)snprintf(buf + used, sizeof buf - used,
+                                 "high_contrast = %s\n",
+                                 ov->high_contrast == A11Y_ON ? "true" : "false");
+    }
+    if (ov->has_reduced_motion && used < sizeof buf) {
+        used += (size_t)snprintf(buf + used, sizeof buf - used,
+                                 "reduced_motion = %s\n",
+                                 ov->reduced_motion == A11Y_ON ? "true" : "false");
+    }
     if (ov->has_theme && ov->theme[0] && used < sizeof buf) {
         used += (size_t)snprintf(buf + used, sizeof buf - used,
                                  "\n[colors]\ntheme = \"%s\"\n",
@@ -245,6 +265,10 @@ void ui_overrides_apply(const UiOverrides *ov, Settings *settings)
         settings->top_bar = ov->top_bar;
     if (ov->has_tab_bar)
         settings->tab_bar = ov->tab_bar;
+    if (ov->has_high_contrast)
+        settings->high_contrast = ov->high_contrast;
+    if (ov->has_reduced_motion)
+        settings->reduced_motion = ov->reduced_motion;
     /* A light/dark pair follows the system; a saved pick would fight it. */
     if (ov->has_theme && ov->theme[0] && !settings->theme_follow_system) {
         ColorScheme loaded = {};
@@ -279,6 +303,14 @@ bool ui_overrides_reconcile(UiOverrides *ov, const Settings *prev_base,
     }
     if (ov->has_tab_bar && prev_base->tab_bar != next_base->tab_bar) {
         ov->has_tab_bar = false;
+        cleared = true;
+    }
+    if (ov->has_high_contrast && prev_base->high_contrast != next_base->high_contrast) {
+        ov->has_high_contrast = false;
+        cleared = true;
+    }
+    if (ov->has_reduced_motion && prev_base->reduced_motion != next_base->reduced_motion) {
+        ov->has_reduced_motion = false;
         cleared = true;
     }
     if (ov->has_theme &&

@@ -134,6 +134,8 @@ typedef struct Settings {
     bool           statusbar;        /* show the bottom status bar, default true */
     bool           top_bar;          /* show the top bar, default false          */
     char           language[16];     /* IP-302: "auto" (default) or a tag ("es") */
+    uint8_t        high_contrast;    /* IP-301: A11Y_AUTO (default) / OFF / ON   */
+    uint8_t        reduced_motion;   /* IP-301: A11Y_AUTO (default) / OFF / ON   */
     bool           copy_on_select;   /* default false                            */
     SettingsShell  shell;            /* default auto                             */
     SettingsOsc52  osc52;            /* default deny                             */

@@ -556,6 +556,9 @@ static void state_overlays(App *app, JsonBuf *out)
     jbuf_append(out, ",\"approvals\":");
     approvals_ui_state_json(app, out);
 
+    /* IP-301 */
+    a11y_app_state_json(app, out);
+
     /* IP-203: newest first, as the inbox lists them. */
     jbuf_append(out, ",\"inbox\":{\"open\":");
     jbuf_append_bool(out, app->palette.open && app->palette_inbox);

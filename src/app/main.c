@@ -1310,7 +1310,8 @@ static void follow_system_appearance(App *app)
     if (light == app->appearance_light)
         return;
     app->appearance_light = light;
-    if (!app->settings.theme_follow_system)
+    /* IP-301: high contrast owns the colours (and clears follow-system). */
+    if (!app->settings.theme_follow_system || app->a11y.high_contrast)
         return;
     name = settings_appearance_theme(&app->settings, light);
     if (app_preview_theme(app, name, error, sizeof error)) {
@@ -1928,6 +1929,7 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
             bool font_ok = true;
 
             ui_overrides_apply(&next_ov, &next);
+            a11y_app_apply(app, &next);   /* IP-301 */
             diff = settings_diff(&old, &next);
             next_size = size_override ? app->base_point_size : next.point_size;
             SDL_strlcpy(old_path, app->font_path, sizeof old_path);
@@ -2068,8 +2070,9 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                         refit = true;
                     }
                 }
-                if (!warned)
+                if (!warned && !app->a11y.quiet_reload)
                     toast_show(TOAST_INFO, TR("Configuration reloaded"));
+                app->a11y.quiet_reload = false;
                 lua_engine_emit_simple_event(app->lua, app,
                                              LUA_HOOK_CONFIG_RELOADED);
                 app->needs_redraw = true;
@@ -2156,7 +2159,8 @@ static void dispatch_event(App *app, const SDL_Event *event)
         break;
     case SDL_EVENT_USER:
         if (event->user.code == APP_EVENT_BLINK) {
-            app->cursor_lit = !app->cursor_lit;
+            /* IP-301: with reduced motion the cursor stays lit. */
+            app->cursor_lit = app->a11y.reduced_motion || !app->cursor_lit;
             if (app->cursor_blinks &&
                 !(app->settings.cursor_fx && app->settings.cursor_smooth_blink))
                 app->needs_redraw = true;
@@ -2200,9 +2204,11 @@ static void dispatch_event(App *app, const SDL_Event *event)
         }
         break;
     case SDL_EVENT_KEY_DOWN:
+        a11y_app_key(app);
         input_handle_key_down(app, &event->key);
         break;
     case SDL_EVENT_TEXT_INPUT:
+        a11y_app_key(app);
         input_handle_text_input(app, &event->text);
         break;
     case SDL_EVENT_TEXT_EDITING:
@@ -2998,6 +3004,7 @@ int main(int argc, char **argv)
     ui_overrides_load(&app.ui_overrides);
     app.settings = app.lua_base_settings;
     ui_overrides_apply(&app.ui_overrides, &app.settings);
+    a11y_app_apply(&app, &app.settings);   /* IP-301 */
     /* IP-302: before any chrome string, dialog or toast. */
     i18n_set_language(app.settings.language);
     statusbar_load(&app.base_statusbar);
@@ -3149,6 +3156,7 @@ int main(int argc, char **argv)
     sync_cava(&app);
     app.resource_startup_directory = SDL_GetCurrentDirectory();
     approvals_ui_init(&app);
+    a11y_app_init(&app);
     sync_ipc(&app);
     sync_copilot_poll(&app);
 
@@ -3254,6 +3262,7 @@ int main(int argc, char **argv)
         }
         if (toast_tick())
             app.needs_redraw = true;
+        a11y_app_tick(&app);
         if (lua_engine_statusbar_is_dirty(app.lua) &&
             lua_engine_tick_statusbar(app.lua, &app,
                                       &app.statusbar, !app.zen_mode && app.settings.statusbar,
@@ -3388,6 +3397,7 @@ cleanup:
     app.ipc = NULL;
     /* Pending requests are cancelled and the ledger written out. */
     approvals_ui_shutdown(&app);
+    a11y_app_shutdown(&app);
     mux_client_detach(app.mux);
     app.mux = NULL;
     copilot_poll_stop(app.copilot_poll);

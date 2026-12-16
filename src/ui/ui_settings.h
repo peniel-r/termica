@@ -31,6 +31,10 @@ typedef struct UiOverrides {
     bool  tab_bar;
     bool  has_theme;
     char  theme[COLOR_SCHEME_NAME_MAX];
+    bool  has_high_contrast;   /* IP-301: A11Y_ON or A11Y_OFF */
+    uint8_t high_contrast;
+    bool  has_reduced_motion;
+    uint8_t reduced_motion;
 } UiOverrides;
 
 /* Path of ui_overrides.toml in the configuration directory. */

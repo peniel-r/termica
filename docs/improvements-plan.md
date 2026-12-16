@@ -947,6 +947,37 @@ Acceptance:
 - High contrast and reduced motion are configurable and persist.
 - No feature requires a mouse.
 
+Status: **done** on `feat/app-improvements` (2026-12-15), apart from the
+manual NVDA/Narrator matrix, which needs a person with a screen reader
+(`docs/accessibility.md` holds the table to fill in).
+
+### IP-301 decisions (2026-12-15)
+
+1. **Model:** one UI Automation document per window with a text pattern
+   over the active pane's visible screen (ADR-030). No per-cell element
+   tree; bounding rectangles and text attributes are not exposed yet.
+2. **Caret and selection:** the terminal cursor when the viewport is at
+   the bottom; in copy mode (IP-105) the copy cursor and its visual
+   selection, which is how a keyboard user selects.
+3. **Speech:** termica announces new lines through UIA notifications: not
+   the row being typed on (readers echo keys), not full-screen programs,
+   not while scrolled back. More than 12 lines become a count and the
+   last three. Toasts are notifications; drawn overlays (palette, tab
+   menu, rename, copy mode, hints, find, approval card) announce their
+   focused item and are part of the window's name.
+4. **Cost:** nothing runs until a UIA client asks for the window; then the
+   snapshot is rebuilt at most every 120 ms.
+5. **High contrast and reduced motion:** `"auto"` by default, following
+   Windows (contrast themes; "Animation effects"). High contrast uses the
+   system colours with a palette chosen for the background and an opaque
+   window; forced on, a built-in white-on-black scheme. Reduced motion
+   stops cursor animation and VFX, blinking, the status marquee, animated
+   images, and replaces the live Liquid Glass backdrop with Mica. Toggles
+   persist in `ui_overrides.toml`.
+6. **Testing:** the verifier reads the window through the .NET UI
+   Automation client (the same API readers use); the reader matrix stays
+   manual.
+
 ### IP-302 — Localization
 
 Status: **done** on `feat/app-improvements` (2026-12-15).

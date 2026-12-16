@@ -19,6 +19,7 @@
 #include "settings.h"
 #include "toast.h"
 #include "i18n.h"
+#include "a11y.h"
 #include "statusbar.h"
 #include "theme.h"
 #include "tomlc17.h"
@@ -2942,6 +2943,26 @@ static bool extract_window(lua_State *L, int table_idx, Settings *s,
                     return false;
                 }
                 snprintf(s->language, sizeof s->language, "%s", v);
+            } else if (strcmp(key, "high_contrast") == 0 ||
+                       strcmp(key, "reduced_motion") == 0) {
+                /* IP-301: true, false or "auto" (follow Windows). */
+                uint8_t value;
+                if (lua_type(L, -1) == LUA_TBOOLEAN) {
+                    value = lua_toboolean(L, -1) ? A11Y_ON : A11Y_OFF;
+                } else if (lua_type(L, -1) == LUA_TSTRING &&
+                           strcmp(lua_tostring(L, -1), "auto") == 0) {
+                    value = A11Y_AUTO;
+                } else {
+                    set_error(err, cap, key[0] == 'h'
+                              ? "invalid window.high_contrast (true, false or \"auto\")"
+                              : "invalid window.reduced_motion (true, false or \"auto\")");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                if (key[0] == 'h')
+                    s->high_contrast = value;
+                else
+                    s->reduced_motion = value;
             }
         }
         lua_pop(L, 1);

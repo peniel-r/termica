@@ -38,6 +38,8 @@ void settings_default(Settings *settings)
         .statusbar        = true,
         .top_bar          = false,
         .language         = "auto",
+        .high_contrast    = 0, /* A11Y_AUTO: follow Windows (IP-301) */
+        .reduced_motion   = 0, /* A11Y_AUTO */
         .copy_on_select   = false,
     .program_status_notifications = true,
     .program_status_width = 32,
@@ -343,6 +345,8 @@ unsigned settings_diff(const Settings *old, const Settings *next)
         old->statusbar != next->statusbar ||
         old->top_bar != next->top_bar ||
         strcmp(old->language, next->language) != 0 ||
+        old->high_contrast != next->high_contrast ||
+        old->reduced_motion != next->reduced_motion ||
         old->program_status_width != next->program_status_width ||
         old->program_status_marquee != next->program_status_marquee ||
         old->program_status_icon_count != next->program_status_icon_count ||
