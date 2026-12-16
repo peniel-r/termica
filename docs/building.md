@@ -101,6 +101,19 @@ open zig-out/Termica.app                                  # macOS
 zig build --prefix /path/to/stage
 ```
 
+### Packaging a Linux release
+
+On Debian or Ubuntu (x86_64 or aarch64), install the build prerequisites plus `dpkg-dev` and `fakeroot`, build a release into a staging prefix, then package it:
+
+```sh
+sudo apt install build-essential pkg-config curl xz-utils libfontconfig-dev libglib2.0-dev dpkg-dev fakeroot
+zig build -Drelease=true --prefix "$PWD/stage"
+xvfb-run -a ./stage/bin/termica --selftest                 # optional; needs xvfb
+scripts/package-linux.sh . stage dist
+```
+
+This writes `dist/termica-<version>-linux-<arch>.deb` and `.tar.gz`, each with a `.sha256`; `<arch>` is `arm64` or `amd64`. The binary is stripped in both. The tarball is the staged prefix plus `termica.png`. The `.deb` installs the prefix as `/opt/termica`, links `/usr/bin/termica`, and adds a desktop entry and hicolor icons. Its `Depends` come from `dpkg-shlibdeps` (libc, Fontconfig, GLib). The X11, Wayland, xkbcommon, libdecor and GL libraries that SDL opens at runtime are listed under `Recommends`. Install it with `sudo apt install ./termica-<version>-linux-<arch>.deb`.
+
 The macOS app bundle retains its embedded fonts and application identity. `--prefix` changes the installation root; metadata `VERSION` and `ARCH`, README, LICENSE and notices are installed in `bin`, with upstream licenses at the prefix root. SDK/platform search paths can be supplied with `-Dmacos-sdk=...`, `-Dsystem-include-path=...`, `-Dsystem-library-path=...`, and `-Dsystem-framework-path=...`.
 
 From Windows PowerShell, build inside WSL and launch via WSLg:

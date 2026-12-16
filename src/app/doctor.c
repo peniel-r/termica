@@ -6,6 +6,10 @@
  * opens no window.
  */
 
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE /* posix_openpt under strict C23 */
+#endif
+
 #include "doctor.h"
 
 #include "embed.h"
