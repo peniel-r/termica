@@ -1,7 +1,7 @@
 # User verification kit
 
-One command checks every feature that is new in termica 0.5.0 (the v0.4 and
-v0.5 items), in a sandbox that never touches your own termica settings.
+One command checks every feature that is new in termica 0.6.0 (the v0.4,
+v0.5 and v0.6 items), in a sandbox that never touches your own termica settings.
 
 ```powershell
 pwsh -File tools\user-verification\Invoke-UserVerification.ps1          # uses zig-out\bin\termica.exe
@@ -54,23 +54,31 @@ It prints the list and writes `REVIEW.md` next to the checklist.
 Each feature and option in `features.json` has a `tier`:
 
 - **`core`**: on by default; nothing to configure (`"via": "default"`).
-- **`optional`** (shown as *Additional*): off by default. `via` says where
-  it is turned on: `"lua"` (the `lua` lines go in `termica.lua`) or
-  `"config-panel"` (toggled interactively and kept in `ui_overrides.toml`).
-  `"sandbox": true` turns it on in the sandbox with profile `all`.
+- **`optional`** (shown as *Additional*): off by default, or invoked on
+  demand. `via` says how it is reached: `"lua"` (the `lua` lines go in
+  `termica.lua`), `"config-panel"` (toggled interactively and kept in
+  `ui_overrides.toml`), `"palette"` (run from `Ctrl+Shift+P`), or `"cli"`
+  (run via `Start-Termica.ps1` / `termica` subcommands). `"sandbox": true`
+  turns a `lua` feature or option on in the sandbox with profile `all`.
 
 The sandbox profile decides what you test by hand:
 
-- `all` (default): every additional feature marked `sandbox: true` is on.
+- `all` (default): every additional `lua` feature/option marked
+  `sandbox: true` is on.
 - `core`: they stay commented out in `termica.lua`, so you test the
   defaults. Remove the `-- ` from a line to turn one on; termica reloads the
   file when you save it.
 
 Additional features: IP-102's on-screen command blocks (`terminal.command_blocks`)
-and IP-204 (layout autosave and attach), plus some options (OSC 9 desktop
-notifications, the editor command, recording keystrokes). When VS Code is not
-installed, the sandbox sets Notepad as the editor (`sandbox_when: no-vscode`). None of the new features has a config panel toggle;
-the panel's tab bar and status bar toggles are listed as prerequisites.
+and IP-204 (layout autosave and attach), on-demand CLI/palette features
+(IP-303 plugins, IP-304 SSH hosts and remote mux, IP-305 signed updates,
+IP-307 policy dashboard and secure input), plus some options (OSC 9 desktop
+notifications, local IPC for `termica ctl`, the editor command, recording
+keystrokes, language/high-contrast/reduced-motion overrides). When VS Code
+is not installed, the sandbox sets Notepad as the editor
+(`sandbox_when: no-vscode`). None of the new features has a config panel
+toggle; the panel's tab bar and status bar toggles are listed as
+prerequisites.
 
 ## The sandbox
 
@@ -79,14 +87,17 @@ termica-uv-sandbox\
   bin\              termica.exe and its DLLs
   appdata\termica\  termica.lua (generated), and everything termica saves
   home\             paths.txt, hints.txt, wide.txt, secrets.txt (fake),
-                    demo-project\, broken-project\, src\main.c, a file.rs
+                    demo-project\, broken-project\, demo-plugin\,
+                    src\main.c, a file.rs
+  locales\          termica.pot translation template
   shell\            shell integration scripts
-  tools\            program-status-demo.ps1
+  tools\            program-status-demo.ps1, approval-demo.ps1
   results\          CHECKLIST.md, selftest.txt, e2e\report.html
   Start-Termica.cmd / Start-Termica.ps1
 ```
 
 `Start-Termica.ps1` passes arguments through, for example
-`.\Start-Termica.ps1 --fresh` or `.\Start-Termica.ps1 mux start uvsandbox`.
+`.\Start-Termica.ps1 --fresh`, `.\Start-Termica.ps1 mux start uvsandbox`,
+`.\Start-Termica.ps1 plugin list`, or `.\Start-Termica.ps1 update status`.
 The fake secrets are assembled by the script, so the repository holds no
 secret-shaped text.

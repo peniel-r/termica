@@ -1,15 +1,17 @@
 {
   "schema": 1,
-  "release": "0.5.0",
-  "description": "Features shipped in termica 0.5.0 (the v0.4 and v0.5 improvement-plan items) and how to verify them. New-TermicaSandbox.ps1 builds the sandbox config from this file; Invoke-UserVerification.ps1 builds the checklist from it.",
+  "release": "0.6.0",
+  "description": "Features shipped in termica 0.6.0 (the v0.4, v0.5 and v0.6 improvement-plan items) and how to verify them. New-TermicaSandbox.ps1 builds the sandbox config from this file; Invoke-UserVerification.ps1 builds the checklist from it.",
   "tiers": {
     "core": "Core: on by default. Nothing to configure.",
-    "optional": "Additional: off by default. Turn it on in termica.lua or the config panel."
+    "optional": "Additional: off by default, or invoked on demand from the command palette or CLI."
   },
   "enable_via": {
     "default": "Nothing to do; on by default.",
     "lua": "Add the lines shown to %APPDATA%\\termica\\termica.lua and save (termica reloads it).",
-    "config-panel": "Toggle it interactively; the choice is kept in %APPDATA%\\termica\\ui_overrides.toml."
+    "config-panel": "Toggle it interactively; the choice is kept in %APPDATA%\\termica\\ui_overrides.toml.",
+    "palette": "Open the command palette (Ctrl+Shift+P) and run the command on demand.",
+    "cli": "Run the termica subcommand on demand (nothing runs in the background)."
   },
   "prerequisites": [
     {
@@ -300,59 +302,62 @@
       ]
     },
     {
-      "id": "IP-302",
-      "title": "Localization",
-      "release": "0.6",
-      "tier": "core",
-      "default": "on",
-      "via": "lua",
-      "verifier": "IP-302",
-      "docs": "docs/localization.md",
-      "summary": "Menus, dialogs, toasts, the palette, the tab menu and the approval card follow the Windows display language; English and Spanish are built in, and a user .po file adds or overrides translations.",
-      "options": [{"name": "Choose the language", "tier": "optional", "default": "auto", "via": "lua", "lua": ["config.window.language = \"es\""], "sandbox": false, "note": "\"auto\" follows the Windows display language; \"en\" keeps English."}],
-      "manual": [
-        {"do": "Set config.window.language = \"es\" and save termica.lua.", "expect": "Toasts and the palette switch to Spanish without a restart (e.g. Ctrl+Shift+H shows \"Barra de pestañas oculta\")."},
-        {"do": "Open the command palette (Ctrl+Shift+P) and type \"pestaña\".", "expect": "Action labels are in Spanish and the matching ones are listed."},
-        {"do": "Close a tab running a long command (e.g. ping -t localhost).", "expect": "The confirmation is in Spanish with the buttons Cancelar / Cerrar pestaña."},
-        {"do": "Copy locales\\termica.pot from the install folder to %APPDATA%\\termica\\locales\\es.po, translate one msgstr, restart.", "expect": "Your text replaces the built-in Spanish one for that message."},
-        {"do": "Set config.window.language = \"auto\".", "expect": "termica follows the Windows display language (English on an English Windows)."}
-      ]
-    },
-    {
       "id": "IP-301",
       "title": "Accessibility: screen readers, high contrast, reduced motion",
       "release": "0.6",
       "tier": "core",
-      "default": "on",
+      "default": "on (auto)",
       "via": "default",
       "verifier": "IP-301",
       "docs": "docs/accessibility.md",
       "summary": "Screen readers (NVDA, Narrator) read the active pane through UI Automation and hear new output, toasts and the focused palette row; high contrast and reduced motion follow Windows or are toggled from the palette.",
-      "options": [{"name": "Force high contrast or reduced motion", "tier": "optional", "default": "auto", "via": "lua", "lua": ["config.window.high_contrast = true", "config.window.reduced_motion = true"], "sandbox": false, "note": "\"auto\" follows Windows; the palette commands \"Turn high contrast on or off\" and \"Turn reduced motion on or off\" remember the choice."}],
+      "options": [
+        {
+          "name": "Force high contrast or reduced motion",
+          "tier": "optional",
+          "default": "auto",
+          "via": "lua",
+          "lua": ["config.window.high_contrast = true", "config.window.reduced_motion = true"],
+          "sandbox": false,
+          "note": "\"auto\" follows Windows; the palette commands \"Turn high contrast on or off\" and \"Turn reduced motion on or off\" remember the choice."
+        }
+      ],
       "manual": [
-        {"do": "Start Narrator (Ctrl+Win+Enter), focus termica, run `Write-Output hello`.", "expect": "Narrator reads \"hello\" and the new prompt once, not the whole screen."},
-        {"do": "With Narrator on, open the palette (Ctrl+Shift+P) and arrow through the results.", "expect": "Each row is read with its position, e.g. \"Next theme (1/3)\"."},
-        {"do": "Run the palette command \"Turn high contrast on or off\".", "expect": "The window turns opaque white-on-black with a yellow cursor; running it again restores your theme. The choice survives a restart."},
-        {"do": "Turn on a Windows contrast theme (Settings > Accessibility > Contrast themes).", "expect": "termica switches to the theme's colours at once; turning it off restores your theme."},
-        {"do": "Run \"Turn reduced motion on or off\" with cursor effects on.", "expect": "The cursor stops gliding and blinking; the status marquee stops scrolling."},
-        {"do": "Fill in the NVDA/Narrator table in docs/accessibility.md.", "expect": "Each row passes, with the reader versions recorded."}
+        { "do": "Start Narrator (Ctrl+Win+Enter), focus termica, run `Write-Output hello`.", "expect": "Narrator reads \"hello\" and the new prompt once, not the whole screen." },
+        { "do": "With Narrator on, open the palette (Ctrl+Shift+P) and arrow through the results.", "expect": "Each row is read with its position, e.g. \"Next theme (1/3)\"." },
+        { "do": "Run the palette command \"Turn high contrast on or off\".", "expect": "The window turns opaque white-on-black with a yellow cursor; running it again restores your theme. The choice survives a restart." },
+        { "do": "Turn on a Windows contrast theme (Settings > Accessibility > Contrast themes).", "expect": "termica switches to the theme's colours at once; turning it off restores your theme." },
+        { "do": "Run \"Turn reduced motion on or off\" with cursor effects on (for example `config.cursor.vfx_mode = \"railgun\"` in `termica.lua`).", "expect": "The cursor stops gliding, emitting effects and blinking; the status marquee stops scrolling." },
+        { "do": "Fill in the NVDA/Narrator table in `docs/accessibility.md`.", "expect": "Each row passes, with the reader versions recorded." }
       ]
     },
     {
-      "id": "IP-305",
-      "title": "Signed updates and rollback",
+      "id": "IP-302",
+      "title": "Localization",
       "release": "0.6",
-      "tier": "optional",
-      "default": "off",
+      "tier": "core",
+      "default": "on (auto)",
       "via": "default",
-      "verifier": "IP-305",
-      "docs": "docs/updating.md",
-      "summary": "termica update check/apply/rollback/status: on request only, verifies the signed SHA256SUMS and the zip's hash, swaps the new version in while termica runs and keeps the previous one for rollback.",
+      "verifier": "IP-302",
+      "docs": "docs/localization.md",
+      "summary": "Menus, dialogs, toasts, the palette, the tab menu and the approval card follow the Windows display language; English and Spanish are built in, and a user .po file adds or overrides translations.",
+      "options": [
+        {
+          "name": "Choose the language",
+          "tier": "optional",
+          "default": "auto",
+          "via": "lua",
+          "lua": ["config.window.language = \"es\""],
+          "sandbox": false,
+          "note": "\"auto\" follows the Windows display language; \"en\" keeps English."
+        }
+      ],
       "manual": [
-        {"do": "Run `termica update status` in a terminal.", "expect": "Shows the installed version and architecture, the previous version (or none) and whether this build has a signing key."},
-        {"do": "Run `termica update check` on a build without a signing key.", "expect": "It refuses and says to install the release zip with install.ps1; nothing is downloaded or changed."},
-        {"do": "Once releases are signed: `termica update check`, then `termica update apply` with a termica window open.", "expect": "check names the newer version; apply verifies, installs and says the old version is kept; the open window keeps working; a new window runs the new version."},
-        {"do": "Run `termica update rollback`, then `termica update status`.", "expect": "The previous version is installed again; status lists the newer one as previous. Running rollback again returns to it."}
+        { "do": "Uncomment `config.window.language = \"es\"` in `appdata\\termica\\termica.lua` and save.", "expect": "Toasts and the palette switch to Spanish without a restart (e.g. Ctrl+Shift+H shows \"Barra de pestañas oculta\")." },
+        { "do": "Open the command palette (Ctrl+Shift+P) and type `pestaña`.", "expect": "Action labels are in Spanish and the matching ones are listed." },
+        { "do": "Close a tab running a long command (e.g. `ping -t localhost`).", "expect": "The confirmation is in Spanish with the buttons Cancelar / Cerrar pestaña." },
+        { "do": "Copy `..\\locales\\termica.pot` to `..\\appdata\\termica\\locales\\es.po`, translate one `msgstr`, and restart.", "expect": "Your text replaces the built-in Spanish one for that message." },
+        { "do": "Comment out `config.window.language = \"es\"` (or set it to `\"auto\"`) and save.", "expect": "termica follows the Windows display language (English on an English Windows)." }
       ]
     },
     {
@@ -360,35 +365,18 @@
       "title": "Plugin manager and capabilities",
       "release": "0.6",
       "tier": "optional",
-      "default": "off",
-      "via": "default",
+      "default": "off (no plugins installed)",
+      "via": "cli",
       "verifier": "IP-303",
       "docs": "docs/plugins.md",
       "summary": "termica plugin install/list/grant/revoke/enable/disable/uninstall/rollback: plugins declare capabilities in plugin.toml, install only with --grant, are pinned by SHA-256 in plugins.lock and run in a Lua sandbox that refuses anything not granted.",
+      "options": [],
       "manual": [
-        {"do": "Make a folder with plugin.toml (name = \"hello\", version = \"1.0.0\", [capabilities] notifications = true) and init.lua with termica.palette.register(\"Hi\", function(w) w:toast(\"info\", \"hi\") end). Run `termica plugin install <folder>`.", "expect": "It lists notifications as requested and installs nothing, telling you to pass --grant."},
-        {"do": "Run it again with `--grant all` while a termica window is open, then open the command palette and run \"hello: Hi\".", "expect": "The window picks the plugin up without a restart; the entry is labelled with the plugin name and shows the toast."},
-        {"do": "Add `termica.spawn_async({\"cmd\"}, function() end)` to the installed copy of init.lua under %APPDATA%\\termica\\plugins\\hello, then run `termica plugin list`.", "expect": "hello is blocked because its files changed; the window shows that a plugin did not load. Reinstalling from your folder makes it run again."},
-        {"do": "Put the spawn_async line in your source folder's init.lua, reinstall with --grant all, and run \"hello: Hi\".", "expect": "Loading fails with an error naming the 'process' capability (`termica plugin list` shows it); nothing is run."},
-        {"do": "Run `termica plugin uninstall hello`, then `termica plugin rollback hello`.", "expect": "The palette entry disappears, then comes back with the earlier copy."}
-      ]
-    },
-    {
-      "id": "IP-307",
-      "title": "Policy dashboard and secure input",
-      "release": "0.6",
-      "tier": "optional",
-      "default": "off",
-      "via": "palette",
-      "verifier": "IP-307",
-      "docs": "docs/security.md",
-      "summary": "policy_dashboard lists clipboard, notification, OSC 52, agent approval, IPC, recording, project-trust and plugin policies; toggle_secure_input keeps keystrokes out of recordings and stops Lua key bindings, plugins and IPC from reading the terminal while you type a secret.",
-      "manual": [
-        {"do": "Open the command palette and run \"Show security and privacy settings\".", "expect": "One list shows secure input, OSC 52, copy on select, notifications, agent approval, IPC, recording, project folders and plugins with their current values; typing filters it."},
-        {"do": "Select the OSC 52 row and press Enter.", "expect": "A toast names terminal.osc52 in termica.lua as the place to change it."},
-        {"do": "Run \"Turn secure input on or off\" and type something.", "expect": "An amber \"Secure input\" badge appears on the active pane and a toast explains what is paused; the program still receives your typing."},
-        {"do": "With secure input on, run `termica ctl read_screen` (with terminal.ipc = true) from another terminal, or press a Lua key binding.", "expect": "read_screen fails saying secure input is on; the Lua binding does not run and a toast says it is paused."},
-        {"do": "Turn secure input off from the dashboard's first row.", "expect": "The badge disappears; read_screen and Lua bindings work again."}
+        { "do": "In a sandbox tab (which starts in `home\\`, where `demo-plugin\\` is ready), run `..\\bin\\termica.exe plugin install demo-plugin`.", "expect": "It lists `notifications` as requested and installs nothing, telling you to pass `--grant`." },
+        { "do": "Run `..\\bin\\termica.exe plugin install demo-plugin --grant all`, then open the command palette (Ctrl+Shift+P) and run \"hello: Hi\".", "expect": "The open window picks the plugin up without a restart; the entry is labelled with the plugin name and shows the toast." },
+        { "do": "Add `termica.spawn_async({\"cmd\"}, function() end)` to the installed copy at `..\\appdata\\termica\\plugins\\hello\\init.lua`, then run `..\\bin\\termica.exe plugin list`.", "expect": "`hello` is blocked because its files changed; the window shows that a plugin did not load. Reinstalling from `demo-plugin` makes it run again." },
+        { "do": "Put the `spawn_async` line in `demo-plugin\\init.lua`, reinstall with `--grant all`, and run \"hello: Hi\".", "expect": "Loading fails with an error naming the `process` capability (`..\\bin\\termica.exe plugin list` shows it); nothing is run." },
+        { "do": "Run `..\\bin\\termica.exe plugin uninstall hello`, then `..\\bin\\termica.exe plugin rollback hello`.", "expect": "The palette entry disappears, then comes back with the earlier copy." }
       ]
     },
     {
@@ -396,17 +384,92 @@
       "title": "SSH host manager and remote mux",
       "release": "0.6",
       "tier": "optional",
-      "default": "off",
+      "default": "on demand",
       "via": "palette",
       "verifier": "IP-304",
       "docs": "docs/multiplexer.md",
       "summary": "Browse SSH hosts lists ~/.ssh/config hosts (Enter: SSH tab, Ctrl+Enter: attach their default mux session); termica mux attach --ssh HOST SESSION and mux ls --ssh HOST reach mux sessions on another machine through your OpenSSH client.",
+      "options": [],
       "manual": [
-        {"do": "With hosts in ~/.ssh/config, open the command palette and run \"Browse SSH hosts\".", "expect": "Each concrete host is listed with user@address:port; wildcard patterns are not."},
-        {"do": "Press Enter on a host you can reach.", "expect": "A new tab runs ssh to that host."},
-        {"do": "On a machine you reach with an SSH key and that has termica: run `termica mux start work` there (for example in that SSH tab), then locally `termica mux ls --ssh HOST`.", "expect": "The remote work session is listed."},
-        {"do": "Run `termica mux attach --ssh HOST work`, type a command, then close the window and attach again.", "expect": "A window shows the remote session and runs what you type; after closing, the session keeps running and the second attach shows the same shells."},
-        {"do": "Run `termica mux attach --ssh HOST nosuchsession`.", "expect": "No window opens; the message says there is no such mux session there."}
+        { "do": "With hosts in `~/.ssh/config`, open the command palette (Ctrl+Shift+P) and run \"Browse SSH hosts\".", "expect": "Each concrete host is listed with `user@address:port`; wildcard patterns are not." },
+        { "do": "Press Enter on a host you can reach.", "expect": "A new tab runs `ssh` to that host." },
+        { "do": "On a machine you reach with an SSH key and that has termica: run `termica mux start work` there (for example in that SSH tab), then locally run `..\\bin\\termica.exe mux ls --ssh HOST`.", "expect": "The remote `work` session is listed." },
+        { "do": "Run `..\\Start-Termica.ps1 mux attach --ssh HOST work`, type a command, then close the window and attach again.", "expect": "A window shows the remote session and runs what you type; after closing, the session keeps running and the second attach shows the same shells." },
+        { "do": "Run `..\\bin\\termica.exe mux attach --ssh HOST nosuchsession`.", "expect": "No window opens; the message says there is no such mux session there." }
+      ]
+    },
+    {
+      "id": "IP-305",
+      "title": "Signed updates and rollback",
+      "release": "0.6",
+      "tier": "optional",
+      "default": "off (manual CLI only)",
+      "via": "cli",
+      "verifier": "IP-305",
+      "docs": "docs/updating.md",
+      "summary": "termica update check/apply/rollback/status: on request only, verifies the signed SHA256SUMS and the zip's hash, swaps the new version in while termica runs and keeps the previous one for rollback.",
+      "options": [],
+      "manual": [
+        { "do": "Run `..\\bin\\termica.exe update status` in a sandbox tab (or `Start-Termica.ps1 update status`).", "expect": "Shows the installed version and architecture, the previous version (or none) and whether this build has a signing key." },
+        { "do": "Run `..\\bin\\termica.exe update check` on a build without a signing key.", "expect": "It refuses and says to install the release zip with `install.ps1`; nothing is downloaded or changed." },
+        { "do": "Once releases are signed: `..\\bin\\termica.exe update check`, then `..\\bin\\termica.exe update apply` with a termica window open.", "expect": "`check` names the newer version; `apply` verifies, installs and says the old version is kept; the open window keeps working; a new window runs the new version." },
+        { "do": "Run `..\\bin\\termica.exe update rollback`, then `..\\bin\\termica.exe update status`.", "expect": "The previous version is installed again; `status` lists the newer one as previous. Running `rollback` again returns to it." }
+      ]
+    },
+    {
+      "id": "IP-306",
+      "title": "Agent approval queue and run ledger",
+      "release": "0.5.3",
+      "tier": "core",
+      "default": "on (terminal.agent_approval = \"ask\", terminal.agent_ledger = true)",
+      "via": "default",
+      "verifier": "IP-306",
+      "docs": "docs/agent-integrations.md",
+      "summary": "Agents asking termica to run a command wait on an approval card (A approve, S session, D deny, G go to pane) with a 500 ms arming delay; Ctrl+Shift+J opens the queue, and agent-ledger.jsonl records every request and decision.",
+      "options": [
+        {
+          "name": "Control pipe for scripts and agents (IPC)",
+          "tier": "optional",
+          "default": "off",
+          "via": "lua",
+          "lua": ["config.terminal.ipc = true"],
+          "sandbox": true,
+          "note": "Needed by `termica ctl` (used by `approval-demo.ps1` and IP-307's `read-screen` check) and MCP clients."
+        },
+        {
+          "name": "Turn off agent approvals",
+          "tier": "optional",
+          "default": "ask",
+          "via": "lua",
+          "lua": ["config.terminal.agent_approval = \"off\""],
+          "sandbox": false,
+          "note": "Restores the 0.5 behaviour; requests are still recorded in the ledger."
+        }
+      ],
+      "manual": [
+        { "do": "In a sandbox tab run `pwsh -NoProfile -File ..\\tools\\approval-demo.ps1 -Exe ..\\bin\\termica.exe`.", "expect": "Step 1 (low risk) shows a card; pressing `A` within 500 ms does nothing, then `A` approves. Step 2 approved with `S` auto-approves the repeat without a card. Step 3 (high risk) denied with `D`. Step 4 (`send-text --submit`) denied with `D` types nothing. Step 5 shows an amber dot." },
+        { "do": "Open a second tab, start the demo in tab 1 and switch to tab 2 before a card appears. Press Ctrl+Shift+A, then Ctrl+Shift+J.", "expect": "Tab 1 shows an amber dot; Ctrl+Shift+A routes to it; Ctrl+Shift+J opens the approval queue." },
+        { "do": "Open the command palette (Ctrl+Shift+P) and run \"Search the agent run ledger\". Filter with `risk:high` and `state:denied`.", "expect": "Every request from the demo is listed with its agent, risk, state and command; filtering narrows the list." },
+        { "do": "Run \"Export the agent run ledger\" from the palette and save as CSV or JSONL.", "expect": "The exported file contains the ledger entries with any secrets masked." }
+      ]
+    },
+    {
+      "id": "IP-307",
+      "title": "Policy dashboard and secure input",
+      "release": "0.6",
+      "tier": "optional",
+      "default": "on demand",
+      "via": "palette",
+      "verifier": "IP-307",
+      "docs": "docs/security.md",
+      "summary": "policy_dashboard lists clipboard, notification, OSC 52, agent approval, IPC, recording, project-trust and plugin policies; toggle_secure_input keeps keystrokes out of recordings and stops Lua key bindings, plugins and IPC from reading the terminal while you type a secret.",
+      "options": [],
+      "manual": [
+        { "do": "Open the command palette (Ctrl+Shift+P) and run \"Show security and privacy settings\".", "expect": "One list shows secure input, OSC 52, copy on select, notifications, agent approval, IPC, recording, project folders and plugins with their current values; typing filters it." },
+        { "do": "Select the OSC 52 row and press Enter.", "expect": "A toast names `terminal.osc52` in `termica.lua` as the place to change it." },
+        { "do": "Run \"Turn secure input on or off\" and type something.", "expect": "An amber \"Secure input\" badge appears on the active pane and a toast explains what is paused; the program still receives your typing." },
+        { "do": "With secure input on, run `..\\bin\\termica.exe ctl read-screen` (with `terminal.ipc = true`, on in profile `all`) from another terminal, or press a Lua key binding.", "expect": "`read-screen` fails saying secure input is on; a Lua binding does not run and a toast says it is paused." },
+        { "do": "Turn secure input off from the dashboard's first row.", "expect": "The badge disappears; `read-screen` and Lua bindings work again." }
       ]
     }
   ]
