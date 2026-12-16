@@ -5,6 +5,7 @@
 #define hyperlink_uri_allowed test_hyperlink_uri_allowed
 #define hyperlink_contains test_hyperlink_contains
 #define hyperlink_at test_hyperlink_at
+#define hyperlink_line_at test_hyperlink_line_at
 #define SDL_OpenURL test_desktop_open_url
 #include "hyperlink.c"
 #undef SDL_OpenURL

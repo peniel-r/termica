@@ -1,3 +1,7 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE /* lstat under strict C23 */
+#endif
+
 #include "fs_worker.h"
 
 #include <errno.h>
