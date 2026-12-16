@@ -8,6 +8,17 @@ comes from `.version` in `build.zig.zon`.
 
 ### Added
 
+- Plugins (IP-303). `termica plugin install PATH` (or `--from https://…zip
+  --sha256 HEX`) shows the capabilities a plugin asks for in its
+  `plugin.toml` (terminal read/write, process, clipboard, notifications,
+  filesystem roots, network hosts) and installs it only with `--grant`.
+  `plugins/plugins.lock` pins each plugin's files by SHA-256; an edited
+  plugin, a missing grant or a hand-copied folder does not run. Plugins run
+  in a Lua sandbox where anything not granted fails with an error naming
+  the capability; their palette commands are prefixed with the plugin name
+  and their event handlers run beside `termica.lua`'s own. `list`, `grant`,
+  `revoke`, `enable`, `disable`, `uninstall` and `rollback` manage them,
+  and a running termica reloads after each change. See `docs/plugins.md`.
 - Signed updates and rollback (IP-305). `termica update check` and
   `termica update apply` fetch a release only when you run them, verify
   the ECDSA P-256 signature of its `SHA256SUMS` with the key built into

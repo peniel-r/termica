@@ -1477,6 +1477,15 @@ msgstr "Activar o desactivar el alto contraste"
 msgid "Turn reduced motion on or off"
 msgstr "Activar o desactivar el movimiento reducido"
 
+msgid "plugins.lock is damaged; no plugin was loaded"
+msgstr "plugins.lock está dañado; no se cargó ningún complemento"
+
+msgid "%d plugin did not load; run `termica plugin list`"
+msgstr "%d complemento no se cargó; ejecuta `termica plugin list`"
+
+msgid "%d plugins did not load; run `termica plugin list`"
+msgstr "%d complementos no se cargaron; ejecuta `termica plugin list`"
+
 # Names that reach TR() from data tables: risk levels and ledger states.
 # @dynamic
 msgid "low"

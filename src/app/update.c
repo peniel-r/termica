@@ -921,7 +921,35 @@ int update_cli_main(int argc, char **argv)
     return 2;
 }
 
+/* Shared with `termica plugin install --from URL` (IP-303). */
+bool update_download(const char *url, size_t max, char **out, size_t *len, char *err, size_t cap)
+{
+    return http_get(url, max, out, len, err, cap);
+}
+
+bool update_extract_zip(const char *zip, const char *dir)
+{
+    wchar_t *wz = wide(zip), *wd = wide(dir);
+    bool ok = wz && wd && run_tar(wz, wd) == 0;
+    free(wz);
+    free(wd);
+    return ok;
+}
+
 #else /* !_WIN32 */
+
+bool update_download(const char *url, size_t max, char **out, size_t *len, char *err, size_t cap)
+{
+    (void)url; (void)max; (void)out; (void)len;
+    snprintf(err, cap, "downloads are only built for Windows");
+    return false;
+}
+
+bool update_extract_zip(const char *zip, const char *dir)
+{
+    (void)zip; (void)dir;
+    return false;
+}
 
 bool update_verify(const uint8_t key[65], const void *msg, size_t msg_len,
                    const uint8_t *sig, size_t sig_len)

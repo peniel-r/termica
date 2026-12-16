@@ -506,9 +506,10 @@ bool settings_load_lua(Settings *settings, LuaEngine **engine_out,
     }
 
     if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE) {
-        if (engine_out)
+        if (engine_out) {
+            lua_engine_load_plugins(engine);   /* IP-303: plugins need no termica.lua */
             *engine_out = engine;
-        else
+        } else
             lua_engine_destroy(engine);
         return false;
     }
@@ -527,9 +528,10 @@ bool settings_load_lua(Settings *settings, LuaEngine **engine_out,
         return false;
     }
 
-    if (engine_out)
+    if (engine_out) {
+        lua_engine_load_plugins(engine);
         *engine_out = engine;
-    else
+    } else
         lua_engine_destroy(engine);
     return true;
 }
@@ -569,6 +571,7 @@ bool settings_evaluate_lua(Settings *out_settings, LuaEngine **out_engine,
         return false;
     }
 
+    lua_engine_load_plugins(candidate_engine);
     *out_engine = candidate_engine;
     return true;
 }

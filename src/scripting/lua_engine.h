@@ -79,6 +79,23 @@ int lua_engine_watched_paths(const LuaEngine *engine,
 /* Return and clear the deferred reload flag requested by Lua code. */
 bool lua_engine_take_reload_request(LuaEngine *engine);
 
+/* IP-303: loads the plugins in <config_dir>/plugins that plugins.lock lets
+ * run, each in its own sandbox, after termica.lua. Shows one toast when
+ * some did not load. */
+void lua_engine_load_plugins(LuaEngine *engine);
+
+typedef struct LuaPluginInfo {
+    const char *name;
+    const char *version;
+    const char *state;       /* loaded, disabled, blocked, failed */
+    const char *reason;      /* why it did not load, or "" */
+    const char *granted;     /* comma-separated grants, or "" */
+} LuaPluginInfo;
+
+int  lua_engine_plugin_count(const LuaEngine *engine);
+bool lua_engine_plugin_info(const LuaEngine *engine, int index, LuaPluginInfo *out);
+int  lua_engine_plugin_selftest(void);
+
 /* Invoke a Lua keybinding callback (registry ref from KeyBinding.lua_ref)
  * with (window, pane) proxies under the hook execution budget. */
 [[nodiscard]] bool lua_engine_call_key_action(LuaEngine *engine, App *app,

@@ -111,6 +111,7 @@ See [docs/configuration.md](docs/configuration.md#default-key-bindings) for all 
 | [docs/accessibility.md](docs/accessibility.md) | Screen readers (UI Automation), high contrast, reduced motion, keyboard access |
 | [docs/localization.md](docs/localization.md) | Interface language, the Spanish catalog and your own `.po` translations |
 | [docs/updating.md](docs/updating.md) | `termica update`: signed releases, staged install and rollback |
+| [docs/plugins.md](docs/plugins.md) | Installing plugins, capabilities and grants, writing a plugin |
 | [docs/improvements-plan.md](docs/improvements-plan.md) | Versioned improvement plan, priorities, release gates, and risks |
 | [DESIGN.md](DESIGN.md) | Architecture, threading invariants, rendering pipeline, and ADRs |
 | [PLAN.md](PLAN.md) | Roadmap from v0.0 to v1.0 |

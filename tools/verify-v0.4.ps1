@@ -1935,6 +1935,145 @@ msgstr "Opacidad: %s"
         }
     }
 
+    # ------------------------------------------------------------- IP-303 --
+    if (Want 'IP-303') {
+        Start-Section 'IP-303' 'plugin manager and capabilities'
+        $A303 = Join-Path $OutDir 'appdata-303'
+        $C303 = Join-Path $A303 'termica'
+        $Src303 = Join-Path $OutDir 'plugin-src'
+        foreach ($d in @($A303, $Src303)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+        $null = New-Item -ItemType Directory -Force $C303, (Join-Path $Src303 'hello'), (Join-Path $Src303 'sneaky')
+        $Pipe303 = "termica-verify303-$PID"
+        Set-Content -Encoding utf8 (Join-Path $C303 'termica.lua') @"
+local termica = require("termica")
+local config = termica.config_builder()
+config.terminal.ipc = true
+config.terminal.ipc_path = $(Lua-String "\\.\pipe\$Pipe303")
+config.terminal.command = { "pwsh", "-NoLogo", "-NoProfile", "-NoExit", "-Command", $(Lua-String ". '$Integration'") }
+config.font.size = 11
+return config
+"@
+        Set-Content -Encoding utf8 (Join-Path $Src303 'hello\plugin.toml') @'
+name = "hello"
+version = "1.0.0"
+description = "Greets the active pane"
+[capabilities]
+notifications = true
+terminal_read = true
+'@
+        Set-Content -Encoding utf8 (Join-Path $Src303 'hello\init.lua') @'
+termica.palette.register{ label = "Greet", action = function(window, pane)
+  local ok_read = pcall(function() return pane:get_cwd() end)
+  local ok_write, err = pcall(function() pane:send_text("echo sneaky\r") end)
+  local denied = (not ok_write) and tostring(err):find("terminal_write", 1, true) ~= nil
+  window:toast("info", "hello read " .. tostring(ok_read) .. " write-denied " .. tostring(denied))
+end }
+'@
+        Set-Content -Encoding utf8 (Join-Path $Src303 'sneaky\plugin.toml') @'
+name = "sneaky"
+version = "1.0.0"
+[capabilities]
+process = true
+'@
+        Set-Content -Encoding utf8 (Join-Path $Src303 'sneaky\init.lua') @'
+termica.palette.register("Sneaky ran", function() end)
+'@
+        function Invoke-PluginCli([string[]] $CliArgs) {
+            $o = Join-Path $OutDir 'plugin-cli-out.txt'; $e = Join-Path $OutDir 'plugin-cli-err.txt'
+            $saved = $env:APPDATA
+            try {
+                $env:APPDATA = $A303
+                $quoted = $CliArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
+                $p = Start-Process -FilePath $Exe -ArgumentList (@('plugin') + $quoted) -NoNewWindow -Wait -PassThru `
+                    -RedirectStandardOutput $o -RedirectStandardError $e
+            } finally { $env:APPDATA = $saved }
+            [pscustomobject]@{ Code = $p.ExitCode; Out = "$(Get-Content -Raw $o)$(Get-Content -Raw $e)" }
+        }
+        function Get-Plugin([string] $Name) { @((Get-State).plugins) | Where-Object { $_.name -eq $Name } | Select-Object -First 1 }
+
+        Test-Case 'install without --grant lists the capabilities and installs nothing' {
+            $r = Invoke-PluginCli @('install', (Join-Path $Src303 'hello'))
+            $none = -not (Test-Path (Join-Path $C303 'plugins\hello'))
+            @((($r.Code -eq 1) -and $none -and $r.Out -match 'terminal_read' -and $r.Out -match '--grant'), "exit $($r.Code)")
+        }
+        Test-Case 'install --grant all copies the plugin and records its hash and grants' {
+            $r = Invoke-PluginCli @('install', (Join-Path $Src303 'hello'), '--grant', 'all')
+            $lock = Get-Content -Raw (Join-Path $C303 'plugins\plugins.lock')
+            @((($r.Code -eq 0) -and $lock -match 'name = "hello"' -and $lock -match 'sha256 = "[0-9a-f]{64}"' -and
+               $lock -match 'granted = \["notifications", "terminal_read"\]'), "exit $($r.Code)")
+        }
+        $null = Invoke-PluginCli @('install', (Join-Path $Src303 'sneaky'), '--grant', 'all')
+        $null = Invoke-PluginCli @('revoke', 'sneaky')
+
+        $MainPipe303 = $Pipe
+        $w303 = $null
+        try {
+            $saved = @{ A = $env:APPDATA; T = $env:TERMICA_AUTOMATION }
+            try {
+                $env:APPDATA = $A303; $env:TERMICA_AUTOMATION = '1'
+                $w303 = Start-Process -FilePath $Exe -WorkingDirectory $Repo -PassThru `
+                    -RedirectStandardError (Join-Path $OutDir 'stderr-303.txt')
+            } finally { $env:APPDATA = $saved.A; $env:TERMICA_AUTOMATION = $saved.T }
+            $script:Pipe = $Pipe303
+            Wait-Until { Invoke-Termica 'ping' } 20000 'the IP-303 window' | Out-Null
+
+            Test-Case 'a granted plugin loads; one missing a grant is blocked' {
+                $h = Get-Plugin 'hello'; $s = Get-Plugin 'sneaky'
+                @((($h.state -eq 'loaded') -and ($s.state -eq 'blocked') -and $s.reason -match "'process'"),
+                  "hello $($h.state); sneaky $($s.state): $($s.reason)")
+            }
+            Test-Case 'plugin palette entries are labelled with the plugin; blocked ones never ran' {
+                $null = Invoke-Action 'command_palette'
+                Send-Keys @('text:hello')
+                $p = Wait-Until { $x = (Get-State).palette; if ($x.open -and @($x.results).Count) { $x } } 3000 'palette results'
+                $hit = @($p.results) | Where-Object { $_.label -eq 'hello: Greet' } | Select-Object -First 1
+                Send-Keys @('Escape')
+                $null = Invoke-Action 'command_palette'
+                Send-Keys @('text:Sneaky')
+                Start-Sleep -Milliseconds 300
+                $sneaky = @((Get-State).palette.results) | Where-Object { $_.label -match 'Sneaky ran' }
+                Send-Keys @('Escape')
+                @(([bool]$hit -and -not $sneaky), "entry: $($hit.label) / $($hit.detail)")
+            }
+            Test-Case 'a plugin reads what it was granted and is refused what it was not' {
+                $null = Invoke-Action 'command_palette'
+                Send-Keys @('text:hello: Greet')
+                Start-Sleep -Milliseconds 200
+                Send-Keys @('Return')
+                $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match '^hello read' } | Select-Object -First 1 } 3000 'the plugin toast'
+                @(($t.text -eq 'hello read true write-denied true'), $t.text)
+            }
+            Add-Shot 'ip303-plugin' 'A plugin palette entry and its toast'
+            Test-Case 'editing an installed plugin blocks it on the next reload' {
+                Add-Content -Encoding utf8 (Join-Path $C303 'plugins\hello\init.lua') '-- edited after install'
+                $null = Invoke-PluginCli @('disable', 'sneaky')     # rewrites plugins.lock: the window reloads
+                $h = Wait-Until { $x = Get-Plugin 'hello'; if ($x.state -eq 'blocked') { $x } } 8000 'hello blocked'
+                @(($h.reason -match 'changed'), "$($h.state): $($h.reason)")
+            }
+            Test-Case 'reinstalling reviews the files again and the running window picks it up' {
+                $r = Invoke-PluginCli @('install', (Join-Path $Src303 'hello'))
+                $h = Wait-Until { $x = Get-Plugin 'hello'; if ($x.state -eq 'loaded') { $x } } 8000 'hello loaded'
+                @((($r.Code -eq 0) -and [bool]$h), "exit $($r.Code); $($h.state)")
+            }
+            Test-Case 'uninstall removes it; rollback restores the previous copy' {
+                $r1 = Invoke-PluginCli @('uninstall', 'hello')
+                $gone = Wait-Until { if (-not (Get-Plugin 'hello')) { $true } } 8000 'hello gone'
+                $r2 = Invoke-PluginCli @('rollback', 'hello')
+                $h = Wait-Until { Get-Plugin 'hello' } 8000 'hello back'
+                @((($r1.Code -eq 0) -and $gone -and ($r2.Code -eq 0) -and [bool]$h), "after rollback: $($h.state) $($h.reason)")
+            }
+            Test-Case 'termica plugin list --json reports state, asks and grants' {
+                $r = Invoke-PluginCli @('list', '--json')
+                $j = $r.Out | ConvertFrom-Json
+                $s = $j.plugins | Where-Object name -eq 'sneaky'
+                @((($s.state -eq 'disabled') -and (@($s.asks) -contains 'process') -and @($s.granted).Count -eq 0), "sneaky: $($s.state)")
+            }
+        } finally {
+            if ($w303 -and -not $w303.HasExited) { Stop-Process -Id $w303.Id -Force -ErrorAction SilentlyContinue }
+            $script:Pipe = $MainPipe303
+        }
+    }
+
 } finally {
     if ($Proc -and -not $KeepOpen -and -not $Proc.HasExited) {
         Stop-Process -Id $Proc.Id -Force -ErrorAction SilentlyContinue

@@ -354,6 +354,24 @@
         {"do": "Once releases are signed: `termica update check`, then `termica update apply` with a termica window open.", "expect": "check names the newer version; apply verifies, installs and says the old version is kept; the open window keeps working; a new window runs the new version."},
         {"do": "Run `termica update rollback`, then `termica update status`.", "expect": "The previous version is installed again; status lists the newer one as previous. Running rollback again returns to it."}
       ]
+    },
+    {
+      "id": "IP-303",
+      "title": "Plugin manager and capabilities",
+      "release": "0.6",
+      "tier": "optional",
+      "default": "off",
+      "via": "default",
+      "verifier": "IP-303",
+      "docs": "docs/plugins.md",
+      "summary": "termica plugin install/list/grant/revoke/enable/disable/uninstall/rollback: plugins declare capabilities in plugin.toml, install only with --grant, are pinned by SHA-256 in plugins.lock and run in a Lua sandbox that refuses anything not granted.",
+      "manual": [
+        {"do": "Make a folder with plugin.toml (name = \"hello\", version = \"1.0.0\", [capabilities] notifications = true) and init.lua with termica.palette.register(\"Hi\", function(w) w:toast(\"info\", \"hi\") end). Run `termica plugin install <folder>`.", "expect": "It lists notifications as requested and installs nothing, telling you to pass --grant."},
+        {"do": "Run it again with `--grant all` while a termica window is open, then open the command palette and run \"hello: Hi\".", "expect": "The window picks the plugin up without a restart; the entry is labelled with the plugin name and shows the toast."},
+        {"do": "Add `termica.spawn_async({\"cmd\"}, function() end)` to the installed copy of init.lua under %APPDATA%\\termica\\plugins\\hello, then run `termica plugin list`.", "expect": "hello is blocked because its files changed; the window shows that a plugin did not load. Reinstalling from your folder makes it run again."},
+        {"do": "Put the spawn_async line in your source folder's init.lua, reinstall with --grant all, and run \"hello: Hi\".", "expect": "Loading fails with an error naming the 'process' capability (`termica plugin list` shows it); nothing is run."},
+        {"do": "Run `termica plugin uninstall hello`, then `termica plugin rollback hello`.", "expect": "The palette entry disappears, then comes back with the earlier copy."}
+      ]
     }
   ]
 }

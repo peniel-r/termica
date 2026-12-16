@@ -24,6 +24,11 @@
 
 int update_cli_main(int argc, char **argv);
 
+/* HTTPS GET into a malloc'd buffer of at most `max` bytes, and zip
+ * extraction with the system tar.exe; Windows only (IP-303 reuses them). */
+bool update_download(const char *url, size_t max, char **out, size_t *len, char *err, size_t cap);
+bool update_extract_zip(const char *zip, const char *dir);
+
 /* -- pure parts, exposed for tests ---------------------------------------- */
 
 /* <0, 0, >0 like strcmp: dotted numbers, a pre-release suffix ("-dev",

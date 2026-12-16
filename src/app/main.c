@@ -46,6 +46,7 @@
 #include "toast.h"
 #include "i18n.h"
 #include "update.h"
+#include "plugin_cli.h"
 #include "ui_internal.h"
 #include "console.h"
 #include "embed.h"
@@ -2975,6 +2976,8 @@ int main(int argc, char **argv)
         return doctor_cli_main(argc, argv);
     if (argc > 1 && strcmp(argv[1], "update") == 0)   /* IP-305 */
         return update_cli_main(argc, argv);
+    if (argc > 1 && strcmp(argv[1], "plugin") == 0)   /* IP-303 */
+        return plugin_cli_main(argc, argv);
     if (argc > 1 && strcmp(argv[1], "mux") == 0) {
         const char *command = argc > 2 ? argv[2] : "";
         const char *name = argc > 3 ? argv[3] : "default";

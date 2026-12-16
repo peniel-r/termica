@@ -1046,6 +1046,56 @@ Acceptance:
 - Updating a plugin with new capabilities requires re-approval.
 - Removing a plugin leaves no watched files or scheduled callbacks behind.
 
+Status: **done** on `feat/app-improvements` (2026-12-15). `--selftest`
+covers the manifest, lockfile, grants, path checks and the sandbox; the
+IP-303 verifier section (11 cases) installs, blocks, reinstalls, removes
+and rolls back plugins against a running window. User guide:
+[docs/plugins.md](plugins.md). ADR-032 records the threat model.
+
+### IP-303 decisions (2026-12-15)
+
+1. **Layout:** a plugin is `<config>/plugins/<name>/` with `plugin.toml`
+   (`name`, `version`, `min_termica`, `entry`, `description`,
+   `[capabilities]`). `plugins/plugins.lock` records each plugin's source,
+   a SHA-256 over all its files, enabled, and the granted capabilities.
+2. **Capabilities:** `terminal_read`, `terminal_write`, `process`,
+   `clipboard`, `notifications`, `filesystem = [roots]`,
+   `network = [hosts]`. termica has no Lua network API, so `network` is
+   recorded and shown but grants nothing yet; `process` is described as
+   the strongest grant because a program can reach anything.
+3. **Integrity:** a plugin runs only while its files hash to the locked
+   value and every capability it asks for is granted. An edited plugin, a
+   folder copied in by hand, a missing grant or a too-old termica blocks
+   it, says why, and shows one toast; nothing partial runs.
+4. **Grants without prompts:** `termica plugin install` prints what the
+   plugin asks for and installs only with `--grant all` or a list (a GUI
+   exe cannot read a console prompt reliably). An update keeps the grants
+   that still apply; anything new blocks it until granted. `grant` and
+   `revoke` change grants later.
+5. **Sources:** a local folder, or `--from https://…zip --sha256 HEX`
+   (pinned; downloaded with the updater's WinHTTP code, unpacked with
+   `tar.exe`). No registry yet.
+6. **Sandbox:** each plugin runs in its own `_ENV` with copies of the safe
+   standard libraries, `io.open`/`io.lines`/`os.remove` limited to granted
+   roots (its own folder read-only), no `debug`, `package`, `dofile`,
+   `loadfile`, `os.execute`/`getenv`, text-only `load`, a private
+   `require` for its own modules, and a `termica` facade. Window and pane
+   objects are wrapped so each method checks its capability. Every refusal
+   raises an error naming the capability and the `termica plugin grant`
+   command.
+7. **Coexistence with the config:** plugins load after `termica.lua` and
+   cannot change settings. Palette entries are prefixed `<plugin>: ` with
+   "plugin <name>" in the detail; logs are prefixed `[<plugin>]`. Events
+   (not render hooks or tab titles) go through one dispatcher per event:
+   plugin handlers first, each in `pcall` and switched off on error, then
+   the config's own handler, whose return value is kept.
+8. **Unload:** every change rewrites `plugins.lock`, which the config
+   watcher follows; the reload rebuilds the Lua VM, so a removed or
+   disabled plugin leaves no callbacks, palette entries or watches.
+9. **Rollback:** install and uninstall move the replaced copy and its lock
+   entry to `plugins/.previous/`; `rollback` swaps them back (twice is a
+   no-op).
+
 ### IP-305 — Signed updates and rollback
 
 Status: **done** on `feat/app-improvements` (2026-12-15). Releases are

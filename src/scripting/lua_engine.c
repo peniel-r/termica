@@ -15,6 +15,7 @@
 #include "keys.h"
 #include "lua_render.h"
 #include "lua_ui.h"
+#include "plugin.h"
 #include "session.h"
 #include "settings.h"
 #include "toast.h"
@@ -39,6 +40,10 @@
 
 static const unsigned char TERMICA_INIT_LUA[] = {
 #embed "../../assets/lua/termica_init.lua"
+};
+
+static const unsigned char TERMICA_PLUGIN_HOST_LUA[] = {
+#embed "../../assets/lua/plugin_host.lua"
 };
 
 #define LUA_WINDOW_MT "termica.Window"
@@ -121,6 +126,15 @@ struct LuaEngine {
 
     LuaAsyncProc          async_procs[LUA_MAX_ASYNC_PROCS];
     int                   active_async_count;
+
+    struct {
+        char        name[PLUGIN_NAME_MAX];
+        char        version[PLUGIN_VERSION_MAX];
+        PluginState state;
+        char        reason[256];
+        char        granted[512];
+    }                     plugins[PLUGINS_MAX + 8];
+    int                   plugin_count;
 };
 
 typedef struct LuaWindowProxy {
@@ -4473,6 +4487,230 @@ bool lua_engine_take_reload_request(LuaEngine *engine)
     return true;
 }
 
+/* ---- plugins (IP-303) ---------------------------------------------------- */
+
+static int l_priv_path_within(lua_State *L)
+{
+    lua_pushboolean(L, plugin_path_within(luaL_checkstring(L, 1), luaL_checkstring(L, 2)));
+    return 1;
+}
+
+static int l_priv_hook_get(lua_State *L)
+{
+    LuaEngine *engine = engine_from_lua(L);
+    enum LuaHookKind kind;
+
+    if (!parse_hook_name(luaL_checkstring(L, 1), &kind) || engine->hook_refs[kind] == LUA_NOREF) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_rawgeti(L, LUA_REGISTRYINDEX, engine->hook_refs[kind]);
+    return 1;
+}
+
+static int l_priv_clipboard_get(lua_State *L)
+{
+    char *text = SDL_GetClipboardText();
+    lua_pushstring(L, text ? text : "");
+    SDL_free(text);
+    return 1;
+}
+
+static int l_priv_clipboard_set(lua_State *L)
+{
+    lua_pushboolean(L, SDL_SetClipboardText(luaL_checkstring(L, 1)));
+    return 1;
+}
+
+static void plugin_record(LuaEngine *engine, const char *name, const char *version,
+                          PluginState state, const char *reason, const PluginLockEntry *e)
+{
+    int i;
+    if (engine->plugin_count >= (int)(sizeof engine->plugins / sizeof engine->plugins[0]))
+        return;
+    i = engine->plugin_count++;
+    SDL_strlcpy(engine->plugins[i].name, name, sizeof engine->plugins[i].name);
+    SDL_strlcpy(engine->plugins[i].version, version ? version : "", sizeof engine->plugins[i].version);
+    engine->plugins[i].state = state;
+    SDL_strlcpy(engine->plugins[i].reason, reason ? reason : "", sizeof engine->plugins[i].reason);
+    engine->plugins[i].granted[0] = '\0';
+    for (int g = 0; e && g < e->granted_count; g++) {
+        if (g)
+            SDL_strlcat(engine->plugins[i].granted, ",", sizeof engine->plugins[i].granted);
+        SDL_strlcat(engine->plugins[i].granted, e->granted[g], sizeof engine->plugins[i].granted);
+    }
+}
+
+static bool plugin_listed(const PluginLock *lock, const char *name)
+{
+    for (int i = 0; i < lock->count; i++)
+        if (strcmp(lock->entries[i].name, name) == 0)
+            return true;
+    return false;
+}
+
+typedef struct PluginScan {
+    LuaEngine        *engine;
+    const PluginLock *lock;
+} PluginScan;
+
+static SDL_EnumerationResult SDLCALL record_unlisted(void *userdata, const char *dirname,
+                                                    const char *fname)
+{
+    PluginScan *scan = userdata;
+    char path[1024];
+    SDL_PathInfo info;
+
+    snprintf(path, sizeof path, "%s%s", dirname, fname);
+    if (plugin_name_valid(fname) && !plugin_listed(scan->lock, fname) &&
+        SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY)
+        plugin_record(scan->engine, fname, "", PLUGIN_BLOCKED,
+                      "not installed; install it with `termica plugin install` to review its capabilities",
+                      nullptr);
+    return SDL_ENUM_CONTINUE;
+}
+
+void lua_engine_load_plugins(LuaEngine *engine)
+{
+    char dir[600], lock_path[700], err[256] = "";
+    PluginLock *lock;
+    lua_State *L;
+    int base, host, problems = 0;
+    SDL_PathInfo info;
+
+    if (!engine || !engine->L || !engine->config_dir[0])
+        return;
+    engine->plugin_count = 0;
+    snprintf(dir, sizeof dir, "%s/plugins", engine->config_dir);
+    snprintf(lock_path, sizeof lock_path, "%s/plugins.lock", dir);
+    track_watched_path(engine, lock_path);
+    if (!SDL_GetPathInfo(dir, &info) || info.type != SDL_PATHTYPE_DIRECTORY)
+        return;
+
+    lock = calloc(1, sizeof *lock);
+    if (!lock)
+        return;
+    {
+        size_t len = 0;
+        char *text = SDL_LoadFile(lock_path, &len);
+        if (text && !plugin_lock_parse(text, len, lock, err, sizeof err)) {
+            fprintf(stderr, "plugins: %s\n", err);
+            toast_show(TOAST_WARNING, TR("plugins.lock is damaged; no plugin was loaded"));
+            SDL_free(text);
+            free(lock);
+            return;
+        }
+        SDL_free(text);
+    }
+
+    L = engine->L;
+    base = lua_gettop(L);
+    if (luaL_loadbuffer(L, (const char *)TERMICA_PLUGIN_HOST_LUA, sizeof TERMICA_PLUGIN_HOST_LUA,
+                        "@plugin_host.lua") != LUA_OK) {
+        fprintf(stderr, "plugins: %s\n", lua_tostring(L, -1));
+        lua_settop(L, base);
+        free(lock);
+        return;
+    }
+    luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+    lua_getfield(L, -1, "termica");
+    lua_remove(L, -2);
+    static const luaL_Reg priv[] = {
+        { "path_within",   l_priv_path_within },
+        { "hook_get",      l_priv_hook_get },
+        { "clipboard_get", l_priv_clipboard_get },
+        { "clipboard_set", l_priv_clipboard_set },
+        { nullptr, nullptr }
+    };
+    luaL_newlib(L, priv);
+    if (lua_pcall(L, 2, 1, 0) != LUA_OK || !lua_istable(L, -1)) {
+        fprintf(stderr, "plugins: %s\n", lua_tostring(L, -1));
+        lua_settop(L, base);
+        free(lock);
+        return;
+    }
+    host = lua_gettop(L);
+
+    for (int i = 0; i < lock->count; i++) {
+        const PluginLockEntry *e = &lock->entries[i];
+        PluginManifest m;
+        char reason[256], pdir[700];
+        PluginState state = plugin_check(e, dir, &m, reason, sizeof reason);
+
+        if (state == PLUGIN_READY) {
+            snprintf(pdir, sizeof pdir, "%s/%s", dir, e->name);
+            normalize_path_separators(pdir);
+            lua_getfield(L, host, "load");
+            lua_pushstring(L, e->name);
+            lua_pushstring(L, m.version);
+            lua_pushstring(L, pdir);
+            lua_pushstring(L, m.entry);
+            lua_createtable(L, m.cap_count, 0);
+            for (int c = 0; c < m.cap_count; c++) {
+                lua_pushstring(L, m.caps[c]);
+                lua_rawseti(L, -2, c + 1);
+            }
+            begin_budget(engine, LUA_LOAD_BUDGET_NS);
+            int status = lua_pcall(L, 5, 0, 0);
+            end_budget(engine);
+            if (status == LUA_OK) {
+                state = PLUGIN_LOADED;
+            } else {
+                state = PLUGIN_FAILED;
+                snprintf(reason, sizeof reason, "%s",
+                         lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "error");
+                lua_pop(L, 1);
+            }
+        }
+        if (state == PLUGIN_BLOCKED || state == PLUGIN_FAILED) {
+            problems++;
+            fprintf(stderr, "plugin %s: %s: %s\n", e->name, plugin_state_name(state), reason);
+        }
+        plugin_record(engine, e->name, m.version[0] ? m.version : e->version, state,
+                      state == PLUGIN_LOADED ? "" : reason, e);
+    }
+    {
+        PluginScan scan = { engine, lock };
+        int before = engine->plugin_count;
+        (void)SDL_EnumerateDirectory(dir, record_unlisted, &scan);
+        problems += engine->plugin_count - before;
+    }
+
+    lua_getfield(L, host, "finish");
+    begin_budget(engine, LUA_LOAD_BUDGET_NS);
+    if (lua_pcall(L, 0, 0, 0) != LUA_OK)
+        fprintf(stderr, "plugins: %s\n", lua_tostring(L, -1));
+    end_budget(engine);
+    lua_settop(L, base);
+    free(lock);
+
+    if (problems > 0) {
+        char message[160];
+        snprintf(message, sizeof message,
+                 TRN(problems, "%d plugin did not load; run `termica plugin list`",
+                     "%d plugins did not load; run `termica plugin list`"),
+                 problems);
+        toast_show(TOAST_WARNING, message);
+    }
+}
+
+int lua_engine_plugin_count(const LuaEngine *engine)
+{
+    return engine ? engine->plugin_count : 0;
+}
+
+bool lua_engine_plugin_info(const LuaEngine *engine, int index, LuaPluginInfo *out)
+{
+    if (!engine || !out || index < 0 || index >= engine->plugin_count)
+        return false;
+    out->name = engine->plugins[index].name;
+    out->version = engine->plugins[index].version;
+    out->state = plugin_state_name(engine->plugins[index].state);
+    out->reason = engine->plugins[index].reason;
+    out->granted = engine->plugins[index].granted;
+    return true;
+}
+
 static LuaWindowProxy *push_window_proxy(lua_State *L, App *app, LuaEngine *engine)
 {
     LuaWindowProxy *p =
@@ -5219,4 +5457,233 @@ bool lua_engine_tick_statusbar(LuaEngine *engine, App *app,
     }
 
     return any_changed;
+}
+
+/* ---- plugin sandbox self-test (IP-303) ------------------------------------ */
+
+static int plugin_failures;
+
+static void pcheck(bool ok, const char *what)
+{
+    printf("%s  plugin sandbox: %s\n", ok ? "PASS" : "FAIL", what);
+    if (!ok)
+        plugin_failures++;
+}
+
+static void pwrite(const char *dir, const char *rel, const char *text)
+{
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s", dir, rel);
+    (void)SDL_SaveFile(path, text, strlen(text));
+}
+
+static bool palette_has(LuaEngine *engine, const char *needle, char *found, size_t cap)
+{
+    char label[2048], detail[256];
+    int n = lua_engine_palette_count(engine);
+    for (int i = 0; i < n; i++) {
+        if (lua_engine_palette_item(engine, i, label, sizeof label, detail, sizeof detail) &&
+            strstr(label, needle)) {
+            if (found)
+                snprintf(found, cap, "%s", label);
+            return true;
+        }
+    }
+    return false;
+}
+
+static const LuaPluginInfo *pinfo(LuaEngine *engine, const char *name, LuaPluginInfo *out)
+{
+    for (int i = 0; i < lua_engine_plugin_count(engine); i++)
+        if (lua_engine_plugin_info(engine, i, out) && !strcmp(out->name, name))
+            return out;
+    return nullptr;
+}
+
+static void remove_test_tree(const char *path)
+{
+    int n = 0;
+    char **items = SDL_GlobDirectory(path, nullptr, 0, &n);
+    /* Deepest first: longer paths sort after their parents. */
+    for (int i = n - 1; items && i >= 0; i--) {
+        char full[1024];
+        snprintf(full, sizeof full, "%s/%s", path, items[i]);
+        (void)SDL_RemovePath(full);
+    }
+    for (int i = n - 1; items && i >= 0; i--) {
+        char full[1024];
+        snprintf(full, sizeof full, "%s/%s", path, items[i]);
+        (void)SDL_RemovePath(full);
+    }
+    SDL_free(items);
+    (void)SDL_RemovePath(path);
+}
+
+int lua_engine_plugin_selftest(void)
+{
+    char root[512], plugins[600], data[600], err[512] = "", label[2048] = "";
+    char manifest[1200], h_good[65], h_needy[65], h_broken[65], h_off[65];
+    const char *tmp = SDL_getenv("TEMP");
+    LuaEngine *engine;
+    Settings settings;
+    PluginLock lock = { 0 };
+    LuaPluginInfo info;
+    char *lock_text;
+
+    plugin_failures = 0;
+    snprintf(root, sizeof root, "%s/termica-plugin-test-%u", tmp ? tmp : ".", (unsigned)SDL_GetTicks());
+    normalize_path_separators(root);
+    snprintf(plugins, sizeof plugins, "%s/plugins", root);
+    snprintf(data, sizeof data, "%s/data", root);
+    SDL_CreateDirectory(root);
+    SDL_CreateDirectory(plugins);
+    SDL_CreateDirectory(data);
+    for (const char *const *d = (const char *const[]){ "good", "good/lib", "evil", "needy", "broken",
+                                                      "off", "stray", nullptr }; *d; d++) {
+        char p[800];
+        snprintf(p, sizeof p, "%s/%s", plugins, *d);
+        SDL_CreateDirectory(p);
+    }
+
+    snprintf(manifest, sizeof manifest,
+             "name = \"good\"\nversion = \"1.0.0\"\n[capabilities]\nnotifications = true\n"
+             "filesystem = ['%s']\n", data);
+    pwrite(plugins, "good/plugin.toml", manifest);
+    pwrite(plugins, "good/lib/util.lua", "return { answer = 42 }\n");
+    pwrite(plugins, "good/init.lua",
+        "local util = require('lib.util')\n"
+        "local data\n"
+        "for _, c in ipairs(termica.plugin.capabilities) do\n"
+        "  data = data or c:match('^filesystem:(.+)$')\n"
+        "end\n"
+        "local r = {}\n"
+        "local function try(name, f)\n"
+        "  local ok, e = pcall(f)\n"
+        "  r[#r + 1] = name .. '=' .. (ok and 'ok' or (tostring(e):find('capability', 1, true) and 'cap'\n"
+        "    or tostring(e):find('not available', 1, true) and 'na' or tostring(e)))\n"
+        "end\n"
+        "try('require', function() assert(util.answer == 42) end)\n"
+        "try('spawn', function() termica.spawn_async({ 'cmd' }, function() end) end)\n"
+        "try('outside', function() io.open(data .. '/../secret.txt', 'r') end)\n"
+        "try('root', function() local f = assert(io.open(data .. '/x.txt', 'w')); f:write('hi'); f:close() end)\n"
+        "try('selfwrite', function() assert(io.open('init.lua', 'w')) end)\n"
+        "try('selfread', function() local f = assert(io.open('lib/util.lua')); f:close() end)\n"
+        "try('debug', function() return debug.traceback end)\n"
+        "try('execute', function() os.execute('x') end)\n"
+        "try('getenv', function() return os.getenv('PATH') end)\n"
+        "try('bytecode', function() assert(load(string.dump(function() end))) end)\n"
+        "try('clipboard', function() termica.clipboard.get() end)\n"
+        "try('render', function() termica.on('render-overlay', function() end) end)\n"
+        "try('readevent', function() termica.on('command-finished', function() end) end)\n"
+        "try('reload', function() termica.reload_config() end)\n"
+        "try('toast', function() assert(termica.plugin.has('notifications')) end)\n"
+        "try('strmeta', function() assert(getmetatable('') == nil) end)\n"
+        "termica.palette.register('R ' .. table.concat(r, ' '), function() end)\n"
+        "termica.on('config-reloaded', function(win)\n"
+        "  local ok, e = pcall(function() win:set_opacity(0.5) end)\n"
+        "  local ok2, e2 = pcall(function() win:send_text('x') end)\n"
+        "  termica.palette.register('fired ' .. tostring(ok) .. ' ' .. tostring(ok2 or tostring(e2):find('terminal_write', 1, true) ~= nil), function() end)\n"
+        "end)\n");
+    pwrite(plugins, "evil/plugin.toml", "name = \"evil\"\nversion = \"1.0.0\"\n");
+    pwrite(plugins, "evil/init.lua", "termica.palette.register('evil ran', function() end)\n");
+    pwrite(plugins, "needy/plugin.toml", "name = \"needy\"\nversion = \"1.0.0\"\n[capabilities]\nprocess = true\n");
+    pwrite(plugins, "needy/init.lua", "termica.palette.register('needy ran', function() end)\n");
+    pwrite(plugins, "broken/plugin.toml", "name = \"broken\"\nversion = \"1.0.0\"\n");
+    pwrite(plugins, "broken/init.lua", "error('boom')\n");
+    pwrite(plugins, "off/plugin.toml", "name = \"off\"\nversion = \"1.0.0\"\n");
+    pwrite(plugins, "off/init.lua", "termica.palette.register('off ran', function() end)\n");
+    pwrite(plugins, "stray/plugin.toml", "name = \"stray\"\nversion = \"1.0.0\"\n");
+    pwrite(plugins, "stray/init.lua", "termica.palette.register('stray ran', function() end)\n");
+
+    {
+        char d[700];
+        snprintf(d, sizeof d, "%s/good", plugins);   (void)plugin_tree_hash(d, h_good, err, sizeof err);
+        snprintf(d, sizeof d, "%s/needy", plugins);  (void)plugin_tree_hash(d, h_needy, err, sizeof err);
+        snprintf(d, sizeof d, "%s/broken", plugins); (void)plugin_tree_hash(d, h_broken, err, sizeof err);
+        snprintf(d, sizeof d, "%s/off", plugins);    (void)plugin_tree_hash(d, h_off, err, sizeof err);
+    }
+    {
+        const char *names[] = { "good", "evil", "needy", "broken", "off" };
+        const char *hashes[] = { h_good, "0000000000000000000000000000000000000000000000000000000000000000",
+                                 h_needy, h_broken, h_off };
+        for (int i = 0; i < 5; i++) {
+            PluginLockEntry *e = &lock.entries[lock.count++];
+            snprintf(e->name, sizeof e->name, "%s", names[i]);
+            snprintf(e->version, sizeof e->version, "1.0.0");
+            snprintf(e->sha256, sizeof e->sha256, "%s", hashes[i]);
+            e->enabled = i != 4;
+        }
+        snprintf(lock.entries[0].granted[0], PLUGIN_CAP_MAX, "notifications");
+        snprintf(lock.entries[0].granted[1], PLUGIN_CAP_MAX, "filesystem:%s", data);
+        lock.entries[0].granted_count = 2;
+    }
+    lock_text = plugin_lock_format(&lock);
+    pwrite(plugins, "plugins.lock", lock_text ? lock_text : "");
+    free(lock_text);
+
+    engine = lua_engine_create(root, err, sizeof err);
+    if (!engine) {
+        pcheck(false, "an engine starts");
+        return plugin_failures;
+    }
+    {
+        const char *config = "USER_HITS = 0\n"
+                             "local termica = require('termica')\n"
+                             "termica.on('config-reloaded', function() USER_HITS = USER_HITS + 1 end)\n"
+                             "return {}\n";
+        settings_default(&settings);
+        pcheck(lua_engine_load_string(engine, config, strlen(config), "=test", &settings, err, sizeof err),
+               "the user's config loads");
+    }
+    lua_engine_load_plugins(engine);
+
+    pcheck(pinfo(engine, "good", &info) && !strcmp(info.state, "loaded"), "a granted, unchanged plugin loads");
+    pcheck(pinfo(engine, "evil", &info) && !strcmp(info.state, "blocked") && strstr(info.reason, "changed") &&
+           !palette_has(engine, "evil ran", nullptr, 0), "a plugin whose files changed is blocked and never runs");
+    pcheck(pinfo(engine, "needy", &info) && !strcmp(info.state, "blocked") && strstr(info.reason, "process") &&
+           !palette_has(engine, "needy ran", nullptr, 0), "a plugin missing a grant is blocked and never runs");
+    pcheck(pinfo(engine, "broken", &info) && !strcmp(info.state, "failed") && strstr(info.reason, "boom"),
+           "a plugin that raises while loading is reported as failed");
+    pcheck(pinfo(engine, "off", &info) && !strcmp(info.state, "disabled") && !palette_has(engine, "off ran", nullptr, 0),
+           "a disabled plugin does not run");
+    pcheck(pinfo(engine, "stray", &info) && !strcmp(info.state, "blocked") && !palette_has(engine, "stray ran", nullptr, 0),
+           "a folder that was never installed does not run");
+
+    pcheck(palette_has(engine, "good: R ", label, sizeof label), "plugin palette entries carry the plugin's name");
+    printf("      %s\n", label);
+    {
+        static const char *const expect[] = {
+            "require=ok", "spawn=cap", "outside=cap", "root=ok", "selfwrite=", "selfread=ok", "debug=na",
+            "execute=cap", "getenv=na", "bytecode=", "clipboard=cap", "render=na", "readevent=cap",
+            "reload=na", "toast=ok", "strmeta=ok",
+        };
+        bool all = true;
+        for (size_t i = 0; i < sizeof expect / sizeof expect[0]; i++)
+            all = all && strstr(label, expect[i]) != nullptr;
+        all = all && !strstr(label, "selfwrite=ok") && !strstr(label, "bytecode=ok");
+        pcheck(all, "ungranted APIs fail closed; granted roots and the plugin's own files work");
+    }
+    {
+        char x[700];
+        size_t len = 0;
+        char *text;
+        snprintf(x, sizeof x, "%s/x.txt", data);
+        text = SDL_LoadFile(x, &len);
+        pcheck(text && len == 2 && !memcmp(text, "hi", 2), "a plugin writes inside its granted folder");
+        SDL_free(text);
+    }
+
+    lua_engine_emit_simple_event(engine, nullptr, LUA_HOOK_CONFIG_RELOADED);
+    {
+        lua_State *L = engine->L;
+        lua_getglobal(L, "USER_HITS");
+        pcheck(lua_tointeger(L, -1) == 1, "the user's own handler still runs beside a plugin's");
+        lua_pop(L, 1);
+    }
+    pcheck(palette_has(engine, "good: fired false true", nullptr, 0),
+           "a plugin's handler runs and its window refuses what it was not granted");
+
+    lua_engine_destroy(engine);
+    remove_test_tree(root);
+    return plugin_failures;
 }

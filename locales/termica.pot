@@ -1367,6 +1367,10 @@ msgid "terminal"
 msgstr ""
 
 #: src/scripting/lua_engine.c
+msgid "plugins.lock is damaged; no plugin was loaded"
+msgstr ""
+
+#: src/scripting/lua_engine.c
 msgid "Lua format-tab-title failed; disabled until reload"
 msgstr ""
 
@@ -1400,6 +1404,14 @@ msgstr ""
 
 #: src/scripting/lua_engine.c
 msgid "Lua program-status-changed failed; disabled until reload"
+msgstr ""
+
+#: src/scripting/lua_engine.c
+msgid "%d plugin did not load; run `termica plugin list`"
+msgstr ""
+
+#: src/scripting/lua_engine.c
+msgid "%d plugins did not load; run `termica plugin list`"
 msgstr ""
 
 #: src/scripting/lua_render.c

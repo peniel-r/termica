@@ -16,6 +16,7 @@
 #include "keys.h"
 #include "i18n.h"
 #include "layout.h"
+#include "lua_engine.h"
 #include "program_status.h"
 #include "i18n.h"
 #include "session.h"
@@ -558,6 +559,26 @@ static void state_overlays(App *app, JsonBuf *out)
 
     /* IP-301 */
     a11y_app_state_json(app, out);
+
+    /* IP-303 */
+    jbuf_append(out, ",\"plugins\":[");
+    for (int i = 0; i < lua_engine_plugin_count(app->lua); i++) {
+        LuaPluginInfo info;
+        if (!lua_engine_plugin_info(app->lua, i, &info))
+            continue;
+        jbuf_append(out, i ? ",{\"name\":" : "{\"name\":");
+        jbuf_append_cstr(out, info.name);
+        jbuf_append(out, ",\"version\":");
+        jbuf_append_cstr(out, info.version);
+        jbuf_append(out, ",\"state\":");
+        jbuf_append_cstr(out, info.state);
+        jbuf_append(out, ",\"reason\":");
+        jbuf_append_cstr(out, info.reason);
+        jbuf_append(out, ",\"granted\":");
+        jbuf_append_cstr(out, info.granted);
+        jbuf_append(out, "}");
+    }
+    jbuf_append(out, "]");
 
     /* IP-203: newest first, as the inbox lists them. */
     jbuf_append(out, ",\"inbox\":{\"open\":");
