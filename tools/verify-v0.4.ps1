@@ -1774,6 +1774,83 @@ return config
         }
     }
 
+    # ------------------------------------------------------------- IP-305 --
+    # A fake install, a locally signed release folder (--from), and the
+    # update/rollback commands of the termica under test.
+    if (Want 'IP-305') {
+        Start-Section 'IP-305' 'signed updates and rollback'
+        $U = Join-Path $OutDir 'update'
+        if (Test-Path $U) { Remove-Item -Recurse -Force $U }
+        $Inst = Join-Path $U 'termica'
+        $Rel = Join-Path $U 'release'
+        $null = New-Item -ItemType Directory -Force $Inst, $Rel
+        $bin = Split-Path -Parent $Exe
+        Copy-Item -Recurse (Join-Path $bin '*') $Inst
+        Set-Content -NoNewline -Encoding ascii (Join-Path $Inst 'VERSION') '0.0.1'
+        $arch = if ((Get-Content (Join-Path $bin 'ARCH')) -match 'aarch64|arm64') { 'arm64' } else { 'x64' }
+        function New-Release([string] $Version, [string] $Dir) {
+            $name = "termica-$Version-windows-$arch"
+            $tree = Join-Path $U $name
+            if (Test-Path $tree) { Remove-Item -Recurse -Force $tree }
+            $null = New-Item -ItemType Directory $tree
+            Copy-Item -Recurse (Join-Path $bin '*') $tree
+            Set-Content -NoNewline -Encoding ascii (Join-Path $tree 'VERSION') $Version
+            Compress-Archive -LiteralPath $tree -DestinationPath (Join-Path $Dir "$name.zip") -Force
+            Remove-Item -Recurse -Force $tree
+        }
+        $KeyFile = Join-Path $U 'test-key.pem'
+        $SignTool = Join-Path $Repo 'tools\update-signing-key.ps1'
+        $Pub = (& $SignTool -Generate -KeyFile $KeyFile 6>$null | Select-Object -Last 1).Trim()
+        New-Release '99.0.0' $Rel
+        & $SignTool -Sums $Rel 6>$null | Out-Null
+        & $SignTool -Sign (Join-Path $Rel 'SHA256SUMS') -KeyFile $KeyFile 6>$null | Out-Null
+        $InstExe = Join-Path $Inst 'termica.exe'
+        function Invoke-Update([string[]] $UpdateArgs) {
+            $o = Join-Path $U 'out.txt'; $e = Join-Path $U 'err.txt'
+            $p = Start-Process -FilePath $InstExe -ArgumentList (@('update') + $UpdateArgs) -Wait -PassThru `
+                -NoNewWindow -RedirectStandardOutput $o -RedirectStandardError $e
+            [pscustomobject]@{ Code = $p.ExitCode; Text = ((Get-Content -Raw $o) + (Get-Content -Raw $e)) }
+        }
+        function Get-InstalledVersion([string] $Dir = $Inst) { (Get-Content (Join-Path $Dir 'VERSION') -ErrorAction SilentlyContinue) -join '' }
+        Test-Case 'without a signing key (this build has none) nothing is installed' {
+            $r = Invoke-Update @('apply', '--from', $Rel)
+            @(($r.Code -ne 0 -and (Get-InstalledVersion) -eq '0.0.1' -and $r.Text -match 'no update signing key'), $r.Text.Trim())
+        }
+        Test-Case 'check finds the newer signed release' {
+            $r = Invoke-Update @('check', '--from', $Rel, '--public-key', $Pub)
+            @(($r.Code -eq 0 -and $r.Text -match '99\.0\.0 is available'), $r.Text.Trim())
+        }
+        Test-Case 'a SHA256SUMS signed by another key is refused' {
+            $other = (& $SignTool -Generate -KeyFile (Join-Path $U 'other.pem') 6>$null | Select-Object -Last 1).Trim()
+            $r = Invoke-Update @('apply', '--from', $Rel, '--public-key', $other)
+            @(($r.Code -ne 0 -and (Get-InstalledVersion) -eq '0.0.1' -and $r.Text -match 'signature'), $r.Text.Trim())
+        }
+        Test-Case 'apply installs it while this termica runs, keeping the old version' {
+            $r = Invoke-Update @('apply', '--from', $Rel, '--public-key', $Pub)
+            @(($r.Code -eq 0 -and (Get-InstalledVersion) -eq '99.0.0' -and (Get-InstalledVersion "$Inst.previous") -eq '0.0.1' -and
+               -not (Test-Path "$Inst.staged")), $r.Text.Trim())
+        }
+        Test-Case 'a download that does not match its signed hash fails and changes nothing' {
+            $Bad = Join-Path $U 'release-bad'
+            $null = New-Item -ItemType Directory -Force $Bad
+            New-Release '100.0.0' $Bad
+            & $SignTool -Sums $Bad 6>$null | Out-Null
+            & $SignTool -Sign (Join-Path $Bad 'SHA256SUMS') -KeyFile $KeyFile 6>$null | Out-Null
+            $zip = Get-ChildItem $Bad -Filter *.zip | Select-Object -First 1
+            $bytes = [IO.File]::ReadAllBytes($zip.FullName); $bytes[100] = $bytes[100] -bxor 0xFF
+            [IO.File]::WriteAllBytes($zip.FullName, $bytes)
+            $r = Invoke-Update @('apply', '--from', $Bad, '--public-key', $Pub)
+            @(($r.Code -ne 0 -and (Get-InstalledVersion) -eq '99.0.0' -and (Get-InstalledVersion "$Inst.previous") -eq '0.0.1' -and
+               $r.Text -match 'does not match'), $r.Text.Trim())
+        }
+        Test-Case 'after the failed update, rollback reinstalls the previous release' {
+            $r = Invoke-Update @('rollback')
+            $s = Invoke-Update @('status')
+            @(($r.Code -eq 0 -and (Get-InstalledVersion) -eq '0.0.1' -and (Get-InstalledVersion "$Inst.previous") -eq '99.0.0' -and
+               $s.Text -match 'previous:\s+99\.0\.0'), ($r.Text + $s.Text).Trim())
+        }
+    }
+
     # ------------------------------------------------------------- IP-302 --
     if (Want 'IP-302') {
         Start-Section 'IP-302' 'localization'

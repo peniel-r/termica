@@ -56,7 +56,7 @@ pub fn build(b: *std.Build) !void {
         "src/platform/desktop_signal.c", "src/platform/desktop_signal_test.c", "src/platform/appearance.c", "src/platform/diagnostics.c", "src/platform/diagnostics_test.c",
         "src/term/hyperlink.c", "src/term/hyperlink_test.c", "src/term/search.c", "src/term/search_test.c",
         "src/term/paste_guard.c", "src/term/paste_guard_test.c", "src/term/command_risk.c", "src/mux/approvals.c", "src/mux/agent_ledger.c", "src/app/agent_ledger_store.c", "src/app/approvals_ui.c", "src/term/shell_path.c", "src/term/shell_path_test.c",
-        "src/ui/toast.c", "src/ui/ui_settings.c", "src/config/i18n.c", "src/config/i18n_es.c", "src/ui/a11y.c", "src/platform/uia.c", "src/app/a11y_app.c", "src/ui/glyph.c", "src/ui/glyph_atlas_test.c", "src/term/git.c",
+        "src/ui/toast.c", "src/ui/ui_settings.c", "src/config/i18n.c", "src/config/i18n_es.c", "src/ui/a11y.c", "src/platform/uia.c", "src/app/a11y_app.c", "src/app/update.c", "src/ui/glyph.c", "src/ui/glyph_atlas_test.c", "src/term/git.c",
         "src/ui/cava.c", "src/ui/style.c", "src/ui/glass.c", "src/ui/glass_test.c", "src/ui/panel.c",
         "src/ui/geometry.c", "src/ui/window.c", "src/ui/cursor_fx.c",
     }, .flags = c_flags });
@@ -93,7 +93,7 @@ pub fn build(b: *std.Build) !void {
             .install_subdir = "licenses/mingw-w64-headers",
         });
         exe.subsystem = .windows;
-        for ([_][]const u8{ "dwmapi", "comctl32", "shell32", "ole32", "oleaut32", "uiautomationcore", "dbghelp", "api-ms-win-core-winrt-l1-1-0", "api-ms-win-core-winrt-string-l1-1-0" }) |name|
+        for ([_][]const u8{ "dwmapi", "comctl32", "shell32", "ole32", "oleaut32", "uiautomationcore", "winhttp", "bcrypt", "dbghelp", "api-ms-win-core-winrt-l1-1-0", "api-ms-win-core-winrt-string-l1-1-0" }) |name|
             exe.root_module.linkSystemLibrary(name, .{});
         addWindowTest(b, graphics, target, optimize);
         const fonts = b.addConfigHeader(.{ .style = .{ .autoconf_at = b.path("src/app/fonts.rc.in") }, .include_path = "termica_fonts.rc" }, .{

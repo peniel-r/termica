@@ -45,6 +45,7 @@
 #include "lua_ui.h"
 #include "toast.h"
 #include "i18n.h"
+#include "update.h"
 #include "ui_internal.h"
 #include "console.h"
 #include "embed.h"
@@ -2972,6 +2973,8 @@ int main(int argc, char **argv)
         return theme_cli_main(argc, argv);
     if (argc > 1 && strcmp(argv[1], "doctor") == 0)
         return doctor_cli_main(argc, argv);
+    if (argc > 1 && strcmp(argv[1], "update") == 0)   /* IP-305 */
+        return update_cli_main(argc, argv);
     if (argc > 1 && strcmp(argv[1], "mux") == 0) {
         const char *command = argc > 2 ? argv[2] : "";
         const char *name = argc > 3 ? argv[3] : "default";

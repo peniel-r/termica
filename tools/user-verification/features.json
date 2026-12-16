@@ -337,6 +337,23 @@
         {"do": "Run \"Turn reduced motion on or off\" with cursor effects on.", "expect": "The cursor stops gliding and blinking; the status marquee stops scrolling."},
         {"do": "Fill in the NVDA/Narrator table in docs/accessibility.md.", "expect": "Each row passes, with the reader versions recorded."}
       ]
+    },
+    {
+      "id": "IP-305",
+      "title": "Signed updates and rollback",
+      "release": "0.6",
+      "tier": "optional",
+      "default": "off",
+      "via": "default",
+      "verifier": "IP-305",
+      "docs": "docs/updating.md",
+      "summary": "termica update check/apply/rollback/status: on request only, verifies the signed SHA256SUMS and the zip's hash, swaps the new version in while termica runs and keeps the previous one for rollback.",
+      "manual": [
+        {"do": "Run `termica update status` in a terminal.", "expect": "Shows the installed version and architecture, the previous version (or none) and whether this build has a signing key."},
+        {"do": "Run `termica update check` on a build without a signing key.", "expect": "It refuses and says to install the release zip with install.ps1; nothing is downloaded or changed."},
+        {"do": "Once releases are signed: `termica update check`, then `termica update apply` with a termica window open.", "expect": "check names the newer version; apply verifies, installs and says the old version is kept; the open window keeps working; a new window runs the new version."},
+        {"do": "Run `termica update rollback`, then `termica update status`.", "expect": "The previous version is installed again; status lists the newer one as previous. Running rollback again returns to it."}
+      ]
     }
   ]
 }

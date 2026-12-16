@@ -62,6 +62,27 @@ Each line is tagged `[ok]`, `[info]`, `[warn]` or `[FAIL]`; the exit status is `
 - Applications can capture the mouse; hold `Shift` while selecting or scrolling to take the pointer back. OSC 52 clipboard access and OSC notifications are denied by default; enable them only for trusted programs.
 - On Linux, notifications require a session D-Bus notification service and URL opening requires a working desktop opener. On macOS, run the app bundle and grant notification permission when prompted. Windows Focus Assist or notification settings may suppress alerts.
 
+## Updates, language and accessibility
+
+- **`termica update` says this build has no update signing key:** the
+  build cannot verify releases, so it installs nothing. Download the zip
+  from the GitHub release and run its `install.ps1`. See
+  [updating.md](updating.md).
+- **`termica update apply` says a file could not be moved aside:** another
+  program holds it open in a way that forbids renaming (an antivirus scan
+  or an editor). Close it and run the command again; nothing was changed.
+- **An update went wrong:** `termica update rollback` returns to the
+  version before, and running it again returns to the newer one.
+- **The interface is in the wrong language:** set
+  `config.window.language = "en"` (or another tag) in `termica.lua`. A
+  translation of your own in `%APPDATA%\termica\locales` that does not
+  show: termica drops entries whose `%` placeholders differ from the
+  English text; see [localization.md](localization.md).
+- **A screen reader says nothing:** termica starts its UI Automation
+  bridge when a reader first asks for the window; switch away and back.
+  Full-screen programs (vim, less) are not announced; use the reader's
+  review cursor. See [accessibility.md](accessibility.md).
+
 ## Known limitations
 
 - Saved sessions restore layout and working directories, not running processes

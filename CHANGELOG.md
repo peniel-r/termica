@@ -8,6 +8,19 @@ comes from `.version` in `build.zig.zon`.
 
 ### Added
 
+- Signed updates and rollback (IP-305). `termica update check` and
+  `termica update apply` fetch a release only when you run them, verify
+  the ECDSA P-256 signature of its `SHA256SUMS` with the key built into
+  termica and the zip's SHA-256 against it, then stage it next to the
+  install folder and swap it in while termica keeps running.
+  `termica update rollback` returns to the previous version (and back);
+  `termica update status` shows both. `--version` picks a release,
+  `--from` reads one from another https URL or a folder. See
+  `docs/updating.md`.
+- Releases carry `SHA256SUMS` and, when the repository has the
+  `TERMICA_UPDATE_SIGNING_KEY` secret, `SHA256SUMS.sig`.
+  `tools/update-signing-key.ps1` makes the key pair and signs locally.
+
 - Screen reader support (IP-301). termica exposes the active pane to UI
   Automation as a document, so NVDA, Narrator and JAWS can review the
   visible screen by character, word and line, with the terminal cursor as
