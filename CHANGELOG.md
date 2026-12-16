@@ -77,11 +77,21 @@ comes from `.version` in `build.zig.zon`.
   `docs/localization.md`.
 - In Lua, `termica.language()` returns the language and `termica.tr(text)`
   translates a chrome string. `automation_state` reports `language`.
+- `scripts/package-linux.sh` turns a staged Linux release build into a
+  `.deb` and a portable `.tar.gz` (arm64 or amd64), each with a `.sha256`.
+  See `docs/building.md`.
 
 ### Changed
 
 - Configuration errors, command-line output and IPC replies stay in
   English, as they name config keys and are read by scripts.
+
+### Fixed
+
+- The Linux build compiles and links again: four sources now request the
+  POSIX declarations they use under strict C23, the POSIX hyperlink self
+  test no longer defines `hyperlink_line_at` twice, and the notification
+  shortcut self test has a stub on Linux and macOS.
 
 ## 0.5.3 — 2026-12-15
 
