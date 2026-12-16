@@ -390,6 +390,24 @@
         {"do": "With secure input on, run `termica ctl read_screen` (with terminal.ipc = true) from another terminal, or press a Lua key binding.", "expect": "read_screen fails saying secure input is on; the Lua binding does not run and a toast says it is paused."},
         {"do": "Turn secure input off from the dashboard's first row.", "expect": "The badge disappears; read_screen and Lua bindings work again."}
       ]
+    },
+    {
+      "id": "IP-304",
+      "title": "SSH host manager and remote mux",
+      "release": "0.6",
+      "tier": "optional",
+      "default": "off",
+      "via": "palette",
+      "verifier": "IP-304",
+      "docs": "docs/multiplexer.md",
+      "summary": "Browse SSH hosts lists ~/.ssh/config hosts (Enter: SSH tab, Ctrl+Enter: attach their default mux session); termica mux attach --ssh HOST SESSION and mux ls --ssh HOST reach mux sessions on another machine through your OpenSSH client.",
+      "manual": [
+        {"do": "With hosts in ~/.ssh/config, open the command palette and run \"Browse SSH hosts\".", "expect": "Each concrete host is listed with user@address:port; wildcard patterns are not."},
+        {"do": "Press Enter on a host you can reach.", "expect": "A new tab runs ssh to that host."},
+        {"do": "On a machine you reach with an SSH key and that has termica: run `termica mux start work` there (for example in that SSH tab), then locally `termica mux ls --ssh HOST`.", "expect": "The remote work session is listed."},
+        {"do": "Run `termica mux attach --ssh HOST work`, type a command, then close the window and attach again.", "expect": "A window shows the remote session and runs what you type; after closing, the session keeps running and the second attach shows the same shells."},
+        {"do": "Run `termica mux attach --ssh HOST nosuchsession`.", "expect": "No window opens; the message says there is no such mux session there."}
+      ]
     }
   ]
 }

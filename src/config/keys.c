@@ -212,6 +212,7 @@ static const NamedAction ACTION_NAMES[] = {
     { "toggle_reduced_motion", KEY_ACTION_TOGGLE_REDUCED_MOTION, "Turn reduced motion on or off" },
     { "policy_dashboard", KEY_ACTION_POLICY_DASHBOARD, "Show security and privacy settings" },
     { "toggle_secure_input", KEY_ACTION_TOGGLE_SECURE_INPUT, "Turn secure input on or off (for passwords)" },
+    { "ssh_hosts", KEY_ACTION_SSH_HOSTS, "Browse SSH hosts" },
 };
 static void fold_token(const char *text, size_t length, char *out,
                        size_t capacity)

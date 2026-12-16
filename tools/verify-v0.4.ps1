@@ -2002,6 +2002,153 @@ msgstr "Opacidad: %s"
         }
     }
 
+    # ------------------------------------------------------------- IP-304 --
+    if (Want 'IP-304') {
+        Start-Section 'IP-304' 'SSH hosts and remote mux attach'
+        $A304 = Join-Path $OutDir 'appdata-304'
+        $C304 = Join-Path $A304 'termica'
+        if (Test-Path $A304) { Remove-Item -Recurse -Force $A304 }
+        $null = New-Item -ItemType Directory -Force $C304
+        $SshConfig = Join-Path $OutDir 'ssh-config-304'
+        Set-Content -Encoding utf8 $SshConfig @'
+# Written by the verifier: nothing listens on port 1.
+Host refused
+    HostName 127.0.0.1
+    Port 1
+    User nobody
+Host web web2
+    HostName web.example.test
+Host *.wild
+    User skip
+'@
+        $Pipe304 = "termica-verify304-$PID"
+        $Remote304 = "remote304-$PID"
+        Set-Content -Encoding utf8 (Join-Path $C304 'termica.lua') @"
+local termica = require("termica")
+local config = termica.config_builder()
+config.terminal.ipc = true
+config.terminal.ipc_path = $(Lua-String "\\.\pipe\$Pipe304")
+config.terminal.agent_approval = "off"   -- the checks type through send_text
+config.terminal.command = { "pwsh", "-NoLogo", "-NoProfile", "-NoExit", "-Command", $(Lua-String ". '$Integration'") }
+config.font.size = 11
+return config
+"@
+        function Start-Window304([string[]] $ArgList, [hashtable] $Env) {
+            $saved = @{}
+            foreach ($k in @('APPDATA', 'TERMICA_AUTOMATION') + @($Env.Keys)) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+            try {
+                $env:APPDATA = $A304; $env:TERMICA_AUTOMATION = '1'
+                foreach ($k in $Env.Keys) { [Environment]::SetEnvironmentVariable($k, $Env[$k]) }
+                $sp = @{ FilePath = $Exe; WorkingDirectory = $Repo; PassThru = $true
+                         RedirectStandardError = (Join-Path $OutDir "stderr-304-$([guid]::NewGuid().ToString('N').Substring(0,6)).txt") }
+                if ($ArgList) { $sp.ArgumentList = $ArgList }
+                Start-Process @sp
+            } finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
+        }
+        function Invoke-Cli304([string[]] $CliArgs, [hashtable] $Env = @{}) {
+            $o = Join-Path $OutDir 'cli-304-out.txt'; $e = Join-Path $OutDir 'cli-304-err.txt'
+            $saved = @{}
+            foreach ($k in @('APPDATA', 'TERMICA_AUTOMATION') + @($Env.Keys)) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+            try {
+                $env:APPDATA = $A304; $env:TERMICA_AUTOMATION = '1'
+                foreach ($k in $Env.Keys) { [Environment]::SetEnvironmentVariable($k, $Env[$k]) }
+                $p = Start-Process -FilePath $Exe -ArgumentList $CliArgs -NoNewWindow -PassThru `
+                    -RedirectStandardOutput $o -RedirectStandardError $e
+                $null = $p.WaitForExit(60000)
+            } finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
+            [pscustomobject]@{ Code = $p.ExitCode; Out = "$(Get-Content -Raw $o)$(Get-Content -Raw $e)" }
+        }
+        $Loop = @{ TERMICA_TEST_SSH_LOOPBACK = '1' }
+
+        $MainPipe304 = $Pipe
+        $w304 = $null; $r304 = $null
+        try {
+            $w304 = Start-Window304 @() @{ TERMICA_SSH_CONFIG = $SshConfig }
+            $script:Pipe = $Pipe304
+            Wait-Until { Invoke-Termica 'ping' } 20000 'the IP-304 window' | Out-Null
+            Wait-Until { (Get-ActivePane).cwd } 20000 'the first prompt' | Out-Null
+
+            Test-Case 'ssh_hosts lists the concrete hosts of the SSH config with their details' {
+                $null = Invoke-Action 'ssh_hosts'
+                $p = Wait-Until { $x = (Get-State).palette; if ($x.open -and @($x.results).Count) { $x } } 3000 'the host list'
+                $labels = @($p.results | ForEach-Object label)
+                $refused = @($p.results) | Where-Object label -eq 'refused' | Select-Object -First 1
+                Add-Shot 'ip304-hosts' 'The SSH host browser'
+                Send-Keys @('Escape')
+                @(((($labels -join ',') -eq 'refused,web,web2') -and $refused.detail -eq 'nobody@127.0.0.1:1' -and
+                   (Get-State).ssh.hosts -eq 3), "hosts: $($labels -join ', '); refused: $($refused.detail)")
+            }
+            Test-Case 'Enter opens a tab running ssh to that host' {
+                $tabs = @((Get-State).tabs).Count
+                $null = Invoke-Action 'ssh_hosts'
+                Send-Keys @('text:refused')
+                Start-Sleep -Milliseconds 200
+                Send-Keys @('Return')
+                # The tab may close as soon as ssh gives up, so look for either.
+                $seen = Wait-Until { $x = Get-State
+                    if ($x.ssh.last_launch -eq 'tab ssh refused' -and @($x.tabs).Count -gt $tabs) { 'tab' }
+                    elseif ($x.ssh.last_launch -eq 'tab ssh refused' -and (Read-Screen) -match 'refused|port 1') { 'output' } } 5000 'the ssh tab'
+                @([bool]$seen, "seen: $seen")
+            }
+            Test-Case 'Ctrl+Enter starts a window attached to the host''s mux session' {
+                $null = Invoke-Action 'ssh_hosts'
+                Send-Keys @('text:refused')
+                Start-Sleep -Milliseconds 200
+                Send-Keys @('Ctrl+Return')
+                $st = Wait-Until { $x = Get-State; if ($x.ssh.last_launch -eq 'attach refused default') { $x } } 5000 'the attach launch'
+                $t = (Get-State).toasts | Where-Object { $_.text -match 'refused' } | Select-Object -First 1
+                @(([bool]$st -and [bool]$t), $t.text)
+            }
+        } finally {
+            if ($w304 -and -not $w304.HasExited) { Stop-Process -Id $w304.Id -Force -ErrorAction SilentlyContinue }
+            $script:Pipe = $MainPipe304
+        }
+
+        try {
+            $null = Invoke-Cli304 @('mux', 'start', $Remote304)
+            Start-Sleep -Seconds 2
+            Test-Case 'mux ls --ssh lists the sessions on the far side' {
+                $r = Invoke-Cli304 @('mux', 'ls', '--ssh', 'fakehost') $Loop
+                @((($r.Code -eq 0) -and $r.Out -match [regex]::Escape($Remote304)), $r.Out.Trim())
+            }
+            Test-Case 'attach --ssh to a missing session explains and opens nothing' {
+                $r = Invoke-Cli304 @('mux', 'attach', '--ssh', 'fakehost', "missing-$PID") $Loop
+                @((($r.Code -eq 1) -and $r.Out -match 'no mux session'), $r.Out.Trim())
+            }
+            Test-Case 'attach --ssh with an option-like host is refused' {
+                $r = Invoke-Cli304 @('mux', 'attach', '--ssh', '-oProxyCommand=calc', $Remote304)
+                @((($r.Code -eq 2) -and $r.Out -match '--ssh needs a host'), $r.Out.Trim())
+            }
+            $r304 = Start-Window304 @('mux', 'attach', '--ssh', 'fakehost', $Remote304) $Loop
+            $script:Pipe = $Pipe304
+            Test-Case 'mux attach --ssh attaches the window through the relay' {
+                Wait-Until { Invoke-Termica 'ping' } 30000 'the attached window' | Out-Null
+                $st = Wait-Until { $x = Get-State; if ($x.autosave.mux -and @($x.panes).Count -ge 1) { $x } } 15000 'the mux attach'
+                @(([bool]$st), "mux $($st.autosave.mux); panes $(@($st.panes).Count)")
+            }
+            Test-Case 'typing reaches the remote session and its output comes back' {
+                Wait-Until { (Get-ActivePane).cwd } 20000 'the remote prompt' | Out-Null
+                Send-Shell 'Write-Output ("over-" + "ssh-" + 304)'
+                $t = Wait-Until { $x = Read-Screen; if ($x -match 'over-ssh-304') { $x } } 10000 'the marker'
+                Add-Shot 'ip304-attached' 'A window attached over the SSH relay'
+                @([bool]$t, 'marker seen')
+            }
+            Test-Case 'closing the window ends the relay; the session keeps running' {
+                $script:Pipe = $MainPipe304
+                Stop-Process -Id $r304.Id -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Seconds 3
+                $r = Invoke-Cli304 @('mux', 'ls')
+                $line = ($r.Out -split "`n") | Where-Object { $_ -match [regex]::Escape($Remote304) } | Select-Object -First 1
+                $relays = ($r.Out -split "`n") | Where-Object { $_ -match '^ssh-fakehost' }
+                @((($line -match 'clients=0') -and -not $relays), "ls: $($r.Out.Trim())")
+            }
+        } finally {
+            if ($r304 -and -not $r304.HasExited) { Stop-Process -Id $r304.Id -Force -ErrorAction SilentlyContinue }
+            $script:Pipe = $MainPipe304
+            $null = Invoke-Cli304 @('mux', 'kill', $Remote304)
+        }
+    }
+
     # ------------------------------------------------------------- IP-303 --
     if (Want 'IP-303') {
         Start-Section 'IP-303' 'plugin manager and capabilities'

@@ -1588,6 +1588,24 @@ msgstr "Mostrar la configuración de seguridad y privacidad"
 msgid "Turn secure input on or off (for passwords)"
 msgstr "Activar o desactivar la entrada segura (para contraseñas)"
 
+msgid "No hosts in ~/.ssh/config"
+msgstr "No hay hosts en ~/.ssh/config"
+
+msgid "ssh was not found; install the OpenSSH client"
+msgstr "No se encontró ssh; instala el cliente OpenSSH"
+
+msgid "Connecting to the default session on %s..."
+msgstr "Conectando con la sesión default en %s..."
+
+msgid "Could not start termica mux attach"
+msgstr "No se pudo iniciar termica mux attach"
+
+msgid "Remote mux attach is only built for Windows so far"
+msgstr "Por ahora, conectar a un mux remoto solo está disponible en Windows"
+
+msgid "Browse SSH hosts"
+msgstr "Explorar hosts SSH"
+
 # Names that reach TR() from data tables: risk levels and ledger states.
 # @dynamic
 msgid "low"

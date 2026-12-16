@@ -122,6 +122,7 @@ typedef enum KeyAction : uint8_t {
     KEY_ACTION_TOGGLE_REDUCED_MOTION,
     KEY_ACTION_POLICY_DASHBOARD,     /* IP-307 */
     KEY_ACTION_TOGGLE_SECURE_INPUT,
+    KEY_ACTION_SSH_HOSTS,            /* IP-304 */
     KEY_ACTION_LUA_CALLBACK
 } KeyAction;
 

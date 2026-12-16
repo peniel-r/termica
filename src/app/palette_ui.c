@@ -5,6 +5,7 @@
  */
 #include "palette_ui.h"
 #include "policy_ui.h"
+#include "ssh_ui.h"
 #include "i18n.h"
 
 #include "approvals_ui.h"
@@ -268,6 +269,7 @@ void palette_ui_open(App *app, const char *query)
     app->palette_approvals = false;
     app->palette_ledger = false;
     app->palette_policy = false;
+    app->palette_ssh = false;
     p->keep_order = false;
     if (s) {
         s->search.open = false;
@@ -286,6 +288,7 @@ void palette_ui_close(App *app)
     app->palette_approvals = false;
     app->palette_ledger = false;
     app->palette_policy = false;
+    app->palette_ssh = false;
     app->palette.keep_order = false;
     app->tab_ui.prompt_save = false;
     app->needs_redraw = true;
@@ -383,6 +386,9 @@ static void run_entry(App *app, const PaletteEntry *chosen)
     case PALETTE_POLICY:
         policy_ui_pick(app, entry.key);
         break;
+    case PALETTE_SSH_HOST:
+        ssh_ui_pick(app, entry.key, false);
+        break;
     default:
         break;
     }
@@ -427,6 +433,13 @@ bool palette_ui_key(App *app, const SDL_KeyboardEvent *event)
             app->palette_prompt = 0;
             app->needs_redraw = true;
             tab_ui_prompt_done(app, text);
+            return true;
+        }
+        if (e && ctrl && e->kind == PALETTE_SSH_HOST) {     /* IP-304: attach its mux */
+            char key[PALETTE_KEY_MAX];
+            snprintf(key, sizeof key, "%s", e->key);
+            palette_ui_close(app);
+            ssh_ui_pick(app, key, true);
             return true;
         }
         if (e)

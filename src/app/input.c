@@ -4,6 +4,7 @@
  */
 #include "input.h"
 #include "policy_ui.h"
+#include "ssh_ui.h"
 
 #include "chrome.h"
 #include "hyperlink.h"
@@ -656,6 +657,10 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
     case KEY_ACTION_POLICY_DASHBOARD:          /* IP-307 */
         if (!repeat)
             policy_ui_open(app);
+        return true;
+    case KEY_ACTION_SSH_HOSTS:                 /* IP-304 */
+        if (!repeat)
+            ssh_ui_open(app);
         return true;
     case KEY_ACTION_TOGGLE_SECURE_INPUT:
         if (!repeat)

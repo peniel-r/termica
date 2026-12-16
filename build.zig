@@ -56,7 +56,7 @@ pub fn build(b: *std.Build) !void {
         "src/platform/desktop_signal.c", "src/platform/desktop_signal_test.c", "src/platform/appearance.c", "src/platform/diagnostics.c", "src/platform/diagnostics_test.c",
         "src/term/hyperlink.c", "src/term/hyperlink_test.c", "src/term/search.c", "src/term/search_test.c",
         "src/term/paste_guard.c", "src/term/paste_guard_test.c", "src/term/command_risk.c", "src/mux/approvals.c", "src/mux/agent_ledger.c", "src/app/agent_ledger_store.c", "src/app/approvals_ui.c", "src/term/shell_path.c", "src/term/shell_path_test.c",
-        "src/ui/toast.c", "src/ui/ui_settings.c", "src/config/i18n.c", "src/config/i18n_es.c", "src/ui/a11y.c", "src/platform/uia.c", "src/app/a11y_app.c", "src/app/update.c", "src/config/plugin.c", "src/app/plugin_cli.c", "src/app/policy_ui.c", "src/ui/glyph.c", "src/ui/glyph_atlas_test.c", "src/term/git.c",
+        "src/ui/toast.c", "src/ui/ui_settings.c", "src/config/i18n.c", "src/config/i18n_es.c", "src/ui/a11y.c", "src/platform/uia.c", "src/app/a11y_app.c", "src/app/update.c", "src/config/plugin.c", "src/app/plugin_cli.c", "src/app/policy_ui.c", "src/config/ssh_config.c", "src/mux/ssh_mux.c", "src/app/ssh_ui.c", "src/ui/glyph.c", "src/ui/glyph_atlas_test.c", "src/term/git.c",
         "src/ui/cava.c", "src/ui/style.c", "src/ui/glass.c", "src/ui/glass_test.c", "src/ui/panel.c",
         "src/ui/geometry.c", "src/ui/window.c", "src/ui/cursor_fx.c",
     }, .flags = c_flags });

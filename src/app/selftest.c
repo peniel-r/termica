@@ -45,6 +45,8 @@
 #include "a11y.h"
 #include "update.h"
 #include "plugin.h"
+#include "ssh_config.h"
+#include "ssh_mux.h"
 #include "approvals.h"
 #include "agent_ledger.h"
 #include "agent_ledger_store.h"
@@ -4025,6 +4027,8 @@ int term_selftest(void)
     failure_count += update_selftest();
     failure_count += plugin_selftest();
     failure_count += lua_engine_plugin_selftest();
+    failure_count += ssh_config_selftest();
+    failure_count += ssh_mux_selftest();
     failure_count += approvals_selftest();
     failure_count += agent_ledger_selftest();
     failure_count += agent_ledger_store_selftest();

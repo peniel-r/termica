@@ -160,6 +160,7 @@ typedef struct App {
     bool             palette_approvals;    /* IP-306: ...the approval queue */
     bool             palette_ledger;       /* IP-306: ...the agent run ledger */
     bool             palette_policy;       /* IP-307: ...security and privacy */
+    bool             palette_ssh;          /* IP-304: ...SSH hosts         */
     bool             secure_input;         /* IP-307: see policy_ui.h      */
     struct ApprovalsUi *approvals;         /* IP-306 approval queue       */
     Inbox            inbox;                /* IP-203 notification inbox   */

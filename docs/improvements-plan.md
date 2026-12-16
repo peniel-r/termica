@@ -1096,6 +1096,50 @@ and rolls back plugins against a running window. User guide:
    entry to `plugins/.previous/`; `rollback` swaps them back (twice is a
    no-op).
 
+### IP-304 — SSH host manager and remote mux
+
+Status: **done** on `feat/app-improvements` (2026-12-15). `--selftest`
+covers the SSH config parser, relay naming, remote command quoting and
+frame headers; the IP-304 verifier section (11 cases) drives the host
+browser and attaches a window to a mux session through the relay, with a
+loopback transport in place of ssh. User guide:
+[docs/multiplexer.md](multiplexer.md#sessions-on-another-machine-ssh).
+ADR-033 records the transport and trust boundary.
+
+- `ssh_hosts` lists `~/.ssh/config` hosts (with `Include`); Enter opens an
+  `ssh HOST` tab, Ctrl+Enter a window attached to the host's `default`
+  session.
+- `termica mux attach --ssh HOST [SESSION]` and `termica mux ls --ssh HOST`,
+  with `--remote-termica PATH`.
+
+Acceptance: hosts are listed without wildcards; attach over the transport
+replays the session, carries input and output, and leaves the session
+running when the window closes; a missing session or a bad host is
+reported without opening a window.
+
+### IP-304 decisions (2026-12-15)
+
+1. **Transport is the user's OpenSSH client**, run as
+   `ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -- HOST termica mux
+   proxy SESSION`. No termica network listener; SSH does authentication,
+   host keys, jump hosts and agents. BatchMode means keys or an agent are
+   required and an unknown host key fails instead of prompting invisibly.
+2. **Relay, not a new client:** a hidden `termica mux relay` exposes the
+   SSH stream as a local, current-user-only mux pipe for one connection,
+   so the existing attach path, protocol and replica code are unchanged.
+   Frames cross SSH as `type, length, payload` with READY/ERROR control
+   frames; the proxy connects to the real session only when the client's
+   HELLO arrives (the server expects it within two seconds).
+3. **Inputs are validated** before they reach ssh: host (no leading `-`,
+   whitespace or shell characters), session name (`[A-Za-z0-9_-]`), and the
+   remote termica path (quoted if it has spaces, no shell metacharacters).
+4. **Windows only** for now; other platforms print how to use
+   `ssh -t HOST termica mux attach`.
+5. **Testing:** with `TERMICA_AUTOMATION=1` and
+   `TERMICA_TEST_SSH_LOOPBACK=1` the relay runs `termica mux proxy` locally
+   instead of ssh, which exercises everything but ssh itself.
+6. **IP-207** (read-only observers over an authenticated transport) can
+   build on this relay; it stays deferred.
 ### IP-305 — Signed updates and rollback
 
 Status: **done** on `feat/app-improvements` (2026-12-15). Releases are

@@ -8,6 +8,13 @@ comes from `.version` in `build.zig.zon`.
 
 ### Added
 
+- Remote mux over SSH (IP-304). `termica mux attach --ssh HOST [SESSION]`
+  attaches a window to a mux session on another machine through your
+  OpenSSH client (keys or an agent; nothing new listens on the network),
+  and `termica mux ls --ssh HOST` lists them. **Browse SSH hosts**
+  (`ssh_hosts`) lists the hosts in `~/.ssh/config`: Enter opens an SSH
+  tab, Ctrl+Enter attaches to the host's `default` session. See
+  `docs/multiplexer.md`.
 - Security and privacy dashboard (IP-307). `policy_dashboard` in the
   palette lists what programs, agents and plugins may do: OSC 52
   clipboard reads, copy on select, notifications, agent approval, the IPC

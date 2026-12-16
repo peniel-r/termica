@@ -83,6 +83,53 @@ rather than replaying incomplete terminal state. The daemon keeps running.
 
 Mux endpoints are local and restricted to the current account. The daemon loads the Lua configuration when started; restarting the daemon is required for changes to its launch settings to take effect. The existing `termica ctl`/MCP service remains separately opt-in. Terminal clipboard escape requests are not serviced in daemon mode; explicit copy and paste from the UI remain available to the controlling client.
 
+## Sessions on another machine (SSH)
+
+A session running on another machine (with termica installed there) can be
+attached over SSH:
+
+```powershell
+termica mux ls --ssh build-box                 # sessions on build-box
+termica mux attach --ssh build-box work        # attach to its "work" session
+termica mux attach --ssh me@10.0.0.5 work --remote-termica "C:/Tools/termica/termica.exe"
+```
+
+`build-box` is any host `ssh` understands: an alias from `~/.ssh/config` or
+`user@host`. termica runs your OpenSSH client as
+`ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -- HOST termica mux proxy SESSION`,
+so your SSH configuration, keys, agent, jump hosts and known hosts all apply.
+Because nothing can type a password into a hidden ssh, the host must accept
+a key (or your ssh-agent) and already be in `known_hosts`: run `ssh HOST`
+once in a terminal first. termica must be on the remote `PATH`, or named
+with `--remote-termica`. Start the session there first (`termica mux start
+work`, for example from an SSH tab).
+
+The window behaves like a local attach: the first client controls, others
+observe, and closing it detaches while the remote shells keep running. When
+something fails, attach prints what ssh or the remote termica said.
+
+### The SSH host browser
+
+**Browse SSH hosts** (`ssh_hosts`) in the command palette lists the hosts in
+`~/.ssh/config` (and files it `Include`s) with their user, address and port.
+Enter opens a tab running `ssh HOST`; Ctrl+Enter opens a window attached to
+that host's `default` mux session. Wildcard `Host` patterns are not listed.
+Set `TERMICA_SSH_CONFIG` to read another file.
+
+### Trust boundary
+
+- SSH authenticates both ends. termica adds no network listener, port or
+  credential of its own; it never stores or sees your password or keys.
+- On your machine, a hidden `termica mux relay` holds the ssh connection
+  and offers it as a mux pipe that only your account can open, for one
+  window. It exits when that window detaches.
+- On the remote machine, `termica mux proxy` connects, as the SSH user, to
+  that user's own mux pipe; it can reach only sessions that user started.
+- Anyone who can log in as that remote user can attach to those sessions
+  too, and reading the screen of a remote session is as sensitive as an
+  SSH login to it. Keep agent forwarding off unless you need it.
+- The host name and session name are checked before they reach ssh (no
+  leading `-`, no shell characters); the remote command is fixed.
 ## Synced Lua UI panels & layouts
 
 Split navigation (`focus_pane_*`, clicking a pane) and OSC 7 directory updates notify Lua via `pane-focus-changed` and `pane-cwd-changed`, and `termica.workspace.apply_layout` coordinates docked panels and splits together. See [Scripting › Declarative UI Panels](scripting.md#declarative-ui-panels--async-filesystem-termicapanel-termicafs-termicaworkspace) and [`examples/modules/folder_tree.lua`](../examples/modules/folder_tree.lua).

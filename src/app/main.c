@@ -47,6 +47,7 @@
 #include "i18n.h"
 #include "update.h"
 #include "plugin_cli.h"
+#include "ssh_mux.h"
 #include "ui_internal.h"
 #include "console.h"
 #include "embed.h"
@@ -1566,7 +1567,9 @@ static int run_mux_cli(const char *exe, const char *command, const char *name)
         fprintf(stderr, "Could not start mux session '%s'\n", name);
         return 1;
     }
-    fprintf(stderr, "Usage: termica mux {start|serve|attach|ls|kill} [name]\n");
+    fprintf(stderr, "Usage: termica mux {start|serve|attach|ls|kill} [name]\n"
+                    "       termica mux attach --ssh HOST [name] [--remote-termica PATH]\n"
+                    "       termica mux ls --ssh HOST [--remote-termica PATH]\n");
     return 1;
 }
 
@@ -2981,8 +2984,24 @@ int main(int argc, char **argv)
     if (argc > 1 && strcmp(argv[1], "mux") == 0) {
         const char *command = argc > 2 ? argv[2] : "";
         const char *name = argc > 3 ? argv[3] : "default";
+        bool over_ssh = false;                       /* IP-304 */
+        for (int i = 3; i < argc; i++)
+            over_ssh |= strcmp(argv[i], "--ssh") == 0;
+        if (strcmp(command, "proxy") == 0)
+            return ssh_mux_proxy_main(name);
+        if (strcmp(command, "relay") == 0)
+            return ssh_mux_relay_main(argc, argv);
+        if (over_ssh && strcmp(command, "ls") == 0)
+            return ssh_mux_ls(argv[0], argc, argv);
         if (strcmp(command, "attach") != 0)
             return run_mux_cli(argv[0], command, name);
+        if (over_ssh) {
+            static char relay_name[64];
+            int rc = ssh_mux_attach_prepare(argv[0], argc, argv, relay_name, sizeof relay_name);
+            if (rc)
+                return rc;
+            name = relay_name;
+        }
         attach_name = name;
     }
 

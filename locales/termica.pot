@@ -1330,6 +1330,26 @@ msgstr ""
 msgid "Copied %d lines"
 msgstr ""
 
+#: src/app/ssh_ui.c
+msgid "No hosts in ~/.ssh/config"
+msgstr ""
+
+#: src/app/ssh_ui.c
+msgid "ssh was not found; install the OpenSSH client"
+msgstr ""
+
+#: src/app/ssh_ui.c
+msgid "Connecting to the default session on %s..."
+msgstr ""
+
+#: src/app/ssh_ui.c
+msgid "Could not start termica mux attach"
+msgstr ""
+
+#: src/app/ssh_ui.c
+msgid "Remote mux attach is only built for Windows so far"
+msgstr ""
+
 #: src/app/tab_ui.c
 msgid "Tab pinned"
 msgstr ""
@@ -2108,4 +2128,8 @@ msgstr ""
 
 #: keys.c
 msgid "Turn secure input on or off (for passwords)"
+msgstr ""
+
+#: keys.c
+msgid "Browse SSH hosts"
 msgstr ""
