@@ -10,6 +10,7 @@
 #include "palette_ui.h"
 #include "pathlink.h"
 #include "toast.h"
+#include "i18n.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -161,7 +162,7 @@ bool pathlink_open_at(App *app, Session *s, int cx, int cy)
         free(probe);
         if (!denied_network)
             return false;
-        toast_show(TOAST_WARNING, "Not opening a network or device path");
+        toast_show(TOAST_WARNING, TR("Not opening a network or device path"));
         return true;
     }
     thread = SDL_CreateThread(probe_thread, "termica-pathlink", probe);
@@ -236,14 +237,14 @@ static bool open_in_editor(App *app, const char *path, int line, int column)
         return false;
     if (palette_ui_find_executable(argv_buf[0], program, sizeof program) &&
         batch_program(program) && strchr(path, '%')) {
-        toast_show(TOAST_WARNING, "Not passing a path with % to a batch-file editor");
+        toast_show(TOAST_WARNING, TR("Not passing a path containing a percent sign to a batch-file editor"));
         return true;
     }
     for (int i = 0; i < argc; i++)
         argv[i] = argv_buf[i];
     argv[argc] = NULL;
     if (!spawn_argv(argv, argc))
-        toast_show(TOAST_ERROR, "Could not start config.editor.command");
+        toast_show(TOAST_ERROR, TR("Could not start config.editor.command"));
     return true;
 }
 
@@ -336,7 +337,7 @@ void pathlink_open_finish(App *app, void *job)
     if (!probe)
         return;
     if (probe->found < 0) {
-        snprintf(message, sizeof message, "No such file: %.200s", probe->shown);
+        snprintf(message, sizeof message, TR("No such file: %.200s"), probe->shown);
         toast_show(TOAST_INFO, message);
         free(probe);
         return;
@@ -346,20 +347,18 @@ void pathlink_open_finish(App *app, void *job)
     column = probe->columns[probe->found];
     if (probe->is_dir) {
         if (!open_default(path))
-            toast_show(TOAST_ERROR, "Could not open the folder");
+            toast_show(TOAST_ERROR, TR("Could not open the folder"));
     } else if (app->settings.editor_command_argc > 0) {
         open_in_editor(app, path, line, column);
     } else if (open_in_vscode(path, line, column)) {
         /* opened */
     } else if (pathlink_is_executable(path)) {
-        toast_show(TOAST_WARNING,
-                   "Not running a program: set config.editor.command to open it in an editor");
+        toast_show(TOAST_WARNING, TR("Not running a program: set config.editor.command to open it in an editor"));
     } else if (!open_default(path)) {
         /* Usually no app is registered for the extension (.c, .rs, ...). */
-        toast_show(TOAST_INFO,
-                   "No app opens this file type: pick one, or set config.editor.command");
+        toast_show(TOAST_INFO, TR("No app opens this file type: pick one, or set config.editor.command"));
         if (!open_with_dialog(path))
-            toast_show(TOAST_ERROR, "No app is set to open this file");
+            toast_show(TOAST_ERROR, TR("No app is set to open this file"));
     }
     app->needs_redraw = true;
     free(probe);

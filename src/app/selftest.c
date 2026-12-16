@@ -41,6 +41,7 @@
 #include "attention.h"
 #include "program_status.h"
 #include "command_risk.h"
+#include "i18n.h"
 #include "approvals.h"
 #include "agent_ledger.h"
 #include "agent_ledger_store.h"
@@ -4016,6 +4017,7 @@ int term_selftest(void)
     failure_count += attention_selftest();
     failure_count += program_status_selftest();
     failure_count += command_risk_selftest();
+    failure_count += i18n_selftest();
     failure_count += approvals_selftest();
     failure_count += agent_ledger_selftest();
     failure_count += agent_ledger_store_selftest();

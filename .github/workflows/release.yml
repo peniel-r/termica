@@ -83,6 +83,11 @@ jobs:
         shell: pwsh
         run: python tools/generate-reference.py --check
 
+      - name: Check message catalogs
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: python tools/i18n.py --check
+
       - name: Build, self-test and zip
         shell: pwsh
         run: >-

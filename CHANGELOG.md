@@ -4,6 +4,30 @@ Release packages for Windows 11 (x64 and arm64) are attached to each
 [GitHub release](https://github.com/peniel-r/termica/releases). The version
 comes from `.version` in `build.zig.zon`.
 
+## Unreleased
+
+### Added
+
+- Localization (IP-302). Menus, dialogs, toasts, the command palette, the
+  tab menu, the approval card and queue, the paste review and the close
+  confirmation now appear in your language. English and Spanish are built
+  in. The new `window.language` setting is `"auto"` by default, which
+  follows the Windows display language; set it to a tag such as `"es"`
+  (`"es-MX"` also works). `TERMICA_LANGUAGE` overrides it for one launch.
+- User translations: a gettext `.po` file at
+  `<config>/locales/<language>.po` adds a language or overrides built-in
+  entries. termica drops any entry whose `%` conversions differ from the
+  English text, so a catalog cannot change how a message is formatted.
+  The release zip ships `locales/termica.pot` as a template. See
+  `docs/localization.md`.
+- In Lua, `termica.language()` returns the language and `termica.tr(text)`
+  translates a chrome string. `automation_state` reports `language`.
+
+### Changed
+
+- Configuration errors, command-line output and IPC replies stay in
+  English, as they name config keys and are read by scripts.
+
 ## 0.5.3 — 2026-12-15
 
 ### Added

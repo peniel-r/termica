@@ -13,6 +13,7 @@
 #include "approvals_ui.h"
 #include "pathlink_open.h"
 #include "toast.h"
+#include "i18n.h"
 #include "ui_layout.h"
 #include "ui_settings.h"
 
@@ -170,15 +171,15 @@ static GhosttyMods ghostty_modifiers_for(SDL_Keymod modifiers)
  * denies. */
 static bool confirm_clipboard_write(App *app, const char *name)
 {
-    static const SDL_MessageBoxButtonData buttons[] = {
-        { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 1, "Deny" },
-        { SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Copy" }
+    const SDL_MessageBoxButtonData buttons[] = {
+        { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 1, TR("Deny") },
+        { SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, TR("Copy") }
     };
     char detail[512];
     const SDL_MessageBoxData box = {
         SDL_MESSAGEBOX_WARNING,
         app->window,
-        "Allow clipboard write?",
+        TR("Allow clipboard write?"),
         detail,
         SDL_arraysize(buttons),
         buttons,
@@ -188,10 +189,10 @@ static bool confirm_clipboard_write(App *app, const char *name)
 
     if (name && name[0])
         snprintf(detail, sizeof detail,
-                 "\"%s\" wants to replace the clipboard contents.", name);
+                 TR("\"%s\" wants to replace the clipboard contents."), name);
     else
         snprintf(detail, sizeof detail,
-                 "The program wants to replace the clipboard contents.");
+                 "%s", TR("The program wants to replace the clipboard contents."));
 
     if (!SDL_ShowMessageBox(&box, &pressed))
         return false;
@@ -364,7 +365,7 @@ static void toast_active_tab(App *app)
     if (!s)
         return;
     chrome_tab_label(s, app_tab_index(app), label, sizeof label);
-    snprintf(message, sizeof message, "Tab %d: %s", app_tab_index(app) + 1, label);
+    snprintf(message, sizeof message, TR("Tab %d: %s"), app_tab_index(app) + 1, label);
     toast_show(TOAST_INFO, message);
     app->needs_redraw = true;
 }
@@ -388,7 +389,7 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
             if (app_reopen_closed_tab(app))
                 toast_active_tab(app);
             else if (!app->closed_tabs.count)
-                toast_show(TOAST_INFO, "No closed tab to reopen");
+                toast_show(TOAST_INFO, TR("No closed tab to reopen"));
             app->needs_redraw = true;
         }
         return true;
@@ -409,7 +410,7 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
             if (app_next_attention(app))
                 toast_active_tab(app);
             else
-                toast_show(TOAST_INFO, "No tab needs attention");
+                toast_show(TOAST_INFO, TR("No tab needs attention"));
         }
         return true;
     case KEY_ACTION_SAVE_SCROLLBACK:
@@ -447,7 +448,7 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
     case KEY_ACTION_SPLIT_RIGHT: case KEY_ACTION_SPLIT_DOWN:
         if (!repeat && !app_split_pane(app, action == KEY_ACTION_SPLIT_RIGHT
                                               ? SPLIT_LEFT_RIGHT : SPLIT_TOP_BOTTOM))
-            toast_show(TOAST_WARNING, "Could not split pane");
+            toast_show(TOAST_WARNING, TR("Could not split pane"));
         return true;
     case KEY_ACTION_PANE_CLOSE:
         if (!repeat)
@@ -471,13 +472,13 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
     case KEY_ACTION_TOGGLE_TAB_BAR:
         if (!repeat) {
             app_toggle_tab_bar(app);
-            toast_show(TOAST_INFO, app->settings.tab_bar ? "Tab bar enabled" : "Tab bar hidden");
+            toast_show(TOAST_INFO, app->settings.tab_bar ? TR("Tab bar enabled") : TR("Tab bar hidden"));
             ui_settings_save(app, "tab_bar");
         }
         return true;
     case KEY_ACTION_COPY:
         if (!repeat && session_copy_selection(s)) {
-            toast_show(TOAST_INFO, "Copied to clipboard");
+            toast_show(TOAST_INFO, TR("Copied to clipboard"));
             app->needs_redraw = true;
         }
         return true;
@@ -525,7 +526,7 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
         if (app->panel_opacity != old) {
             char msg[48];
             int pct = (int)(app->panel_opacity * 100.0f + 0.5f);
-            snprintf(msg, sizeof msg, "Opacity: %d%%", pct);
+            snprintf(msg, sizeof msg, TR("Opacity: %d%%"), pct);
             toast_show(TOAST_INFO, msg);
             ui_settings_save(app, "opacity");
         }
@@ -535,7 +536,7 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
     case KEY_ACTION_CYCLE_BACKDROP:
         if (!repeat) {
             static const char *const labels[] = {
-                "Panel", "Mica", "Mica Alt", "Acrylic", "Glass", "Glass Dark"
+                N_("Panel"), N_("Mica"), N_("Mica Alt"), N_("Acrylic"), N_("Glass"), N_("Glass Dark")
             };
             WindowBackdrop old = app->backdrop;
             int step;
@@ -565,12 +566,12 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
                 const char *name =
                     (int)app->backdrop >= 0 &&
                     (int)app->backdrop < (int)SDL_arraysize(labels)
-                        ? labels[app->backdrop] : "Unknown";
-                snprintf(msg, sizeof msg, "Backdrop: %s", name);
+                        ? TR(labels[app->backdrop]) : TR("Unknown");
+                snprintf(msg, sizeof msg, TR("Backdrop: %s"), name);
                 toast_show(TOAST_INFO, msg);
                 ui_settings_save(app, "backdrop");
             } else {
-                toast_show(TOAST_WARNING, "No other backdrop available");
+                toast_show(TOAST_WARNING, TR("No other backdrop available"));
             }
             app->needs_redraw = true;
         }
@@ -680,7 +681,7 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
             if (!lua_engine_call_key_action(app->lua, app, lua_ref,
                                             err, sizeof err)) {
                 fprintf(stderr, "lua key callback: %s\n", err);
-                toast_show(TOAST_ERROR, err[0] ? err : "Lua key callback failed");
+                toast_show(TOAST_ERROR, err[0] ? err : TR("Lua key callback failed"));
             }
             app->needs_redraw = true;
         }

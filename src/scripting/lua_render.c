@@ -13,6 +13,7 @@
 #include "lua_engine.h"
 #include "settings.h"
 #include "toast.h"
+#include "i18n.h"
 
 #include <lauxlib.h>
 #include <lua.h>
@@ -585,7 +586,7 @@ static void run_render_hook(App *app, enum LuaHookKind kind,
         draw_list_reset(list);
         lua_engine_disable_hook(app->lua, kind);
         fprintf(stderr, "lua render hook error: %s\n", err);
-        toast_show(TOAST_WARNING, "Lua render hook failed; disabled until reload");
+        toast_show(TOAST_WARNING, TR("Lua render hook failed; disabled until reload"));
     }
 }
 

@@ -3,8 +3,10 @@
  * See chrome.h.
  */
 #include "chrome.h"
+#include "i18n.h"
 #include "lua_engine.h"
 #include "tab_style.h"
+#include "i18n.h"
 #include "ui_render.h"
 
 #include <ctype.h>
@@ -490,7 +492,7 @@ void chrome_tab_label(const Session *s, int index, char *out, size_t capacity)
             return;
         }
     }
-    snprintf(out, capacity, "Tab %d", index + 1);
+    snprintf(out, capacity, TR("Tab %d"), index + 1);
 }
 
 bool chrome_tab_hit(const App *app, float x, float y, int *out_tab,
@@ -2423,7 +2425,7 @@ void chrome_draw_search(App *app)
                  search_pending(search) ? "..." : "");
     else
         snprintf(status, sizeof status, "%s  Alt+C Alt+R F3 Shift+F3",
-                 search_pending(search) ? "Searching..." : "0/0");
+                 search_pending(search) ? TR("Searching...") : "0/0");
     search_draw_text(app, status, strlen(status), r.x + pad + 5.0f * button_width,
                      (float)clip.y, fg);
     SDL_SetRenderClipRect(app->renderer, NULL);

@@ -61,7 +61,7 @@ def settings_reference(settings, lua_engine, header):
     tables = {
         'font': ['face', 'size', 'cell_height', 'cell_width', 'rendering', 'ligatures', 'fallback'],
         'window': ['opacity', 'corner_radius', 'backdrop', 'decoration', 'title_bar', 'tab_bar',
-                   'pane_cards', 'pane_gap', 'pane_padding', 'pane_radius', 'panel_radius', 'statusbar', 'top_bar'],
+                   'pane_cards', 'pane_gap', 'pane_padding', 'pane_radius', 'panel_radius', 'statusbar', 'top_bar', 'language'],
         'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'program_status_notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines', 'ipc', 'ipc_path', 'copilot_host', 'copilot_poll_seconds', 'autosave', 'autosave_seconds', 'attach', 'record_input', 'command_blocks'],
         'cursor': ['enabled', 'shape', 'antialiasing', 'animation_length', 'short_animation_length',
                    'trail_size', 'animate_in_insert_mode', 'unfocused_outline_width', 'smooth_blink',
@@ -110,6 +110,7 @@ def settings_reference(settings, lua_engine, header):
         'window.panel_radius': ('panel_radius', 'Number from 0 to 24 logical px, rounded to the nearest integer. Corner radius for docked and floating Lua panels; `0` makes them square.'),
         'window.statusbar': ('statusbar', 'Boolean; show or hide the fixed bottom status bar.'),
         'window.top_bar': ('top_bar', 'Boolean; show or hide the fixed top bar.'),
+        'window.language': ('language', 'Language of menus, dialogs, toasts and the palette: `"auto"` follows the Windows display language; or a tag such as `"en"` or `"es"` (only the primary subtag is used, so `"es-MX"` selects Spanish). English and Spanish are built in; `<config>/locales/<language>.po` adds or overrides translations. Config errors and CLI output stay in English. See [localization.md](localization.md).'),
         'terminal.copy_on_select': ('copy_on_select', 'Boolean; copy selected text automatically.'),
         'terminal.shell': ('shell', '`auto` selects pwsh, then powershell, then cmd; or choose `pwsh`, `powershell`, or `cmd`.'),
         'terminal.osc52': ('osc52', '`ask`, `allow`, or `deny` for OSC 52 clipboard reads and writes.'),

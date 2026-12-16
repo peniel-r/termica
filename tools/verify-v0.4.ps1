@@ -202,6 +202,9 @@ function New-TestTab {
 
 # ------------------------------------------------------------ test config --
 
+# IP-302: the checks compare English text; the IP-302 section starts its
+# own window in Spanish. Child windows inherit this.
+$env:TERMICA_LANGUAGE = 'en'
 $AppData = Join-Path $OutDir 'appdata'
 $ConfigDir = Join-Path $AppData 'termica'
 $null = New-Item -ItemType Directory -Force $ConfigDir
@@ -1691,6 +1694,90 @@ return config
         } finally {
             foreach ($p in $Started306) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
             $script:Pipe = $MainPipe
+        }
+    }
+
+    # ------------------------------------------------------------- IP-302 --
+    if (Want 'IP-302') {
+        Start-Section 'IP-302' 'localization'
+        Test-Case 'the main test window runs in English (TERMICA_LANGUAGE=en)' {
+            $lang = (Get-State).language
+            @(($lang -eq 'en'), "language $lang")
+        }
+        $A302 = Join-Path $OutDir 'appdata-302'
+        $C302 = Join-Path $A302 'termica'
+        $null = New-Item -ItemType Directory -Force (Join-Path $C302 'locales')
+        $Pipe302 = "termica-verify302-$PID"
+        Set-Content -Encoding utf8 (Join-Path $C302 'termica.lua') @"
+local termica = require("termica")
+local config = termica.config_builder()
+config.terminal.ipc = true
+config.terminal.ipc_path = $(Lua-String "\\.\pipe\$Pipe302")
+config.terminal.command = { "pwsh", "-NoLogo", "-NoProfile", "-NoExit", "-Command", $(Lua-String ". '$Integration'") }
+config.window.language = "es"
+config.font.size = 11
+termica.palette.register{ label = "Verify: tr", detail = "verify",
+  action = function(window, pane) window:toast("info", "lua " .. termica.language() .. " " .. termica.tr("Copied to clipboard")) end }
+return config
+"@
+        # A user catalog overrides one built-in entry and tries a bad one.
+        Set-Content -Encoding utf8 (Join-Path $C302 'locales\es.po') @'
+msgid "Tab bar hidden"
+msgstr "Pestañas ocultas (catálogo del usuario)"
+
+msgid "Opacity: %d%%"
+msgstr "Opacidad: %s"
+'@
+        $MainPipe302 = $Pipe
+        $w302 = $null
+        try {
+            $saved = @{ A = $env:APPDATA; T = $env:TERMICA_AUTOMATION; L = $env:TERMICA_LANGUAGE }
+            try {
+                $env:APPDATA = $A302; $env:TERMICA_AUTOMATION = '1'; $env:TERMICA_LANGUAGE = ''
+                $w302 = Start-Process -FilePath $Exe -WorkingDirectory $Repo -PassThru `
+                    -RedirectStandardError (Join-Path $OutDir 'stderr-302.txt')
+            } finally { $env:APPDATA = $saved.A; $env:TERMICA_AUTOMATION = $saved.T; $env:TERMICA_LANGUAGE = $saved.L }
+            $script:Pipe = $Pipe302
+            Wait-Until { Invoke-Termica 'ping' } 20000 'the IP-302 window' | Out-Null
+            Test-Case 'config.window.language = "es" selects the Spanish catalog' {
+                $lang = (Get-State).language
+                @(($lang -eq 'es'), "language $lang")
+            }
+            Test-Case 'a toast is shown in Spanish' {
+                $null = Invoke-Action 'toggle_tab_bar'
+                $null = Invoke-Action 'toggle_tab_bar'
+                $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match 'Barra de pestañas visible' } | Select-Object -First 1 } 3000 'the Spanish toast'
+                @([bool]$t, $t.text)
+            }
+            Test-Case 'a user locales/es.po overrides a built-in entry' {
+                $t = (Get-State).toasts | Where-Object { $_.text -eq 'Pestañas ocultas (catálogo del usuario)' } | Select-Object -First 1
+                @([bool]$t, "toasts: $(((Get-State).toasts | Select-Object -First 3).text -join ' | ')")
+            }
+            Test-Case 'a user entry whose conversions differ is dropped (built-in text used)' {
+                $null = Invoke-Action 'opacity_down'
+                $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match '^Opacidad: \d+%$' } | Select-Object -First 1 } 3000 'the opacity toast'
+                @([bool]$t, $t.text)
+            }
+            Test-Case 'palette action labels are translated' {
+                $null = Invoke-Action 'command_palette'
+                Send-Keys @('text:pestaña nueva')
+                $p = Wait-Until { $x = (Get-State).palette; if ($x.open -and @($x.results).Count) { $x } } 3000 'palette results'
+                $labels = @($p.results | ForEach-Object { $_.label })
+                Send-Keys @('Escape')
+                @(($labels -contains 'Pestaña nueva'), "results: $($labels[0..4] -join ' | ')")
+            }
+            Test-Case 'Lua sees termica.language() and termica.tr()' {
+                $null = Invoke-Action 'command_palette'
+                Send-Keys @('text:Verify: tr')
+                Start-Sleep -Milliseconds 200
+                Send-Keys @('Return')
+                $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match '^lua ' } | Select-Object -First 1 } 3000 'the Lua toast'
+                @(($t.text -eq 'lua es Copiado al portapapeles'), $t.text)
+            }
+            Add-Shot 'ip302-spanish' 'The Spanish window'
+        } finally {
+            if ($w302 -and -not $w302.HasExited) { Stop-Process -Id $w302.Id -Force -ErrorAction SilentlyContinue }
+            $script:Pipe = $MainPipe302
         }
     }
 

@@ -37,6 +37,7 @@ void settings_default(Settings *settings)
         .panel_radius     = 10,
         .statusbar        = true,
         .top_bar          = false,
+        .language         = "auto",
         .copy_on_select   = false,
     .program_status_notifications = true,
     .program_status_width = 32,
@@ -341,6 +342,7 @@ unsigned settings_diff(const Settings *old, const Settings *next)
         old->panel_radius != next->panel_radius ||
         old->statusbar != next->statusbar ||
         old->top_bar != next->top_bar ||
+        strcmp(old->language, next->language) != 0 ||
         old->program_status_width != next->program_status_width ||
         old->program_status_marquee != next->program_status_marquee ||
         old->program_status_icon_count != next->program_status_icon_count ||

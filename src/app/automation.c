@@ -4,17 +4,23 @@
  * Strict C23.
  */
 #include "automation.h"
+#include "i18n.h"
 #include "approvals_ui.h"
 
 #include "attention.h"
+#include "i18n.h"
 #include "chrome.h"
 #include "tab_style.h"
+#include "i18n.h"
 #include "input.h"
 #include "keys.h"
+#include "i18n.h"
 #include "layout.h"
 #include "program_status.h"
+#include "i18n.h"
 #include "session.h"
 #include "term.h"
+#include "i18n.h"
 #include "toast.h"
 
 #include <SDL3/SDL.h>
@@ -752,6 +758,8 @@ static void state_json(App *app, JsonBuf *out)
     jbuf_append_int(out, app->rows);
     jbuf_append(out, ",\"search_open\":");
     jbuf_append_bool(out, active && active->search.open);
+    jbuf_append(out, ",\"language\":");          /* IP-302 */
+    jbuf_append_cstr(out, i18n_language());
     jbuf_append(out, ",\"panes\":");
     state_panes(app, out);
 

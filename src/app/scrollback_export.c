@@ -8,6 +8,7 @@
 #include "export.h"
 #include "term.h"
 #include "toast.h"
+#include "i18n.h"
 #include "dialogs.h"
 #include "redact.h"
 #include "render.h"
@@ -161,17 +162,19 @@ static bool review_secrets(App *app, const SaveJob *job, ExportFormat format,
         return true;
     redact_preview(job->text, found, n < 16 ? n : 16, 6, preview, sizeof preview);
     if (format == EXPORT_FORMAT_PNG) {
-        static const char *const buttons[] = { "Cancel", "Save anyway" };
+        const char *const buttons[] = { TR("Cancel"), TR("Save anyway") };
         snprintf(message, sizeof message,
-                 "%d possible secret%s %s visible in this snapshot:\n\n%s\nA PNG cannot be redacted.",
-                 n, n == 1 ? "" : "s", n == 1 ? "is" : "are", preview);
-        return app_ask(app, "Possible secrets", message, buttons, 2) == 1;
+                 TRN(n, "%d possible secret is visible in this snapshot:\n\n%s\nA PNG cannot be redacted.",
+                     "%d possible secrets are visible in this snapshot:\n\n%s\nA PNG cannot be redacted."),
+                 n, preview);
+        return app_ask(app, TR("Possible secrets"), message, buttons, 2) == 1;
     }
-    static const char *const buttons[] = { "Cancel", "Save as is", "Redact and save" };
+    const char *const buttons[] = { TR("Cancel"), TR("Save as is"), TR("Redact and save") };
     snprintf(message, sizeof message,
-             "Found %d possible secret%s:\n\n%s\nRedact replaces each with [REDACTED].",
-             n, n == 1 ? "" : "s", preview);
-    int choice = app_ask(app, "Possible secrets", message, buttons, 3);
+             TRN(n, "Found %d possible secret:\n\n%s\nRedact replaces each with [REDACTED].",
+                 "Found %d possible secrets:\n\n%s\nRedact replaces each with [REDACTED]."),
+             n, preview);
+    int choice = app_ask(app, TR("Possible secrets"), message, buttons, 3);
     if (choice == 0)
         return false;
     if (choice == 2) {
@@ -190,7 +193,7 @@ static void save_done(App *app, void *userdata, const char *chosen, int filter,
 
     if (!chosen) {
         if (dialog_error) {
-            snprintf(message, sizeof message, "The save dialog failed: %s", dialog_error);
+            snprintf(message, sizeof message, TR("The save dialog failed: %s"), dialog_error);
             toast_show(TOAST_ERROR, message);
         }
         if (job->screen && app->snapshot) {
@@ -202,7 +205,7 @@ static void save_done(App *app, void *userdata, const char *chosen, int filter,
     }
     ExportFormat format = export_format_for_path(chosen, filter);
     if (format == EXPORT_FORMAT_PNG && !job->screen) {
-        toast_show(TOAST_INFO, "PNG snapshots are of the visible screen: use save_screen");
+        toast_show(TOAST_INFO, TR("PNG snapshots are of the visible screen: use save_screen"));
         save_job_free(job);
         return;
     }
@@ -216,14 +219,14 @@ static void save_done(App *app, void *userdata, const char *chosen, int filter,
     size_t png_length = 0;
 
     if (!path) {
-        toast_show(TOAST_ERROR, "Could not save: out of memory");
+        toast_show(TOAST_ERROR, TR("Could not save: out of memory"));
     } else if (format != EXPORT_FORMAT_PNG && !data) {
-        toast_show(TOAST_ERROR, "Could not save: export failed");
+        toast_show(TOAST_ERROR, TR("Could not save: export failed"));
     } else if (!review_secrets(app, job, format, data, length, &masked, &masked_length,
                                &redacted)) {
-        toast_show(TOAST_INFO, "Not saved");
+        toast_show(TOAST_INFO, TR("Not saved"));
     } else if (format == EXPORT_FORMAT_PNG && !png_bytes(app, &png, &png_length, error, sizeof error)) {
-        snprintf(message, sizeof message, "Could not save %s: %s", path, error);
+        snprintf(message, sizeof message, TR("Could not save %s: %s"), path, error);
         toast_show(TOAST_ERROR, message);
     } else {
         if (format == EXPORT_FORMAT_PNG) {
@@ -235,16 +238,18 @@ static void save_done(App *app, void *userdata, const char *chosen, int filter,
         }
         if (export_write_file(path, data, length, error, sizeof error)) {
             if (format == EXPORT_FORMAT_PNG)
-                snprintf(message, sizeof message, "Saved a snapshot to %s", path);
+                snprintf(message, sizeof message, TR("Saved a snapshot to %s"), path);
             else if (redacted)
-                snprintf(message, sizeof message, "Saved %d line%s to %s (%d redacted)", job->lines,
-                         job->lines == 1 ? "" : "s", path, redacted);
+                snprintf(message, sizeof message,
+                         TRN(job->lines, "Saved %d line to %s (%d redacted)",
+                             "Saved %d lines to %s (%d redacted)"), job->lines, path, redacted);
             else
-                snprintf(message, sizeof message, "Saved %d line%s to %s", job->lines,
-                         job->lines == 1 ? "" : "s", path);
+                snprintf(message, sizeof message,
+                         TRN(job->lines, "Saved %d line to %s", "Saved %d lines to %s"),
+                         job->lines, path);
             toast_show(TOAST_INFO, message);
         } else {
-            snprintf(message, sizeof message, "Could not save %s: %s", path, error);
+            snprintf(message, sizeof message, TR("Could not save %s: %s"), path, error);
             toast_show(TOAST_ERROR, message);
         }
     }
@@ -276,19 +281,19 @@ static void start_save(App *app, TermExportScope scope)
     if (!s || !pane)
         return;
     if (app_save_dialog_open()) {
-        toast_show(TOAST_INFO, "A save dialog is already open");
+        toast_show(TOAST_INFO, TR("A save dialog is already open"));
         return;
     }
     job = (SaveJob *)calloc(1, sizeof *job);
     if (!job) {
-        toast_show(TOAST_ERROR, "Could not save: out of memory");
+        toast_show(TOAST_ERROR, TR("Could not save: out of memory"));
         return;
     }
     job->screen = screen;
     job->text = app_export_pane(app, s, scope, EXPORT_FORMAT_TEXT, &job->text_length);
     if (!job->text) {
         save_job_free(job);
-        toast_show(TOAST_INFO, "The pane has no text to save");
+        toast_show(TOAST_INFO, TR("The pane has no text to save"));
         return;
     }
     job->html = app_export_pane(app, s, scope, EXPORT_FORMAT_HTML, &job->html_length);
@@ -413,7 +418,7 @@ void app_copy_scrollback(App *app)
         return;
     text = term_export(&s->term, TERM_EXPORT_ALL, false, &text_length);
     if (!text) {
-        toast_show(TOAST_INFO, "The pane has no text to copy");
+        toast_show(TOAST_INFO, TR("The pane has no text to copy"));
         return;
     }
     lines = export_count_lines(text, text_length);
@@ -431,9 +436,9 @@ void app_copy_scrollback(App *app)
         copied = SDL_SetClipboardText(text);
     free(text);
     if (copied) {
-        snprintf(message, sizeof message, "Copied %d line%s", lines, lines == 1 ? "" : "s");
+        snprintf(message, sizeof message, TRN(lines, "Copied %d line", "Copied %d lines"), lines);
         toast_show(TOAST_INFO, message);
     } else {
-        toast_show(TOAST_ERROR, "Could not copy the scrollback");
+        toast_show(TOAST_ERROR, TR("Could not copy the scrollback"));
     }
 }

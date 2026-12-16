@@ -10,6 +10,7 @@
 #include "input.h"
 #include "pathlink_open.h"
 #include "toast.h"
+#include "i18n.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -198,7 +199,7 @@ static void yank(App *app, Session *s)
         update_selection(app, s);
     }
     if (session_copy_selection(s))
-        toast_show(TOAST_INFO, "Copied");
+        toast_show(TOAST_INFO, TR("Copied"));
     copy_mode_exit(app);
 }
 
@@ -457,7 +458,7 @@ void hints_toggle(App *app)
     free(line);
     if (h->count == 0) {
         free(labels);
-        toast_show(TOAST_INFO, "Nothing to pick on screen");
+        toast_show(TOAST_INFO, TR("Nothing to pick on screen"));
         return;
     }
     hints_labels(h->count, labels);
@@ -470,37 +471,34 @@ void hints_toggle(App *app)
     app->needs_redraw = true;
 }
 
-static const char *hint_kind_name(HintKind kind)
+static const char *hint_copied_message(HintKind kind)
 {
     switch (kind) {
-    case HINT_URL:  return "link";
-    case HINT_PATH: return "path";
-    case HINT_HASH: return "hash";
-    case HINT_UUID: return "UUID";
-    case HINT_IP:   return "address";
+    case HINT_URL:  return TR("Copied the link");
+    case HINT_PATH: return TR("Copied the path");
+    case HINT_HASH: return TR("Copied the hash");
+    case HINT_UUID: return TR("Copied the UUID");
+    case HINT_IP:   return TR("Copied the address");
     }
-    return "text";
+    return TR("Copied the text");
 }
 
 static void hint_act(App *app, Session *s, const HintItem *item, bool open)
 {
     HintItem chosen = *item;
-    char message[96];
-
     hints_close(app);
     if (open && chosen.kind == HINT_URL) {
         if (!hyperlink_open(chosen.text))
-            toast_show(TOAST_ERROR, "Could not open the link");
+            toast_show(TOAST_ERROR, TR("Could not open the link"));
         return;
     }
     if (open && chosen.kind == HINT_PATH) {
         if (!pathlink_open_at(app, s, chosen.x, chosen.y))
-            toast_show(TOAST_INFO, "Not a file path that can be opened");
+            toast_show(TOAST_INFO, TR("Not a file path that can be opened"));
         return;
     }
     if (SDL_SetClipboardText(chosen.text)) {
-        snprintf(message, sizeof message, "Copied %s", hint_kind_name(chosen.kind));
-        toast_show(TOAST_INFO, message);
+        toast_show(TOAST_INFO, hint_copied_message(chosen.kind));
     }
 }
 

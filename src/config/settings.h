@@ -133,6 +133,7 @@ typedef struct Settings {
     int            panel_radius;     /* Lua panel corner radius in logical px    */
     bool           statusbar;        /* show the bottom status bar, default true */
     bool           top_bar;          /* show the top bar, default false          */
+    char           language[16];     /* IP-302: "auto" (default) or a tag ("es") */
     bool           copy_on_select;   /* default false                            */
     SettingsShell  shell;            /* default auto                             */
     SettingsOsc52  osc52;            /* default deny                             */

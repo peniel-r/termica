@@ -4,16 +4,22 @@
  * Strict C23.
  */
 #include "palette_ui.h"
+#include "i18n.h"
 
 #include "approvals_ui.h"
+#include "i18n.h"
 #include "chrome.h"
 #include "input.h"
+#include "i18n.h"
 #include "keys.h"
 #include "tab_style.h"
+#include "i18n.h"
 #include <ctype.h>
 #include "lua_engine.h"
+#include "i18n.h"
 #include "theme.h"
 #include "toast.h"
+#include "i18n.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,13 +39,13 @@ typedef struct ShellChoice {
 
 static const ShellChoice SHELLS[] = {
 #ifdef _WIN32
-    { "pwsh.exe",       "New tab: PowerShell 7" },
-    { "powershell.exe", "New tab: Windows PowerShell" },
-    { "cmd.exe",        "New tab: Command Prompt" },
+    { "pwsh.exe",       N_("New tab: PowerShell 7") },
+    { "powershell.exe", N_("New tab: Windows PowerShell") },
+    { "cmd.exe",        N_("New tab: Command Prompt") },
 #else
-    { "bash", "New tab: bash" },
-    { "zsh",  "New tab: zsh" },
-    { "fish", "New tab: fish" },
+    { "bash", N_("New tab: bash") },
+    { "zsh",  N_("New tab: zsh") },
+    { "fish", N_("New tab: fish") },
 #endif
 };
 
@@ -95,6 +101,9 @@ static void add_actions(App *app, Palette *p)
         KeyAction action = keys_action_at(i);
         const char *label = keys_action_label(action);
 
+        if (label && label[0])
+            label = TR(label);   /* IP-302: action labels are catalog entries */
+
         if (action == KEY_ACTION_COMMAND_PALETTE || action == KEY_ACTION_LUA_CALLBACK ||
             !label || !label[0])
             continue;
@@ -129,11 +138,11 @@ static void add_themes(Palette *p)
         return;
     count = theme_list(themes, THEME_MAX_LIST);
     for (int i = 0; i < count; i++) {
-        snprintf(label, sizeof label, "Theme: %s", themes[i].name[0] ? themes[i].name
+        snprintf(label, sizeof label, TR("Theme: %s"), themes[i].name[0] ? themes[i].name
                                                                     : themes[i].id);
         snprintf(key, sizeof key, "theme:%s", themes[i].id);
         palette_add(p, PALETTE_THEME, 0, label, themes[i].variant[0] ? themes[i].variant
-                                                                      : "theme", key);
+                                                                      : TR("theme"), key);
     }
     free(themes);
 }
@@ -146,7 +155,7 @@ static void add_shells(Palette *p)
         if (!palette_ui_find_executable(SHELLS[i].exe, path, sizeof path))
             continue;
         snprintf(key, sizeof key, "shell:%s", SHELLS[i].exe);
-        palette_add(p, PALETTE_SHELL, (int64_t)i, SHELLS[i].label, SHELLS[i].exe, key);
+        palette_add(p, PALETTE_SHELL, (int64_t)i, TR(SHELLS[i].label), SHELLS[i].exe, key);
     }
 }
 
@@ -166,7 +175,7 @@ static void add_tabs_and_workspaces(App *app, Palette *p)
         if (!s)
             continue;
         chrome_tab_title(app, i, title, sizeof title);
-        snprintf(label, sizeof label, "Tab %d: %s", i + 1, title);
+        snprintf(label, sizeof label, TR("Tab %d: %s"), i + 1, title);
         snprintf(key, sizeof key, "tab:%u", (unsigned)ws->tabs[i]->id);
         cwd = term_pwd(&s->term);
         palette_add(p, PALETTE_TAB, (int64_t)ws->tabs[i]->id, label, cwd ? cwd : "", key);
@@ -175,11 +184,11 @@ static void add_tabs_and_workspaces(App *app, Palette *p)
         for (int i = 0; i < layout->workspace_count; i++) {
             const Workspace *ws = layout->workspaces[i];
 
-            snprintf(label, sizeof label, "Workspace: %s",
-                     ws && ws->name[0] ? ws->name : "unnamed");
+            snprintf(label, sizeof label, TR("Workspace: %s"),
+                     ws && ws->name[0] ? ws->name : TR("unnamed"));
             snprintf(key, sizeof key, "workspace:%d", i);
             palette_add(p, PALETTE_WORKSPACE, i, label,
-                        i == layout->active_workspace ? "current" : "", key);
+                        i == layout->active_workspace ? TR("current") : "", key);
         }
     }
 }
@@ -195,21 +204,21 @@ static void add_tab_style_and_layouts(App *app, Palette *p)
     for (int i = 0; i <= TAB_COLOR_COUNT; i++) {
         const char *name = tab_color_name(i);
 
-        snprintf(label, sizeof label, "Tab colour: %c%s", toupper((unsigned char)name[0]), name + 1);
+        snprintf(label, sizeof label, TR("Tab colour: %s"), TR(tab_color_label(i)));
         snprintf(key, sizeof key, "tab-color:%s", name);
         palette_add(p, PALETTE_TAB_COLOR, i, label, "", key);
     }
     for (int i = 0; i <= tab_icon_count(); i++) {
-        snprintf(label, sizeof label, "Tab icon: %s", i ? tab_icon_name(i - 1) : "none");
+        snprintf(label, sizeof label, TR("Tab icon: %s"), i ? tab_icon_name(i - 1) : TR("none"));
         snprintf(key, sizeof key, "tab-icon:%s", i ? tab_icon_name(i - 1) : "none");
         palette_add(p, PALETTE_TAB_ICON, i, label, i ? tab_icon_glyph(i - 1) : "", key);
     }
     presets = tab_ui_presets(app);
     for (int i = 0; presets && i < presets->count; i++) {
-        snprintf(label, sizeof label, "Layout: %s", presets->items[i].name);
+        snprintf(label, sizeof label, TR("Layout: %s"), presets->items[i].name);
         snprintf(key, sizeof key, "layout:%s", presets->items[i].name);
-        palette_add(p, PALETTE_LAYOUT, presets->items[i].panes, label, "saved layout", key);
-        snprintf(label, sizeof label, "Delete layout: %s", presets->items[i].name);
+        palette_add(p, PALETTE_LAYOUT, presets->items[i].panes, label, TR("saved layout"), key);
+        snprintf(label, sizeof label, TR("Delete layout: %s"), presets->items[i].name);
         snprintf(key, sizeof key, "layout-delete:%s", presets->items[i].name);
         palette_add(p, PALETTE_LAYOUT_DELETE, i, label, "", key);
     }
@@ -236,7 +245,7 @@ static void add_directories(App *app, Palette *p)
     }
     for (int i = 0; i < app->recent_dir_count; i++) {
         snprintf(key, sizeof key, "dir:%s", app->recent_dirs[i]);
-        palette_add(p, PALETTE_DIRECTORY, i, app->recent_dirs[i], "new tab here", key);
+        palette_add(p, PALETTE_DIRECTORY, i, app->recent_dirs[i], TR("new tab here"), key);
     }
 }
 
@@ -312,11 +321,11 @@ static void run_entry(App *app, const PaletteEntry *chosen)
         break;
     case PALETTE_LUA:
         if (!lua_engine_palette_run(app->lua, app, (int)entry.value, error, sizeof error))
-            toast_show(TOAST_ERROR, error[0] ? error : "The palette command failed");
+            toast_show(TOAST_ERROR, error[0] ? error : TR("The palette command failed"));
         break;
     case PALETTE_THEME:
         if (!app_apply_theme(app, entry.key + strlen("theme:"), error, sizeof error))
-            toast_show(TOAST_ERROR, error[0] ? error : "Could not apply the theme");
+            toast_show(TOAST_ERROR, error[0] ? error : TR("Could not apply the theme"));
         break;
     case PALETTE_SHELL: {
         char path[1024];
@@ -619,23 +628,24 @@ void palette_ui_draw(App *app)
         char hint[160];
         int unread = inbox_unread(&app->inbox);
         int n = snprintf(hint, sizeof hint,
-                         "%d unread  Enter go to  Del dismiss  Ctrl+R all read",
+                         TR("%d unread  Enter go to  Del dismiss  Ctrl+R all read"),
                          unread);
         draw_text(app, hint, (size_t)SDL_clamp(n, 0, (int)sizeof hint - 1), x + cw, y, dim,
                   nullptr, 0, dim);
     }
     else if (!p->length && app->palette_approvals) {
-        static const char hint[] = "Enter open the request or go to the pane  Esc close";
-        draw_text(app, hint, sizeof hint - 1, x + cw, y, dim, nullptr, 0, dim);
+        const char *hint = TR("Enter open the request or go to the pane  Esc close");
+        draw_text(app, hint, strlen(hint), x + cw, y, dim, nullptr, 0, dim);
     }
     else if (!p->length && app->palette_ledger) {
-        static const char hint[] =
-            "agent: state: risk: tab: cwd:  Enter view  Ctrl+G go to tab  Ctrl+S export";
-        draw_text(app, hint, sizeof hint - 1, x + cw, y, dim, nullptr, 0, dim);
+        const char *hint =
+            TR("agent: state: risk: tab: cwd:  Enter view  Ctrl+G go to tab  Ctrl+S export");
+        draw_text(app, hint, strlen(hint), x + cw, y, dim, nullptr, 0, dim);
     }
-    else if (!p->length)
-        draw_text(app, "Type a command  > actions  # themes  @ tabs  / folders", 54,
-                  x + cw, y, dim, nullptr, 0, dim);
+    else if (!p->length) {
+        const char *hint = TR("Type a command  > actions  # themes  @ tabs  / folders");
+        draw_text(app, hint, strlen(hint), x + cw, y, dim, nullptr, 0, dim);
+    }
     x = draw_text(app, p->query, p->cursor, x, y, fg, nullptr, 0, fg);
     caret_x = x;
     draw_text(app, p->query + p->cursor, p->length - p->cursor, x, y, fg, nullptr, 0, fg);
@@ -652,21 +662,17 @@ void palette_ui_draw(App *app)
     clip.y = (int)g.list_y;
     clip.h = (int)((float)g.rows * g.row_h);
     SDL_SetRenderClipRect(app->renderer, &clip);
-    if (app->palette_prompt)
-        draw_text(app, "Enter: save   Escape: cancel", 28, (float)clip.x,
-                  g.list_y + 2.0f * app->display_scale, dim, nullptr, 0, dim);
-    else if (p->result_count == 0 && app->palette_inbox && !p->length)
-        draw_text(app, "No notifications", 16, (float)clip.x, g.list_y + 2.0f * app->display_scale,
-                  dim, nullptr, 0, dim);
-    else if (p->result_count == 0 && app->palette_approvals && !p->length)
-        draw_text(app, "Nothing is waiting for approval", 31, (float)clip.x,
-                  g.list_y + 2.0f * app->display_scale, dim, nullptr, 0, dim);
-    else if (p->result_count == 0 && app->palette_ledger && !p->length)
-        draw_text(app, "No agent runs recorded yet", 26, (float)clip.x,
-                  g.list_y + 2.0f * app->display_scale, dim, nullptr, 0, dim);
-    else if (p->result_count == 0)
-        draw_text(app, "No matches", 10, (float)clip.x, g.list_y + 2.0f * app->display_scale,
-                  dim, nullptr, 0, dim);
+    {
+        const char *empty = app->palette_prompt ? TR("Enter: save   Escape: cancel")
+            : p->result_count ? nullptr
+            : app->palette_inbox && !p->length ? TR("No notifications")
+            : app->palette_approvals && !p->length ? TR("Nothing is waiting for approval")
+            : app->palette_ledger && !p->length ? TR("No agent runs recorded yet")
+            : TR("No matches");
+        if (empty)
+            draw_text(app, empty, strlen(empty), (float)clip.x,
+                      g.list_y + 2.0f * app->display_scale, dim, nullptr, 0, dim);
+    }
     for (int row = 0; row < g.rows && p->scroll + row < p->result_count; row++) {
         int index = p->scroll + row;
         const PaletteEntry *e = &p->entries[p->results[index]];

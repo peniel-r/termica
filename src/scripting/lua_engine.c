@@ -18,6 +18,7 @@
 #include "session.h"
 #include "settings.h"
 #include "toast.h"
+#include "i18n.h"
 #include "statusbar.h"
 #include "theme.h"
 #include "tomlc17.h"
@@ -547,6 +548,23 @@ static int l_termica_list_themes(lua_State *L)
 static int l_termica_get_appearance(lua_State *L)
 {
     lua_pushstring(L, appearance_system_is_light() ? "light" : "dark");
+    return 1;
+}
+
+/* IP-302: termica.tr(text) returns the translation of an English chrome
+ * string (the text itself when the language has none); termica.language()
+ * the language in use, e.g. "en" or "es". The catalog never formats: it
+ * returns plain text for Lua to use. */
+static int l_termica_tr(lua_State *L)
+{
+    const char *text = luaL_checkstring(L, 1);
+    lua_pushstring(L, i18n_tr(text));
+    return 1;
+}
+
+static int l_termica_language(lua_State *L)
+{
+    lua_pushstring(L, i18n_language());
     return 1;
 }
 
@@ -1772,6 +1790,8 @@ static int luaopen_termica(lua_State *L)
         { "preview_theme",                  l_termica_preview_theme },
         { "list_themes",                    l_termica_list_themes },
         { "get_appearance",                 l_termica_get_appearance },
+        { "tr",                             l_termica_tr },
+        { "language",                       l_termica_language },
         { "cycle_theme",                    l_termica_cycle_theme },
         { "toggle_tab_bar",                 l_termica_toggle_tab_bar },
         { "agent_ledger",                   l_termica_agent_ledger },
@@ -2909,6 +2929,19 @@ static bool extract_window(lua_State *L, int table_idx, Settings *s,
                     return false;
                 }
                 s->top_bar = lua_toboolean(L, -1) != 0;
+            } else if (strcmp(key, "language") == 0) {
+                /* IP-302: "auto" or a language tag such as "es" / "es-MX". */
+                const char *v = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : nullptr;
+                bool ok = v && v[0] && strlen(v) < sizeof s->language;
+                for (const char *c = v; ok && *c; c++)
+                    ok = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
+                         (*c >= '0' && *c <= '9') || *c == '-' || *c == '_';
+                if (!ok) {
+                    set_error(err, cap, "invalid window.language (\"auto\" or a tag such as \"es\")");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                snprintf(s->language, sizeof s->language, "%s", v);
             }
         }
         lua_pop(L, 1);
@@ -4613,7 +4646,7 @@ bool lua_engine_format_tab_title(LuaEngine *engine, const Session *session,
     if (status != LUA_OK) {
         const char *err = lua_tostring(L, -1);
         fprintf(stderr, "lua format-tab-title: %s\n", err ? err : "error");
-        toast_show(TOAST_WARNING, "Lua format-tab-title failed; disabled until reload");
+        toast_show(TOAST_WARNING, TR("Lua format-tab-title failed; disabled until reload"));
         lua_pop(L, 1);
         lua_engine_disable_hook(engine, LUA_HOOK_FORMAT_TAB_TITLE);
         return false;
@@ -4718,7 +4751,7 @@ bool lua_engine_open_theme_picker(LuaEngine *engine, int width, int height,
     if (status != LUA_OK) {
         const char *err = lua_tostring(L, -1);
         fprintf(stderr, "theme picker: %s\n", err ? err : "error");
-        toast_show(TOAST_ERROR, "The theme picker failed to open");
+        toast_show(TOAST_ERROR, TR("The theme picker failed to open"));
     }
     lua_settop(L, base);
     return status == LUA_OK;
@@ -4747,7 +4780,7 @@ void lua_engine_emit_simple_event(LuaEngine *engine, App *app,
     if (status != LUA_OK) {
         const char *err = lua_tostring(L, -1);
         fprintf(stderr, "lua event error: %s\n", err ? err : "error");
-        toast_show(TOAST_WARNING, "Lua event handler failed");
+        toast_show(TOAST_WARNING, TR("Lua event handler failed"));
         lua_pop(L, 1);
     }
 }
@@ -4782,7 +4815,7 @@ void lua_engine_emit_user_var_changed(LuaEngine *engine, App *app,
     if (status != LUA_OK) {
         const char *err = lua_tostring(L, -1);
         fprintf(stderr, "lua user-var-changed: %s\n", err ? err : "error");
-        toast_show(TOAST_WARNING, "Lua user-var-changed failed; disabled until reload");
+        toast_show(TOAST_WARNING, TR("Lua user-var-changed failed; disabled until reload"));
         lua_pop(L, 1);
         lua_engine_disable_hook(engine, LUA_HOOK_USER_VAR_CHANGED);
     }
@@ -4814,7 +4847,7 @@ void lua_engine_emit_pane_focus_changed(LuaEngine *engine, App *app,
     if (status != LUA_OK) {
         const char *err = lua_tostring(L, -1);
         fprintf(stderr, "lua pane-focus-changed: %s\n", err ? err : "error");
-        toast_show(TOAST_WARNING, "Lua pane-focus-changed failed; disabled until reload");
+        toast_show(TOAST_WARNING, TR("Lua pane-focus-changed failed; disabled until reload"));
         lua_pop(L, 1);
         lua_engine_disable_hook(engine, LUA_HOOK_PANE_FOCUS_CHANGED);
     }
@@ -4846,7 +4879,7 @@ void lua_engine_emit_command_finished(LuaEngine *engine, App *app, Session *sess
     if (status != LUA_OK) {
         const char *err = lua_tostring(L, -1);
         fprintf(stderr, "lua command-finished: %s\n", err ? err : "error");
-        toast_show(TOAST_WARNING, "Lua command-finished failed; disabled until reload");
+        toast_show(TOAST_WARNING, TR("Lua command-finished failed; disabled until reload"));
         lua_pop(L, 1);
         lua_engine_disable_hook(engine, LUA_HOOK_COMMAND_FINISHED);
     }
@@ -4880,7 +4913,7 @@ void lua_engine_emit_approval(LuaEngine *engine, App *app, bool decided,
         const char *err = lua_tostring(L, -1);
         char message[96];
         fprintf(stderr, "lua %s: %s\n", name, err ? err : "error");
-        snprintf(message, sizeof message, "Lua %s failed; disabled until reload", name);
+        snprintf(message, sizeof message, TR("Lua %s failed; disabled until reload"), name);
         toast_show(TOAST_WARNING, message);
         lua_pop(L, 1);
         lua_engine_disable_hook(engine, kind);
@@ -4914,7 +4947,7 @@ void lua_engine_emit_pane_cwd_changed(LuaEngine *engine, App *app,
     if (status != LUA_OK) {
         const char *err = lua_tostring(L, -1);
         fprintf(stderr, "lua pane-cwd-changed: %s\n", err ? err : "error");
-        toast_show(TOAST_WARNING, "Lua pane-cwd-changed failed; disabled until reload");
+        toast_show(TOAST_WARNING, TR("Lua pane-cwd-changed failed; disabled until reload"));
         lua_pop(L, 1);
         lua_engine_disable_hook(engine, LUA_HOOK_PANE_CWD_CHANGED);
     }
@@ -4947,7 +4980,7 @@ void lua_engine_emit_program_status_changed(LuaEngine *engine, App *app,
     if (status != LUA_OK) {
         const char *err = lua_tostring(L, -1);
         fprintf(stderr, "lua program-status-changed: %s\n", err ? err : "error");
-        toast_show(TOAST_WARNING, "Lua program-status-changed failed; disabled until reload");
+        toast_show(TOAST_WARNING, TR("Lua program-status-changed failed; disabled until reload"));
         lua_pop(L, 1);
         lua_engine_disable_hook(engine, LUA_HOOK_PROGRAM_STATUS_CHANGED);
     }

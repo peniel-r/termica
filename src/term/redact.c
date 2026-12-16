@@ -1,5 +1,6 @@
 /* termica - find and mask likely secrets. See redact.h. */
 #include "redact.h"
+#include "i18n.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -298,16 +299,16 @@ char *redact_apply(const char *text, size_t length, const RedactOptions *options
 const char *redact_kind_label(RedactKind kind)
 {
     switch (kind) {
-    case REDACT_AWS_KEY:      return "AWS access key";
-    case REDACT_GITHUB_TOKEN: return "GitHub token";
-    case REDACT_SLACK_TOKEN:  return "Slack token";
-    case REDACT_GOOGLE_KEY:   return "Google API key";
-    case REDACT_API_KEY:      return "API key";
-    case REDACT_JWT:          return "JSON web token";
-    case REDACT_PRIVATE_KEY:  return "Private key";
-    case REDACT_BEARER:       return "Bearer token";
-    case REDACT_ASSIGNMENT:   return "Password or secret";
-    default:                  return "Secret";
+    case REDACT_AWS_KEY:      return N_("AWS access key");
+    case REDACT_GITHUB_TOKEN: return N_("GitHub token");
+    case REDACT_SLACK_TOKEN:  return N_("Slack token");
+    case REDACT_GOOGLE_KEY:   return N_("Google API key");
+    case REDACT_API_KEY:      return N_("API key");
+    case REDACT_JWT:          return N_("JSON web token");
+    case REDACT_PRIVATE_KEY:  return N_("Private key");
+    case REDACT_BEARER:       return N_("Bearer token");
+    case REDACT_ASSIGNMENT:   return N_("Password or secret");
+    default:                  return N_("Secret");
     }
 }
 
@@ -324,14 +325,14 @@ void redact_preview(const char *text, const RedactFinding *findings, int count,
         size_t show = f->length > 16 ? 4 : 0;   /* a hint, never the secret */
         memcpy(head, text + f->start, show);
         head[show] = '\0';
-        int n = snprintf(out + used, cap - used, "line %d  %s  %s%s\n", f->line,
-                         redact_kind_label(f->kind), head, "\xE2\x80\xA6");
+        int n = snprintf(out + used, cap - used, TR("line %d  %s  %s%s\n"), f->line,
+                         TR(redact_kind_label(f->kind)), head, "\xE2\x80\xA6");
         if (n < 0 || (size_t)n >= cap - used)
             break;
         used += (size_t)n;
     }
     if (count > max_lines && used < cap)
-        snprintf(out + used, cap - used, "and %d more\n", count - max_lines);
+        snprintf(out + used, cap - used, TR("and %d more\n"), count - max_lines);
 }
 
 static int check(bool ok, const char *name)

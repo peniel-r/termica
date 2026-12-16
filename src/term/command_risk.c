@@ -1,5 +1,6 @@
 /* termica - what an agent-proposed command could do. See command_risk.h. */
 #include "command_risk.h"
+#include "i18n.h"
 
 #include "paste_guard.h"
 #include "redact.h"
@@ -19,25 +20,25 @@ static const struct {
     const char *name;
     const char *label;
 } FLAGS[COMMAND_RISK_FLAG_COUNT] = {
-    { COMMAND_RISK_LINE_BREAK,       "line_break",       "has a line break" },
-    { COMMAND_RISK_CONTROL,          "control",          "has control characters" },
-    { COMMAND_RISK_BIDI,             "bidi",             "has bidi characters" },
-    { COMMAND_RISK_INVALID_UTF8,     "invalid_utf8",     "has invalid bytes" },
-    { COMMAND_RISK_SECRET,           "secret",           "contains a secret" },
-    { COMMAND_RISK_RECURSIVE_DELETE, "recursive_delete", "deletes recursively" },
-    { COMMAND_RISK_FORCED_DELETE,    "forced_delete",    "forces a delete" },
-    { COMMAND_RISK_DISK,             "disk",             "formats or writes a disk" },
-    { COMMAND_RISK_FORCE_PUSH,       "force_push",       "force-pushes" },
-    { COMMAND_RISK_HARD_RESET,       "hard_reset",       "discards changes (reset --hard)" },
-    { COMMAND_RISK_GIT_CLEAN,        "git_clean",        "deletes untracked files (git clean)" },
-    { COMMAND_RISK_DOWNLOAD_EXEC,    "download_exec",    "runs a download" },
-    { COMMAND_RISK_ELEVATION,        "elevation",        "asks for elevation" },
-    { COMMAND_RISK_REGISTRY,         "registry",         "changes the registry" },
-    { COMMAND_RISK_SERVICE,          "service",          "changes a service" },
-    { COMMAND_RISK_COMPOUND,         "compound",         "chains or redirects commands" },
-    { COMMAND_RISK_CWD_OUTSIDE,      "cwd_outside",      "runs outside the pane's folder" },
-    { COMMAND_RISK_UNPARSED,         "unparsed",         "could not be read" },
-    { COMMAND_RISK_EMPTY,            "empty",            "is empty" },
+    { COMMAND_RISK_LINE_BREAK,       "line_break",       N_("has a line break") },
+    { COMMAND_RISK_CONTROL,          "control",          N_("has control characters") },
+    { COMMAND_RISK_BIDI,             "bidi",             N_("has bidi characters") },
+    { COMMAND_RISK_INVALID_UTF8,     "invalid_utf8",     N_("has invalid bytes") },
+    { COMMAND_RISK_SECRET,           "secret",           N_("contains a secret") },
+    { COMMAND_RISK_RECURSIVE_DELETE, "recursive_delete", N_("deletes recursively") },
+    { COMMAND_RISK_FORCED_DELETE,    "forced_delete",    N_("forces a delete") },
+    { COMMAND_RISK_DISK,             "disk",             N_("formats or writes a disk") },
+    { COMMAND_RISK_FORCE_PUSH,       "force_push",       N_("force-pushes") },
+    { COMMAND_RISK_HARD_RESET,       "hard_reset",       N_("discards changes (reset --hard)") },
+    { COMMAND_RISK_GIT_CLEAN,        "git_clean",        N_("deletes untracked files (git clean)") },
+    { COMMAND_RISK_DOWNLOAD_EXEC,    "download_exec",    N_("runs a download") },
+    { COMMAND_RISK_ELEVATION,        "elevation",        N_("asks for elevation") },
+    { COMMAND_RISK_REGISTRY,         "registry",         N_("changes the registry") },
+    { COMMAND_RISK_SERVICE,          "service",          N_("changes a service") },
+    { COMMAND_RISK_COMPOUND,         "compound",         N_("chains or redirects commands") },
+    { COMMAND_RISK_CWD_OUTSIDE,      "cwd_outside",      N_("runs outside the pane's folder") },
+    { COMMAND_RISK_UNPARSED,         "unparsed",         N_("could not be read") },
+    { COMMAND_RISK_EMPTY,            "empty",            N_("is empty") },
 };
 
 static const uint32_t HIGH_FLAGS =

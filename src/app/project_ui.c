@@ -9,6 +9,7 @@
 #include "export.h"
 #include "sha256.h"
 #include "toast.h"
+#include "i18n.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -157,7 +158,7 @@ static ProjectTrust *trust_store(App *app, bool *broken)
                 char msg[384];
 
                 snprintf(msg, sizeof msg,
-                         "trusted_projects.toml is invalid (%s): no project is trusted until it is fixed",
+                         TR("trusted_projects.toml is invalid (%s): no project is trusted until it is fixed"),
                          error);
                 toast_show(TOAST_WARNING, msg);
                 store_broken = true;
@@ -183,7 +184,7 @@ static void trust_save(App *app)
         return;
     text = project_trust_format(trust);
     if (!text || !export_write_file(path, text, strlen(text), error, sizeof error))
-        toast_show(TOAST_WARNING, "Could not save trusted_projects.toml");
+        toast_show(TOAST_WARNING, TR("Could not save trusted_projects.toml"));
     free(text);
 }
 
@@ -211,8 +212,8 @@ void project_ui_workspace_changed(App *app)
         } else {
             char msg[384];
 
-            snprintf(msg, sizeof msg, "Project theme \"%s\": %s", open->config->theme,
-                     error[0] ? error : "not found");
+            snprintf(msg, sizeof msg, TR("Project theme \"%s\": %s"), open->config->theme,
+                     error[0] ? error : TR("not found"));
             toast_show(TOAST_WARNING, msg);
         }
         return;
@@ -341,7 +342,7 @@ static void open_project(App *app, const char *root, const char *sha, ProjectCon
     char msg[160];
 
     if (l->workspace_count >= LAYOUT_MAX_WORKSPACES || p->open_count >= LAYOUT_MAX_WORKSPACES) {
-        toast_show(TOAST_WARNING, "Too many workspaces to open the project");
+        toast_show(TOAST_WARNING, TR("Too many workspaces to open the project"));
         free(config);
         return;
     }
@@ -375,14 +376,14 @@ static void open_project(App *app, const char *root, const char *sha, ProjectCon
             layout_remove_workspace(l, index, nullptr, nullptr);
         l->active_workspace = previous < l->workspace_count ? previous : 0;
         app_refresh_focus(app);
-        toast_show(TOAST_WARNING, "Could not open the project workspace");
+        toast_show(TOAST_WARNING, TR("Could not open the project workspace"));
         return;
     }
     if (opened < tabs)
-        toast_show(TOAST_WARNING, "Opened the project with fewer tabs");
+        toast_show(TOAST_WARNING, TR("Opened the project with fewer tabs"));
     app_switch_tab(app, 0);
     app_refresh_focus(app);
-    snprintf(msg, sizeof msg, "Project %s", name);
+    snprintf(msg, sizeof msg, TR("Project %s"), name);
     toast_show(TOAST_INFO, msg);
 }
 
@@ -392,16 +393,16 @@ static ProjectAnswer ask(App *app, const char *root, const char *sha, const Proj
                          bool changed)
 {
     ProjectUiState *p = &app->project;
-    static const SDL_MessageBoxButtonData buttons[] = {
-        { 0, PROJECT_ANSWER_TRUST, "Trust and open" },
-        { 0, PROJECT_ANSWER_TRUST_CHILDREN, "Trust folder and below" },
-        { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, PROJECT_ANSWER_NOT_NOW, "Not now" },
-        { 0, PROJECT_ANSWER_NEVER, "Never for this folder" },
+    const SDL_MessageBoxButtonData buttons[] = {
+        { 0, PROJECT_ANSWER_TRUST, TR("Trust and open") },
+        { 0, PROJECT_ANSWER_TRUST_CHILDREN, TR("Trust folder and below") },
+        { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, PROJECT_ANSWER_NOT_NOW, TR("Not now") },
+        { 0, PROJECT_ANSWER_NEVER, TR("Never for this folder") },
     };
     char *text = (char *)malloc(8192);
     char *details = (char *)malloc(6144);
     SDL_MessageBoxData box = { SDL_MESSAGEBOX_WARNING | SDL_MESSAGEBOX_BUTTONS_LEFT_TO_RIGHT,
-                               app->window, "Open project workspace?", nullptr,
+                               app->window, TR("Open project workspace?"), nullptr,
                                SDL_arraysize(buttons), buttons, nullptr };
     int choice = PROJECT_ANSWER_NOT_NOW;
 
@@ -412,12 +413,12 @@ static ProjectAnswer ask(App *app, const char *root, const char *sha, const Proj
     }
     project_describe(config, root, sha, details, 6144);
     snprintf(text, 8192,
-             "%s\n\n%s\n"
-             "Trust it only if you trust this folder: its commands run in your shell.\n"
-             "\"Trust folder and below\" also trusts the project files in its subfolders, "
-             "including later edits.",
-             changed ? "This project's .termica.toml has changed since you trusted it."
-                     : "This folder has a .termica.toml project file.",
+             TR("%s\n\n%s\n"
+                "Trust it only if you trust this folder: its commands run in your shell.\n"
+                "\"Trust folder and below\" also trusts the project files in its subfolders, "
+                "including later edits."),
+             changed ? TR("This project's .termica.toml has changed since you trusted it.")
+                     : TR("This folder has a .termica.toml project file."),
              details);
     box.message = text;
     snprintf(p->last_prompt, sizeof p->last_prompt, "%s", text);
@@ -462,7 +463,7 @@ static void enter(App *app, uint32_t pane_id, const char *cwd)
         return;   /* already in the project's workspace */
     if (app->mux) {
         if (!p->mux_warned)
-            toast_show(TOAST_INFO, "Project workspaces are not available in a mux session");
+            toast_show(TOAST_INFO, TR("Project workspaces are not available in a mux session"));
         p->mux_warned = true;
         return;
     }
@@ -480,7 +481,7 @@ static void enter(App *app, uint32_t pane_id, const char *cwd)
         SDL_free(text);
         snprintf(key, sizeof key, "%s|big", root);
         if (!is_quiet(p, key))
-            toast_show(TOAST_WARNING, "The project's .termica.toml is too large to read");
+            toast_show(TOAST_WARNING, TR("The project's .termica.toml is too large to read"));
         make_quiet(p, key);
         return;
     }
@@ -595,11 +596,11 @@ void project_ui_revoke(App *app)
     if (open)
         snprintf(root, sizeof root, "%s", open->root);
     else if (!s || !project_find_root(term_pwd(&s->term), file_exists, nullptr, root, sizeof root)) {
-        toast_show(TOAST_INFO, "Not in a project folder");
+        toast_show(TOAST_INFO, TR("Not in a project folder"));
         return;
     }
     if (!trust || !project_trust_remove(trust, root)) {
-        snprintf(msg, sizeof msg, "No saved answer for %s", root);
+        snprintf(msg, sizeof msg, TR("No saved answer for %s"), root);
         toast_show(TOAST_INFO, msg);
         return;
     }
@@ -609,7 +610,7 @@ void project_ui_revoke(App *app)
     /* Forget "not now" too, so the next entry asks. */
     p->quiet_count = 0;
     project_ui_workspace_changed(app);
-    snprintf(msg, sizeof msg, "Forgot the trust answer for %s", root);
+    snprintf(msg, sizeof msg, TR("Forgot the trust answer for %s"), root);
     toast_show(TOAST_INFO, msg);
 }
 

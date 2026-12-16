@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Plan version | **1.2** |
+| Plan version | **1.3** |
 | Status | **Active** |
-| Date | 2026-12-14 |
+| Date | 2026-12-15 |
 | Baseline | `0.3.1-dev` |
 | Scope | `v0.3.x` through `v1.0` |
 | Platform focus | **Windows 11** (see [section 2.1](#21-platform-scope)) |
@@ -23,6 +23,7 @@ promises of a date.
 | 1.0 | 2026-12-12 | Initial improvements plan: priorities, `v0.3.x` through `v1.0`, feature specs, gates, and risks. |
 | 1.1 | 2026-12-12 | Windows 11 becomes the only gated platform; Windows 10, Linux and macOS gates are deferred. Adds item status (IP-001–IP-003 done), documents the integration branch, merges duplicate items (IP-005/IP-202, IP-008/IP-205), adds missing dependencies, allows additive config keys in `v0.3.x`, requires a spec before P1 work starts, and notes the perf baseline and reference machine. |
 | 1.2 | 2026-12-14 | Adds the IP-306 spec and its decisions (approvals on by default, allow rules in `.termica.toml`, ledger on disk, adapters for seven harnesses, `Ctrl+Shift+J`); IP-306 now depends on IP-201 and is effort L. |
+| 1.3 | 2026-12-15 | Adds specs and decisions for IP-301, IP-302, IP-303, IP-304, IP-305 and IP-307 and records their status. |
 
 Plan versions use `major.minor`: a **major** revision changes milestone scope
 or ordering; a **minor** revision adds or refines work items without changing
@@ -945,6 +946,51 @@ Acceptance:
   repeating the whole buffer.
 - High contrast and reduced motion are configurable and persist.
 - No feature requires a mouse.
+
+### IP-302 — Localization
+
+Status: **done** on `feat/app-improvements` (2026-12-15).
+
+- Messages are English source text wrapped in `TR("...")`; counts use
+  `TRN(n, singular, plural)` and table entries `N_("...")`. The English
+  text is the catalog key (gettext style), so an untranslated message reads
+  as it did before.
+- `tools/i18n.py` extracts the messages into `locales/termica.pot` and
+  generates `src/config/i18n_es.c` from `locales/es.po`. `--check` fails on
+  a stale catalog, a missing translation, an obsolete entry, or a
+  translation whose `%` conversions differ from its msgid.
+- At run time a catalog is a hash table published atomically, so the IPC
+  and pty threads can translate while the main thread switches language.
+  Old tables are not freed.
+- `config.window.language` (`"auto"` follows the Windows display language;
+  only the primary subtag counts) and `TERMICA_LANGUAGE` select the
+  language. A user catalog at `<config>/locales/<lang>.po` adds to and
+  overrides the built-in one.
+- Lua: `termica.tr(text)` and `termica.language()`.
+
+Acceptance:
+
+- `--selftest` covers placeholder parity, the built-in catalog, `.po`
+  parsing and fallbacks.
+- The IP-302 verifier section starts a window with `language = "es"` and
+  checks a translated toast, a user override, a dropped unsafe entry,
+  translated palette labels and the Lua API.
+
+### IP-302 decisions (2026-12-15)
+
+1. **Scope:** chrome a person reads is translated: toasts, dialogs, the
+   palette, the tab menu, the approval card, paste review, close prompts.
+   Config validation errors, CLI and `doctor` output, IPC/MCP replies,
+   logs and stored data stay in English; they name keys or are parsed.
+2. **Shipped locale:** Spanish, built in. Others come as user `.po` files.
+3. **Plurals:** two msgids per counted message (`n == 1` or not). This
+   fits English and Spanish; languages with more plural forms need
+   `msgid_plural` support later.
+4. **Safety:** a translation is a format string, so any entry whose
+   conversions differ from the msgid is dropped at load and rejected by
+   the checker; `%n` is never accepted.
+5. **Default:** `"auto"`, so a Spanish Windows shows Spanish without
+   configuration. The verifier pins `TERMICA_LANGUAGE=en`.
 
 ### IP-303 — Plugin manager and capabilities
 

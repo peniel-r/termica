@@ -9,6 +9,7 @@
 #include "app.h"
 #include "settings.h"
 #include "toast.h"
+#include "i18n.h"
 #include "theme.h"
 #include "tomlc17.h"
 
@@ -320,6 +321,5 @@ void ui_settings_save(App *app, const char *key)
         return;
     }
     if (!ui_overrides_save(&app->ui_overrides))
-        toast_show(TOAST_ERROR,
-                   "Could not save window override; change applies to this session only");
+        toast_show(TOAST_ERROR, TR("Could not save window override; change applies to this session only"));
 }

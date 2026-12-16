@@ -9,6 +9,7 @@
 #include "redact.h"
 #include "settings.h"
 #include "toast.h"
+#include "i18n.h"
 
 #include <SDL3/SDL.h>
 #include <stdlib.h>
@@ -60,7 +61,7 @@ static void start(App *app)
     if (!s)
         return;
     if (!config_path("recordings", dir, sizeof dir) || !SDL_CreateDirectory(dir)) {
-        toast_show(TOAST_ERROR, "Could not create the recordings folder");
+        toast_show(TOAST_ERROR, TR("Could not create the recordings folder"));
         return;
     }
     local_name(name, sizeof name);
@@ -70,7 +71,7 @@ static void start(App *app)
     if (!r->file || !r->file->io) {
         free(r->file);
         r->file = NULL;
-        toast_show(TOAST_ERROR, "Could not start recording: the file cannot be written");
+        toast_show(TOAST_ERROR, TR("Could not start recording: the file cannot be written"));
         return;
     }
     const char *title = s->term.title[0] ? s->term.title : "termica";
@@ -82,11 +83,14 @@ static void start(App *app)
     r->shown_second = -1;
     s->cast = &r->cast;
     if (keys_chord_for_action(&app->settings.keys, KEY_ACTION_TOGGLE_RECORDING, chord, sizeof chord))
-        snprintf(message, sizeof message, "Recording this pane%s \xC2\xB7 %s stops",
-                 app->settings.record_input ? ", with keystrokes" : "", chord);
+        snprintf(message, sizeof message,
+                 app->settings.record_input ? TR("Recording this pane, with keystrokes \xC2\xB7 %s stops")
+                                            : TR("Recording this pane \xC2\xB7 %s stops"),
+                 chord);
     else
-        snprintf(message, sizeof message, "Recording this pane%s",
-                 app->settings.record_input ? ", with keystrokes" : "");
+        snprintf(message, sizeof message, "%s",
+                 app->settings.record_input ? TR("Recording this pane, with keystrokes")
+                                            : TR("Recording this pane"));
     toast_show(TOAST_INFO, message);
     app->needs_redraw = true;
 }
@@ -119,7 +123,7 @@ typedef struct CastSave {
 static void kept(const char *working)
 {
     char message[1200];
-    snprintf(message, sizeof message, "Recording kept in %s", working);
+    snprintf(message, sizeof message, TR("Recording kept in %s"), working);
     toast_show(TOAST_INFO, message);
 }
 
@@ -133,7 +137,7 @@ static void save_done(App *app, void *userdata, const char *chosen, int filter,
 
     if (!chosen) {
         if (dialog_error) {
-            snprintf(message, sizeof message, "The save dialog failed: %s", dialog_error);
+            snprintf(message, sizeof message, TR("The save dialog failed: %s"), dialog_error);
             toast_show(TOAST_ERROR, message);
         }
         kept(job->working);
@@ -149,14 +153,14 @@ static void save_done(App *app, void *userdata, const char *chosen, int filter,
         if (path && export_write_file(path, job->data, job->length, error, sizeof error)) {
             SDL_RemovePath(job->working);
             if (job->redacted)
-                snprintf(message, sizeof message, "Saved the recording to %s (%d redacted)", path,
+                snprintf(message, sizeof message, TR("Saved the recording to %s (%d redacted)"), path,
                          job->redacted);
             else
-                snprintf(message, sizeof message, "Saved the recording to %s", path);
+                snprintf(message, sizeof message, TR("Saved the recording to %s"), path);
             toast_show(TOAST_INFO, message);
         } else {
-            snprintf(message, sizeof message, "Could not save the recording: %s",
-                     path ? error : "out of memory");
+            snprintf(message, sizeof message, TR("Could not save the recording: %s"),
+                     path ? error : TR("out of memory"));
             toast_show(TOAST_ERROR, message);
             kept(job->working);
         }
@@ -180,7 +184,7 @@ void recording_stop(App *app)
         return;
     bool complete = finish(app);
     if (!complete) {
-        snprintf(message, sizeof message, "The recording could not be written completely: %s", r->path);
+        snprintf(message, sizeof message, TR("The recording could not be written completely: %s"), r->path);
         toast_show(TOAST_ERROR, message);
         return;
     }
@@ -254,8 +258,8 @@ void recording_tick(App *app)
         /* The pane closed: nothing more will come. */
         bool ok = finish(app);
         char message[1200];
-        snprintf(message, sizeof message, ok ? "The recorded pane closed; recording kept in %s"
-                                             : "The recorded pane closed; the recording is incomplete: %s",
+        snprintf(message, sizeof message, ok ? TR("The recorded pane closed; recording kept in %s")
+                                             : TR("The recorded pane closed; the recording is incomplete: %s"),
                  r->path);
         toast_show(ok ? TOAST_INFO : TOAST_ERROR, message);
         return;

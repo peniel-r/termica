@@ -22,6 +22,7 @@
 #include "pty.h"
 #include "redact.h"
 #include "toast.h"
+#include "i18n.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -108,13 +109,13 @@ static void tab_label(App *app, uint64_t tab_id, char *out, size_t cap)
             if (ws->tabs[t]->id != tab_id)
                 continue;
             if (w == app->layout.active_workspace)
-                snprintf(out, cap, "Tab %d", t + 1);
+                snprintf(out, cap, TR("Tab %d"), t + 1);
             else
-                snprintf(out, cap, "%s \xC2\xB7 Tab %d", ws->name, t + 1);
+                snprintf(out, cap, TR("%s \xC2\xB7 Tab %d"), ws->name, t + 1);
             return;
         }
     }
-    snprintf(out, cap, "%s", tab_id ? "a closed tab" : "no tab");
+    snprintf(out, cap, "%s", tab_id ? TR("a closed tab") : TR("no tab"));
 }
 
 static uint32_t workspace_of_pane(App *app, const Pane *pane)
@@ -138,7 +139,7 @@ static void go_to_pane(App *app, uint32_t pane_id)
     Pane *pane = layout_find_pane(&app->layout, pane_id);
 
     if (!pane || !pane->session || !app_focus_tab_id(app, pane->session->tab_id)) {
-        toast_show(TOAST_INFO, "That pane has closed");
+        toast_show(TOAST_INFO, TR("That pane has closed"));
         return;
     }
     app_focus_pane(app, pane->id);
@@ -554,8 +555,8 @@ static void summary_of(const ApprovalRequest *r, char *out, size_t cap)
     char line[128];
 
     first_line(r->command, r->command_len, line, sizeof line);
-    snprintf(out, cap, "%s asks to run: %s", r->agent[0] ? r->agent : "An agent",
-             line[0] ? line : "(the current input line)");
+    snprintf(out, cap, TR("%s asks to run: %s"), r->agent[0] ? r->agent : TR("An agent"),
+             line[0] ? line : TR("(the current input line)"));
 }
 
 static void announce(App *app, ApprovalRequest *r)
@@ -571,7 +572,7 @@ static void announce(App *app, ApprovalRequest *r)
     r->announced = true;
     summary_of(r, summary, sizeof summary);
     if (pane)
-        inbox_ui_record(app, pane, INBOX_BLOCKED, "Approval needed", summary, watched);
+        inbox_ui_record(app, pane, INBOX_BLOCKED, TR("Approval needed"), summary, watched);
     if (watched || (!pane && focused)) {
         if (!ui->card_id)
             approvals_ui_show(app, r->id);
@@ -582,9 +583,9 @@ static void announce(App *app, ApprovalRequest *r)
         if (pane && pane->session)
             tab_label(app, pane->session->tab_id, where, sizeof where);
         snprintf(title, sizeof title, "termica \xC2\xB7 %s",
-                 pane ? where : "approval needed");
+                 pane ? where : TR("approval needed"));
         if (!app_notify_desktop(app, pane ? pane->id : 0, title, summary))
-            toast_show(TOAST_WARNING, "The desktop could not display the notification");
+            toast_show(TOAST_WARNING, TR("The desktop could not display the notification"));
     } else if (!watched) {
         char chord[48] = "";
         char message[384];
@@ -593,7 +594,7 @@ static void announce(App *app, ApprovalRequest *r)
         if (pane && pane->session)
             tab_label(app, pane->session->tab_id, where, sizeof where);
         else
-            copy_text(where, sizeof where, "From outside termica");
+            copy_text(where, sizeof where, TR("From outside termica"));
         if (keys_chord_for_action(&app->settings.keys, route, chord, sizeof chord))
             snprintf(message, sizeof message, "%s \xC2\xB7 %s \xE2\x80\x94 %s", where, summary,
                      chord);
@@ -888,7 +889,7 @@ static void card_goto(App *app)
     if (ui->viewing) {
         uint64_t tab = ui->entry.target_tab ? ui->entry.target_tab : ui->entry.origin_tab;
         if (!tab || !app_focus_tab_id(app, tab))
-            toast_show(TOAST_INFO, "That tab has closed");
+            toast_show(TOAST_INFO, TR("That tab has closed"));
         approvals_ui_close_card(app);
         return;
     }
@@ -896,7 +897,7 @@ static void card_goto(App *app)
     if (r && r->origin_pane)
         go_to_pane(app, r->origin_pane);
     else
-        toast_show(TOAST_INFO, "This request came from outside termica");
+        toast_show(TOAST_INFO, TR("This request came from outside termica"));
 }
 
 static void card_press(App *app, CardButton button)
@@ -971,7 +972,17 @@ typedef struct CardPen {
     float     x, y, w;      /* text area */
     float     line_h;
     int       columns;
+    int       label_cols;   /* where text starts after a label (IP-302) */
 } CardPen;
+
+/* Columns a UTF-8 string takes on the card (one per code point). */
+static int text_cols(const char *s)
+{
+    int n = 0;
+    for (; s && *s; s++)
+        n += ((unsigned char)*s & 0xC0) != 0x80;
+    return n;
+}
 
 static float draw_cells(App *app, const char *text, float x, float y, int max_cols,
                         SDL_Color color, bool bold)
@@ -1006,8 +1017,9 @@ static void pen_line(CardPen *pen, const char *label, const char *text, SDL_Colo
     int used = 0;
 
     if (label && label[0]) {
-        x = draw_cells(pen->app, label, x, pen->y, pen->columns, label_color, false);
-        used = (int)((x - pen->x) / (float)pen->app->glyphs.cell_width);
+        draw_cells(pen->app, label, x, pen->y, pen->columns, label_color, false);
+        used = SDL_max(pen->label_cols, text_cols(label) + 1);
+        x += (float)used * (float)pen->app->glyphs.cell_width;
     }
     draw_cells(pen->app, text, x, pen->y, pen->columns - used, color, bold);
     pen->y += pen->line_h;
@@ -1025,13 +1037,13 @@ static void risk_text(const CommandRisk *risk, char *out, size_t cap)
 {
     size_t used;
 
-    snprintf(out, cap, "%s", command_risk_level_name(risk->level));
+    snprintf(out, cap, "%s", TR(command_risk_level_name(risk->level)));
     for (int i = 0; i < 32 && i < COMMAND_RISK_FLAG_COUNT; i++) {
         if (!(risk->flags & (1u << i)))
             continue;
         used = strlen(out);
         snprintf(out + used, cap - used, "%s%s", used && strchr(out, ':') ? ", " : ": ",
-                 command_risk_flag_label(1u << i));
+                 TR(command_risk_flag_label(1u << i)));
     }
 }
 
@@ -1096,7 +1108,17 @@ void approvals_ui_draw(App *app)
                      r && r->risk.level == COMMAND_RISK_HIGH ? danger : accent);
     chrome_fill_rect(app->renderer, box_x, box_y, box_w, box_h, bg);
     pen = (CardPen){ app, box_x + pad, box_y + pad, box_w - 2.0f * pad, ch + 2.0f,
-                     (int)((box_w - 2.0f * pad) / cw) };
+                     (int)((box_w - 2.0f * pad) / cw), 0 };
+    {
+        /* The text column starts after the widest label, in any language. */
+        static const char *const labels[] = {
+            N_("From"), N_("Types in"), N_("Starts"), N_("Runs in"), N_("Folder"),
+            N_("Risk"), N_("Reason"), N_("Request"), N_("Tabs"),
+        };
+        for (size_t i = 0; i < sizeof labels / sizeof labels[0]; i++)
+            pen.label_cols = SDL_max(pen.label_cols, text_cols(TR(labels[i])) + 1);
+        pen.label_cols = SDL_min(pen.label_cols, pen.columns / 3);
+    }
 
     if (r) {
         uint32_t ids[APPROVALS_PENDING_MAX];
@@ -1105,60 +1127,63 @@ void approvals_ui_draw(App *app)
         for (int i = 0; i < n; i++)
             if (ids[i] == r->id)
                 at = i + 1;
-        snprintf(line, sizeof line, "%s wants to run a command  (%d of %d)",
-                 r->agent[0] ? r->agent : "An agent", at, n);
+        snprintf(line, sizeof line, TR("%s wants to run a command  (%d of %d)"),
+                 r->agent[0] ? r->agent : TR("An agent"), at, n);
         pen_line(&pen, "", line, fg, fg, true);
 
         if (r->origin_pane)
             tab_label(app, r->origin_tab, a, sizeof a);
         else
-            copy_text(a, sizeof a, "outside termica");
-        pen_line(&pen, "From     ", a, dim, r->origin_pane ? fg : warn, false);
+            copy_text(a, sizeof a, TR("outside termica"));
+        pen_line(&pen, TR("From"), a, dim, r->origin_pane ? fg : warn, false);
         if (r->kind == APPROVAL_SEND_TEXT) {
             tab_label(app, r->target_tab, b, sizeof b);
             bool other = r->target_tab != r->origin_tab;
-            snprintf(line, sizeof line, "%s%s", b,
-                     other ? "  (not the tab that asked)" : "");
-            pen_line(&pen, "Types in ", line, dim, other ? warn : fg, other);
+            if (other)
+                snprintf(line, sizeof line, TR("%s  (not the tab that asked)"), b);
+            else
+                copy_text(line, sizeof line, b);
+            pen_line(&pen, TR("Types in"), line, dim, other ? warn : fg, other);
         } else if (r->kind == APPROVAL_NEW_TAB) {
-            pen_line(&pen, "Starts   ", "a new tab", dim, fg, false);
+            pen_line(&pen, TR("Starts"), TR("a new tab"), dim, fg, false);
         } else {
-            pen_line(&pen, "Runs in  ", "the agent's own tool (termica only advises)", dim,
+            pen_line(&pen, TR("Runs in"), TR("the agent's own tool (termica only advises)"), dim,
                      fg, false);
         }
         if (r->pane_cwd[0])
-            snprintf(line, sizeof line, "%s  (pane is in %s)", r->cwd, r->pane_cwd);
+            snprintf(line, sizeof line, TR("%s  (pane is in %s)"), r->cwd, r->pane_cwd);
         else
-            copy_text(line, sizeof line, r->cwd[0] ? r->cwd : "unknown");
-        pen_line(&pen, "Folder   ", line, dim, r->pane_cwd[0] ? warn : fg, false);
+            copy_text(line, sizeof line, r->cwd[0] ? r->cwd : TR("unknown"));
+        pen_line(&pen, TR("Folder"), line, dim, r->pane_cwd[0] ? warn : fg, false);
         risk_text(&r->risk, line, sizeof line);
-        pen_line(&pen, "Risk     ", line, dim,
+        pen_line(&pen, TR("Risk"), line, dim,
                  r->risk.level == COMMAND_RISK_HIGH ? danger
                  : r->risk.level == COMMAND_RISK_REVIEW ? warn : fg,
                  r->risk.level == COMMAND_RISK_HIGH);
-        pen_line(&pen, "Reason   ", r->reason[0] ? r->reason : "none given", dim,
+        pen_line(&pen, TR("Reason"), r->reason[0] ? r->reason : TR("none given"), dim,
                  r->reason[0] ? fg : dim, false);
     } else {
         char when[32];
         agent_ledger_iso8601(e->created_ms, when);
-        snprintf(line, sizeof line, "%s %s  (%s)", e->agent[0] ? e->agent : "An agent",
-                 agent_ledger_state_name(e->state), when);
+        snprintf(line, sizeof line, "%s %s  (%s)", e->agent[0] ? e->agent : TR("An agent"),
+                 TR(agent_ledger_state_name(e->state)), when);
         pen_line(&pen, "", line, fg, fg, true);
-        snprintf(line, sizeof line, "%s via %s, decided by %s", e->kind, e->source,
+        snprintf(line, sizeof line, TR("%s via %s, decided by %s"), e->kind, e->source,
                  e->decided_by);
-        pen_line(&pen, "Request  ", line, dim, fg, false);
+        pen_line(&pen, TR("Request"), line, dim, fg, false);
         tab_label(app, e->origin_tab, a, sizeof a);
         tab_label(app, e->target_tab, b, sizeof b);
-        snprintf(line, sizeof line, "%s%s%s", e->origin_tab ? a : "outside termica",
+        snprintf(line, sizeof line, "%s%s%s", e->origin_tab ? a : TR("outside termica"),
                  e->target_tab ? " \xE2\x86\x92 " : "", e->target_tab ? b : "");
-        pen_line(&pen, "Tabs     ", line, dim, fg, false);
-        pen_line(&pen, "Folder   ", e->cwd[0] ? e->cwd : "unknown", dim, fg, false);
+        pen_line(&pen, TR("Tabs"), line, dim, fg, false);
+        pen_line(&pen, TR("Folder"), e->cwd[0] ? e->cwd : TR("unknown"), dim, fg, false);
         risk_text(&e->risk, line, sizeof line);
         if (e->has_exit)
             snprintf(line + strlen(line), sizeof line - strlen(line),
-                     "   exit %" PRId32 " after %" PRIu64 " ms", e->exit_code, e->duration_ms);
-        pen_line(&pen, "Risk     ", line, dim, fg, false);
-        pen_line(&pen, "Reason   ", e->reason[0] ? e->reason : "none given", dim, fg, false);
+                     TR("   exit %ld after %llu ms"), (long)e->exit_code,
+                     (unsigned long long)e->duration_ms);
+        pen_line(&pen, TR("Risk"), line, dim, fg, false);
+        pen_line(&pen, TR("Reason"), e->reason[0] ? e->reason : TR("none given"), dim, fg, false);
     }
 
     /* The command, as paste protection shows it: ^X and <U+XXXX>. */
@@ -1172,8 +1197,8 @@ void approvals_ui_draw(App *app)
             size_t n = nl ? (size_t)(nl - p) : strlen(p);
             snprintf(line, sizeof line, "%.*s", (int)SDL_min(n, sizeof line - 1), p);
             if (i == CARD_PREVIEW_LINES - 1 && nl && nl[1])
-                copy_text(line, sizeof line, "\xE2\x80\xA6 (more lines)");
-            pen_line(&pen, "", line[0] || i ? line : "(the current input line)", fg, fg, false);
+                copy_text(line, sizeof line, TR("\xE2\x80\xA6 (more lines)"));
+            pen_line(&pen, "", line[0] || i ? line : TR("(the current input line)"), fg, fg, false);
             if (!nl)
                 break;
             p = nl + 1;
@@ -1184,11 +1209,12 @@ void approvals_ui_draw(App *app)
     if (r) {
         uint64_t left = r->deadline_ms > now ? (r->deadline_ms - now + 999u) / 1000u : 0;
         static const char *const labels[CARD_BUTTONS] = {
-            "A approve once", "S approve for this window", "D deny", "Tab next", "G go to pane",
+            N_("A approve once"), N_("S approve for this window"), N_("D deny"), N_("Tab next"), N_("G go to pane"),
         };
         float x = pen.x;
         for (int i = 0; i < CARD_BUTTONS; i++) {
-            float w = (float)strlen(labels[i]) * cw + cw;
+            const char *label = TR(labels[i]);
+            float w = (float)text_cols(label) * cw + cw;
             bool decision = i <= CARD_DENY;
 
             if (i == CARD_SESSION && r->risk.level == COMMAND_RISK_HIGH)
@@ -1200,19 +1226,21 @@ void approvals_ui_draw(App *app)
             ui->buttons[i] = (SDL_FRect){ x, pen.y - 1.0f, w, ch + 2.0f };
             ui->button_shown[i] = true;
             chrome_fill_rect(app->renderer, x, pen.y - 1.0f, w, ch + 2.0f, field);
-            draw_cells(app, labels[i], x + cw / 2.0f, pen.y, 64,
+            draw_cells(app, label, x + cw / 2.0f, pen.y, 64,
                        decision && !armed ? dim : i == CARD_DENY ? danger : accent, false);
             x += w + cw;
         }
         pen.y += pen.line_h;
-        snprintf(line, sizeof line, "Expires in %" PRIu64 " s.  Escape leaves it waiting.%s",
-                 left, armed ? "" : "  Keys arm in a moment.");
+        snprintf(line, sizeof line,
+                 armed ? TR("Expires in %llu s.  Escape leaves it waiting.")
+                       : TR("Expires in %llu s.  Escape leaves it waiting.  Keys arm in a moment."),
+                 (unsigned long long)left);
         pen_line(&pen, "", line, dim, dim, false);
     } else {
-        pen_line(&pen, "", "G go to tab   Escape close", dim, dim, false);
+        pen_line(&pen, "", TR("G go to tab   Escape close"), dim, dim, false);
     }
     if (automation_enabled())
-        pen_line(&pen, "", "Automation is on (TERMICA_AUTOMATION=1): it can answer this queue.",
+        pen_line(&pen, "", TR("Automation is on (TERMICA_AUTOMATION=1): it can answer this queue."),
                  warn, warn, false);
 }
 
@@ -1265,14 +1293,14 @@ void approvals_ui_fill_queue(App *app, Palette *p)
         if (!r)
             continue;
         first_line(r->command, r->command_len, cmd, sizeof cmd);
-        snprintf(label, sizeof label, "%s: %s", r->agent[0] ? r->agent : "agent",
-                 cmd[0] ? cmd : "(current input line)");
+        snprintf(label, sizeof label, "%s: %s", r->agent[0] ? r->agent : TR("agent"),
+                 cmd[0] ? cmd : TR("(current input line)"));
         if (r->origin_pane)
             tab_label(app, r->origin_tab, where, sizeof where);
         else
-            copy_text(where, sizeof where, "outside termica");
+            copy_text(where, sizeof where, TR("outside termica"));
         snprintf(detail, sizeof detail, "%s \xC2\xB7 %s", where,
-                 command_risk_level_name(r->risk.level));
+                 TR(command_risk_level_name(r->risk.level)));
         snprintf(key, sizeof key, "approval:%" PRIu32, r->id);
         (void)palette_add(p, PALETTE_APPROVAL, r->id, label, detail, key);
     }
@@ -1289,9 +1317,9 @@ void approvals_ui_fill_queue(App *app, Palette *p)
         if (top < 0 || ps->records[top].state != PROGRAM_STATUS_BLOCKED)
             continue;
         snprintf(label, sizeof label, "%s: %s", program_status_app(ps, top),
-                 ps->records[top].message[0] ? ps->records[top].message : "waiting for you");
+                 ps->records[top].message[0] ? ps->records[top].message : TR("waiting for you"));
         tab_label(app, pane->session->tab_id, where, sizeof where);
-        snprintf(detail, sizeof detail, "waiting in pane \xC2\xB7 %s", where);
+        snprintf(detail, sizeof detail, TR("waiting in pane \xC2\xB7 %s"), where);
         snprintf(key, sizeof key, "approval-pane:%" PRIu32, pane->id);
         (void)palette_add(p, PALETTE_APPROVAL, -(int64_t)pane->id, label, detail, key);
     }
@@ -1316,15 +1344,15 @@ static void ledger_label(const AgentLedgerEntry *e, char *label, size_t lcap, ch
     char when[24] = "";
 
     first_line(e->command, strlen(e->command), cmd, sizeof cmd);
-    snprintf(label, lcap, "%s \xC2\xB7 %s: %s", agent_ledger_state_name(e->state),
-             e->agent[0] ? e->agent : "agent",
+    snprintf(label, lcap, "%s \xC2\xB7 %s: %s", TR(agent_ledger_state_name(e->state)),
+             e->agent[0] ? e->agent : TR("agent"),
              cmd[0] ? cmd : e->reason[0] ? e->reason : e->kind);
     if (SDL_TimeToDateTime((SDL_Time)e->created_ms * 1000000, &dt, true))
         snprintf(when, sizeof when, "%04d-%02d-%02d %02d:%02d", dt.year, dt.month, dt.day,
                  dt.hour, dt.minute);
     tab_label(app, e->target_tab ? e->target_tab : e->origin_tab, where, sizeof where);
     snprintf(detail, dcap, "%s \xC2\xB7 %s",
-             e->origin_tab || e->target_tab ? where : "outside", when);
+             e->origin_tab || e->target_tab ? where : TR("outside"), when);
 }
 
 /* Structured filters from the query, then the palette's fuzzy match on the
@@ -1441,7 +1469,7 @@ void approvals_ui_ledger_goto(App *app, const char *key)
         return;
     palette_ui_close(app);
     if (!tab || !app_focus_tab_id(app, tab))
-        toast_show(TOAST_INFO, "That tab has closed");
+        toast_show(TOAST_INFO, TR("That tab has closed"));
 }
 
 /* ---- export ------------------------------------------------------------ */
@@ -1468,7 +1496,7 @@ static void export_done(App *app, void *userdata, const char *chosen, int filter
     jbuf_init(&out, 64u * 1024u);
     if (!chosen) {
         if (dialog_error) {
-            snprintf(message, sizeof message, "The save dialog failed: %s", dialog_error);
+            snprintf(message, sizeof message, TR("The save dialog failed: %s"), dialog_error);
             toast_show(TOAST_ERROR, message);
         }
         goto done;
@@ -1499,7 +1527,7 @@ static void export_done(App *app, void *userdata, const char *chosen, int filter
             agent_ledger_format(found[i], &out);
     }
     if (out.oom) {
-        toast_show(TOAST_ERROR, "Could not export the ledger: out of memory");
+        toast_show(TOAST_ERROR, TR("Could not export the ledger: out of memory"));
         goto done;
     }
     /* IP-205: commands are masked already; look at the rest too. */
@@ -1509,25 +1537,26 @@ static void export_done(App *app, void *userdata, const char *chosen, int filter
         int found_count = redact_scan(out.data, out.len, &options, findings, 16);
 
         if (found_count > 0) {
-            static const char *const buttons[] = { "Cancel", "Save as is", "Redact and save" };
+            const char *const buttons[] = { TR("Cancel"), TR("Save as is"), TR("Redact and save") };
             char preview[1024];
             int choice;
 
             redact_preview(out.data, findings, SDL_min(found_count, 16), 6, preview,
                            sizeof preview);
             snprintf(message, sizeof message,
-                     "Found %d possible secret%s:\n\n%s\nRedact replaces each with [REDACTED].",
-                     found_count, found_count == 1 ? "" : "s", preview);
-            choice = app_ask(app, "Possible secrets", message, buttons, 3);
+                     TRN(found_count, "Found %d possible secret:\n\n%s\nRedact replaces each with [REDACTED].",
+                         "Found %d possible secrets:\n\n%s\nRedact replaces each with [REDACTED]."),
+                     found_count, preview);
+            choice = app_ask(app, TR("Possible secrets"), message, buttons, 3);
             if (choice == 0) {
-                toast_show(TOAST_INFO, "Not saved");
+                toast_show(TOAST_INFO, TR("Not saved"));
                 goto done;
             }
             if (choice == 2) {
                 size_t masked_length = 0;
                 masked = redact_apply(out.data, out.len, &options, &masked_length, &redacted);
                 if (!masked) {
-                    toast_show(TOAST_ERROR, "Could not export the ledger: out of memory");
+                    toast_show(TOAST_ERROR, TR("Could not export the ledger: out of memory"));
                     goto done;
                 }
                 jbuf_free(&out);
@@ -1539,11 +1568,16 @@ static void export_done(App *app, void *userdata, const char *chosen, int filter
         }
     }
     if (export_write_file(path, out.data, out.len, error, sizeof error)) {
-        snprintf(message, sizeof message, "Saved %d ledger entr%s to %s%s", n,
-                 n == 1 ? "y" : "ies", path, redacted ? " (secrets redacted)" : "");
+        if (redacted)
+            snprintf(message, sizeof message,
+                     TRN(n, "Saved %d ledger entry to %s (secrets redacted)",
+                         "Saved %d ledger entries to %s (secrets redacted)"), n, path);
+        else
+            snprintf(message, sizeof message,
+                     TRN(n, "Saved %d ledger entry to %s", "Saved %d ledger entries to %s"), n, path);
         toast_show(TOAST_INFO, message);
     } else {
-        snprintf(message, sizeof message, "Could not save %s: %s", path, error);
+        snprintf(message, sizeof message, TR("Could not save %s: %s"), path, error);
         toast_show(TOAST_ERROR, message);
     }
 done:

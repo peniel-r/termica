@@ -298,6 +298,25 @@
         { "do": "Press Ctrl+Shift+Alt+S and save as HTML, then as PNG.", "expect": "The HTML keeps colours, underlines and wide characters; the PNG has the pane's size. With secrets on screen the PNG warns first (it cannot be redacted)." },
         { "do": "Ctrl+Shift+S (save scrollback) with secrets on screen.", "expect": "The same redaction review; Cancel writes nothing." }
       ]
+    },
+    {
+      "id": "IP-302",
+      "title": "Localization",
+      "release": "0.6",
+      "tier": "core",
+      "default": "on",
+      "via": "lua",
+      "verifier": "IP-302",
+      "docs": "docs/localization.md",
+      "summary": "Menus, dialogs, toasts, the palette, the tab menu and the approval card follow the Windows display language; English and Spanish are built in, and a user .po file adds or overrides translations.",
+      "options": [{"name": "Choose the language", "tier": "optional", "default": "auto", "via": "lua", "lua": ["config.window.language = \"es\""], "sandbox": false, "note": "\"auto\" follows the Windows display language; \"en\" keeps English."}],
+      "manual": [
+        {"do": "Set config.window.language = \"es\" and save termica.lua.", "expect": "Toasts and the palette switch to Spanish without a restart (e.g. Ctrl+Shift+H shows \"Barra de pestañas oculta\")."},
+        {"do": "Open the command palette (Ctrl+Shift+P) and type \"pestaña\".", "expect": "Action labels are in Spanish and the matching ones are listed."},
+        {"do": "Close a tab running a long command (e.g. ping -t localhost).", "expect": "The confirmation is in Spanish with the buttons Cancelar / Cerrar pestaña."},
+        {"do": "Copy locales\\termica.pot from the install folder to %APPDATA%\\termica\\locales\\es.po, translate one msgstr, restart.", "expect": "Your text replaces the built-in Spanish one for that message."},
+        {"do": "Set config.window.language = \"auto\".", "expect": "termica follows the Windows display language (English on an English Windows)."}
+      ]
     }
   ]
 }

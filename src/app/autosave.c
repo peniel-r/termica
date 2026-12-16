@@ -6,6 +6,7 @@
 #include "session_store.h"
 #include "settings.h"
 #include "toast.h"
+#include "i18n.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -92,7 +93,7 @@ bool autosave_restore(App *app)
         return false;
     session_store_free(&probe);
     if (!app_restore_session(app, AUTOSAVE_NAME)) {
-        toast_show(TOAST_ERROR, "Could not restore the autosaved layout");
+        toast_show(TOAST_ERROR, TR("Could not restore the autosaved layout"));
         return false;
     }
     app->autosave.restored = true;
