@@ -4,6 +4,7 @@
  * Strict C23.
  */
 #include "palette_ui.h"
+#include "policy_ui.h"
 #include "i18n.h"
 
 #include "approvals_ui.h"
@@ -266,6 +267,7 @@ void palette_ui_open(App *app, const char *query)
     app->palette_inbox = false;
     app->palette_approvals = false;
     app->palette_ledger = false;
+    app->palette_policy = false;
     p->keep_order = false;
     if (s) {
         s->search.open = false;
@@ -283,6 +285,7 @@ void palette_ui_close(App *app)
     app->palette_inbox = false;
     app->palette_approvals = false;
     app->palette_ledger = false;
+    app->palette_policy = false;
     app->palette.keep_order = false;
     app->tab_ui.prompt_save = false;
     app->needs_redraw = true;
@@ -312,7 +315,7 @@ static void run_entry(App *app, const PaletteEntry *chosen)
     char error[256] = "";
 
     if (entry.kind != PALETTE_NOTIFICATION && entry.kind != PALETTE_APPROVAL &&
-        entry.kind != PALETTE_LEDGER)
+        entry.kind != PALETTE_LEDGER && entry.kind != PALETTE_POLICY)
         palette_touch(&app->palette, entry.key);
     palette_ui_close(app);
     switch (entry.kind) {
@@ -376,6 +379,9 @@ static void run_entry(App *app, const PaletteEntry *chosen)
         break;
     case PALETTE_LEDGER:
         approvals_ui_ledger_pick(app, entry.key);
+        break;
+    case PALETTE_POLICY:
+        policy_ui_pick(app, entry.key);
         break;
     default:
         break;

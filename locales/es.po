@@ -1486,6 +1486,108 @@ msgstr "%d complemento no se cargó; ejecuta `termica plugin list`"
 msgid "%d plugins did not load; run `termica plugin list`"
 msgstr "%d complementos no se cargaron; ejecuta `termica plugin list`"
 
+msgid "Lua key bindings are paused while secure input is on"
+msgstr "Los atajos de Lua están en pausa mientras la entrada segura está activada"
+
+msgid "ask"
+msgstr "preguntar"
+
+msgid "allow"
+msgstr "permitir"
+
+msgid "deny"
+msgstr "denegar"
+
+msgid "on"
+msgstr "activado"
+
+msgid "off"
+msgstr "desactivado"
+
+msgid "loaded"
+msgstr "cargado"
+
+msgid "disabled"
+msgstr "desactivado"
+
+msgid "blocked"
+msgstr "bloqueado"
+
+msgid "Secure input: %s"
+msgstr "Entrada segura: %s"
+
+msgid "Enter turns it on or off"
+msgstr "Intro la activa o desactiva"
+
+msgid "Programs reading the clipboard (OSC 52): %s"
+msgstr "Programas que leen el portapapeles (OSC 52): %s"
+
+msgid "Copy on select: %s"
+msgstr "Copiar al seleccionar: %s"
+
+msgid "Desktop notifications from programs (OSC 9/777): %s"
+msgstr "Notificaciones de escritorio de programas (OSC 9/777): %s"
+
+msgid "Agent status notifications (OSC 7501): %s"
+msgstr "Notificaciones de estado de agentes (OSC 7501): %s"
+
+msgid "Approve agent commands before they run: %s"
+msgstr "Aprobar los comandos de agentes antes de ejecutarlos: %s"
+
+msgid "Control pipe for scripts and agents (IPC): %s"
+msgstr "Canal de control para scripts y agentes (IPC): %s"
+
+msgid "Recording: this window is recording a pane"
+msgstr "Grabación: esta ventana está grabando un panel"
+
+msgid "Recording: off"
+msgstr "Grabación: desactivada"
+
+msgid "keystrokes included (terminal.record_input)"
+msgstr "con pulsaciones (terminal.record_input)"
+
+msgid "keystrokes left out (terminal.record_input)"
+msgstr "sin pulsaciones (terminal.record_input)"
+
+msgid "Project folders: %d trusted, %d refused"
+msgstr "Carpetas de proyecto: %d de confianza, %d rechazadas"
+
+msgid "Enter forgets the answer for this project"
+msgstr "Intro olvida la respuesta para este proyecto"
+
+msgid "Plugins: none installed"
+msgstr "Complementos: ninguno instalado"
+
+msgid "Plugin %s %s: %s"
+msgstr "Complemento %s %s: %s"
+
+msgid "no capabilities"
+msgstr "sin permisos"
+
+msgid "Change what %s may do with `termica plugin revoke %s` or `termica plugin disable %s`"
+msgstr "Cambia lo que %s puede hacer con `termica plugin revoke %s` o `termica plugin disable %s`"
+
+msgid "Install plugins with `termica plugin install`; see docs/plugins.md"
+msgstr "Instala complementos con `termica plugin install`; consulta docs/plugins.md"
+
+msgid "Change %s in termica.lua; it reloads by itself"
+msgstr "Cambia %s en termica.lua; se recarga solo"
+
+msgid "Secure input on: keystrokes are not recorded, and Lua key bindings, plugins and IPC cannot read the terminal"
+msgstr "Entrada segura activada: no se graban las pulsaciones, y los atajos de Lua, los complementos y el IPC no pueden leer la terminal"
+
+msgid "Secure input off"
+msgstr "Entrada segura desactivada"
+
+msgid "Secure input"
+msgstr "Entrada segura"
+
+msgid "Show security and privacy settings"
+msgstr "Mostrar la configuración de seguridad y privacidad"
+
+msgid "Turn secure input on or off (for passwords)"
+msgstr "Activar o desactivar la entrada segura (para contraseñas)"
+
 # Names that reach TR() from data tables: risk levels and ledger states.
 # @dynamic
 msgid "low"

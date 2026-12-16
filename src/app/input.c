@@ -3,6 +3,7 @@
  * See input.h.
  */
 #include "input.h"
+#include "policy_ui.h"
 
 #include "chrome.h"
 #include "hyperlink.h"
@@ -652,6 +653,14 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
         if (!repeat)
             a11y_app_toggle(app, action == KEY_ACTION_TOGGLE_HIGH_CONTRAST);
         return true;
+    case KEY_ACTION_POLICY_DASHBOARD:          /* IP-307 */
+        if (!repeat)
+            policy_ui_open(app);
+        return true;
+    case KEY_ACTION_TOGGLE_SECURE_INPUT:
+        if (!repeat)
+            policy_ui_set_secure_input(app, !app->secure_input);
+        return true;
     case KEY_ACTION_MARK_NOTIFICATIONS_READ:
         if (!repeat)
             inbox_ui_mark_all_read(app);
@@ -681,7 +690,9 @@ bool input_run_action(App *app, KeyAction action, int lua_ref, bool repeat)
             tab_ui_action(app, action);
         return true;
     case KEY_ACTION_LUA_CALLBACK:
-        if (!repeat && app->lua) {
+        if (!repeat && app->lua && app->secure_input) {
+            toast_show(TOAST_INFO, TR("Lua key bindings are paused while secure input is on"));
+        } else if (!repeat && app->lua) {
             char err[256] = "";
             if (!lua_engine_call_key_action(app->lua, app, lua_ref,
                                             err, sizeof err)) {

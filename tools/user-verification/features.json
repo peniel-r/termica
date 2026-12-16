@@ -372,6 +372,24 @@
         {"do": "Put the spawn_async line in your source folder's init.lua, reinstall with --grant all, and run \"hello: Hi\".", "expect": "Loading fails with an error naming the 'process' capability (`termica plugin list` shows it); nothing is run."},
         {"do": "Run `termica plugin uninstall hello`, then `termica plugin rollback hello`.", "expect": "The palette entry disappears, then comes back with the earlier copy."}
       ]
+    },
+    {
+      "id": "IP-307",
+      "title": "Policy dashboard and secure input",
+      "release": "0.6",
+      "tier": "optional",
+      "default": "off",
+      "via": "palette",
+      "verifier": "IP-307",
+      "docs": "docs/security.md",
+      "summary": "policy_dashboard lists clipboard, notification, OSC 52, agent approval, IPC, recording, project-trust and plugin policies; toggle_secure_input keeps keystrokes out of recordings and stops Lua key bindings, plugins and IPC from reading the terminal while you type a secret.",
+      "manual": [
+        {"do": "Open the command palette and run \"Show security and privacy settings\".", "expect": "One list shows secure input, OSC 52, copy on select, notifications, agent approval, IPC, recording, project folders and plugins with their current values; typing filters it."},
+        {"do": "Select the OSC 52 row and press Enter.", "expect": "A toast names terminal.osc52 in termica.lua as the place to change it."},
+        {"do": "Run \"Turn secure input on or off\" and type something.", "expect": "An amber \"Secure input\" badge appears on the active pane and a toast explains what is paused; the program still receives your typing."},
+        {"do": "With secure input on, run `termica ctl read_screen` (with terminal.ipc = true) from another terminal, or press a Lua key binding.", "expect": "read_screen fails saying secure input is on; the Lua binding does not run and a toast says it is paused."},
+        {"do": "Turn secure input off from the dashboard's first row.", "expect": "The badge disappears; read_screen and Lua bindings work again."}
+      ]
     }
   ]
 }

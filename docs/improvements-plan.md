@@ -1407,6 +1407,43 @@ section above.
 
 ---
 
+### IP-307 — Policy dashboard and secure input
+
+Status: **done** on `feat/app-improvements` (2026-12-15). The IP-307
+verifier section (7 cases) and one IP-303 case cover it; `--selftest`
+checks that a paused cast writer drops input. User guide:
+[docs/security.md](security.md).
+
+- `policy_dashboard` opens the palette on one list: secure input, OSC 52
+  clipboard reads, copy on select, OSC 9/777 and OSC 7501 notifications,
+  agent approval, the IPC pipe, recording and `record_input`, project
+  trust counts, and each plugin with its state and grants. Enter explains
+  where a setting changes, why a plugin is blocked, forgets the current
+  project's trust answer, or toggles secure input.
+- `toggle_secure_input`: while on, keystrokes are left out of recordings,
+  Lua key bindings do not run, plugins cannot read the terminal or receive
+  events carrying its text, `read_screen` over IPC/MCP fails, and a badge
+  stays on the active pane.
+
+Acceptance: the dashboard shows the live values; with secure input on, a
+recording started then leaves keystrokes out, `read_screen` and a Lua key
+binding are refused, a plugin's terminal read fails; turning it off
+restores all of them.
+
+### IP-307 decisions (2026-12-15)
+
+1. **Read-only dashboard:** the settings stay in `termica.lua` (one source
+   of truth, live reload); the dashboard shows them and says which key to
+   change, rather than writing overrides.
+2. **Secure input is explicit and per window:** no automatic detection
+   (ConPTY gives no reliable "echo off" signal); never saved, so it cannot
+   stay on unnoticed across restarts. The badge is drawn on the active pane
+   like the REC badge.
+3. **What it pauses** is everything in termica that could capture what you
+   type or read it back: recording input, Lua key bindings, plugin terminal
+   reads and text-carrying events, and IPC screen reads. It does not change
+   what the program in the pane receives and is not an OS keyboard guard.
+4. Policy values are in `automation_state.policy`.
 ## 9. v1.0 — Stable
 
 `v1.0` is a quality statement, not a feature theme.

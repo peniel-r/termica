@@ -230,6 +230,8 @@ config.terminal.agent_approval = "off"
 config.editor = { command = { "pwsh", "-NoLogo", "-NoProfile", "-WindowStyle", "Hidden", "-File", $(Lua-String $Recorder), "{path}", "{line}", "{column}" } }
 config.window.statusbar = true
 config.font.size = 11
+-- IP-307: a Lua key binding that secure input pauses.
+config.keys = { ["Ctrl+Alt+F9"] = function(window, pane) window:toast("info", "verify lua key ran") end }
 termica.palette.register{ label = "Verify: palette Lua command", detail = "verify",
   action = function(window, pane) window:toast("info", "palette Lua command ran") end }
 termica.on("command-finished", function(window, pane, block)
@@ -1935,6 +1937,71 @@ msgstr "Opacidad: %s"
         }
     }
 
+    # ------------------------------------------------------------- IP-307 --
+    if (Want 'IP-307') {
+        Start-Section 'IP-307' 'policy dashboard and secure input'
+        function Get-Policy { (Get-State).policy }
+        function Open-Dashboard {
+            $null = Invoke-Action 'policy_dashboard'
+            Wait-Until { $x = (Get-State).palette; if ($x.open -and @($x.results).Count) { $x } } 3000 'the dashboard'
+        }
+        Test-Case 'policy_dashboard lists every policy with its current value' {
+            $p = Open-Dashboard
+            $labels = @($p.results | ForEach-Object { $_.label })
+            Send-Keys @('Escape')
+            $want = @('Secure input: off', 'Programs reading the clipboard (OSC 52): deny',
+                      'Desktop notifications from programs (OSC 9/777): allow', 'Control pipe for scripts and agents (IPC): on')
+            $missing = @($want | Where-Object { $labels -notcontains $_ })
+            $more = @($labels | Where-Object { $_ -match '^(Copy on select|Agent status notifications|Approve agent commands|Recording|Project folders|Plugins?)' })
+            @((($missing.Count -eq 0) -and $more.Count -ge 6 -and (Get-Policy).osc52 -eq 'deny'),
+              "missing: $($missing -join ' | '); rows $($labels.Count)")
+        }
+        Test-Case 'Enter on a setting row says where to change it' {
+            $null = Open-Dashboard
+            Send-Keys @('text:OSC 52')
+            Start-Sleep -Milliseconds 200
+            Send-Keys @('Return')
+            $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match 'terminal\.osc52' } | Select-Object -First 1 } 3000 'the hint'
+            @([bool]$t, $t.text)
+        }
+        Test-Case 'toggle_secure_input turns it on, shows a badge and a toast' {
+            $null = Invoke-Action 'toggle_secure_input'
+            $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match '^Secure input on' } | Select-Object -First 1 } 3000 'the toast'
+            Start-Sleep -Milliseconds 300
+            Add-Shot 'ip307-secure-input' 'Secure input: the badge on the active pane'
+            @(((Get-Policy).secure_input -and [bool]$t), $t.text)
+        }
+        Test-Case 'while it is on, IPC cannot read the screen' {
+            $err = $null
+            try { $null = Invoke-Termica 'read_screen' @{ scope = 'visible' } } catch { $err = $_.Exception.Message }
+            @(($err -match 'secure input'), "error: $err")
+        }
+        Test-Case 'while it is on, Lua key bindings do not run' {
+            Send-Keys @('Ctrl+Alt+F9')
+            $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -match 'Lua key bindings are paused|verify lua key ran' } | Select-Object -First 1 } 3000 'a toast'
+            @(($t.text -match 'paused'), $t.text)
+        }
+        Test-Case 'a recording started now leaves keystrokes out' {
+            $null = Invoke-Action 'toggle_recording'
+            $paused = (Get-Policy).recording_input_paused
+            $null = Invoke-Termica 'automation_dialog' @{ answer = ''; save_path = (Join-Path $OutDir 'secure-input.cast') }
+            $null = Invoke-Action 'toggle_recording'
+            @(($paused -eq $true), "recording_input_paused $paused")
+        }
+        Test-Case 'the dashboard row turns it off again; everything comes back' {
+            $null = Open-Dashboard
+            Send-Keys @('text:Secure input')
+            Start-Sleep -Milliseconds 200
+            Send-Keys @('Return')
+            $off = -not (Get-Policy).secure_input
+            Send-Keys @('Escape')
+            $screen = Read-Screen
+            Send-Keys @('Ctrl+Alt+F9')
+            $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -eq 'verify lua key ran' } | Select-Object -First 1 } 3000 'the Lua key toast'
+            @(($off -and $null -ne $screen -and [bool]$t), "off $off; lua key $([bool]$t)")
+        }
+    }
+
     # ------------------------------------------------------------- IP-303 --
     if (Want 'IP-303') {
         Start-Section 'IP-303' 'plugin manager and capabilities'
@@ -2044,6 +2111,16 @@ termica.palette.register("Sneaky ran", function() end)
                 @(($t.text -eq 'hello read true write-denied true'), $t.text)
             }
             Add-Shot 'ip303-plugin' 'A plugin palette entry and its toast'
+            Test-Case 'secure input (IP-307) pauses a plugin''s terminal reads' {
+                $null = Invoke-Action 'toggle_secure_input'
+                $null = Invoke-Action 'command_palette'
+                Send-Keys @('text:hello: Greet')
+                Start-Sleep -Milliseconds 200
+                Send-Keys @('Return')
+                $t = Wait-Until { (Get-State).toasts | Where-Object { $_.text -eq 'hello read false write-denied true' } | Select-Object -First 1 } 3000 'the plugin toast'
+                $null = Invoke-Action 'toggle_secure_input'
+                @([bool]$t, "toasts: $(((Get-State).toasts | Select-Object -First 3).text -join ' | ')")
+            }
             Test-Case 'editing an installed plugin blocks it on the next reload' {
                 Add-Content -Encoding utf8 (Join-Path $C303 'plugins\hello\init.lua') '-- edited after install'
                 $null = Invoke-PluginCli @('disable', 'sneaky')     # rewrites plugins.lock: the window reloads

@@ -77,6 +77,7 @@ static void start(App *app)
     const char *title = s->term.title[0] ? s->term.title : "termica";
     cast_begin(&r->cast, file_sink, r->file, s->term.columns, s->term.rows, (int64_t)time(NULL),
                title, SDL_GetTicksNS(), app->settings.record_input);
+    r->cast.input_paused = app->secure_input;
     r->active = true;
     r->pane_id = pane->id;
     r->started_ms = SDL_GetTicks();

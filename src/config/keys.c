@@ -210,6 +210,8 @@ static const NamedAction ACTION_NAMES[] = {
     { "export_agent_ledger", KEY_ACTION_EXPORT_AGENT_LEDGER, "Export the agent run ledger as JSON Lines or CSV" },
     { "toggle_high_contrast", KEY_ACTION_TOGGLE_HIGH_CONTRAST, "Turn high contrast on or off" },
     { "toggle_reduced_motion", KEY_ACTION_TOGGLE_REDUCED_MOTION, "Turn reduced motion on or off" },
+    { "policy_dashboard", KEY_ACTION_POLICY_DASHBOARD, "Show security and privacy settings" },
+    { "toggle_secure_input", KEY_ACTION_TOGGLE_SECURE_INPUT, "Turn secure input on or off (for passwords)" },
 };
 static void fold_token(const char *text, size_t length, char *out,
                        size_t capacity)

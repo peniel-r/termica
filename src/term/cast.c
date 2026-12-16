@@ -177,7 +177,7 @@ void cast_output(CastWriter *w, uint64_t now_ns, const void *data, size_t length
 
 void cast_input(CastWriter *w, uint64_t now_ns, const void *data, size_t length)
 {
-    if (w->record_input)
+    if (w->record_input && !w->input_paused)
         event(w, 1, "\"i\"", now_ns, data, length);
 }
 
@@ -268,6 +268,12 @@ int cast_selftest(void)
     failures += check(m.data && strstr(m.data, "[0.000000, \"i\", \"ls\\r\"]\n") &&
                       !strstr(m.data, "title"),
                       "cast: input events when record_input is on");
+    w.input_paused = true;                      /* IP-307 secure input */
+    cast_input(&w, 0, "hunter2\r", 8);
+    w.input_paused = false;
+    cast_input(&w, 0, "x", 1);
+    failures += check(m.data && !strstr(m.data, "hunter2") && strstr(m.data, "\"i\", \"x\""),
+                      "cast: no input events while secure input pauses them");
     free(m.data);
     return failures;
 }

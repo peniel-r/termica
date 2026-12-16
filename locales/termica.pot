@@ -695,6 +695,10 @@ msgid "No other backdrop available"
 msgstr ""
 
 #: src/app/input.c
+msgid "Lua key bindings are paused while secure input is on"
+msgstr ""
+
+#: src/app/input.c
 msgid "Lua key callback failed"
 msgstr ""
 
@@ -814,7 +818,7 @@ msgstr ""
 msgid "A program requests a notification:\n%.400s"
 msgstr ""
 
-#: src/app/main.c
+#: src/app/main.c src/app/policy_ui.c
 msgid "failed"
 msgstr ""
 
@@ -992,6 +996,130 @@ msgstr ""
 
 #: src/app/pathlink_open.c
 msgid "No app is set to open this file"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "ask"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "allow"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "deny"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "on"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "off"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "loaded"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "disabled"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "blocked"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Secure input: %s"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Enter turns it on or off"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Programs reading the clipboard (OSC 52): %s"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Copy on select: %s"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Desktop notifications from programs (OSC 9/777): %s"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Agent status notifications (OSC 7501): %s"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Approve agent commands before they run: %s"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Control pipe for scripts and agents (IPC): %s"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Recording: this window is recording a pane"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Recording: off"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "keystrokes included (terminal.record_input)"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "keystrokes left out (terminal.record_input)"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Project folders: %d trusted, %d refused"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Enter forgets the answer for this project"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Plugins: none installed"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Plugin %s %s: %s"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "no capabilities"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Change what %s may do with `termica plugin revoke %s` or `termica plugin disable %s`"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Install plugins with `termica plugin install`; see docs/plugins.md"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Change %s in termica.lua; it reloads by itself"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Secure input on: keystrokes are not recorded, and Lua key bindings, plugins and IPC cannot read the terminal"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Secure input off"
+msgstr ""
+
+#: src/app/policy_ui.c
+msgid "Secure input"
 msgstr ""
 
 #: src/app/project_ui.c
@@ -1972,4 +2100,12 @@ msgstr ""
 
 #: keys.c
 msgid "Turn reduced motion on or off"
+msgstr ""
+
+#: keys.c
+msgid "Show security and privacy settings"
+msgstr ""
+
+#: keys.c
+msgid "Turn secure input on or off (for passwords)"
 msgstr ""

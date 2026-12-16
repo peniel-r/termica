@@ -40,6 +40,7 @@ typedef enum PaletteKind : uint8_t {
     PALETTE_NOTIFICATION, /* value = inbox entry id (IP-203)      */
     PALETTE_APPROVAL,     /* value = request id, or -pane id (IP-306) */
     PALETTE_LEDGER,       /* key holds "ledger:<entry id>" (IP-306) */
+    PALETTE_POLICY,       /* key holds "policy:<row>" (IP-307)    */
     PALETTE_KIND_COUNT
 } PaletteKind;
 

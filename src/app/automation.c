@@ -4,6 +4,7 @@
  * Strict C23.
  */
 #include "automation.h"
+#include "policy_ui.h"
 #include "i18n.h"
 #include "approvals_ui.h"
 
@@ -304,7 +305,7 @@ static void state_blocks(App *app, Session *s, JsonBuf *out)
 static const char *const PALETTE_KIND_NAMES[] = {
     "action", "lua", "theme", "shell", "tab", "workspace", "directory",
     "tab_color", "tab_icon", "layout", "layout_delete", "notification", "approval",
-    "ledger"
+    "ledger", "policy"
 };
 static_assert(sizeof PALETTE_KIND_NAMES / sizeof PALETTE_KIND_NAMES[0] == PALETTE_KIND_COUNT,
               "a name for every palette kind");
@@ -559,6 +560,9 @@ static void state_overlays(App *app, JsonBuf *out)
 
     /* IP-301 */
     a11y_app_state_json(app, out);
+
+    /* IP-307 */
+    policy_ui_state_json(app, out);
 
     /* IP-303 */
     jbuf_append(out, ",\"plugins\":[");

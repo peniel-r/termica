@@ -583,6 +583,18 @@ void project_ui_tick(App *app)
 
 /* ---- revoke ------------------------------------------------------------------------ */
 
+void project_ui_trust_counts(App *app, int *trusted, int *refused)
+{
+    ProjectTrust *trust = trust_store(app, nullptr);
+    *trusted = *refused = 0;
+    for (int i = 0; trust && i < trust->count; i++) {
+        if (trust->entries[i].decision == PROJECT_NEVER)
+            (*refused)++;
+        else
+            (*trusted)++;
+    }
+}
+
 void project_ui_revoke(App *app)
 {
     ProjectUiState *p = &app->project;

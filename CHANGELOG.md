@@ -8,6 +8,14 @@ comes from `.version` in `build.zig.zon`.
 
 ### Added
 
+- Security and privacy dashboard (IP-307). `policy_dashboard` in the
+  palette lists what programs, agents and plugins may do: OSC 52
+  clipboard reads, copy on select, notifications, agent approval, the IPC
+  pipe, recording, project trust and each plugin's grants, with where to
+  change each. `toggle_secure_input` is for typing secrets: while it is on,
+  keystrokes are left out of recordings, Lua key bindings, plugins and
+  IPC `read_screen` cannot see the terminal, and a badge shows it. See
+  `docs/security.md`.
 - Plugins (IP-303). `termica plugin install PATH` (or `--from https://…zip
   --sha256 HEX`) shows the capabilities a plugin asks for in its
   `plugin.toml` (terminal read/write, process, clipboard, notifications,

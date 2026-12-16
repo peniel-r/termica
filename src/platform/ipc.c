@@ -805,6 +805,10 @@ static char *execute_ipc_request(IpcServer *server, App *app,
             jbuf_free(&res);
             return make_ipc_error(id_raw, id_len, "tab not found");
         }
+        if (app->secure_input) {                       /* IP-307 */
+            jbuf_free(&res);
+            return make_ipc_error(id_raw, id_len, "secure input is on; the screen cannot be read");
+        }
         (void)json_get_string(params, plen, "scope", scope, sizeof scope, nullptr);
         (void)json_get_int64(params, plen, "max_lines", &max_lines);
         if (max_lines < 0) max_lines = 0;

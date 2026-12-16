@@ -4508,6 +4508,13 @@ static int l_priv_hook_get(lua_State *L)
     return 1;
 }
 
+static int l_priv_secure_input(lua_State *L)
+{
+    LuaEngine *engine = engine_from_lua(L);
+    lua_pushboolean(L, engine && engine->app && engine->app->secure_input);
+    return 1;
+}
+
 static int l_priv_clipboard_get(lua_State *L)
 {
     char *text = SDL_GetClipboardText();
@@ -4620,6 +4627,7 @@ void lua_engine_load_plugins(LuaEngine *engine)
         { "hook_get",      l_priv_hook_get },
         { "clipboard_get", l_priv_clipboard_get },
         { "clipboard_set", l_priv_clipboard_set },
+        { "secure_input",  l_priv_secure_input },
         { nullptr, nullptr }
     };
     luaL_newlib(L, priv);

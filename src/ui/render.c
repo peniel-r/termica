@@ -3,6 +3,7 @@
  * See render.h.
  */
 #include "render.h"
+#include "policy_ui.h"
 
 #include "chrome.h"
 #include "copy_mode.h"
@@ -1550,6 +1551,7 @@ void render_frame(App *app)
         }
     }
     recording_draw(app);
+    policy_ui_draw_badge(app);   /* IP-307 */
     lua_render_draw_overlay(app);
     chrome_draw_search(app);
     copy_mode_draw(app);

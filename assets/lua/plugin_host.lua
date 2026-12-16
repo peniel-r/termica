@@ -89,7 +89,12 @@ local function wrap_proxy(p, proxy)
       if cap ~= true and not p.caps[cap] then
         deny(p, cap, label .. ":" .. k, 1)
       end
-      local f = function(_, ...) return proxy[k](proxy, ...) end
+      local f = function(_, ...)
+        if cap == "terminal_read" and priv.secure_input() then
+          error(label .. ":" .. k .. " is paused while secure input is on", 2)
+        end
+        return proxy[k](proxy, ...)
+      end
       cache[k] = f
       return f
     end,
@@ -370,8 +375,9 @@ function host.finish()
   for event, list in pairs(handlers) do
     local user = priv.hook_get(event)
     termica.on(event, function(...)
+      local quiet = EVENTS[event] == "terminal_read" and priv.secure_input()
       for _, h in ipairs(list) do
-        if not h.dead then
+        if not h.dead and not quiet then
           local ok, err = pcall(h.fn, wrap_args(h.plugin, ...))
           if not ok then
             h.dead = true
