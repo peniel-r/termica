@@ -82,11 +82,11 @@ pwsh -File ./build.ps1 -Release
 
 Runs `zig build -Drelease=true --prefix <stage>`, checks staged `bin/VERSION` and `bin/ARCH`, flattens the executable and runtime dependencies beside starter configs, `examples/` (including `examples/modules/folder_tree.lua`), `integrations/`, installed licenses (including `licenses/clay.txt`), and installer, runs the full `--selftest` from that layout, and writes `dist\termica-<version>-windows-<arch>.zip` with its `.sha256`. The self test must prove the bundled ConPTY loaded. `scripts/package.ps1` accepts `-OutputDir`, optional `-Target x86_64-windows-gnu` or `-Target aarch64-windows-gnu`, and explicit `-SkipSelfTest` for hosts unable to execute the target. Cross-compilation does not silently skip validation.
 
-### Published releases (GitHub Actions)
+### Published releases
 
-[`.github/workflows/release.yml`](../.github/workflows/release.yml) runs `scripts/package.ps1` for x64 (`windows-latest`) and arm64 (`windows-11-arm`), each with the full staged self test, on every pull request to `main` and every push to `main` or `feat/app-improvements`. The zips are kept as workflow artifacts.
+Release builds are made on the project's Orange Pi build host (see [Packaging a Linux release](#packaging-a-linux-release)), not by GitHub Actions. Pushes and pull requests no longer start [`.github/workflows/release.yml`](../.github/workflows/release.yml).
 
-To publish a release, bump `.version` in `build.zig.zon` in the release pull request from `feat/app-improvements` to `main`. When it merges, the workflow creates the GitHub Release `v<version>` with both zips and their `.sha256` files and generated notes. A push to `main` whose version is already released publishes nothing. To rebuild the assets of an existing release, run the workflow manually on `main` with **replace_assets** checked.
+The workflow can still be run by hand from the Actions tab. It runs `scripts/package.ps1` for x64 (`windows-latest`) and arm64 (`windows-11-arm`), each with the full staged self test, and keeps the zips as workflow artifacts. Run on `main` with a `.version` in `build.zig.zon` that has no GitHub Release yet, it creates release `v<version>` with both zips, their `.sha256` files and generated notes. Check **replace_assets** to rebuild the assets of an existing release.
 
 ## Linux, macOS, and WSLg
 
