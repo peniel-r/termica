@@ -1,10 +1,11 @@
 # Changelog
 
-Release packages for Windows 11 (x64 and arm64) are attached to each
+Release packages for Windows 11 (x64 and arm64) and Linux arm64 (.deb and
+.tar.gz) are attached to each
 [GitHub release](https://github.com/peniel-r/termica/releases). The version
 comes from `.version` in `build.zig.zon`.
 
-## Unreleased
+## 0.6.0 — 2026-12-16
 
 ### Added
 
