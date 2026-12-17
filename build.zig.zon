@@ -5,12 +5,6 @@
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .graphics = .{ .path = "build-support/graphics" },
-        // Use FreeType's official SourceForge mirror; the native recipe's
-        // Savannah endpoint is not compatible with Zig's TLS client.
-        .freetype_source = .{
-            .url = "https://downloads.sourceforge.net/project/freetype/freetype2/2.14.3/freetype-2.14.3.tar.xz",
-            .hash = "N-V-__8AAJo-LAHFNfa0p0oMQqmwlBEAZMOeo03azXgrKLTT",
-        },
         .winrt_headers = .{
             .url = "https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-headers-14.0.0.r777.g38da246f8-2-any.pkg.tar.zst",
             .hash = "N-V-__8AAETBtwXMavbk-2-4NiwJP2r31Wx9S5aM_Z-d47Bl",
