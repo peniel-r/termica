@@ -114,6 +114,8 @@ scripts/package-linux.sh . stage dist
 
 This writes `dist/termica-<version>-linux-<arch>.deb` and `.tar.gz`, each with a `.sha256`; `<arch>` is `arm64` or `amd64`. The binary is stripped in both. The tarball is the staged prefix plus `termica.png`. The `.deb` installs the prefix as `/opt/termica`, links `/usr/bin/termica`, and adds a desktop entry and hicolor icons. Its `Depends` come from `dpkg-shlibdeps` (libc, Fontconfig, GLib). The X11, Wayland, xkbcommon, libdecor and GL libraries that SDL opens at runtime are listed under `Recommends`. Install it with `sudo apt install ./termica-<version>-linux-<arch>.deb`.
 
+`scripts/package-linux.sh --publish . stage dist` also uploads the four files to GitHub release `v<version>` with `gh` (logged in with `gh auth login`), creating the release if it does not exist yet. It refuses unless the stage is a `-Drelease=true` build of `build.zig.zon`'s version made from `HEAD`, and `HEAD` is a clean checkout of `origin/main`. It never uploads `SHA256SUMS`, which the Windows release workflow signs for `termica update`. The whole release flow is described in [AGENTS.md](../AGENTS.md#releasing).
+
 The macOS app bundle retains its embedded fonts and application identity. `--prefix` changes the installation root; metadata `VERSION` and `ARCH`, README, LICENSE and notices are installed in `bin`, with upstream licenses at the prefix root. SDK/platform search paths can be supplied with `-Dmacos-sdk=...`, `-Dsystem-include-path=...`, `-Dsystem-library-path=...`, and `-Dsystem-framework-path=...`.
 
 From Windows PowerShell, build inside WSL and launch via WSLg:
@@ -164,13 +166,14 @@ python tools/generate-reference.py --check
 
 ### Code duplication review
 
-Run the duplication check before opening or updating a pull request. It uses Git and Python 3.8+ with no third-party packages; neither is needed for a normal build.
+Run the duplication check before merging a feature branch or opening a pull request; there is no CI job for it. The rules for avoiding duplication in the first place are in [AGENTS.md](../AGENTS.md#avoiding-duplication). The checker uses Git and Python 3.8+ with no third-party packages; neither is needed for a normal build.
 
 ```sh
-python tools/check-duplication.py --base origin/main  # compare with the PR target's merge base
-python tools/check-duplication.py                     # review all candidates in the project
+python tools/check-duplication.py --base feat/app-improvements  # a feature branch, against the integration branch
+python tools/check-duplication.py --base origin/main            # the integration branch, against main
+python tools/check-duplication.py                               # review all candidates in the project
 ```
 
-Use the actual target ref for a PR against another branch. The checker scans tracked and non-ignored new source files across the project, including tests, tools, examples, and integrations. It looks for identical blocks of at least eight lines and 130 non-whitespace characters after trimming line edges and ignoring blank and common standalone comment lines. It doesn't detect renamed or structurally similar code. With `--base`, it reports blocks only when they have more copies than at the merge base.
+Use the ref the branch will merge into. The checker scans tracked and non-ignored new source files across the project, including tests, tools, examples, and integrations. It looks for identical blocks of at least eight lines and 130 non-whitespace characters after trimming line edges and ignoring blank and common standalone comment lines. It doesn't detect renamed or structurally similar code. With `--base`, it reports blocks only when they have more copies than at the merge base.
 
-GitHub Actions posts the same report on each pull request. Findings are advisory: review each new candidate and share an implementation when the copies must stay in sync. Leave intentional repetition separate when combining it would obscure behavior, and note the reason in review. Tool errors fail the check.
+Review each new candidate. Share an implementation when the copies must stay in sync. Leave intentional repetition separate when combining it would obscure behavior, and note the reason in the commit message. Tool errors fail the check.

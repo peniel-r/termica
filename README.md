@@ -114,6 +114,7 @@ See [docs/configuration.md](docs/configuration.md#default-key-bindings) for all 
 | [docs/plugins.md](docs/plugins.md) | Installing plugins, capabilities and grants, writing a plugin |
 | [docs/security.md](docs/security.md) | The security and privacy dashboard and secure input |
 | [docs/improvements-plan.md](docs/improvements-plan.md) | Versioned improvement plan, priorities, release gates, and risks |
+| [AGENTS.md](AGENTS.md) | Contributor and agent rules: coding, avoiding duplication, branches, CI, and the release flow |
 | [DESIGN.md](DESIGN.md) | Architecture, threading invariants, rendering pipeline, and ADRs |
 | [PLAN.md](PLAN.md) | Roadmap from v0.0 to v1.0 |
 | [docs/perf.md](docs/perf.md) | Throughput and scrolling frame-time measurements |

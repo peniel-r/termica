@@ -1,11 +1,40 @@
 #!/usr/bin/env bash
 # Package a staged Termica Linux build (zig build -Drelease=true --prefix STAGE)
-# into a .deb and a .tar.gz.
-# Usage: package-linux.sh <repo-dir> <stage-dir> <output-dir>
+# into a .deb and a .tar.gz, each with a .sha256.
+#
+# Usage: package-linux.sh [--publish] <repo-dir> <stage-dir> <output-dir>
+#
+# --publish also uploads the four files to GitHub release v<version> with gh,
+# creating the release on the repo's HEAD if it does not exist yet. It refuses
+# unless the stage is a release build (no -dev suffix) of build.zig.zon's
+# version, built from that HEAD, and HEAD is a clean checkout of origin/main.
+# It never uploads SHA256SUMS: that file and its signature belong to the
+# Windows release workflow (termica update verifies them).
 set -euo pipefail
+
+PUBLISH=0
+if [ "${1:-}" = "--publish" ]; then PUBLISH=1; shift; fi
+if [ $# -ne 3 ]; then
+  echo "usage: $0 [--publish] <repo-dir> <stage-dir> <output-dir>" >&2; exit 2
+fi
 
 REPO=$(realpath "$1"); STAGE=$(realpath "$2"); OUT=$(realpath -m "$3")
 VERSION=$(tr -d '[:space:]' < "$STAGE/bin/VERSION")
+
+die() { echo "error: $*" >&2; exit 1; }
+if [ "$PUBLISH" = 1 ]; then
+  command -v gh >/dev/null || die "gh is not installed"
+  gh auth status >/dev/null 2>&1 || die "gh is not logged in (run: gh auth login)"
+  case "$VERSION" in *-dev) die "stage is a -dev build; rebuild with -Drelease=true" ;; esac
+  ZON_VERSION=$(sed -nE 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$REPO/build.zig.zon" | head -n1)
+  [ "$VERSION" = "$ZON_VERSION" ] || die "stage version $VERSION != build.zig.zon $ZON_VERSION"
+  git -C "$REPO" fetch -q origin main
+  HEAD_SHA=$(git -C "$REPO" rev-parse HEAD)
+  [ "$HEAD_SHA" = "$(git -C "$REPO" rev-parse origin/main)" ] || die "HEAD is not origin/main; release only from main"
+  [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no)" ] || die "the checkout has uncommitted changes"
+  "$STAGE/bin/termica" --version | grep -q "g${HEAD_SHA:0:12}" ||
+    die "stage was not built from HEAD ${HEAD_SHA:0:12}: $("$STAGE/bin/termica" --version)"
+fi
 ZARCH=$(tr -d '[:space:]' < "$STAGE/bin/ARCH")
 case "$ZARCH" in
   aarch64) DEBARCH=arm64 ;;
@@ -78,3 +107,18 @@ sha256sum "$NAME.deb" > "$NAME.deb.sha256"
 sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256"
 echo "Depends: $DEPS"
 ls -l "$OUT/$NAME".*
+
+if [ "$PUBLISH" = 1 ]; then
+  TAG="v$VERSION"
+  FILES=("$NAME.deb" "$NAME.deb.sha256" "$NAME.tar.gz" "$NAME.tar.gz.sha256")
+  REPO_SLUG=$(cd "$REPO" && gh repo view --json nameWithOwner -q .nameWithOwner)
+  if gh release view "$TAG" --repo "$REPO_SLUG" >/dev/null 2>&1; then
+    gh release upload "$TAG" "${FILES[@]}" --clobber --repo "$REPO_SLUG"
+    echo "Uploaded the Linux $DEBARCH packages to existing release $TAG."
+  else
+    gh release create "$TAG" "${FILES[@]}" --repo "$REPO_SLUG" \
+      --target "$HEAD_SHA" --title "termica $VERSION" --generate-notes
+    echo "Created release $TAG with the Linux $DEBARCH packages."
+    echo "To add the Windows zips, run the Release workflow on main with replace_assets checked."
+  fi
+fi
