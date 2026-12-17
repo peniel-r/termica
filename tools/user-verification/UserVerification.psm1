@@ -1,4 +1,4 @@
-# Shared helpers for the termica user verification kit:
+﻿# Shared helpers for the termica user verification kit:
 # reading features.json, writing the sandbox termica.lua, and the checklist.
 
 Set-StrictMode -Version 3
@@ -16,8 +16,8 @@ function Read-UvFeatures([string] $Path = (Join-Path $PSScriptRoot 'features.jso
             if ($null -eq (Get-UvProp $f $key)) { throw "$Path`: feature $(Get-UvProp $f 'id' '?') has no '$key'" }
         }
         if ($f.tier -notin 'core', 'optional') { throw "$($f.id): tier must be core or optional" }
-        if ($f.via -notin 'default', 'lua', 'config-panel') { throw "$($f.id): via must be default, lua or config-panel" }
-        if ($f.tier -eq 'optional' -and $f.via -eq 'default') { throw "$($f.id): an optional feature needs via lua or config-panel" }
+        if ($f.via -notin 'default', 'lua', 'config-panel', 'palette', 'cli') { throw "$($f.id): via must be default, lua, config-panel, palette or cli" }
+        if ($f.tier -eq 'optional' -and $f.via -eq 'default') { throw "$($f.id): an optional feature needs via lua, config-panel, palette or cli" }
     }
     return $manifest
 }
@@ -87,8 +87,13 @@ function New-UvLua($Manifest, [string] $Sandbox, [string] $HomeDir, [ValidateSet
 
 function Format-UvTier($f) {
     if ($f.tier -eq 'core') { return 'Core: on by default' }
-    $where = if ($f.via -eq 'config-panel') { 'config panel' } else { 'termica.lua' }
-    return "Additional: off by default, enabled in $where"
+    switch ($f.via) {
+        'config-panel' { return 'Additional: off by default, enabled in config panel' }
+        'lua'          { return 'Additional: off by default, enabled in termica.lua' }
+        'palette'      { return 'Additional: on demand from the command palette' }
+        'cli'          { return 'Additional: on demand from the command line' }
+        default        { return "Additional: off by default, enabled in $($f.via)" }
+    }
 }
 
 function Format-UvMd([string] $s) { $s.Replace('|', '\|') }
@@ -135,7 +140,7 @@ function New-UvChecklist {
     & $add '3. Work through each feature''s **Manual steps**: do what the step says, compare with **Expect**, tick the box. Write anything odd under **Notes**.'
     & $add '4. Tick **Accepted** for each feature and sign off at the end.'
     & $add ''
-    & $add '**Tier** says whether a feature is *Core* (on by default, nothing to configure) or *Additional* (off by default; it is turned on in `termica.lua` or the config panel, and the step says how). The sandbox profile `all` turns every additional feature on; profile `core` leaves them off so you test the defaults.'
+    & $add '**Tier** says whether a feature is *Core* (on by default, nothing to configure) or *Additional* (off by default, or invoked on demand from the command palette or CLI; the step says how). The sandbox profile `all` turns every additional `termica.lua` feature on; profile `core` leaves them off so you test the defaults.'
     & $add ''
 
     & $add '## Summary'
@@ -153,7 +158,13 @@ function New-UvChecklist {
                 $auto = if ($p + $x -eq 0) { "not run ($n)" } elseif ($x) { "❌ $p/$($p + $x)" } else { "✅ $p/$($p + $x)" }
             } else { $auto = "$n checks" }
         }
-        $how = switch ($f.via) { 'default' { 'nothing (default)' } 'lua' { 'termica.lua' } 'config-panel' { 'config panel' } }
+        $how = switch ($f.via) {
+            'default'      { 'nothing (default)' }
+            'lua'          { 'termica.lua' }
+            'config-panel' { 'config panel' }
+            'palette'      { 'command palette' }
+            'cli'          { 'CLI' }
+        }
         $tier = if ($f.tier -eq 'core') { 'Core' } else { 'Additional' }
         & $add "| $($f.id) | $(Format-UvMd $f.title) | $(Get-UvProp $f 'release' '') | $tier | $how | $auto | $(@($f.manual).Count) steps | [ ] |"
     }
@@ -197,13 +208,24 @@ function New-UvChecklist {
         & $add "| Tier | **$(Format-UvTier $f)** |"
         & $add "| Default | $(Format-UvMd ([string](Get-UvProp $f 'default' ''))) |"
         $enable = switch ($f.via) {
-            'default' { 'Nothing to do.' }
-            'lua' { 'termica.lua: ' + ((@(Get-UvProp $f 'lua' @()) | ForEach-Object { "``$_``" }) -join '<br>') }
+            'default'      { 'Nothing to do.' }
+            'lua'          { 'termica.lua: ' + ((@(Get-UvProp $f 'lua' @()) | ForEach-Object { "``$_``" }) -join '<br>') }
             'config-panel' { 'Config panel (kept in `ui_overrides.toml`).' }
+            'palette'      { 'Command palette (`Ctrl+Shift+P`).' }
+            'cli'          { 'Command line (`Start-Termica.ps1` or `..\bin\termica.exe`).' }
         }
         & $add "| How to enable | $(Format-UvMd $enable) |"
         if ($f.tier -eq 'optional') {
-            & $add "| In the sandbox | $(if (Get-UvProp $f 'sandbox' $false) { 'on with profile `all`, off with profile `core`' } else { 'off; add the lines above to try it' }) |"
+            $sbNote = if ($f.via -eq 'palette') {
+                'ready to try from the command palette'
+            } elseif ($f.via -eq 'cli') {
+                'ready to try via `Start-Termica.ps1` (or `..\bin\termica.exe`)'
+            } elseif (Get-UvProp $f 'sandbox' $false) {
+                'on with profile `all`, off with profile `core`'
+            } else {
+                'off; add the lines above to try it'
+            }
+            & $add "| In the sandbox | $sbNote |"
         }
         $req = @(Get-UvProp $f 'requires' @())
         if ($req.Count) { & $add "| Requires | $($req -join ', ') |" }

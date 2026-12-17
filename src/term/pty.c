@@ -40,6 +40,7 @@
 #endif
 
 #include <windows.h>
+#include <tlhelp32.h>
 
 /* 1 MiB of pending output. Absorbs fast bursts without stalling conhost
  * on every UI frame while still bounding memory if the UI thread pauses. */
@@ -1302,20 +1303,110 @@ bool pty_has_child_processes(Pty *pty)
     return info.ActiveProcesses > 1;
 }
 
+static bool process_creation_time(DWORD pid, ULONGLONG *out)
+{
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    FILETIME create_ft, exit_ft, kernel_ft, user_ft;
+    bool ok = false;
+
+    if (!h)
+        return false;
+    if (GetProcessTimes(h, &create_ft, &exit_ft, &kernel_ft, &user_ft)) {
+        ULARGE_INTEGER li;
+        li.LowPart = create_ft.dwLowDateTime;
+        li.HighPart = create_ft.dwHighDateTime;
+        *out = li.QuadPart;
+        ok = true;
+    }
+    CloseHandle(h);
+    return ok;
+}
+
+static DWORD find_parent_pid(HANDLE snap, DWORD pid)
+{
+    PROCESSENTRY32W entry;
+
+    entry.dwSize = sizeof entry;
+    if (!Process32FirstW(snap, &entry))
+        return 0;
+    do {
+        if (entry.th32ProcessID == pid)
+            return entry.th32ParentProcessID;
+    } while (Process32NextW(snap, &entry));
+    return 0;
+}
+
 bool pty_owns_process(Pty *pty, uint32_t pid)
 {
     HANDLE process;
+    HANDLE snap;
     BOOL in_job = FALSE;
+    DWORD shell_pid;
+    DWORD cur;
+    ULONGLONG child_start = 0;
+    bool have_child_start;
 
-    if (!pty || !pty->job || !pid)
+    if (!pty || !pid)
         return false;
-    process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!process)
+    if (pty->job) {
+        process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!process)
+            return false;
+        if (!IsProcessInJob(process, pty->job, &in_job))
+            in_job = FALSE;
+        CloseHandle(process);
+        if (in_job)
+            return true;
+    }
+
+    /* Packaged/MSIX shells (such as Microsoft Store pwsh) can launch unpackaged
+     * child processes that break out of the PTY job object. Fall back to
+     * walking the parent-PID chain to the live shell process, checking creation
+     * times so a recycled PID cannot match an unrelated ancestor. */
+    if (!pty->process || WaitForSingleObject(pty->process, 0) == WAIT_OBJECT_0)
         return false;
-    if (!IsProcessInJob(process, pty->job, &in_job))
-        in_job = FALSE;
-    CloseHandle(process);
-    return in_job != FALSE;
+    shell_pid = GetProcessId(pty->process);
+    if (!shell_pid)
+        return false;
+    if (pid == shell_pid)
+        return true;
+
+    snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+        return false;
+
+    have_child_start = process_creation_time(pid, &child_start);
+    cur = pid;
+    for (int depth = 0; depth < 64; depth++) {
+        DWORD parent = find_parent_pid(snap, cur);
+        ULONGLONG parent_start = 0;
+        if (!parent || parent == cur)
+            break;
+        if (have_child_start && process_creation_time(parent, &parent_start)) {
+            if (parent_start > child_start)
+                break;
+            child_start = parent_start;
+        }
+        if (parent == shell_pid) {
+            CloseHandle(snap);
+            return true;
+        }
+        if (pty->job) {
+            HANDLE ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, parent);
+            if (ph) {
+                BOOL p_in_job = FALSE;
+                if (IsProcessInJob(ph, pty->job, &p_in_job) && p_in_job) {
+                    CloseHandle(ph);
+                    CloseHandle(snap);
+                    return true;
+                }
+                CloseHandle(ph);
+            }
+        }
+        cur = parent;
+    }
+    CloseHandle(snap);
+    return false;
 }
 
 /* ------------------------------------------------------------------------- */

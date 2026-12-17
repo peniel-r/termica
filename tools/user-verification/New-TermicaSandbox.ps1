@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Creates an isolated termica sandbox for user verification.
 
@@ -9,10 +9,12 @@
 
       bin\              termica.exe and its DLLs
       shell\            the shell integration scripts
-      tools\            program-status-demo.ps1
+      locales\          termica.pot translation template (IP-302)
+      tools\            program-status-demo.ps1, approval-demo.ps1
       appdata\termica\  termica.lua generated from features.json
       home\             demo files the checklist uses (paths, hints, wide
-                        text, fake secrets, a demo project, a broken project)
+                        text, fake secrets, a demo project, a broken project,
+                        a demo plugin)
       Start-Termica.cmd / Start-Termica.ps1   launchers that set APPDATA
       features.json, sandbox.json
 
@@ -73,7 +75,7 @@ if (Test-Path $Path) {
 $Bin = Join-Path $Path 'bin'
 $Config = Join-Path $Path 'appdata\termica'
 $HomeDir = Join-Path $Path 'home'
-foreach ($d in $Bin, $Config, $HomeDir, (Join-Path $Path 'shell'), (Join-Path $Path 'tools')) {
+foreach ($d in $Bin, $Config, $HomeDir, (Join-Path $Path 'shell'), (Join-Path $Path 'locales'), (Join-Path $Path 'tools')) {
     $null = New-Item -ItemType Directory -Force $d
 }
 
@@ -88,7 +90,9 @@ Get-ChildItem (Split-Path $Exe) -File |
     Where-Object { $_.Extension -notin '.pdb', '.ps1' } |
     Copy-Item -Destination $Bin
 Copy-Item (Join-Path $Repo 'shell\*') (Join-Path $Path 'shell')
+Copy-Item (Join-Path $Repo 'locales\termica.pot') (Join-Path $Path 'locales')
 Copy-Item (Join-Path $Repo 'tools\program-status-demo.ps1') (Join-Path $Path 'tools')
+Copy-Item (Join-Path $Repo 'tools\approval-demo.ps1') (Join-Path $Path 'tools')
 Copy-Item $manifestPath $Path
 
 # ------------------------------------------------------------ the config --
@@ -107,10 +111,12 @@ start "" "%~dp0bin\termica.exe" %*
 "@
 Write-Text (Join-Path $Path 'Start-Termica.ps1') @'
 # Starts the sandbox termica with its own config folder. Arguments pass
-# through, for example: .\Start-Termica.ps1 --fresh, or mux start uvsandbox.
+# through, for example: .\Start-Termica.ps1 --fresh, mux start uvsandbox,
+# plugin list, update status, or ctl read-screen.
 $env:APPDATA = Join-Path $PSScriptRoot 'appdata'
 $exe = Join-Path $PSScriptRoot 'bin\termica.exe'
-if ($args.Count -and $args[0] -eq 'mux') { & $exe @args } else { Start-Process $exe -ArgumentList $args }
+$cli = @('mux', 'plugin', 'update', 'ctl', 'doctor', 'themes', '--selftest', '--version', '--help', '-h', '-v')
+if ($args.Count -and $args[0] -in $cli) { & $exe @args } else { Start-Process $exe -ArgumentList $args }
 '@
 
 # ------------------------------------------------------------ demo files --
@@ -175,6 +181,20 @@ Write-Text (Join-Path $HomeDir 'broken-project\.termica.toml') @'
 # Deliberately broken for IP-201: an unknown key is an error.
 version = 1
 colour = "red"
+'@
+Write-Text (Join-Path $HomeDir 'demo-plugin\plugin.toml') @'
+# Demo plugin for IP-303. Install with: ..\bin\termica.exe plugin install demo-plugin --grant all
+name = "hello"
+version = "1.0.0"
+description = "Demo plugin for user verification"
+
+[capabilities]
+notifications = true
+'@
+Write-Text (Join-Path $HomeDir 'demo-plugin\init.lua') @'
+termica.palette.register("Hi", function(w)
+    w:toast("info", "hi")
+end)
 '@
 
 # ----------------------------------------------------------- the marker --

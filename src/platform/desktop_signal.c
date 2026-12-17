@@ -811,6 +811,8 @@ static char *notification_text(const char *text, size_t length)
     return result;
 }
 
+int desktop_signal_shortcut_selftest(void) { return 0; }
+
 bool desktop_signal_init(void) { return true; }
 
 bool desktop_signal_notify(bool allowed, const char *title, size_t title_length,

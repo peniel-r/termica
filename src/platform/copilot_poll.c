@@ -5,6 +5,10 @@
  * Strict C23.
  */
 
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE /* kill under strict C23 */
+#endif
+
 #include "copilot_poll.h"
 
 #include "settings.h"

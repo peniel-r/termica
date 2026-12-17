@@ -1,16 +1,12 @@
 name: Release
 
-# Builds and self-tests the Windows release zips on every pull request to
-# main and every push to main or the integration branch. When a push to main
-# carries a version (build.zig.zon) that has no GitHub Release yet, the zips
-# are published as release v<version>. A release is one pull request from
-# feat/app-improvements to main that bumps .version in build.zig.zon.
+# Disabled for automatic runs: release builds are made on the self-managed
+# Orange Pi build host instead (see docs/building.md). The workflow can still
+# be started by hand from the Actions tab (workflow_dispatch); a manual run
+# on main whose version has no GitHub Release yet publishes the Windows zips
+# as release v<version>.
 
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main, feat/app-improvements]
   workflow_dispatch:
     inputs:
       replace_assets:

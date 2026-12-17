@@ -1,4 +1,8 @@
 /* termica - message catalog (IP-302). See i18n.h. */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE /* setenv/unsetenv under strict C23 */
+#endif
+
 #include "i18n.h"
 
 #include "settings.h"

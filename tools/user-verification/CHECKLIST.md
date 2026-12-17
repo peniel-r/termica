@@ -1,4 +1,4 @@
-# termica 0.5.0 — user verification checklist
+# termica 0.6.0 — user verification checklist
 
 Blank template. Run `pwsh -File tools\user-verification\Invoke-UserVerification.ps1` to get a copy with the automated boxes ticked from a real run (it lands in the sandbox's `results` folder).
 
@@ -9,7 +9,7 @@ Blank template. Run `pwsh -File tools\user-verification\Invoke-UserVerification.
 3. Work through each feature's **Manual steps**: do what the step says, compare with **Expect**, tick the box. Write anything odd under **Notes**.
 4. Tick **Accepted** for each feature and sign off at the end.
 
-**Tier** says whether a feature is *Core* (on by default, nothing to configure) or *Additional* (off by default; it is turned on in `termica.lua` or the config panel, and the step says how). The sandbox profile `all` turns every additional feature on; profile `core` leaves them off so you test the defaults.
+**Tier** says whether a feature is *Core* (on by default, nothing to configure) or *Additional* (off by default, or invoked on demand from the command palette or CLI; the step says how). The sandbox profile `all` turns every additional `termica.lua` feature on; profile `core` leaves them off so you test the defaults.
 
 ## Summary
 
@@ -26,6 +26,13 @@ Blank template. Run `pwsh -File tools\user-verification\Invoke-UserVerification.
 | IP-203 | Notification inbox | 0.5 | Core | nothing (default) | 8 checks | 5 steps | [ ] |
 | IP-204 | Layout autosave and attach on launch | 0.5 | Additional | termica.lua | 9 checks | 6 steps | [ ] |
 | IP-205 | Recording and export | 0.5 | Core | nothing (default) | 9 checks | 5 steps | [ ] |
+| IP-301 | Accessibility: screen readers, high contrast, reduced motion | 0.6 | Core | nothing (default) | 7 checks | 6 steps | [ ] |
+| IP-302 | Localization | 0.6 | Core | nothing (default) | 7 checks | 5 steps | [ ] |
+| IP-303 | Plugin manager and capabilities | 0.6 | Additional | CLI | 10 checks | 5 steps | [ ] |
+| IP-304 | SSH host manager and remote mux | 0.6 | Additional | command palette | 9 checks | 5 steps | [ ] |
+| IP-305 | Signed updates and rollback | 0.6 | Additional | CLI | 6 checks | 4 steps | [ ] |
+| IP-306 | Agent approval queue and run ledger | 0.5.3 | Core | nothing (default) | 14 checks | 4 steps | [ ] |
+| IP-307 | Policy dashboard and secure input | 0.6 | Additional | command palette | 7 checks | 5 steps | [ ] |
 
 ## Automated part
 
@@ -541,6 +548,311 @@ Ctrl+Shift+Alt+R records the pane as an asciinema v2 cast with a REC badge; Ctrl
 ### Result
 
 - [ ] **IP-205 accepted**
+- Notes:
+
+## IP-301 — Accessibility: screen readers, high contrast, reduced motion
+
+Screen readers (NVDA, Narrator) read the active pane through UI Automation and hear new output, toasts and the focused palette row; high contrast and reduced motion follow Windows or are toggled from the palette.
+
+| Field | Value |
+| --- | --- |
+| Tier | **Core: on by default** |
+| Default | on (auto) |
+| How to enable | Nothing to do. |
+| Docs | [docs/accessibility.md](../../docs/accessibility.md) |
+
+**Options**
+
+| Option | Tier | Default | How to enable | In the sandbox | Note |
+| --- | --- | --- | --- | --- | --- |
+| Force high contrast or reduced motion | Additional | auto | `config.window.high_contrast = true`<br>`config.window.reduced_motion = true` | off | "auto" follows Windows; the palette commands "Turn high contrast on or off" and "Turn reduced motion on or off" remember the choice. |
+
+### Automated checks (7, verifier section `IP-301`)
+
+- [ ] the window is a UI Automation document with a text pattern
+- [ ] a screen reader reads the visible text, and new output is announced once
+- [ ] the caret is a degenerate selection on the prompt line
+- [ ] moving a range by words and lines works
+- [ ] the palette selection is announced as focus
+- [ ] reduced motion toggles, is saved, and stops the cursor animation
+- [ ] high contrast toggles to an opaque high-contrast scheme and back
+
+### Manual steps
+
+- [ ] **1.** Start Narrator (Ctrl+Win+Enter), focus termica, run `Write-Output hello`.
+  - *Expect:* Narrator reads "hello" and the new prompt once, not the whole screen.
+- [ ] **2.** With Narrator on, open the palette (Ctrl+Shift+P) and arrow through the results.
+  - *Expect:* Each row is read with its position, e.g. "Next theme (1/3)".
+- [ ] **3.** Run the palette command "Turn high contrast on or off".
+  - *Expect:* The window turns opaque white-on-black with a yellow cursor; running it again restores your theme. The choice survives a restart.
+- [ ] **4.** Turn on a Windows contrast theme (Settings > Accessibility > Contrast themes).
+  - *Expect:* termica switches to the theme's colours at once; turning it off restores your theme.
+- [ ] **5.** Run "Turn reduced motion on or off" with cursor effects on (for example `config.cursor.vfx_mode = "railgun"` in `termica.lua`).
+  - *Expect:* The cursor stops gliding, emitting effects and blinking; the status marquee stops scrolling.
+- [ ] **6.** Fill in the NVDA/Narrator table in `docs/accessibility.md`.
+  - *Expect:* Each row passes, with the reader versions recorded.
+
+### Result
+
+- [ ] **IP-301 accepted**
+- Notes:
+
+## IP-302 — Localization
+
+Menus, dialogs, toasts, the palette, the tab menu and the approval card follow the Windows display language; English and Spanish are built in, and a user .po file adds or overrides translations.
+
+| Field | Value |
+| --- | --- |
+| Tier | **Core: on by default** |
+| Default | on (auto) |
+| How to enable | Nothing to do. |
+| Docs | [docs/localization.md](../../docs/localization.md) |
+
+**Options**
+
+| Option | Tier | Default | How to enable | In the sandbox | Note |
+| --- | --- | --- | --- | --- | --- |
+| Choose the language | Additional | auto | `config.window.language = "es"` | off | "auto" follows the Windows display language; "en" keeps English. |
+
+### Automated checks (7, verifier section `IP-302`)
+
+- [ ] the main test window runs in English (TERMICA_LANGUAGE=en)
+- [ ] config.window.language = "es" selects the Spanish catalog
+- [ ] a toast is shown in Spanish
+- [ ] a user locales/es.po overrides a built-in entry
+- [ ] a user entry whose conversions differ is dropped (built-in text used)
+- [ ] palette action labels are translated
+- [ ] Lua sees termica.language() and termica.tr()
+
+### Manual steps
+
+- [ ] **1.** Uncomment `config.window.language = "es"` in `appdata\termica\termica.lua` and save.
+  - *Expect:* Toasts and the palette switch to Spanish without a restart (e.g. Ctrl+Shift+H shows "Barra de pestañas oculta").
+- [ ] **2.** Open the command palette (Ctrl+Shift+P) and type `pestaña`.
+  - *Expect:* Action labels are in Spanish and the matching ones are listed.
+- [ ] **3.** Close a tab running a long command (e.g. `ping -t localhost`).
+  - *Expect:* The confirmation is in Spanish with the buttons Cancelar / Cerrar pestaña.
+- [ ] **4.** Copy `..\locales\termica.pot` to `..\appdata\termica\locales\es.po`, translate one `msgstr`, and restart.
+  - *Expect:* Your text replaces the built-in Spanish one for that message.
+- [ ] **5.** Comment out `config.window.language = "es"` (or set it to `"auto"`) and save.
+  - *Expect:* termica follows the Windows display language (English on an English Windows).
+
+### Result
+
+- [ ] **IP-302 accepted**
+- Notes:
+
+## IP-303 — Plugin manager and capabilities
+
+termica plugin install/list/grant/revoke/enable/disable/uninstall/rollback: plugins declare capabilities in plugin.toml, install only with --grant, are pinned by SHA-256 in plugins.lock and run in a Lua sandbox that refuses anything not granted.
+
+| Field | Value |
+| --- | --- |
+| Tier | **Additional: on demand from the command line** |
+| Default | off (no plugins installed) |
+| How to enable | Command line (`Start-Termica.ps1` or `..\bin\termica.exe`). |
+| In the sandbox | ready to try via `Start-Termica.ps1` (or `..\bin\termica.exe`) |
+| Docs | [docs/plugins.md](../../docs/plugins.md) |
+
+### Automated checks (10, verifier section `IP-303`)
+
+- [ ] install without --grant lists the capabilities and installs nothing
+- [ ] install --grant all copies the plugin and records its hash and grants
+- [ ] a granted plugin loads; one missing a grant is blocked
+- [ ] plugin palette entries are labelled with the plugin; blocked ones never ran
+- [ ] a plugin reads what it was granted and is refused what it was not
+- [ ] secure input (IP-307) pauses a plugin's terminal reads
+- [ ] editing an installed plugin blocks it on the next reload
+- [ ] reinstalling reviews the files again and the running window picks it up
+- [ ] uninstall removes it; rollback restores the previous copy
+- [ ] termica plugin list --json reports state, asks and grants
+
+### Manual steps
+
+- [ ] **1.** In a sandbox tab (which starts in `home\`, where `demo-plugin\` is ready), run `..\bin\termica.exe plugin install demo-plugin`.
+  - *Expect:* It lists `notifications` as requested and installs nothing, telling you to pass `--grant`.
+- [ ] **2.** Run `..\bin\termica.exe plugin install demo-plugin --grant all`, then open the command palette (Ctrl+Shift+P) and run "hello: Hi".
+  - *Expect:* The open window picks the plugin up without a restart; the entry is labelled with the plugin name and shows the toast.
+- [ ] **3.** Add `termica.spawn_async({"cmd"}, function() end)` to the installed copy at `..\appdata\termica\plugins\hello\init.lua`, then run `..\bin\termica.exe plugin list`.
+  - *Expect:* `hello` is blocked because its files changed; the window shows that a plugin did not load. Reinstalling from `demo-plugin` makes it run again.
+- [ ] **4.** Put the `spawn_async` line in `demo-plugin\init.lua`, reinstall with `--grant all`, and run "hello: Hi".
+  - *Expect:* Loading fails with an error naming the `process` capability (`..\bin\termica.exe plugin list` shows it); nothing is run.
+- [ ] **5.** Run `..\bin\termica.exe plugin uninstall hello`, then `..\bin\termica.exe plugin rollback hello`.
+  - *Expect:* The palette entry disappears, then comes back with the earlier copy.
+
+### Result
+
+- [ ] **IP-303 accepted**
+- Notes:
+
+## IP-304 — SSH host manager and remote mux
+
+Browse SSH hosts lists ~/.ssh/config hosts (Enter: SSH tab, Ctrl+Enter: attach their default mux session); termica mux attach --ssh HOST SESSION and mux ls --ssh HOST reach mux sessions on another machine through your OpenSSH client.
+
+| Field | Value |
+| --- | --- |
+| Tier | **Additional: on demand from the command palette** |
+| Default | on demand |
+| How to enable | Command palette (`Ctrl+Shift+P`). |
+| In the sandbox | ready to try from the command palette |
+| Docs | [docs/multiplexer.md](../../docs/multiplexer.md) |
+
+### Automated checks (9, verifier section `IP-304`)
+
+- [ ] ssh_hosts lists the concrete hosts of the SSH config with their details
+- [ ] Enter opens a tab running ssh to that host
+- [ ] Ctrl+Enter starts a window attached to the host's mux session
+- [ ] mux ls --ssh lists the sessions on the far side
+- [ ] attach --ssh to a missing session explains and opens nothing
+- [ ] attach --ssh with an option-like host is refused
+- [ ] mux attach --ssh attaches the window through the relay
+- [ ] typing reaches the remote session and its output comes back
+- [ ] closing the window ends the relay; the session keeps running
+
+### Manual steps
+
+- [ ] **1.** With hosts in `~/.ssh/config`, open the command palette (Ctrl+Shift+P) and run "Browse SSH hosts".
+  - *Expect:* Each concrete host is listed with `user@address:port`; wildcard patterns are not.
+- [ ] **2.** Press Enter on a host you can reach.
+  - *Expect:* A new tab runs `ssh` to that host.
+- [ ] **3.** On a machine you reach with an SSH key and that has termica: run `termica mux start work` there (for example in that SSH tab), then locally run `..\bin\termica.exe mux ls --ssh HOST`.
+  - *Expect:* The remote `work` session is listed.
+- [ ] **4.** Run `..\Start-Termica.ps1 mux attach --ssh HOST work`, type a command, then close the window and attach again.
+  - *Expect:* A window shows the remote session and runs what you type; after closing, the session keeps running and the second attach shows the same shells.
+- [ ] **5.** Run `..\bin\termica.exe mux attach --ssh HOST nosuchsession`.
+  - *Expect:* No window opens; the message says there is no such mux session there.
+
+### Result
+
+- [ ] **IP-304 accepted**
+- Notes:
+
+## IP-305 — Signed updates and rollback
+
+termica update check/apply/rollback/status: on request only, verifies the signed SHA256SUMS and the zip's hash, swaps the new version in while termica runs and keeps the previous one for rollback.
+
+| Field | Value |
+| --- | --- |
+| Tier | **Additional: on demand from the command line** |
+| Default | off (manual CLI only) |
+| How to enable | Command line (`Start-Termica.ps1` or `..\bin\termica.exe`). |
+| In the sandbox | ready to try via `Start-Termica.ps1` (or `..\bin\termica.exe`) |
+| Docs | [docs/updating.md](../../docs/updating.md) |
+
+### Automated checks (6, verifier section `IP-305`)
+
+- [ ] without a signing key (this build has none) nothing is installed
+- [ ] check finds the newer signed release
+- [ ] a SHA256SUMS signed by another key is refused
+- [ ] apply installs it while this termica runs, keeping the old version
+- [ ] a download that does not match its signed hash fails and changes nothing
+- [ ] after the failed update, rollback reinstalls the previous release
+
+### Manual steps
+
+- [ ] **1.** Run `..\bin\termica.exe update status` in a sandbox tab (or `Start-Termica.ps1 update status`).
+  - *Expect:* Shows the installed version and architecture, the previous version (or none) and whether this build has a signing key.
+- [ ] **2.** Run `..\bin\termica.exe update check` on a build without a signing key.
+  - *Expect:* It refuses and says to install the release zip with `install.ps1`; nothing is downloaded or changed.
+- [ ] **3.** Once releases are signed: `..\bin\termica.exe update check`, then `..\bin\termica.exe update apply` with a termica window open.
+  - *Expect:* `check` names the newer version; `apply` verifies, installs and says the old version is kept; the open window keeps working; a new window runs the new version.
+- [ ] **4.** Run `..\bin\termica.exe update rollback`, then `..\bin\termica.exe update status`.
+  - *Expect:* The previous version is installed again; `status` lists the newer one as previous. Running `rollback` again returns to it.
+
+### Result
+
+- [ ] **IP-305 accepted**
+- Notes:
+
+## IP-306 — Agent approval queue and run ledger
+
+Agents asking termica to run a command wait on an approval card (A approve, S session, D deny, G go to pane) with a 500 ms arming delay; Ctrl+Shift+J opens the queue, and agent-ledger.jsonl records every request and decision.
+
+| Field | Value |
+| --- | --- |
+| Tier | **Core: on by default** |
+| Default | on (terminal.agent_approval = "ask", terminal.agent_ledger = true) |
+| How to enable | Nothing to do. |
+| Docs | [docs/agent-integrations.md](../../docs/agent-integrations.md) |
+
+**Options**
+
+| Option | Tier | Default | How to enable | In the sandbox | Note |
+| --- | --- | --- | --- | --- | --- |
+| Control pipe for scripts and agents (IPC) | Additional | off | `config.terminal.ipc = true` | on (profile all) | Needed by `termica ctl` (used by `approval-demo.ps1` and IP-307's `read-screen` check) and MCP clients. |
+| Turn off agent approvals | Additional | ask | `config.terminal.agent_approval = "off"` | off | Restores the 0.5 behaviour; requests are still recorded in the ledger. |
+
+### Automated checks (14, verifier section `IP-306`)
+
+- [ ] with agent_approval = "off", send_text runs as in 0.5 and is still recorded
+- [ ] by default approvals are on: send_text with submit returns pending and types nothing
+- [ ] an approve key pressed within 500 ms of the card appearing does nothing
+- [ ] once armed, A approves and the text is typed
+- [ ] D denies: nothing is sent
+- [ ] a request from outside termica says so, and cannot be cancelled from outside
+- [ ] a pending request expires after the timeout and counts as denied
+- [ ] no timer runs while nothing is pending
+- [ ] the card shows a bidi override and a control character as <U+202E> and ^X
+- [ ] the origin is the pane whose process asked, even when it claims another tab
+- [ ] an approved command reports its exit code and duration to the ledger
+- [ ] a pending request in a background tab: amber dot, and Ctrl+Shift+A reaches it
+- [ ] Ctrl+Shift+J opens the queue
+- [ ] the ledger survives a restart
+
+### Manual steps
+
+- [ ] **1.** In a sandbox tab run `pwsh -NoProfile -File ..\tools\approval-demo.ps1 -Exe ..\bin\termica.exe`.
+  - *Expect:* Step 1 (low risk) shows a card; pressing `A` within 500 ms does nothing, then `A` approves. Step 2 approved with `S` auto-approves the repeat without a card. Step 3 (high risk) denied with `D`. Step 4 (`send-text --submit`) denied with `D` types nothing. Step 5 shows an amber dot.
+- [ ] **2.** Open a second tab, start the demo in tab 1 and switch to tab 2 before a card appears. Press Ctrl+Shift+A, then Ctrl+Shift+J.
+  - *Expect:* Tab 1 shows an amber dot; Ctrl+Shift+A routes to it; Ctrl+Shift+J opens the approval queue.
+- [ ] **3.** Open the command palette (Ctrl+Shift+P) and run "Search the agent run ledger". Filter with `risk:high` and `state:denied`.
+  - *Expect:* Every request from the demo is listed with its agent, risk, state and command; filtering narrows the list.
+- [ ] **4.** Run "Export the agent run ledger" from the palette and save as CSV or JSONL.
+  - *Expect:* The exported file contains the ledger entries with any secrets masked.
+
+### Result
+
+- [ ] **IP-306 accepted**
+- Notes:
+
+## IP-307 — Policy dashboard and secure input
+
+policy_dashboard lists clipboard, notification, OSC 52, agent approval, IPC, recording, project-trust and plugin policies; toggle_secure_input keeps keystrokes out of recordings and stops Lua key bindings, plugins and IPC from reading the terminal while you type a secret.
+
+| Field | Value |
+| --- | --- |
+| Tier | **Additional: on demand from the command palette** |
+| Default | on demand |
+| How to enable | Command palette (`Ctrl+Shift+P`). |
+| In the sandbox | ready to try from the command palette |
+| Docs | [docs/security.md](../../docs/security.md) |
+
+### Automated checks (7, verifier section `IP-307`)
+
+- [ ] policy_dashboard lists every policy with its current value
+- [ ] Enter on a setting row says where to change it
+- [ ] toggle_secure_input turns it on, shows a badge and a toast
+- [ ] while it is on, IPC cannot read the screen
+- [ ] while it is on, Lua key bindings do not run
+- [ ] a recording started now leaves keystrokes out
+- [ ] the dashboard row turns it off again; everything comes back
+
+### Manual steps
+
+- [ ] **1.** Open the command palette (Ctrl+Shift+P) and run "Show security and privacy settings".
+  - *Expect:* One list shows secure input, OSC 52, copy on select, notifications, agent approval, IPC, recording, project folders and plugins with their current values; typing filters it.
+- [ ] **2.** Select the OSC 52 row and press Enter.
+  - *Expect:* A toast names `terminal.osc52` in `termica.lua` as the place to change it.
+- [ ] **3.** Run "Turn secure input on or off" and type something.
+  - *Expect:* An amber "Secure input" badge appears on the active pane and a toast explains what is paused; the program still receives your typing.
+- [ ] **4.** With secure input on, run `..\bin\termica.exe ctl read-screen` (with `terminal.ipc = true`, on in profile `all`) from another terminal, or press a Lua key binding.
+  - *Expect:* `read-screen` fails saying secure input is on; a Lua binding does not run and a toast says it is paused.
+- [ ] **5.** Turn secure input off from the dashboard's first row.
+  - *Expect:* The badge disappears; `read-screen` and Lua bindings work again.
+
+### Result
+
+- [ ] **IP-307 accepted**
 - Notes:
 
 ## Sign-off

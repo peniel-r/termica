@@ -27,7 +27,7 @@ zig build -Doptimize=Debug
 zig build -Dtarget=aarch64-windows-gnu
 ```
 
-The default is **ReleaseFast**. The version comes from `.version` in `build.zig.zon` (currently **0.3.3**): normal builds are `0.3.3-dev`, and `-Drelease=true` produces `0.3.3`. Optimization choices are `Debug`, `ReleaseSafe`, `ReleaseFast`, and `ReleaseSmall`. The wrapper equivalents are `-Optimize Debug`, `-Target aarch64-windows-gnu`, and `-Sanitize $true`.
+The default is **ReleaseFast**. The version comes from `.version` in `build.zig.zon` (currently **0.6.0**): normal builds are `0.6.0-dev`, and `-Drelease=true` produces `0.6.0`. Optimization choices are `Debug`, `ReleaseSafe`, `ReleaseFast`, and `ReleaseSmall`. The wrapper equivalents are `-Optimize Debug`, `-Target aarch64-windows-gnu`, and `-Sanitize $true`.
 
 `build.ps1 -BuildDir <directory>` (also `-Prefix`) selects a development install prefix; pass the same `-BuildDir` to `run.ps1`. Native `run.ps1` builds first and accepts `-Optimize`, `-Sanitize`, and `-ZigPath`; `-NoBuild` skips compilation. `build.ps1 -Release` delegates to release packaging with the same compiler selection; its temporary package layout is independent of `-BuildDir`.
 
@@ -82,11 +82,11 @@ pwsh -File ./build.ps1 -Release
 
 Runs `zig build -Drelease=true --prefix <stage>`, checks staged `bin/VERSION` and `bin/ARCH`, flattens the executable and runtime dependencies beside starter configs, `examples/` (including `examples/modules/folder_tree.lua`), `integrations/`, installed licenses (including `licenses/clay.txt`), and installer, runs the full `--selftest` from that layout, and writes `dist\termica-<version>-windows-<arch>.zip` with its `.sha256`. The self test must prove the bundled ConPTY loaded. `scripts/package.ps1` accepts `-OutputDir`, optional `-Target x86_64-windows-gnu` or `-Target aarch64-windows-gnu`, and explicit `-SkipSelfTest` for hosts unable to execute the target. Cross-compilation does not silently skip validation.
 
-### Published releases (GitHub Actions)
+### Published releases
 
-[`.github/workflows/release.yml`](../.github/workflows/release.yml) runs `scripts/package.ps1` for x64 (`windows-latest`) and arm64 (`windows-11-arm`), each with the full staged self test, on every pull request to `main` and every push to `main` or `feat/app-improvements`. The zips are kept as workflow artifacts.
+Release builds are made on the project's Orange Pi build host (see [Packaging a Linux release](#packaging-a-linux-release)), not by GitHub Actions. Pushes and pull requests no longer start [`.github/workflows/release.yml`](../.github/workflows/release.yml).
 
-To publish a release, bump `.version` in `build.zig.zon` in the release pull request from `feat/app-improvements` to `main`. When it merges, the workflow creates the GitHub Release `v<version>` with both zips and their `.sha256` files and generated notes. A push to `main` whose version is already released publishes nothing. To rebuild the assets of an existing release, run the workflow manually on `main` with **replace_assets** checked.
+The workflow can still be run by hand from the Actions tab. It runs `scripts/package.ps1` for x64 (`windows-latest`) and arm64 (`windows-11-arm`), each with the full staged self test, and keeps the zips as workflow artifacts. Run on `main` with a `.version` in `build.zig.zon` that has no GitHub Release yet, it creates release `v<version>` with both zips, their `.sha256` files and generated notes. Check **replace_assets** to rebuild the assets of an existing release.
 
 ## Linux, macOS, and WSLg
 
@@ -100,6 +100,21 @@ zig build
 open zig-out/Termica.app                                  # macOS
 zig build --prefix /path/to/stage
 ```
+
+### Packaging a Linux release
+
+On Debian or Ubuntu (x86_64 or aarch64), install the build prerequisites plus `dpkg-dev` and `fakeroot`, build a release into a staging prefix, then package it:
+
+```sh
+sudo apt install build-essential pkg-config curl xz-utils libfontconfig-dev libglib2.0-dev dpkg-dev fakeroot
+zig build -Drelease=true --prefix "$PWD/stage"
+xvfb-run -a ./stage/bin/termica --selftest                 # optional; needs xvfb
+scripts/package-linux.sh . stage dist
+```
+
+This writes `dist/termica-<version>-linux-<arch>.deb` and `.tar.gz`, each with a `.sha256`; `<arch>` is `arm64` or `amd64`. The binary is stripped in both. The tarball is the staged prefix plus `termica.png`. The `.deb` installs the prefix as `/opt/termica`, links `/usr/bin/termica`, and adds a desktop entry and hicolor icons. Its `Depends` come from `dpkg-shlibdeps` (libc, Fontconfig, GLib). The X11, Wayland, xkbcommon, libdecor and GL libraries that SDL opens at runtime are listed under `Recommends`. Install it with `sudo apt install ./termica-<version>-linux-<arch>.deb`.
+
+`scripts/package-linux.sh --publish . stage dist` also uploads the four files to GitHub release `v<version>` with `gh` (logged in with `gh auth login`), creating the release if it does not exist yet. It refuses unless the stage is a `-Drelease=true` build of `build.zig.zon`'s version made from `HEAD`, and `HEAD` is a clean checkout of `origin/main`. It never uploads `SHA256SUMS`, which the Windows release workflow signs for `termica update`. The whole release flow is described in [AGENTS.md](../AGENTS.md#releasing).
 
 The macOS app bundle retains its embedded fonts and application identity. `--prefix` changes the installation root; metadata `VERSION` and `ARCH`, README, LICENSE and notices are installed in `bin`, with upstream licenses at the prefix root. SDK/platform search paths can be supplied with `-Dmacos-sdk=...`, `-Dsystem-include-path=...`, `-Dsystem-library-path=...`, and `-Dsystem-framework-path=...`.
 
@@ -151,13 +166,14 @@ python tools/generate-reference.py --check
 
 ### Code duplication review
 
-Run the duplication check before opening or updating a pull request. It uses Git and Python 3.8+ with no third-party packages; neither is needed for a normal build.
+Run the duplication check before merging a feature branch or opening a pull request; there is no CI job for it. The rules for avoiding duplication in the first place are in [AGENTS.md](../AGENTS.md#avoiding-duplication). The checker uses Git and Python 3.8+ with no third-party packages; neither is needed for a normal build.
 
 ```sh
-python tools/check-duplication.py --base origin/main  # compare with the PR target's merge base
-python tools/check-duplication.py                     # review all candidates in the project
+python tools/check-duplication.py --base feat/app-improvements  # a feature branch, against the integration branch
+python tools/check-duplication.py --base origin/main            # the integration branch, against main
+python tools/check-duplication.py                               # review all candidates in the project
 ```
 
-Use the actual target ref for a PR against another branch. The checker scans tracked and non-ignored new source files across the project, including tests, tools, examples, and integrations. It looks for identical blocks of at least eight lines and 130 non-whitespace characters after trimming line edges and ignoring blank and common standalone comment lines. It doesn't detect renamed or structurally similar code. With `--base`, it reports blocks only when they have more copies than at the merge base.
+Use the ref the branch will merge into. The checker scans tracked and non-ignored new source files across the project, including tests, tools, examples, and integrations. It looks for identical blocks of at least eight lines and 130 non-whitespace characters after trimming line edges and ignoring blank and common standalone comment lines. It doesn't detect renamed or structurally similar code. With `--base`, it reports blocks only when they have more copies than at the merge base.
 
-GitHub Actions posts the same report on each pull request. Findings are advisory: review each new candidate and share an implementation when the copies must stay in sync. Leave intentional repetition separate when combining it would obscure behavior, and note the reason in review. Tool errors fail the check.
+Review each new candidate. Share an implementation when the copies must stay in sync. Leave intentional repetition separate when combining it would obscure behavior, and note the reason in the commit message. Tool errors fail the check.

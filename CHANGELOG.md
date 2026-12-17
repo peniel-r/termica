@@ -1,10 +1,11 @@
 # Changelog
 
-Release packages for Windows 11 (x64 and arm64) are attached to each
+Release packages for Windows 11 (x64 and arm64) and Linux arm64 (.deb and
+.tar.gz) are attached to each
 [GitHub release](https://github.com/peniel-r/termica/releases). The version
 comes from `.version` in `build.zig.zon`.
 
-## Unreleased
+## 0.6.0 — 2026-12-16
 
 ### Added
 
@@ -77,11 +78,26 @@ comes from `.version` in `build.zig.zon`.
   `docs/localization.md`.
 - In Lua, `termica.language()` returns the language and `termica.tr(text)`
   translates a chrome string. `automation_state` reports `language`.
+- `scripts/package-linux.sh` turns a staged Linux release build into a
+  `.deb` and a portable `.tar.gz` (arm64 or amd64), each with a `.sha256`.
+  With `--publish` it uploads them to the GitHub release. See
+  `docs/building.md`.
+- Releases now include Linux arm64 packages (`.deb` and `.tar.gz`).
 
 ### Changed
 
 - Configuration errors, command-line output and IPC replies stay in
   English, as they name config keys and are read by scripts.
+- Releases are built on the project's Linux build host. GitHub Actions no
+  longer builds on push or pull request; the Windows zips come from a
+  Release workflow run started by hand. `AGENTS.md` describes the flow.
+
+### Fixed
+
+- The Linux build compiles and links again: four sources now request the
+  POSIX declarations they use under strict C23, the POSIX hyperlink self
+  test no longer defines `hyperlink_line_at` twice, and the notification
+  shortcut self test has a stub on Linux and macOS.
 
 ## 0.5.3 — 2026-12-15
 
