@@ -79,12 +79,17 @@ comes from `.version` in `build.zig.zon`.
   translates a chrome string. `automation_state` reports `language`.
 - `scripts/package-linux.sh` turns a staged Linux release build into a
   `.deb` and a portable `.tar.gz` (arm64 or amd64), each with a `.sha256`.
-  See `docs/building.md`.
+  With `--publish` it uploads them to the GitHub release. See
+  `docs/building.md`.
+- Releases now include Linux arm64 packages (`.deb` and `.tar.gz`).
 
 ### Changed
 
 - Configuration errors, command-line output and IPC replies stay in
   English, as they name config keys and are read by scripts.
+- Releases are built on the project's Linux build host. GitHub Actions no
+  longer builds on push or pull request; the Windows zips come from a
+  Release workflow run started by hand. `AGENTS.md` describes the flow.
 
 ### Fixed
 
