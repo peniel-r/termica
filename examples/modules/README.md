@@ -15,6 +15,7 @@ $XDG_CONFIG_HOME/termica/     (Linux/macOS; defaults to ~/.config/termica/)
     ├── overlay.lua
     ├── hud_clock.lua
     ├── focus_glow.lua
+    ├── screensaver.lua
     ├── cheatsheet.lua
     ├── key_tools.lua
     ├── pomodoro.lua
@@ -45,6 +46,13 @@ require("modules.hud_clock").setup({
 require("modules.focus_glow").setup({
   color = "#7aa2f7",
   alpha = 0.55,
+})
+
+-- A Matrix-style screensaver after five minutes of inactivity.
+require("modules.screensaver").setup({
+  timeout_seconds = 300,
+  interval_ms = 60,
+  char_set = "01アイウエオカキクケコ",
 })
 
 -- F1 opens a shortcut panel.
@@ -101,6 +109,7 @@ return config
 | `overlay.lua` | Composing several `render-overlay` callbacks behind termica's single hook, `require()` module splitting, and per-layer error isolation with `pcall`. |
 | `hud_clock.lua` | Retained overlay drawing, `rounded_rect`, `text`, alpha colours, and animation via `ctx:request_redraw()` on a one-second tick. |
 | `focus_glow.lua` | `ctx.focused`, animated alpha, `stroke_rect`, optional translucent dimming, and redraw requests that stop when the window is focused. |
+| `screensaver.lua` | Configurable timeout and Matrix rain using `ctx.idle_ms`, `ctx.grid_idle_ms`, `ctx.input_idle_ms`, grid geometry, and timed retained redraws. |
 | `cheatsheet.lua` | Persistent Lua state across frames, a `config.keys` callback, `window:request_redraw()`, and a centred multi-colour panel. |
 | `key_tools.lua` | Pane/Window proxies: `get_cwd`, `get_title`, `get_dimensions`, `is_command_running`, `toast`, and `send_text`. |
 | `pomodoro.lua` | A stateful countdown, timed redraws, progress-bar drawing, key-bound start/pause/resume, and `termica.toast` notifications. |

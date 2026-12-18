@@ -127,6 +127,7 @@ struct Term {
     uint16_t rows;
     uint32_t cell_width;
     uint32_t cell_height;
+    uint64_t grid_change_ms; /* last bytes fed to the VT grid */
 
     /* The program set a new window title (OSC 0 or OSC 2). The app picks
      * this up and applies it to the window. */

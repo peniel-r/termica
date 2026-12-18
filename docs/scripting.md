@@ -102,6 +102,12 @@ budget as key-binding callbacks.
 |---|---|---|
 | `render-background` | `function(ctx)` | Drawn after panel/backdrop, before title bar and terminal content |
 | `render-overlay` | `function(ctx)` | Drawn after status bars, before search overlay and toasts |
+
+`ctx.idle_ms`, `ctx.input_idle_ms`, and `ctx.grid_idle_ms` expose elapsed
+milliseconds since the latest keyboard/mouse input, latest active-grid VT
+output, and their combined inactivity respectively. The example
+`modules/screensaver.lua` uses these fields for a configurable timeout.
+
 | `format-tab-title` | `function(tab)` | Receives `{ tab_index, tab_id, is_active, title, cwd, command_running, attention, user_vars }`; return a string (cached until tab/title/cwd/user-var/attention state changes) |
 | `user-var-changed` | `function(window, pane, name, value)` | Fired when OSC 1337 `SetUserVar` or `termica ctl set-var` updates or clears a tab user variable |
 | `program-status-changed` | `function(window, pane, records)` | Fired at most once per pane per output batch when a program's OSC 7501 status records change. `records` is an array sorted by `id` of `{ id, app, title, message, state, kind, progress, updated_ms }`: `state` is `idle`, `working`, `done`, `blocked` or `error`; `kind` (`permission`, `question`, `auth`) and `progress` (0–100) are `nil` when absent; `app` is inherited from the nearest ancestor id. Text is already stripped of control, bidi and zero-width characters. The tables are copies. |

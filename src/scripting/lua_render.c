@@ -71,6 +71,9 @@ typedef struct LuaDrawContext {
     int          cell_width;
     int          cell_height;
     uint64_t     time_ms;
+    uint64_t     idle_ms;
+    uint64_t     grid_idle_ms;
+    uint64_t     input_idle_ms;
     bool         focused;
     bool         zen_mode;
     int          active_tab;
@@ -407,6 +410,9 @@ static int l_ctx_index(lua_State *L)
     if (strcmp(key, "cell_width") == 0)  { lua_pushinteger(L, ctx->cell_width); return 1; }
     if (strcmp(key, "cell_height") == 0) { lua_pushinteger(L, ctx->cell_height); return 1; }
     if (strcmp(key, "time_ms") == 0)     { lua_pushinteger(L, (lua_Integer)ctx->time_ms); return 1; }
+    if (strcmp(key, "idle_ms") == 0)     { lua_pushinteger(L, (lua_Integer)ctx->idle_ms); return 1; }
+    if (strcmp(key, "grid_idle_ms") == 0) { lua_pushinteger(L, (lua_Integer)ctx->grid_idle_ms); return 1; }
+    if (strcmp(key, "input_idle_ms") == 0) { lua_pushinteger(L, (lua_Integer)ctx->input_idle_ms); return 1; }
     if (strcmp(key, "focused") == 0)     { lua_pushboolean(L, ctx->focused); return 1; }
     if (strcmp(key, "zen_mode") == 0)    { lua_pushboolean(L, ctx->zen_mode); return 1; }
     if (strcmp(key, "active_tab") == 0)  { lua_pushinteger(L, ctx->active_tab); return 1; }
@@ -555,8 +561,27 @@ static void push_render_ctx_cb(lua_State *L, void *userdata)
         args->focused, app_tab_index(app) + 1, app_tab_count(app),
         settings_backdrop_name((int)app->backdrop), app->panel_opacity,
         &args->guard);
-    if (args->guard)
-        ((LuaDrawContext *)args->guard)->zen_mode = app->zen_mode;
+    if (args->guard) {
+        LuaDrawContext *ctx = (LuaDrawContext *)args->guard;
+        ctx->zen_mode = app->zen_mode;
+
+        uint64_t input_ms = app->last_input_ms;
+        uint64_t grid_ms = 0;
+        Session *active = app_active_session(app);
+        if (active)
+            grid_ms = active->term.grid_change_ms;
+
+        uint64_t idle_anchor = input_ms;
+        if (grid_ms > idle_anchor)
+            idle_anchor = grid_ms;
+
+        ctx->input_idle_ms = input_ms && args->now_ms >= input_ms
+            ? args->now_ms - input_ms : 0;
+        ctx->grid_idle_ms = grid_ms && args->now_ms >= grid_ms
+            ? args->now_ms - grid_ms : 0;
+        ctx->idle_ms = idle_anchor && args->now_ms >= idle_anchor
+            ? args->now_ms - idle_anchor : 0;
+    }
 }
 
 static void run_render_hook(App *app, enum LuaHookKind kind,

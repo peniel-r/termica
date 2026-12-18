@@ -87,6 +87,7 @@ end)
 --
 -- require("modules.hud_clock").setup({ position = "top_right", show_date = true })
 -- require("modules.focus_glow").setup({ color = "#7aa2f7" })
+require("modules.screensaver").setup({ timeout_seconds = 300, interval_ms = 60 })
 -- require("modules.cheatsheet").setup(config, { key = "F1" })
 -- require("modules.key_tools").setup(config)
 -- require("modules.pomodoro").setup(config, { key = "F6", reset_key = "F7" })

@@ -182,7 +182,7 @@ Keyboard tab changes show a two-second toast with the 1-based tab number and its
 
 ### Lua events and 2D rendering (`termica.on`)
 
-- `render-background` / `render-overlay`: `function(ctx)` receives a retained `DrawContext` with read-only metrics (`width`, `height`, `scale`, `grid_left`, `grid_top`, `grid_width`, `grid_height`, `cell_width`, `cell_height`, `time_ms`, `focused`, `active_tab`, `tab_count`, `backdrop`, `opacity`) and 2D drawing methods (`fill_rect`, `stroke_rect`, `rounded_rect`, `line`, `text`, `image`, `request_redraw`). Draw lists are cached in C until state changes or `request_redraw(ms)` expires.
+- `render-background` / `render-overlay`: `function(ctx)` receives a retained `DrawContext` with read-only metrics (`width`, `height`, `scale`, `grid_left`, `grid_top`, `grid_width`, `grid_height`, `cell_width`, `cell_height`, `time_ms`, `idle_ms`, `input_idle_ms`, `grid_idle_ms`, `focused`, `active_tab`, `tab_count`, `backdrop`, `opacity`) and 2D drawing methods (`fill_rect`, `stroke_rect`, `rounded_rect`, `line`, `text`, `image`, `request_redraw`). `idle_ms` combines keyboard/mouse inactivity with active-grid inactivity; it resets on window input or VT output. Draw lists are cached in C until state changes or `request_redraw(ms)` expires.
 - `format-tab-title`: `function(tab)` receives `{ tab_index, tab_id, is_active, title, cwd, command_running, attention, user_vars }` and returns a string (cached until tab/title/cwd/user-var/attention state changes).
 - `config-reloaded` / `window-config-changed`: `function(window)` receives a `WindowProxy`.
 

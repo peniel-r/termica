@@ -2209,24 +2209,30 @@ static void dispatch_event(App *app, const SDL_Event *event)
         }
         break;
     case SDL_EVENT_KEY_DOWN:
+        app->last_input_ms = SDL_GetTicks();
         a11y_app_key(app);
         input_handle_key_down(app, &event->key);
         break;
     case SDL_EVENT_TEXT_INPUT:
+        app->last_input_ms = SDL_GetTicks();
         a11y_app_key(app);
         input_handle_text_input(app, &event->text);
         break;
     case SDL_EVENT_TEXT_EDITING:
+        app->last_input_ms = SDL_GetTicks();
         input_handle_text_editing(app, &event->edit);
         break;
     case SDL_EVENT_MOUSE_MOTION:
+        app->last_input_ms = SDL_GetTicks();
         input_handle_mouse_motion(app, &event->motion);
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
+        app->last_input_ms = SDL_GetTicks();
         input_handle_mouse_button(app, &event->button);
         break;
     case SDL_EVENT_MOUSE_WHEEL:
+        app->last_input_ms = SDL_GetTicks();
         input_handle_mouse_wheel(app, &event->wheel);
         break;
     case SDL_EVENT_DROP_BEGIN:
@@ -3011,6 +3017,7 @@ int main(int argc, char **argv)
 
     char startup_lua_err[256] = "";
     memset(&app, 0, sizeof app);
+    app.last_input_ms = SDL_GetTicks();
     app.focus_override = -1;
     layout_init(&app.layout);
     app.ui_layout = ui_layout_create();

@@ -718,6 +718,7 @@ static bool term_init_with_handle(Term *term, uint16_t columns, uint16_t rows,
     memset(term, 0, sizeof *term);
     term->columns = columns;
     term->rows = rows;
+    term->grid_change_ms = SDL_GetTicks();
     ensure_sys();
 
     term->handle = handle;
@@ -1202,6 +1203,7 @@ void term_write(Term *term, const void *data, size_t length)
 {
     if (!term->handle || length == 0)
         return;
+    term->grid_change_ms = SDL_GetTicks();
     scan_osc_user_vars(term, (const uint8_t *)data, length);
     ghostty_terminal_vt_write(term->handle, (const uint8_t *)data, length);
 }

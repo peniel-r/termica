@@ -278,6 +278,7 @@ typedef struct App {
     bool             cursor_blinks;   /* the terminal asked for a blink    */
     uint64_t         bell_flash_until_ms; /* visual bell end tick, or 0    */
     uint64_t         last_render_ms;  /* last frame present tick           */
+    uint64_t         last_input_ms;   /* keyboard/mouse event in this window */
 } App;
 
 static inline int app_tab_count(const App *app)

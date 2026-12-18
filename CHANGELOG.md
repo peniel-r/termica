@@ -7,6 +7,12 @@ comes from `.version` in `build.zig.zon`.
 
 ## Unreleased
 
+### Added
+
+- Optional Lua Matrix screensaver module (`examples/modules/screensaver.lua`)
+  with configurable timeout and Matrix colors. It activates only after both
+  keyboard/mouse inactivity and active-grid inactivity.
+
 ### Fixed
 
 - Answer XTWINOPS size queries (`CSI 14/16/18/19 t`) and mode `2048` in-band

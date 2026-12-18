@@ -211,6 +211,9 @@ local function new_ctx(focused)
         cell_width = 10,
         cell_height = 20,
         time_ms = 10000,
+        idle_ms = 0,
+        input_idle_ms = 0,
+        grid_idle_ms = 0,
         focused = focused,
         active_tab = 1,
         tab_count = 2,
@@ -314,6 +317,7 @@ local quick_actions = require("modules.quick_actions")
 local tab_titles = require("modules.tab_titles")
 local theme = require("modules.theme")
 local watermark = require("modules.watermark")
+local screensaver = require("modules.screensaver")
 
 check(type(hooks["render-overlay"]) == "function", "overlay hook registered")
 
@@ -354,6 +358,7 @@ watermark.setup({
     aspect = 4,
     alpha = 0.2,
 })
+screensaver.setup({ timeout_seconds = 1, interval_ms = 50, char_set = "@" })
 tab_titles.setup({ show_git = true })
 
 check(type(config.keys.F1) == "function", "cheat-sheet binding installed")
@@ -382,6 +387,27 @@ end), "watermark issued the cached-image command")
 check(has_command(unfocused, "text", function(args)
     return tostring(args[1]):match("^%d%d:%d%d$") ~= nil
 end), "clock drew a HH:MM label")
+
+-- Matrix screensaver: no effect before timeout, then grid takeover + animation.
+local waiting = new_ctx(false)
+waiting.idle_ms = 500
+hooks["render-overlay"](waiting)
+check(not has_command(waiting, "text", function(args)
+    return tostring(args[1]) == "@"
+end), "screensaver stays inactive before timeout")
+
+local screensaver_ctx = new_ctx(false)
+screensaver_ctx.idle_ms = 2000
+hooks["render-overlay"](screensaver_ctx)
+check(has_command(screensaver_ctx, "fill_rect", function(args)
+    return args[1] == 10 and args[2] == 50 and
+           args[3] == 1180 and args[4] == 700
+end), "screensaver takes over the terminal grid")
+check(has_command(screensaver_ctx, "text", function(args)
+    return tostring(args[1]) == "@"
+end), "screensaver draws Matrix heads")
+check(screensaver_ctx.redraw and screensaver_ctx.redraw >= 16,
+      "screensaver requests animated redraws")
 
 -- Focused render: no glow border.
 local focused = new_ctx(true)
