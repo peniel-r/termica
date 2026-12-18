@@ -5,6 +5,18 @@ Release packages for Windows 11 (x64 and arm64) and Linux arm64 (.deb and
 [GitHub release](https://github.com/peniel-r/termica/releases). The version
 comes from `.version` in `build.zig.zon`.
 
+## Unreleased
+
+### Fixed
+
+- Answer XTWINOPS size queries (`CSI 14/16/18/19 t`) and mode `2048` in-band
+  size reports by registering `GHOSTTY_TERMINAL_OPT_SIZE` in `term.c`,
+  unblocking TUI programs (such as `kew`) that wait for pixel-size replies on
+  startup.
+- Implement per-codepoint system font fallback on Windows via DirectWrite
+  (`IDWriteFontFallback::MapCharacters`), so missing script glyphs outside the
+  default fallback list resolve automatically like on Linux and macOS.
+
 ## 0.6.0 — 2026-12-16
 
 ### Added

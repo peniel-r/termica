@@ -1333,6 +1333,23 @@ static void test_terminal_effects(void)
     check(strstr(clipboard_reply, "Y2xpcGJvYXJkIHNlY3JldA==") == NULL,
           "denied OSC 52 read never returns the clipboard text");
 
+    term_resize(&term, 80, 24, 9, 18);
+    clipboard_reply_length = 0;
+    clipboard_reply[0] = '\0';
+    term_write_text(&term, "\x1b[14t");
+    check(strcmp(clipboard_reply, "\x1b[4;432;720t") == 0,
+          "XTWINOPS CSI 14 t reports window size in pixels");
+    clipboard_reply_length = 0;
+    clipboard_reply[0] = '\0';
+    term_write_text(&term, "\x1b[16t");
+    check(strcmp(clipboard_reply, "\x1b[6;18;9t") == 0,
+          "XTWINOPS CSI 16 t reports cell size in pixels");
+    clipboard_reply_length = 0;
+    clipboard_reply[0] = '\0';
+    term_write_text(&term, "\x1b[18t");
+    check(strcmp(clipboard_reply, "\x1b[8;24;80t") == 0,
+          "XTWINOPS CSI 18 t reports window size in cells");
+
     check(term_set_scrollback_lines(&term, 1000) &&
               ghostty_terminal_get(term.handle, GHOSTTY_TERMINAL_DATA_SCROLLBACK_MAX_LINES,
                                    &limit) == GHOSTTY_SUCCESS && limit == 1000,
@@ -3196,6 +3213,15 @@ static void test_font_fallback(void)
         check(count >= 2, "fallback resolver finds user and OS fallback fonts");
         check(count >= 1 && SDL_strcasestr(paths[0], "consola") != NULL,
               "user fallback precedes OS fallbacks in chain");
+
+        char cp_path[512];
+        int cp_index = -1;
+        check(font_lookup_codepoint(0x104Bu, cp_path, sizeof cp_path, &cp_index) &&
+                  cp_path[0] != '\0' && cp_index >= 0,
+              "DirectWrite per-codepoint fallback resolves Myanmar U+104B");
+        check(!font_lookup_codepoint(0x110000u, cp_path, sizeof cp_path, &cp_index) &&
+                  !font_lookup_codepoint(0xD800u, cp_path, sizeof cp_path, &cp_index),
+              "DirectWrite per-codepoint fallback rejects invalid Unicode scalars");
     }
 #endif
 }
