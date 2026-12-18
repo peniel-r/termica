@@ -31,6 +31,7 @@
 #include <limits.h>
 #include <wctype.h>
 #include <windows.h>
+#include <dwrite_2.h>
 
 #define FONT_NAME_MAX 512
 #define FONT_PATH_MAX 1024
@@ -352,6 +353,265 @@ static bool lookup_windows(const char *name, char *out, size_t capacity)
     return wide_to_utf8(best.path, out, capacity);
 }
 
+/* DirectWrite per-codepoint system font fallback (Windows 8.1+ / Windows 11).
+ * Loaded dynamically from dwrite.dll so every target (including unit tests)
+ * works without an extra import library. */
+typedef HRESULT (WINAPI *DWriteCreateFactoryFn)(DWRITE_FACTORY_TYPE, REFIID,
+                                                IUnknown **);
+
+static const GUID DW_IID_IUnknown = {
+    0x00000000, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 }
+};
+static const GUID DW_IID_IDWriteFactory2 = {
+    0x0439fc60, 0xca44, 0x4994, { 0x8d, 0xee, 0x3a, 0x9a, 0xf7, 0xb7, 0x32, 0xec }
+};
+static const GUID DW_IID_IDWriteLocalFontFileLoader = {
+    0xb2d9f3ec, 0xc9fe, 0x4a11, { 0xa2, 0xec, 0xd8, 0x62, 0x08, 0xf7, 0xc0, 0xa2 }
+};
+static const GUID DW_IID_IDWriteTextAnalysisSource = {
+    0x688e1a58, 0x5094, 0x47c8, { 0xad, 0xc8, 0xfb, 0xce, 0xa6, 0x0a, 0xe9, 0x2b }
+};
+
+typedef struct SingleCharSource {
+    IDWriteTextAnalysisSource iface;
+    wchar_t                   text[2];
+    UINT32                    length;
+} SingleCharSource;
+
+static HRESULT STDMETHODCALLTYPE scs_query_interface(
+    IDWriteTextAnalysisSource *self, REFIID riid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    if (IsEqualGUID(riid, &DW_IID_IUnknown) ||
+        IsEqualGUID(riid, &DW_IID_IDWriteTextAnalysisSource)) {
+        *out = self;
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE scs_add_ref(IDWriteTextAnalysisSource *self)
+{
+    (void)self;
+    return 1;
+}
+
+static ULONG STDMETHODCALLTYPE scs_release(IDWriteTextAnalysisSource *self)
+{
+    (void)self;
+    return 1;
+}
+
+static HRESULT STDMETHODCALLTYPE scs_get_text_at(
+    IDWriteTextAnalysisSource *self, UINT32 position,
+    const WCHAR **text, UINT32 *length)
+{
+    const SingleCharSource *src = (const SingleCharSource *)self;
+
+    if (position >= src->length) {
+        *text = NULL;
+        *length = 0;
+    } else {
+        *text = src->text + position;
+        *length = src->length - position;
+    }
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE scs_get_text_before(
+    IDWriteTextAnalysisSource *self, UINT32 position,
+    const WCHAR **text, UINT32 *length)
+{
+    const SingleCharSource *src = (const SingleCharSource *)self;
+
+    if (position == 0 || position > src->length) {
+        *text = NULL;
+        *length = 0;
+    } else {
+        *text = src->text;
+        *length = position;
+    }
+    return S_OK;
+}
+
+static DWRITE_READING_DIRECTION STDMETHODCALLTYPE scs_reading_direction(
+    IDWriteTextAnalysisSource *self)
+{
+    (void)self;
+    return DWRITE_READING_DIRECTION_LEFT_TO_RIGHT;
+}
+
+static HRESULT STDMETHODCALLTYPE scs_get_locale(
+    IDWriteTextAnalysisSource *self, UINT32 position,
+    UINT32 *length, const WCHAR **locale)
+{
+    const SingleCharSource *src = (const SingleCharSource *)self;
+
+    *length = position < src->length ? src->length - position : 0;
+    *locale = L"";
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE scs_get_number_substitution(
+    IDWriteTextAnalysisSource *self, UINT32 position,
+    UINT32 *length, IDWriteNumberSubstitution **substitution)
+{
+    const SingleCharSource *src = (const SingleCharSource *)self;
+
+    *length = position < src->length ? src->length - position : 0;
+    *substitution = NULL;
+    return S_OK;
+}
+
+static const IDWriteTextAnalysisSourceVtbl SINGLE_CHAR_SOURCE_VTBL = {
+    .QueryInterface = scs_query_interface,
+    .AddRef = scs_add_ref,
+    .Release = scs_release,
+    .GetTextAtPosition = scs_get_text_at,
+    .GetTextBeforePosition = scs_get_text_before,
+    .GetParagraphReadingDirection = scs_reading_direction,
+    .GetLocaleName = scs_get_locale,
+    .GetNumberSubstitution = scs_get_number_substitution,
+};
+
+static struct {
+    IDWriteFactory2       *factory;
+    IDWriteFontFallback   *fallback;
+    IDWriteFontCollection *collection;
+} dwrite_state;
+static INIT_ONCE dwrite_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK dwrite_init(PINIT_ONCE once, PVOID param, PVOID *context)
+{
+    HMODULE module;
+    DWriteCreateFactoryFn create_factory;
+    IUnknown *raw = NULL;
+
+    (void)once;
+    (void)param;
+    (void)context;
+    module = LoadLibraryW(L"dwrite.dll");
+    if (!module)
+        return TRUE;
+    create_factory =
+        (DWriteCreateFactoryFn)(void *)GetProcAddress(module,
+                                                      "DWriteCreateFactory");
+    if (!create_factory)
+        return TRUE;
+    if (FAILED(create_factory(DWRITE_FACTORY_TYPE_SHARED,
+                              &DW_IID_IDWriteFactory2, &raw)) ||
+        !raw)
+        return TRUE;
+    dwrite_state.factory = (IDWriteFactory2 *)raw;
+    if (FAILED(dwrite_state.factory->lpVtbl->GetSystemFontFallback(
+                   dwrite_state.factory, &dwrite_state.fallback)) ||
+        !dwrite_state.fallback ||
+        FAILED(dwrite_state.factory->lpVtbl->GetSystemFontCollection(
+                   dwrite_state.factory, &dwrite_state.collection, FALSE)) ||
+        !dwrite_state.collection) {
+        if (dwrite_state.collection) {
+            dwrite_state.collection->lpVtbl->Release(dwrite_state.collection);
+            dwrite_state.collection = NULL;
+        }
+        if (dwrite_state.fallback) {
+            dwrite_state.fallback->lpVtbl->Release(dwrite_state.fallback);
+            dwrite_state.fallback = NULL;
+        }
+        dwrite_state.factory->lpVtbl->Release(dwrite_state.factory);
+        dwrite_state.factory = NULL;
+    }
+    return TRUE;
+}
+
+static bool dwrite_codepoint(uint32_t codepoint, char *out, size_t capacity,
+                             int *face_index)
+{
+    SingleCharSource source;
+    UINT32 mapped_length = 0;
+    IDWriteFont *font = NULL;
+    IDWriteFontFace *face = NULL;
+    IDWriteFontFile *file = NULL;
+    IDWriteFontFileLoader *loader = NULL;
+    IDWriteLocalFontFileLoader *local = NULL;
+    const void *ref_key = NULL;
+    UINT32 ref_key_size = 0;
+    UINT32 file_count = 0;
+    UINT32 path_len = 0;
+    FLOAT scale = 1.0f;
+    wchar_t wide_path[FONT_PATH_MAX];
+    bool found = false;
+
+    InitOnceExecuteOnce(&dwrite_once, dwrite_init, NULL, NULL);
+    if (!dwrite_state.fallback || !dwrite_state.collection)
+        return false;
+
+    source.iface.lpVtbl = &SINGLE_CHAR_SOURCE_VTBL;
+    if (codepoint <= 0xFFFFu) {
+        source.text[0] = (wchar_t)codepoint;
+        source.text[1] = 0;
+        source.length = 1;
+    } else {
+        uint32_t cp = codepoint - 0x10000u;
+        source.text[0] = (wchar_t)(0xD800u + (cp >> 10));
+        source.text[1] = (wchar_t)(0xDC00u + (cp & 0x3FFu));
+        source.length = 2;
+    }
+
+    if (FAILED(dwrite_state.fallback->lpVtbl->MapCharacters(
+                   dwrite_state.fallback, &source.iface, 0, source.length,
+                   dwrite_state.collection, NULL, DWRITE_FONT_WEIGHT_REGULAR,
+                   DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                   &mapped_length, &font, &scale)) ||
+        !font || mapped_length == 0)
+        goto done;
+
+    if (FAILED(font->lpVtbl->CreateFontFace(font, &face)) || !face)
+        goto done;
+    if (FAILED(face->lpVtbl->GetFiles(face, &file_count, NULL)) ||
+        file_count != 1)
+        goto done;
+    if (FAILED(face->lpVtbl->GetFiles(face, &file_count, &file)) || !file)
+        goto done;
+    if (FAILED(file->lpVtbl->GetLoader(file, &loader)) || !loader)
+        goto done;
+    if (FAILED(loader->lpVtbl->QueryInterface(
+                   loader, &DW_IID_IDWriteLocalFontFileLoader,
+                   (void **)&local)) ||
+        !local)
+        goto done;
+    if (FAILED(file->lpVtbl->GetReferenceKey(file, &ref_key, &ref_key_size)) ||
+        !ref_key)
+        goto done;
+    if (FAILED(local->lpVtbl->GetFilePathLengthFromKey(local, ref_key,
+                                                       ref_key_size,
+                                                       &path_len)) ||
+        path_len == 0 || path_len >= FONT_PATH_MAX)
+        goto done;
+    if (FAILED(local->lpVtbl->GetFilePathFromKey(local, ref_key, ref_key_size,
+                                                 wide_path, path_len + 1)))
+        goto done;
+    wide_path[path_len] = L'\0';
+    if (!wide_to_utf8(wide_path, out, capacity))
+        goto done;
+    *face_index = (int)face->lpVtbl->GetIndex(face);
+    found = true;
+
+done:
+    if (local)
+        local->lpVtbl->Release(local);
+    if (loader)
+        loader->lpVtbl->Release(loader);
+    if (file)
+        file->lpVtbl->Release(file);
+    if (face)
+        face->lpVtbl->Release(face);
+    if (font)
+        font->lpVtbl->Release(font);
+    return found;
+}
+
 #endif /* _WIN32 */
 
 #if defined(__linux__)
@@ -659,7 +919,9 @@ bool font_lookup_codepoint(uint32_t codepoint, char *out, size_t capacity,
     if (!out || !capacity || !face_index || codepoint > 0x10ffff ||
         (codepoint >= 0xd800 && codepoint <= 0xdfff))
         return false;
-#if defined(__linux__)
+#if defined(_WIN32)
+    return dwrite_codepoint(codepoint, out, capacity, face_index);
+#elif defined(__linux__)
     return fontconfig_codepoint(codepoint, out, capacity, face_index);
 #elif defined(__APPLE__)
     return coretext_codepoint(codepoint, out, capacity, face_index);

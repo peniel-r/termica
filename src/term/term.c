@@ -333,6 +333,23 @@ static void on_write_pty(GhosttyTerminal terminal, void *userdata,
         term->writer(term->writer_userdata, data, length);
 }
 
+/* Answer XTWINOPS size queries (CSI 14/16/18/19 t) and mode 2048 in-band size
+ * reports using the geometry last recorded by term_resize. */
+static bool on_size(GhosttyTerminal terminal, void *userdata,
+                    GhosttySizeReportSize *out_size)
+{
+    Term *term = (Term *)userdata;
+
+    (void)terminal;
+    if (!term || !out_size || term->columns == 0 || term->rows == 0)
+        return false;
+    out_size->rows = term->rows;
+    out_size->columns = term->columns;
+    out_size->cell_width = term->cell_width;
+    out_size->cell_height = term->cell_height;
+    return true;
+}
+
 void term_set_writer(Term *term, TermWriteFn writer, void *userdata)
 {
     if (!term)
@@ -755,6 +772,8 @@ static bool term_init_with_handle(Term *term, uint16_t columns, uint16_t rows,
                          GHOSTTY_CALLBACK(on_reset));
     ghostty_terminal_set(term->handle, GHOSTTY_TERMINAL_OPT_WRITE_PTY,
                          GHOSTTY_CALLBACK(on_write_pty));
+    ghostty_terminal_set(term->handle, GHOSTTY_TERMINAL_OPT_SIZE,
+                         GHOSTTY_CALLBACK(on_size));
     ghostty_terminal_set(term->handle, GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ,
                          GHOSTTY_CALLBACK(on_clipboard_read));
     ghostty_terminal_set(term->handle, GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION,
