@@ -334,9 +334,7 @@ int glyphs_resolve_fallback_paths(const char *const *user_fallbacks,
     return written;
 }
 
-#if defined(__linux__) || defined(__APPLE__)
 static TTF_Font *open_indexed_font(const char *path, int index, float point_size);
-#endif
 
 static bool is_pua_codepoint(Uint32 cp)
 {
@@ -427,7 +425,6 @@ static TTF_Font *font_with_glyph(Glyphs *glyphs, int slot,
     if (glyphs->symbol_fallback &&
         TTF_FontHasGlyph(glyphs->symbol_fallback, codepoint))
         return glyphs->symbol_fallback;
-#if defined(__linux__) || defined(__APPLE__)
     for (pass = 0; pass < 2; pass++) {
         bool want_color = pass == 0 ? prefer_emoji : !prefer_emoji;
         for (i = 0; i < glyphs->native_fallback_count; i++) {
@@ -459,7 +456,6 @@ static TTF_Font *font_with_glyph(Glyphs *glyphs, int slot,
             if (font) TTF_CloseFont(font);
         }
     }
-#endif
     return NULL;
 }
 
@@ -708,7 +704,6 @@ static TTF_Font *open_variant(const char *font_path, float point_size,
     return NULL;
 }
 
-#if defined(__linux__) || defined(__APPLE__)
 /* A native family can select a nonzero face inside a font collection. */
 static TTF_Font *open_indexed_font(const char *path, int index, float point_size)
 {
@@ -731,6 +726,7 @@ static TTF_Font *open_indexed_font(const char *path, int index, float point_size
     return font;
 }
 
+#if defined(__linux__) || defined(__APPLE__)
 static TTF_Font *open_native_variant(const char *name, const char *regular_path,
                                      float point_size, bool bold, bool italic,
                                      const char *const *suffixes)
@@ -1229,12 +1225,10 @@ void glyphs_close(Glyphs *glyphs)
         if (glyphs->sys_fallbacks[i])
             TTF_CloseFont(glyphs->sys_fallbacks[i]);
     }
-#if defined(__linux__) || defined(__APPLE__)
     for (i = 0; i < glyphs->native_fallback_count; i++) {
         if (glyphs->native_fallbacks[i])
             TTF_CloseFont(glyphs->native_fallbacks[i]);
     }
-#endif
     if (glyphs->fallback)
         TTF_CloseFont(glyphs->fallback);
     if (glyphs->symbol_fallback)
