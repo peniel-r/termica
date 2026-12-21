@@ -99,4 +99,11 @@ SDL_Texture *chrome_load_image_texture(SDL_Renderer *renderer,
                                        SDL_Color default_fg,
                                        int *out_w, int *out_h);
 
+/* Convenience wrapper resolving relative paths next to termica.lua and using
+ * the active theme foreground colour for SVG currentColor. */
+SDL_Texture *chrome_load_config_image(const App *app,
+                                      const char *raw_path,
+                                      int target_w, int target_h,
+                                      int *out_w, int *out_h);
+
 #endif /* TERMICA_CHROME_H */

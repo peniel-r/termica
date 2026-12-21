@@ -820,19 +820,8 @@ static SDL_Texture *get_lua_image(App *app, LuaRenderState *state,
     slot->target_w = target_w;
     slot->target_h = target_h;
     slot->attempted = true;
-
-    char cfg_file[512] = "";
-    if (!settings_path(cfg_file, sizeof cfg_file))
-        cfg_file[0] = '\0';
-    SDL_Color fg = {
-        app->settings.colors.foreground.r,
-        app->settings.colors.foreground.g,
-        app->settings.colors.foreground.b,
-        255
-    };
-    slot->texture = chrome_load_image_texture(
-        app->renderer, path, cfg_file, target_w, target_h, fg,
-        &slot->w, &slot->h);
+    slot->texture = chrome_load_config_image(
+        app, path, target_w, target_h, &slot->w, &slot->h);
     return slot->texture;
 }
 

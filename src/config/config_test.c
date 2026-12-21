@@ -328,6 +328,69 @@ int config_test(void)
                  settings.padding_top == 6 && settings.padding_bottom == 8,
                  "window.padding table reloads cleanly in Lua", &failures);
 
+    text = "return { window = { background_image = 'wallpaper.png' } }\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
+                 (diff & SETTINGS_DIFF_WINDOW) != 0 &&
+                 strcmp(settings.background_image, "wallpaper.png") == 0 &&
+                 settings.background_image_opacity > 0.24f &&
+                 settings.background_image_opacity < 0.26f &&
+                 settings.background_image_fit == SETTINGS_BG_FIT_COVER &&
+                 settings.background_image_align_x == 0.5f &&
+                 settings.background_image_align_y == 0.5f,
+                 "window.background_image string shorthand reloads with defaults", &failures);
+
+    text = "return { window = { background_image = { path = 'bg.svg', opacity = 0.6, "
+           "fit = 'contain', align_x = 'left', align_y = 'bottom' } } }\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
+                 (diff & SETTINGS_DIFF_WINDOW) != 0 &&
+                 strcmp(settings.background_image, "bg.svg") == 0 &&
+                 settings.background_image_opacity > 0.59f &&
+                 settings.background_image_opacity < 0.61f &&
+                 settings.background_image_fit == SETTINGS_BG_FIT_CONTAIN &&
+                 settings.background_image_align_x == 0.0f &&
+                 settings.background_image_align_y == 1.0f,
+                 "window.background_image table with named alignments loads", &failures);
+
+    text = "return { window = { background_image = { path = 'tile.png', fit = 'repeat', "
+           "align_x = 0.25, align_y = 0.75 } } }\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
+                 settings.background_image_fit == SETTINGS_BG_FIT_TILE &&
+                 settings.background_image_align_x == 0.25f &&
+                 settings.background_image_align_y == 0.75f,
+                 "window.background_image fit alias and numeric alignment load", &failures);
+
+    text = "return { window = { background_image = { path = 'bad.png', opacity = 1.5 } } }\n";
+    config_check(!reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error) &&
+                 strcmp(settings.background_image, "tile.png") == 0,
+                 "invalid window.background_image.opacity refused", &failures);
+
+    text = "return { window = { background_image = { path = 'bad.png', fit = 'zoom' } } }\n";
+    config_check(!reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error) &&
+                 settings.background_image_fit == SETTINGS_BG_FIT_TILE,
+                 "invalid window.background_image.fit refused", &failures);
+
+    text = "return { window = { background_image = { path = 'bad.png', align_x = 'middle' } } }\n";
+    config_check(!reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error),
+                 "invalid window.background_image.align_x refused", &failures);
+
+    text = "return { window = { background_image = 123 } }\n";
+    config_check(!reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error),
+                 "non-string/table window.background_image refused", &failures);
+
+    text = "return { window = { background_image = false } }\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
+                 (diff & SETTINGS_DIFF_WINDOW) != 0 &&
+                 settings.background_image[0] == '\0',
+                 "window.background_image = false disables image backdrop", &failures);
+
     text = "return { window = { padding = 10 } }\n";
     config_check(reload_lua_string(&settings, &engine, text, &diff,
                                    error, sizeof error) &&

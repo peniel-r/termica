@@ -84,6 +84,7 @@ void a11y_apply_high_contrast(Settings *s, const A11ySystemColors *sys)
     a11y_high_contrast_scheme(&s->colors, sys);
     s->panel_opacity = 1.0f;
     s->backdrop = WINDOW_BACKDROP_PANEL;
+    s->background_image[0] = '\0';
     s->theme_follow_system = false;
 }
 

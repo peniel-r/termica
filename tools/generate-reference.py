@@ -60,7 +60,7 @@ def write_table(lines, columns, rows):
 def settings_reference(settings, lua_engine, header):
     tables = {
         'font': ['face', 'size', 'cell_height', 'cell_width', 'rendering', 'ligatures', 'fallback'],
-        'window': ['opacity', 'corner_radius', 'backdrop', 'decoration', 'title_bar', 'tab_bar', 'tab_shape', 'padding',
+        'window': ['opacity', 'corner_radius', 'backdrop', 'background_image', 'decoration', 'title_bar', 'tab_bar', 'tab_shape', 'padding',
                    'pane_cards', 'pane_gap', 'pane_padding', 'pane_radius', 'panel_radius', 'statusbar', 'top_bar', 'language', 'high_contrast', 'reduced_motion'],
         'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'program_status_notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines', 'ipc', 'ipc_path', 'copilot_host', 'copilot_poll_seconds', 'autosave', 'autosave_seconds', 'attach', 'record_input', 'command_blocks'],
         'cursor': ['enabled', 'shape', 'antialiasing', 'animation_length', 'short_animation_length',
@@ -100,6 +100,7 @@ def settings_reference(settings, lua_engine, header):
         'window.opacity': ('panel_opacity', 'Number from 0 to 1.'),
         'window.corner_radius': ('corner_radius', 'Number from 0 to 48 points; macOS-style continuous squircle corner radius for custom frames (`rounded`/`compact`). `0` disables rounding.'),
         'window.backdrop': ('backdrop', '`panel`, `mica`, `mica_alt` (also `mica-alt`), `acrylic`, `glass` (also `liquid_glass`, `liquid-glass`), or `glass_dark` (smoked/obscure variant; also `glass-dark`, `glass_alt`, `glass-alt`, `glass_obscure`).'),
+        'window.background_image': (None, 'Optional image drawn behind the terminal and chrome (clipped cleanly to rounded squircle corners). Accepts a path string (relative to `termica.lua`, `~/...`, or absolute; PNG, JPEG, BMP, GIF, ICO, or SVG), `false` / `""` to disable, or a table `{ path, opacity = 0.25, fit = "cover", align_x = 0.5, align_y = 0.5 }`. `fit` accepts `cover`, `contain`, `stretch` (or `fill`), `tile` (or `repeat`), and `center`; `align_x` accepts `0..1` or `"left"` / `"center"` / `"right"`, and `align_y` accepts `0..1` or `"top"` / `"center"` / `"bottom"`. Disabled automatically in high-contrast mode and live-reloaded when edited.'),
         'window.decoration': ('decoration', '`rounded`, `square`, `compact`, or `native`.'),
         'window.title_bar': ('title_bar', 'Boolean; ignored for the native frame.'),
         'window.tab_bar': ('tab_bar', 'Boolean; show the tab strip when more than one tab is open.'),

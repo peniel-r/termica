@@ -27,6 +27,10 @@ void settings_default(Settings *settings)
         .panel_opacity    = 1.0f,
         .corner_radius    = 18.0f,
         .backdrop         = 1, /* WINDOW_BACKDROP_MICA */
+        .background_image_opacity = 0.25f,
+        .background_image_fit     = SETTINGS_BG_FIT_COVER,
+        .background_image_align_x = 0.5f,
+        .background_image_align_y = 0.5f,
         .decoration       = SETTINGS_DECORATION_NATIVE,
         .title_bar        = true,
         .tab_bar          = true,
@@ -135,6 +139,45 @@ const char *settings_backdrop_name(int backdrop)
     if (backdrop >= 0 && backdrop < (int)SDL_arraysize(names))
         return names[backdrop];
     return "panel";
+}
+
+bool settings_parse_background_fit(const char *str, SettingsBackgroundFit *out)
+{
+    if (!str || !out)
+        return false;
+    if (strcmp(str, "cover") == 0) {
+        *out = SETTINGS_BG_FIT_COVER;
+        return true;
+    }
+    if (strcmp(str, "contain") == 0) {
+        *out = SETTINGS_BG_FIT_CONTAIN;
+        return true;
+    }
+    if (strcmp(str, "stretch") == 0 || strcmp(str, "fill") == 0) {
+        *out = SETTINGS_BG_FIT_STRETCH;
+        return true;
+    }
+    if (strcmp(str, "tile") == 0 || strcmp(str, "repeat") == 0) {
+        *out = SETTINGS_BG_FIT_TILE;
+        return true;
+    }
+    if (strcmp(str, "center") == 0) {
+        *out = SETTINGS_BG_FIT_CENTER;
+        return true;
+    }
+    return false;
+}
+
+const char *settings_background_fit_name(SettingsBackgroundFit fit)
+{
+    switch (fit) {
+    case SETTINGS_BG_FIT_COVER:   return "cover";
+    case SETTINGS_BG_FIT_CONTAIN: return "contain";
+    case SETTINGS_BG_FIT_STRETCH: return "stretch";
+    case SETTINGS_BG_FIT_TILE:    return "tile";
+    case SETTINGS_BG_FIT_CENTER:  return "center";
+    }
+    return "cover";
 }
 
 bool settings_parse_decoration(const char *str, int *out)
@@ -360,6 +403,11 @@ unsigned settings_diff(const Settings *old, const Settings *next)
     if (old->panel_opacity != next->panel_opacity ||
         old->corner_radius != next->corner_radius ||
         old->backdrop != next->backdrop ||
+        strcmp(old->background_image, next->background_image) != 0 ||
+        old->background_image_opacity != next->background_image_opacity ||
+        old->background_image_fit != next->background_image_fit ||
+        old->background_image_align_x != next->background_image_align_x ||
+        old->background_image_align_y != next->background_image_align_y ||
         old->decoration != next->decoration ||
         old->title_bar != next->title_bar ||
         old->tab_bar != next->tab_bar ||
