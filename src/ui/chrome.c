@@ -1003,6 +1003,33 @@ static void draw_title_symbol(App *app, int index, const SDL_FRect *area,
     }
 }
 
+static void draw_header_band(App *app, int pixel_width, int pixel_height,
+                             int band_height, bool glass_mode,
+                             SDL_Color tint, SDL_Color separator)
+{
+    SDL_Renderer *renderer = app->renderer;
+    SDL_Color no_border = { 0, 0, 0, 0 };
+    SDL_Rect band = { 0, 0, pixel_width, band_height };
+
+    /* The tint follows the panel's rounded top corners instead of painting
+     * a square band over them. In Liquid Glass mode, inset the hairline so it
+     * floats cleanly inside the specular outer rim. */
+    SDL_SetRenderClipRect(renderer, &band);
+    panel_draw(&app->panel, renderer, pixel_width, pixel_height,
+               chrome_corner_radius(app), tint, no_border);
+    SDL_SetRenderClipRect(renderer, NULL);
+    if (glass_mode) {
+        float inset_x = (float)chrome_padding(app);
+        if ((float)pixel_width > 2.0f * inset_x)
+            chrome_fill_rect(renderer, inset_x, (float)band_height - 1.0f,
+                             (float)pixel_width - 2.0f * inset_x, 1.0f,
+                             separator);
+    } else {
+        chrome_fill_rect(renderer, 0.0f, (float)band_height - 1.0f,
+                         (float)pixel_width, 1.0f, separator);
+    }
+}
+
 void chrome_draw_title_bar(App *app, int pixel_width, int pixel_height)
 {
     SDL_Renderer *renderer = app->renderer;
@@ -1040,38 +1067,16 @@ void chrome_draw_title_bar(App *app, int pixel_width, int pixel_height)
         /* No custom title bar (e.g. native frame or title_bar = false): draw
          * a standalone top tab strip only when more than one tab is open. */
         if (has_tabs) {
-            int strip_h = tab_layout.strip_height;
-            chrome_fill_rect(renderer, 0.0f, 0.0f, (float)pixel_width,
-                             (float)strip_h, tint);
-            chrome_fill_rect(renderer, 0.0f, (float)strip_h - 1.0f,
-                             (float)pixel_width, 1.0f, separator);
+            draw_header_band(app, pixel_width, pixel_height,
+                             tab_layout.strip_height, glass_mode,
+                             tint, separator);
             draw_tab_strip_items(app, &tab_layout);
         }
         return;
     }
 
-    /* The tint follows the panel's rounded top corners instead of painting
-     * a square band over them. In Liquid Glass mode, inset the hairline so it
-     * floats cleanly inside the specular outer rim. */
-    {
-        SDL_Color no_border = { 0, 0, 0, 0 };
-        SDL_Rect band = { 0, 0, pixel_width, height };
-
-        SDL_SetRenderClipRect(renderer, &band);
-        panel_draw(&app->panel, renderer, pixel_width, pixel_height,
-                   chrome_corner_radius(app), tint, no_border);
-        SDL_SetRenderClipRect(renderer, NULL);
-    }
-    if (glass_mode) {
-        float inset_x = (float)chrome_padding(app);
-        if ((float)pixel_width > 2.0f * inset_x)
-            chrome_fill_rect(renderer, inset_x, (float)height - 1.0f,
-                             (float)pixel_width - 2.0f * inset_x, 1.0f,
-                             separator);
-    } else {
-        chrome_fill_rect(renderer, 0.0f, (float)height - 1.0f,
-                         (float)pixel_width, 1.0f, separator);
-    }
+    draw_header_band(app, pixel_width, pixel_height, height, glass_mode,
+                     tint, separator);
 
     for (index = 0; index < WINDOW_TITLE_BAR_BUTTONS; index++) {
         SDL_FRect area;
