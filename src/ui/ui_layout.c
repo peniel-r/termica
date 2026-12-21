@@ -41,9 +41,10 @@ struct UiLayoutState {
     /* Cached layout inputs for retained-mode solve skipping. */
     int    last_win_w;
     int    last_win_h;
-    int    last_padding;
+    int    last_pad_left;
+    int    last_pad_right;
     int    last_top;
-    int    last_bottom_h;
+    int    last_bottom;
     int    last_cell_w;
     int    last_cell_h;
     float  last_scale;
@@ -794,19 +795,16 @@ static void emit_horizontal_sash(UiLayoutState *state, const UiPanelConfig *p,
     Clay__CloseElement();
 }
 
-UiViewport ui_layout_solve(App *app, UiLayoutState *state,
-                           int pixel_width, int pixel_height,
-                           int padding, int top, int bottom_h,
-                           int cell_w, int cell_h, float display_scale,
-                           float status_cell_w, float status_cell_h)
+UiViewport ui_layout_solve_insets(App *app, UiLayoutState *state,
+                                  int pixel_width, int pixel_height,
+                                  int pad_left, int pad_right,
+                                  int top, int bottom,
+                                  int cell_w, int cell_h, float display_scale,
+                                  float status_cell_w, float status_cell_h)
 {
-    int full_x = padding;
+    int full_x = pad_left;
     int full_y = top;
-    int full_w = SDL_max(1, pixel_width - 2 * padding);
-    /* A visible status bar sits flush against the terminal grid; the window
-     * padding only separates the grid from the bottom edge when no bar is
-     * shown. */
-    int bottom = bottom_h > 0 ? bottom_h : padding;
+    int full_w = SDL_max(1, pixel_width - pad_left - pad_right);
     int full_h = SDL_max(1, pixel_height - top - bottom);
     UiViewport full = { full_x, full_y, full_w, full_h, true };
 
@@ -842,10 +840,10 @@ UiViewport ui_layout_solve(App *app, UiLayoutState *state,
     float panel_radius_px = (app ? app->settings.panel_radius : 10) *
                             (display_scale > 0.0f ? display_scale : 1.0f);
     if (pixel_width != state->last_win_w || pixel_height != state->last_win_h ||
-        padding != state->last_padding || top != state->last_top ||
-        bottom_h != state->last_bottom_h || cell_w != state->last_cell_w ||
-        cell_h != state->last_cell_h || display_scale != state->last_scale ||
-        panel_radius_px != state->panel_radius_px) {
+        pad_left != state->last_pad_left || pad_right != state->last_pad_right ||
+        top != state->last_top || bottom != state->last_bottom ||
+        cell_w != state->last_cell_w || cell_h != state->last_cell_h ||
+        display_scale != state->last_scale || panel_radius_px != state->panel_radius_px) {
         state->needs_resolve = true;
     }
 
@@ -857,9 +855,10 @@ UiViewport ui_layout_solve(App *app, UiLayoutState *state,
 
     state->last_win_w = pixel_width;
     state->last_win_h = pixel_height;
-    state->last_padding = padding;
+    state->last_pad_left = pad_left;
+    state->last_pad_right = pad_right;
     state->last_top = top;
-    state->last_bottom_h = bottom_h;
+    state->last_bottom = bottom;
     state->last_cell_w = cell_w;
     state->last_cell_h = cell_h;
     state->last_scale = display_scale;
@@ -929,15 +928,15 @@ UiViewport ui_layout_solve(App *app, UiLayoutState *state,
 
     Clay_BeginLayout();
 
-    /* Root container covering [padding..w-padding] x [top..h-bottom]. */
+    /* Root container covering [pad_left..w-pad_right] x [top..h-bottom]. */
     Clay_ElementDeclaration root = {0};
     root.id = Clay__HashString(clay_str_arena(state, "__ui_root", 9), 0, 0);
     root.layout.layoutDirection = CLAY_TOP_TO_BOTTOM;
     root.layout.sizing.width = to_clay_axis((UiAxisSpec){ .kind = UI_SIZE_GROW });
     root.layout.sizing.height = to_clay_axis((UiAxisSpec){ .kind = UI_SIZE_GROW });
     root.layout.padding = (Clay_Padding){
-        .left = (uint16_t)SDL_max(0, padding),
-        .right = (uint16_t)SDL_max(0, padding),
+        .left = (uint16_t)SDL_max(0, pad_left),
+        .right = (uint16_t)SDL_max(0, pad_right),
         .top = (uint16_t)SDL_max(0, top),
         .bottom = (uint16_t)SDL_max(0, bottom),
     };
@@ -1038,6 +1037,19 @@ UiViewport ui_layout_solve(App *app, UiLayoutState *state,
         state->viewport = full;
     }
     return state->viewport;
+}
+
+UiViewport ui_layout_solve(App *app, UiLayoutState *state,
+                           int pixel_width, int pixel_height,
+                           int padding, int top, int bottom_h,
+                           int cell_w, int cell_h, float display_scale,
+                           float status_cell_w, float status_cell_h)
+{
+    int bottom = bottom_h > 0 ? bottom_h : padding;
+    return ui_layout_solve_insets(app, state, pixel_width, pixel_height,
+                                  padding, padding, top, bottom,
+                                  cell_w, cell_h, display_scale,
+                                  status_cell_w, status_cell_h);
 }
 
 bool ui_layout_get_rect(const UiLayoutState *state, const char *id, SDL_FRect *out_rect)

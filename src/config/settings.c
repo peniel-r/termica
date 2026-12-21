@@ -30,6 +30,11 @@ void settings_default(Settings *settings)
         .decoration       = SETTINGS_DECORATION_NATIVE,
         .title_bar        = true,
         .tab_bar          = true,
+        .tab_shape        = SETTINGS_TAB_SHAPE_RECT,
+        .padding_left     = -1,
+        .padding_right    = -1,
+        .padding_top      = -1,
+        .padding_bottom   = -1,
         .pane_cards       = true,
         .pane_gap         = 10,
         .pane_padding     = 6,
@@ -153,6 +158,27 @@ bool settings_parse_decoration(const char *str, int *out)
         return true;
     }
     return false;
+}
+
+bool settings_parse_tab_shape(const char *str, SettingsTabShape *out)
+{
+    if (!str || !out)
+        return false;
+    if (strcmp(str, "rect") == 0 || strcmp(str, "rectangle") == 0 ||
+        strcmp(str, "flat") == 0) {
+        *out = SETTINGS_TAB_SHAPE_RECT;
+        return true;
+    }
+    if (strcmp(str, "squircle") == 0 || strcmp(str, "pill") == 0) {
+        *out = SETTINGS_TAB_SHAPE_SQUIRCLE;
+        return true;
+    }
+    return false;
+}
+
+const char *settings_tab_shape_name(SettingsTabShape shape)
+{
+    return shape == SETTINGS_TAB_SHAPE_SQUIRCLE ? "squircle" : "rect";
 }
 
 bool settings_parse_shell(const char *str, SettingsShell *out)
@@ -337,6 +363,11 @@ unsigned settings_diff(const Settings *old, const Settings *next)
         old->decoration != next->decoration ||
         old->title_bar != next->title_bar ||
         old->tab_bar != next->tab_bar ||
+        old->tab_shape != next->tab_shape ||
+        old->padding_left != next->padding_left ||
+        old->padding_right != next->padding_right ||
+        old->padding_top != next->padding_top ||
+        old->padding_bottom != next->padding_bottom ||
         old->pane_cards != next->pane_cards ||
         old->pane_gap != next->pane_gap ||
         old->pane_padding != next->pane_padding ||

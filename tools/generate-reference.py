@@ -60,7 +60,7 @@ def write_table(lines, columns, rows):
 def settings_reference(settings, lua_engine, header):
     tables = {
         'font': ['face', 'size', 'cell_height', 'cell_width', 'rendering', 'ligatures', 'fallback'],
-        'window': ['opacity', 'corner_radius', 'backdrop', 'decoration', 'title_bar', 'tab_bar',
+        'window': ['opacity', 'corner_radius', 'backdrop', 'decoration', 'title_bar', 'tab_bar', 'tab_shape', 'padding',
                    'pane_cards', 'pane_gap', 'pane_padding', 'pane_radius', 'panel_radius', 'statusbar', 'top_bar', 'language', 'high_contrast', 'reduced_motion'],
         'terminal': ['copy_on_select', 'shell', 'osc52', 'notifications', 'program_status_notifications', 'bell', 'cursor_shape', 'command', 'cwd', 'env', 'scrollback_lines', 'ipc', 'ipc_path', 'copilot_host', 'copilot_poll_seconds', 'autosave', 'autosave_seconds', 'attach', 'record_input', 'command_blocks'],
         'cursor': ['enabled', 'shape', 'antialiasing', 'animation_length', 'short_animation_length',
@@ -103,6 +103,8 @@ def settings_reference(settings, lua_engine, header):
         'window.decoration': ('decoration', '`rounded`, `square`, `compact`, or `native`.'),
         'window.title_bar': ('title_bar', 'Boolean; ignored for the native frame.'),
         'window.tab_bar': ('tab_bar', 'Boolean; show the tab strip when more than one tab is open.'),
+        'window.tab_shape': ('tab_shape', '`rect` (default; flat rectangular tabs) or `squircle` (continuous-curvature rounded pill tabs matching the window corners). Liquid Glass backdrops always draw capsule tabs.'),
+        'window.padding': (None, 'Window insets in logical px (`0..64`): a number for all four sides, or a table `{ left, right, top, bottom }` (`down` is accepted as an alias for `bottom`). `left` and `right` are shared by the tab bar, top bar, status bar, and terminal grid so they align together. Unset sides stay automatic (default 8/12 pt horizontal padding, 0 pt top/bottom with bars).'),
         'window.pane_cards': ('pane_cards', 'Boolean; draw split panes as rounded outlines with a gutter. Unsplit tabs have no pane outline or card padding. Panes have no surface fill, so the window backdrop shows through. Set `false` for the flat edge-to-edge split look.'),
         'window.pane_gap': ('pane_gap', 'Number from 0 to 32 logical px, rounded to the nearest integer. Split-card gutter; the divider is draggable even at zero.'),
         'window.pane_padding': ('pane_padding', 'Number from 0 to 24 logical px, rounded to the nearest integer. Inset between the card border and terminal content.'),

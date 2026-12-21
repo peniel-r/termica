@@ -94,24 +94,29 @@ static void prepare_grid(App *app, bool force_refit)
     int pixel_width, pixel_height;
 
     SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
-    int padding = chrome_padding(app), top = chrome_top(app);
+    int pad_left = chrome_padding_left(app);
+    int pad_right = chrome_padding_right(app);
+    int top = chrome_top(app);
     int bottom_h = chrome_statusbar_bottom_height(app);
+    int bottom_pad = app->settings.padding_bottom >= 0
+        ? chrome_padding_bottom(app)
+        : (bottom_h > 0 ? 0 : chrome_padding(app));
+    int bottom_reserve = bottom_h + bottom_pad;
     int cw = app->glyphs.cell_width, ch = app->glyphs.cell_height;
-    UiViewport vp = ui_layout_solve(app, app->ui_layout, pixel_width, pixel_height,
-                                    padding, top, bottom_h, cw, ch,
-                                    app->display_scale,
-                                    (float)app->statusbar_glyphs.cell_width,
-                                    (float)app->statusbar_glyphs.cell_height);
+    UiViewport vp = ui_layout_solve_insets(app, app->ui_layout, pixel_width, pixel_height,
+                                           pad_left, pad_right, top, bottom_reserve, cw, ch,
+                                           app->display_scale,
+                                           (float)app->statusbar_glyphs.cell_width,
+                                           (float)app->statusbar_glyphs.cell_height);
     if (!force_refit && (!dock_refit || ui_layout_has_pending_pty_refit(app->ui_layout)))
         return;
     if (dock_refit)
         render_invalidate(app);
-    int vp_x = vp.valid ? vp.x : padding;
+    int vp_x = vp.valid ? vp.x : pad_left;
     int vp_y = vp.valid ? vp.y : top;
-    int width = vp.valid ? vp.width : SDL_max(1, pixel_width - 2 * padding);
+    int width = vp.valid ? vp.width : SDL_max(1, pixel_width - pad_left - pad_right);
     int height = vp.valid ? vp.height
-                          : SDL_max(1, pixel_height - top -
-                                           (bottom_h > 0 ? bottom_h : padding));
+                          : SDL_max(1, pixel_height - top - bottom_reserve);
     float scale = app->display_scale > 0.0f ? app->display_scale : 1.0f;
     LayoutPaneStyle pane_style = {0};
     const LayoutPaneStyle *pane_style_ptr = NULL;

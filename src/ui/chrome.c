@@ -90,7 +90,7 @@ int chrome_corner_radius(const App *app)
     return app->panel.radius;
 }
 
-int chrome_padding(const App *app)
+static int chrome_default_padding(const App *app)
 {
     float padding = app->decoration == WINDOW_DECORATION_COMPACT ? 8.0f : 12.0f;
     int px = (int)(padding * app->display_scale);
@@ -98,6 +98,39 @@ int chrome_padding(const App *app)
     int min_clear = radius > 0 ? (int)((float)radius * 0.45f) : 0;
 
     return px < min_clear ? min_clear : px;
+}
+
+int chrome_padding_left(const App *app)
+{
+    if (app->settings.padding_left >= 0)
+        return (int)((float)app->settings.padding_left * app->display_scale + 0.5f);
+    return chrome_default_padding(app);
+}
+
+int chrome_padding_right(const App *app)
+{
+    if (app->settings.padding_right >= 0)
+        return (int)((float)app->settings.padding_right * app->display_scale + 0.5f);
+    return chrome_default_padding(app);
+}
+
+int chrome_padding_top(const App *app)
+{
+    if (app->settings.padding_top >= 0)
+        return (int)((float)app->settings.padding_top * app->display_scale + 0.5f);
+    return 0;
+}
+
+int chrome_padding_bottom(const App *app)
+{
+    if (app->settings.padding_bottom >= 0)
+        return (int)((float)app->settings.padding_bottom * app->display_scale + 0.5f);
+    return 0;
+}
+
+int chrome_padding(const App *app)
+{
+    return chrome_padding_left(app);
 }
 
 int chrome_title_bar_height(const App *app)
@@ -167,16 +200,18 @@ int chrome_statusbar_bottom_height(const App *app)
 int chrome_top(const App *app)
 {
     int top_bar = chrome_top_bar_height(app);
+    int top_pad = chrome_padding_top(app);
 
     /* A native frame has no drag strip, only padding - unless multiple tabs
      * are open, in which case the tab strip sits at the top of the client. */
     if (!chrome_custom_frame(app)) {
         if (chrome_tab_strip_visible(app))
-            return (int)(WINDOW_TAB_STRIP_HEIGHT * app->display_scale + 0.5f) +
-                   chrome_padding(app) / 2 + top_bar;
-        return chrome_padding(app) + top_bar;
+            return top_pad + (int)(WINDOW_TAB_STRIP_HEIGHT * app->display_scale + 0.5f) +
+                   (app->settings.padding_top >= 0 ? 0 : chrome_default_padding(app) / 2) +
+                   top_bar;
+        return (app->settings.padding_top >= 0 ? top_pad : chrome_default_padding(app)) + top_bar;
     }
-    return chrome_header_height(app) + top_bar;
+    return top_pad + chrome_header_height(app) + top_bar;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -380,12 +415,12 @@ static bool compute_tab_layout(const App *app, TabLayout *out)
         out->strip_height = chrome_title_bar_height(app);
         right_reserved = WINDOW_TITLE_BAR_BUTTONS *
                          (int)(WINDOW_TITLE_BAR_BUTTON_WIDTH * scale + 0.5f) +
-                         (int)(16.0f * scale + 0.5f);
-        out->start_x = (int)(8.0f * scale + 0.5f);
+                         chrome_padding_right(app);
+        out->start_x = chrome_padding_left(app);
     } else {
         out->strip_height = (int)(WINDOW_TAB_STRIP_HEIGHT * scale + 0.5f);
-        right_reserved = (int)(8.0f * scale + 0.5f);
-        out->start_x = (int)((chrome_custom_frame(app) ? 8.0f : 4.0f) * scale + 0.5f);
+        right_reserved = chrome_padding_right(app);
+        out->start_x = chrome_padding_left(app);
     }
 
     out->close_width = (int)(TAB_CLOSE_WIDTH * scale + 0.5f);
@@ -507,7 +542,8 @@ bool chrome_tab_hit(const App *app, float x, float y, int *out_tab,
     if (!compute_tab_layout(app, &layout))
         return false;
     pointer_pixels(app, &x, &y);
-    if (y < 0.0f || y >= (float)layout.strip_height || x < 0.0f)
+    float top_y = (float)chrome_padding_top(app);
+    if (y < top_y || y >= top_y + (float)layout.strip_height || x < 0.0f)
         return false;
     ix = (int)x;
 
@@ -544,7 +580,7 @@ bool chrome_tab_rect(const App *app, int index, SDL_FRect *out)
     if (!compute_tab_layout(app, &layout) || index < 0 || index >= app_tab_count(app))
         return false;
     out->x = (float)tab_left(&layout, index);
-    out->y = 0.0f;
+    out->y = (float)chrome_padding_top(app);
     out->w = (float)tab_span(&layout, index);
     out->h = (float)layout.strip_height;
     return true;
@@ -633,10 +669,14 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
     SDL_Renderer *renderer = app->renderer;
     float s = app->display_scale;
     int strip_h = layout->strip_height;
+    int top_yi = chrome_padding_top(app);
+    float top_y = (float)top_yi;
     int new_w = layout->new_width;
     int close_w = layout->close_width;
     int pad_x = (int)(8.0f * s + 0.5f);
     bool glass_mode = window_backdrop_is_glass(app->backdrop);
+    bool squircle_tabs = app->settings.tab_shape == SETTINGS_TAB_SHAPE_SQUIRCLE;
+    bool use_squircle = glass_mode || squircle_tabs;
     bool light_bg = ((int)app->settings.colors.background.r +
                      (int)app->settings.colors.background.g +
                      (int)app->settings.colors.background.b) > 384;
@@ -668,10 +708,10 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
         char label[128];
         const char *p;
         SDL_Rect clip;
-        int text_y = (strip_h - app->glyphs.cell_height) / 2;
+        int text_y = top_yi + (strip_h - app->glyphs.cell_height) / 2;
         int col = 0;
 
-        if (glass_mode && light_bg) {
+        if (light_bg) {
             fg = active ? (SDL_Color){ 24, 30, 38, 255 }
                         : (SDL_Color){ 88, 98, 112, 255 };
         }
@@ -681,31 +721,63 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
                     ? (SDL_Color){ 255, 255, 255, active ? 138 : 76 }
                     : (SDL_Color){ 235, 244, 255, active ? 44 : 22 };
                 glass_draw_capsule(&app->glass, renderer,
-                                   (float)tx + 2.0f * s, 3.0f * s,
+                                   (float)tx + 2.0f * s, top_y + 3.0f * s,
                                    (float)tab_w - 4.0f * s,
                                    (float)strip_h - 6.0f * s,
                                    7.0f * s, pill_bg, light_bg,
                                    active ? 0.78f : 0.36f);
             }
+        } else if (squircle_tabs) {
+            SDL_Color pill_bg = light_bg
+                ? (SDL_Color){ 255, 255, 255, active ? 132 : (hovered || dragged ? 76 : 30) }
+                : (SDL_Color){ 255, 255, 255, active ? 34 : (hovered || dragged ? 20 : 8) };
+            float rim_scale = active ? 0.42f : (hovered || dragged ? 0.22f : 0.0f);
+            glass_draw_capsule(&app->glass, renderer,
+                               (float)tx + 2.0f * s, top_y + 3.0f * s,
+                               (float)tab_w - 4.0f * s,
+                               (float)strip_h - 6.0f * s,
+                               7.0f * s, pill_bg, light_bg, rim_scale);
+            if (active && !tinted && (float)tab_w > 18.0f * s)
+                ui_render_fill_rounded_rect(renderer, (float)tx + 8.0f * s,
+                                            top_y + (float)strip_h - 5.0f * s,
+                                            (float)tab_w - 16.0f * s, 2.0f * s,
+                                            1.0f * s, accent);
         } else {
-            chrome_fill_rect(renderer, (float)tx + 1.0f, 2.0f, (float)tab_w - 2.0f,
+            chrome_fill_rect(renderer, (float)tx + 1.0f, top_y + 2.0f, (float)tab_w - 2.0f,
                              (float)strip_h - 3.0f, bg);
             if (active && !tinted)
-                chrome_fill_rect(renderer, (float)tx + 1.0f, (float)strip_h - 3.0f,
+                chrome_fill_rect(renderer, (float)tx + 1.0f, top_y + (float)strip_h - 3.0f,
                                  (float)tab_w - 2.0f, 2.0f, accent);
         }
         /* IP-202: a coloured tab is tinted and underlined in its colour. */
         if (tinted) {
-            chrome_fill_rect(renderer, (float)tx + 3.0f * s, 4.0f * s, (float)tab_w - 6.0f * s,
-                             (float)strip_h - 8.0f * s,
-                             (SDL_Color){ tint.r, tint.g, tint.b, active ? 46 : 26 });
-            chrome_fill_rect(renderer, (float)tx + 4.0f * s, (float)strip_h - 4.0f * s,
-                             (float)tab_w - 8.0f * s, (active ? 3.0f : 2.0f) * s,
-                             (SDL_Color){ tint.r, tint.g, tint.b, 235 });
+            if (use_squircle) {
+                glass_draw_capsule(&app->glass, renderer,
+                                   (float)tx + 2.0f * s, top_y + 3.0f * s,
+                                   (float)tab_w - 4.0f * s,
+                                   (float)strip_h - 6.0f * s,
+                                   7.0f * s,
+                                   (SDL_Color){ tint.r, tint.g, tint.b, active ? 46 : 26 },
+                                   light_bg, 0.0f);
+                if ((float)tab_w > 18.0f * s)
+                    ui_render_fill_rounded_rect(renderer, (float)tx + 8.0f * s,
+                                                top_y + (float)strip_h - 5.0f * s,
+                                                (float)tab_w - 16.0f * s,
+                                                (active ? 2.5f : 2.0f) * s,
+                                                1.0f * s,
+                                                (SDL_Color){ tint.r, tint.g, tint.b, 235 });
+            } else {
+                chrome_fill_rect(renderer, (float)tx + 3.0f * s, top_y + 4.0f * s,
+                                 (float)tab_w - 6.0f * s, (float)strip_h - 8.0f * s,
+                                 (SDL_Color){ tint.r, tint.g, tint.b, active ? 46 : 26 });
+                chrome_fill_rect(renderer, (float)tx + 4.0f * s, top_y + (float)strip_h - 4.0f * s,
+                                 (float)tab_w - 8.0f * s, (active ? 3.0f : 2.0f) * s,
+                                 (SDL_Color){ tint.r, tint.g, tint.b, 235 });
+            }
         }
 
-        if (text_y < 0)
-            text_y = 0;
+        if (text_y < top_yi)
+            text_y = top_yi;
         /* IP-006: a dot for the tab's highest attention reason; IP-202: a
          * ring while a command runs and there is nothing else to say. */
         uint8_t badge = attention_top(app_tab_attention(app, i));
@@ -738,7 +810,7 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
                              false, tinted ? (SDL_Color){ tint.r, tint.g, tint.b, 255 } : fg);
             if (badge || running) {
                 float bx = (float)(tx + tab_w) - d - 3.0f * s;
-                float by = 4.0f * s;
+                float by = top_y + 4.0f * s;
                 if (badge)
                     ui_render_fill_rounded_rect(renderer, bx, by, d, d, d * 0.5f, dot);
                 else
@@ -751,11 +823,12 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
         int badge_w = 0;
         if (badge) {
             ui_render_fill_rounded_rect(renderer, (float)(tx + pad_x),
-                                        (float)strip_h * 0.5f - d * 0.5f, d, d,
+                                        top_y + (float)strip_h * 0.5f - d * 0.5f, d, d,
                                         d * 0.5f, dot);
             badge_w = (int)(d + 5.0f * s + 0.5f);
         } else if (running) {
-            chrome_draw_ring(renderer, (float)(tx + pad_x) + d * 0.5f, (float)strip_h * 0.5f,
+            chrome_draw_ring(renderer, (float)(tx + pad_x) + d * 0.5f,
+                             top_y + (float)strip_h * 0.5f,
                              d * 0.5f, (SDL_Color){ fg.r, fg.g, fg.b, 200 });
             badge_w = (int)(d + 5.0f * s + 0.5f);
         }
@@ -766,7 +839,7 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
             badge_w += 2 * app->glyphs.cell_width;
         }
         clip.x = tx + pad_x + badge_w;
-        clip.y = 0;
+        clip.y = top_yi;
         clip.w = tab_w - pad_x - badge_w - close_w;
         clip.h = strip_h;
         if (renaming) {
@@ -779,7 +852,7 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
             float caret_x = (float)clip.x;
             size_t offset;
 
-            chrome_fill_rect(renderer, (float)clip.x - 3.0f * s, 5.0f * s,
+            chrome_fill_rect(renderer, (float)clip.x - 3.0f * s, top_y + 5.0f * s,
                              (float)clip.w + 3.0f * s, (float)strip_h - 10.0f * s, field);
             SDL_SetRenderClipRect(renderer, &clip);
             p = r->rename_text;
@@ -845,7 +918,7 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
                 float bx = (float)tx + 6.0f * s;
                 float bw = (float)tab_w - 12.0f * s;
                 float bh = 2.0f * s;
-                float by = (float)strip_h - 6.0f * s;
+                float by = top_y + (float)strip_h - 6.0f * s;
                 SDL_Color color = state == GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR
                     ? (SDL_Color){ 247, 118, 142, 230 }
                     : (SDL_Color){ accent.r, accent.g, accent.b, 230 };
@@ -867,7 +940,7 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
         /* Small 'x' close icon on the right side of each tab. */
         {
             float cx = (float)(tx + tab_w - close_w / 2);
-            float cy = (float)strip_h * 0.5f;
+            float cy = top_y + (float)strip_h * 0.5f;
             float r = 3.0f * s;
 
             SDL_SetRenderDrawColor(renderer, fg.r, fg.g, fg.b,
@@ -881,26 +954,29 @@ static void draw_tab_strip_items(App *app, const TabLayout *layout)
     {
         int nx = layout->new_x;
         float cx = (float)nx + (float)new_w * 0.5f;
-        float cy = (float)strip_h * 0.5f;
+        float cy = top_y + (float)strip_h * 0.5f;
         float r = 4.0f * s;
 
         if (app->tab_new_hover) {
-            if (glass_mode) {
-                SDL_Color pill_hover = light_bg
-                    ? (SDL_Color){ 255, 255, 255, 110 }
-                    : (SDL_Color){ 235, 244, 255, 34 };
+            if (use_squircle) {
+                SDL_Color pill_hover = glass_mode
+                    ? (light_bg ? (SDL_Color){ 255, 255, 255, 110 }
+                                : (SDL_Color){ 235, 244, 255, 34 })
+                    : (light_bg ? (SDL_Color){ 255, 255, 255, 96 }
+                                : (SDL_Color){ 255, 255, 255, 26 });
                 glass_draw_capsule(&app->glass, renderer,
-                                   (float)nx + 2.0f * s, 3.0f * s,
+                                   (float)nx + 2.0f * s, top_y + 3.0f * s,
                                    (float)new_w - 4.0f * s,
                                    (float)strip_h - 6.0f * s,
-                                   7.0f * s, pill_hover, light_bg, 0.55f);
+                                   7.0f * s, pill_hover, light_bg,
+                                   glass_mode ? 0.55f : 0.30f);
             } else {
                 SDL_Color hover = { 255, 255, 255, 24 };
-                chrome_fill_rect(renderer, (float)nx + 1.0f, 2.0f,
+                chrome_fill_rect(renderer, (float)nx + 1.0f, top_y + 2.0f,
                                  (float)new_w - 2.0f, (float)strip_h - 3.0f, hover);
             }
         }
-        if (glass_mode && light_bg)
+        if (light_bg)
             SDL_SetRenderDrawColor(renderer, 36, 44, 54, 210);
         else
             SDL_SetRenderDrawColor(renderer, CHROME_TITLE_TEXT.r,
@@ -927,7 +1003,8 @@ bool chrome_title_button_at(const App *app, float x, float y, int *index)
     pointer_pixels(app, &x, &y);
     SDL_GetWindowSizeInPixels(app->window, &width, &height);
     (void)height;
-    if (y < 0.0f || y >= (float)chrome_title_bar_height(app))
+    float top_y = (float)chrome_padding_top(app);
+    if (y < top_y || y >= top_y + (float)chrome_title_bar_height(app))
         return false;
     left = (float)(width - WINDOW_TITLE_BAR_BUTTONS * button_width);
     if (x < left || x >= (float)width)
@@ -1004,35 +1081,27 @@ static void draw_title_symbol(App *app, int index, const SDL_FRect *area,
 }
 
 static void draw_header_band(App *app, int pixel_width, int pixel_height,
-                             int band_height, bool glass_mode,
-                             SDL_Color tint, SDL_Color separator)
+                             int top_y, int band_height, SDL_Color tint)
 {
     SDL_Renderer *renderer = app->renderer;
     SDL_Color no_border = { 0, 0, 0, 0 };
-    SDL_Rect band = { 0, 0, pixel_width, band_height };
+    SDL_Rect band = { 0, top_y, pixel_width, band_height };
 
     /* The tint follows the panel's rounded top corners instead of painting
-     * a square band over them. In Liquid Glass mode, inset the hairline so it
-     * floats cleanly inside the specular outer rim. */
-    SDL_SetRenderClipRect(renderer, &band);
-    panel_draw(&app->panel, renderer, pixel_width, pixel_height,
-               chrome_corner_radius(app), tint, no_border);
-    SDL_SetRenderClipRect(renderer, NULL);
-    if (glass_mode) {
-        float inset_x = (float)chrome_padding(app);
-        if ((float)pixel_width > 2.0f * inset_x)
-            chrome_fill_rect(renderer, inset_x, (float)band_height - 1.0f,
-                             (float)pixel_width - 2.0f * inset_x, 1.0f,
-                             separator);
-    } else {
-        chrome_fill_rect(renderer, 0.0f, (float)band_height - 1.0f,
-                         (float)pixel_width, 1.0f, separator);
+     * a square band over them. When tint is fully transparent the header blends
+     * seamlessly with the window's backdrop material underneath. */
+    if (tint.a > 0) {
+        SDL_SetRenderClipRect(renderer, &band);
+        panel_draw(&app->panel, renderer, pixel_width, pixel_height,
+                   chrome_corner_radius(app), tint, no_border);
+        SDL_SetRenderClipRect(renderer, NULL);
     }
 }
 
 void chrome_draw_title_bar(App *app, int pixel_width, int pixel_height)
 {
     SDL_Renderer *renderer = app->renderer;
+    int top_yi = chrome_padding_top(app);
     int height = chrome_title_bar_height(app);
     int button_width = (int)(WINDOW_TITLE_BAR_BUTTON_WIDTH *
                              app->display_scale + 0.5f);
@@ -1044,12 +1113,8 @@ void chrome_draw_title_bar(App *app, int pixel_width, int pixel_height)
     SDL_Color tint = glass_mode
         ? (light_bg ? (SDL_Color){ 255, 255, 255, 36 }
                     : (SDL_Color){ 230, 242, 255, 12 })
-        : (SDL_Color){ 255, 255, 255, 16 };
-    SDL_Color separator = glass_mode
-        ? (light_bg ? (SDL_Color){ 255, 255, 255, 120 }
-                    : (SDL_Color){ 220, 236, 255, 34 })
-        : (SDL_Color){ 90, 100, 112, 90 };
-    SDL_Color title_fg = (glass_mode && light_bg)
+        : (SDL_Color){ 0, 0, 0, 0 };
+    SDL_Color title_fg = light_bg
         ? (SDL_Color){ 28, 34, 42, 255 }
         : CHROME_TITLE_TEXT;
     const char *title = APP_TITLE;
@@ -1068,22 +1133,20 @@ void chrome_draw_title_bar(App *app, int pixel_width, int pixel_height)
          * a standalone top tab strip only when more than one tab is open. */
         if (has_tabs) {
             draw_header_band(app, pixel_width, pixel_height,
-                             tab_layout.strip_height, glass_mode,
-                             tint, separator);
+                             top_yi, tab_layout.strip_height, tint);
             draw_tab_strip_items(app, &tab_layout);
         }
         return;
     }
 
-    draw_header_band(app, pixel_width, pixel_height, height, glass_mode,
-                     tint, separator);
+    draw_header_band(app, pixel_width, pixel_height, top_yi, height, tint);
 
     for (index = 0; index < WINDOW_TITLE_BAR_BUTTONS; index++) {
         SDL_FRect area;
         SDL_Color hover;
 
         area.x = (float)(buttons_left + index * button_width);
-        area.y = 0.0f;
+        area.y = (float)top_yi;
         area.w = (float)button_width;
         area.h = (float)height;
         if (app->title_hover == index) {
@@ -1111,7 +1174,7 @@ void chrome_draw_title_bar(App *app, int pixel_width, int pixel_height)
                 SDL_Rect button_clip;
 
                 button_clip.x = (int)area.x;
-                button_clip.y = 0;
+                button_clip.y = top_yi;
                 button_clip.w = pixel_width - (int)area.x;
                 button_clip.h = height;
                 SDL_SetRenderClipRect(renderer, &button_clip);
@@ -1148,13 +1211,13 @@ void chrome_draw_title_bar(App *app, int pixel_width, int pixel_height)
     }
 
     /* The title is clipped to the space left of the buttons. */
-    text_x = chrome_padding(app);
-    text_y = (height - app->glyphs.cell_height) / 2;
-    if (text_y < 0)
-        text_y = 0;
+    text_x = chrome_padding_left(app);
+    text_y = top_yi + (height - app->glyphs.cell_height) / 2;
+    if (text_y < top_yi)
+        text_y = top_yi;
     clip.x = text_x;
-    clip.y = 0;
-    clip.w = buttons_left - text_x - chrome_padding(app);
+    clip.y = top_yi;
+    clip.w = buttons_left - text_x - chrome_padding_right(app);
     clip.h = height;
     if (clip.w <= 0)
         return;
@@ -1999,16 +2062,16 @@ static void statusbar_draw_line(App *app, const StatusbarView *view,
         x = (float)pixel_width / 2.0f - (float)width / 2.0f;
         break;
     case STATUSBAR_RIGHT:
-        x = (float)(pixel_width - chrome_padding(app)) - (float)width;
+        x = (float)(pixel_width - chrome_padding_right(app)) - (float)width;
         break;
     default:
         /* Keep left-aligned bar items anchored to the window padding rather
          * than shifting with the focused split pane's grid_left. */
-        x = (float)chrome_padding(app);
+        x = (float)chrome_padding_left(app);
         break;
     }
-    if (x < (float)chrome_padding(app))
-        x = (float)chrome_padding(app);
+    if (x < (float)chrome_padding_left(app))
+        x = (float)chrome_padding_left(app);
 
     statusbar_draw_runs(app, view, state, line, runs, count, x, text_y,
                         bar_top, bar_height, default_fg);
@@ -2077,10 +2140,12 @@ void chrome_draw_statusbar(App *app, int pixel_width, int pixel_height,
     StatusbarView top = { &app->top_bar, &app->top_bar_glyphs,
                           &app->top_bar_runtime };
     int bottom_height = chrome_statusbar_height(app);
+    int top_pad = chrome_padding_top(app);
+    int bottom_pad = chrome_padding_bottom(app);
 
-    statusbar_draw_bar(app, &top, chrome_header_height(app),
+    statusbar_draw_bar(app, &top, top_pad + chrome_header_height(app),
                        chrome_top_bar_height(app), pixel_width, true, default_fg);
-    statusbar_draw_bar(app, &bottom, pixel_height - bottom_height,
+    statusbar_draw_bar(app, &bottom, pixel_height - bottom_height - bottom_pad,
                        bottom_height, pixel_width, false, default_fg);
 }
 

@@ -67,6 +67,12 @@ typedef enum SettingsBell : uint8_t {
     SETTINGS_BELL_NONE
 } SettingsBell;
 
+/* Shape of tabs in the tab bar: flat rectangles (default) or squircle pills. */
+typedef enum SettingsTabShape : uint8_t {
+    SETTINGS_TAB_SHAPE_RECT = 0,
+    SETTINGS_TAB_SHAPE_SQUIRCLE
+} SettingsTabShape;
+
 /* Which cursor indicator to draw. Auto follows DECSCUSR from the program;
  * the others override it. */
 typedef enum SettingsCursor : uint8_t {
@@ -126,6 +132,11 @@ typedef struct Settings {
     int            decoration;       /* SettingsDecoration, default native       */
     bool           title_bar;        /* draw a custom title bar, default true    */
     bool           tab_bar;          /* show tab strip with multiple tabs        */
+    SettingsTabShape tab_shape;      /* default rect (rect, squircle)            */
+    int            padding_left;     /* logical px (0..64), -1 = auto            */
+    int            padding_right;    /* logical px (0..64), -1 = auto            */
+    int            padding_top;      /* logical px (0..64), -1 = auto            */
+    int            padding_bottom;   /* logical px (0..64), -1 = auto            */
     bool           pane_cards;       /* rounded pane cards, default true         */
     int            pane_gap;         /* gap between pane cards in logical px     */
     int            pane_padding;     /* pane card inner padding in logical px    */
@@ -219,6 +230,8 @@ const char *settings_program_status_icon(const Settings *settings, const char *a
 bool settings_parse_backdrop(const char *str, int *out);
 const char *settings_backdrop_name(int backdrop);
 bool settings_parse_decoration(const char *str, int *out);
+bool settings_parse_tab_shape(const char *str, SettingsTabShape *out);
+const char *settings_tab_shape_name(SettingsTabShape shape);
 bool settings_parse_shell(const char *str, SettingsShell *out);
 bool settings_parse_policy(const char *str, SettingsOsc52 *out);
 bool settings_parse_bell(const char *str, SettingsBell *out);

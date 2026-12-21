@@ -21,6 +21,8 @@ function termica.config_builder()
       decoration = "native",
       title_bar = true,
       tab_bar = true,
+      tab_shape = "rect",
+      -- padding = { left = 12, right = 12, top = 0, bottom = 0 },
       statusbar = true,
       top_bar = false,
     },

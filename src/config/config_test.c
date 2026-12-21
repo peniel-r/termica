@@ -307,6 +307,46 @@ int config_test(void)
                                     error, sizeof error) && settings.top_bar,
                  "nonboolean top_bar refused in Lua", &failures);
 
+    text = "return { window = { tab_shape = 'squircle' } }\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
+                 (diff & SETTINGS_DIFF_WINDOW) != 0 &&
+                 settings.tab_shape == SETTINGS_TAB_SHAPE_SQUIRCLE,
+                 "tab_shape = 'squircle' reloads cleanly in Lua", &failures);
+
+    text = "return { window = { tab_shape = 'hexagon' } }\n";
+    config_check(!reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error) &&
+                 settings.tab_shape == SETTINGS_TAB_SHAPE_SQUIRCLE,
+                 "invalid tab_shape refused in Lua", &failures);
+
+    text = "return { window = { padding = { left = 16, right = 20, top = 6, bottom = 8 } } }\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
+                 (diff & SETTINGS_DIFF_WINDOW) != 0 &&
+                 settings.padding_left == 16 && settings.padding_right == 20 &&
+                 settings.padding_top == 6 && settings.padding_bottom == 8,
+                 "window.padding table reloads cleanly in Lua", &failures);
+
+    text = "return { window = { padding = 10 } }\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
+                 settings.padding_left == 10 && settings.padding_right == 10 &&
+                 settings.padding_top == 10 && settings.padding_bottom == 10,
+                 "window.padding number sets all four insets", &failures);
+
+    text = "return { window = { padding = { down = 14 } } }\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff,
+                                   error, sizeof error) &&
+                 settings.padding_bottom == 14 && settings.padding_left == -1,
+                 "window.padding.down alias sets bottom inset", &failures);
+
+    text = "return { window = { padding = { left = 99 } } }\n";
+    config_check(!reload_lua_string(&settings, &engine, text, &diff,
+                                    error, sizeof error) &&
+                 settings.padding_bottom == 14,
+                 "out-of-range window.padding refused in Lua", &failures);
+
     /* Watchdog timeout test (< 250 ms) */
     {
         uint64_t t0 = SDL_GetTicks();

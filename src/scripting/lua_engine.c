@@ -2899,6 +2899,57 @@ static bool extract_window(lua_State *L, int table_idx, Settings *s,
                     return false;
                 }
                 s->tab_bar = lua_toboolean(L, -1) != 0;
+            } else if (strcmp(key, "tab_shape") == 0) {
+                SettingsTabShape shape;
+                if (lua_type(L, -1) != LUA_TSTRING ||
+                    !settings_parse_tab_shape(lua_tostring(L, -1), &shape)) {
+                    set_error(err, cap, "invalid window.tab_shape");
+                    lua_pop(L, 2);
+                    return false;
+                }
+                s->tab_shape = shape;
+            } else if (strcmp(key, "padding") == 0) {
+                if (lua_type(L, -1) == LUA_TNUMBER) {
+                    int all = 0;
+                    if (!read_window_int(L, 0.0, 64.0, &all)) {
+                        set_error(err, cap, "invalid window.padding");
+                        lua_pop(L, 2);
+                        return false;
+                    }
+                    s->padding_left = all;
+                    s->padding_right = all;
+                    s->padding_top = all;
+                    s->padding_bottom = all;
+                } else if (lua_type(L, -1) == LUA_TTABLE) {
+                    lua_pushnil(L);
+                    while (lua_next(L, -2) != 0) {
+                        if (lua_type(L, -2) == LUA_TSTRING) {
+                            const char *pkey = lua_tostring(L, -2);
+                            int *target = nullptr;
+                            if (strcmp(pkey, "left") == 0)
+                                target = &s->padding_left;
+                            else if (strcmp(pkey, "right") == 0)
+                                target = &s->padding_right;
+                            else if (strcmp(pkey, "top") == 0)
+                                target = &s->padding_top;
+                            else if (strcmp(pkey, "bottom") == 0 ||
+                                     strcmp(pkey, "down") == 0)
+                                target = &s->padding_bottom;
+                            if (target && !read_window_int(L, 0.0, 64.0, target)) {
+                                char msg[96];
+                                SDL_snprintf(msg, sizeof msg, "invalid window.padding.%s", pkey);
+                                set_error(err, cap, msg);
+                                lua_pop(L, 4);
+                                return false;
+                            }
+                        }
+                        lua_pop(L, 1);
+                    }
+                } else {
+                    set_error(err, cap, "invalid window.padding");
+                    lua_pop(L, 2);
+                    return false;
+                }
             } else if (strcmp(key, "pane_cards") == 0) {
                 if (lua_type(L, -1) != LUA_TBOOLEAN) {
                     set_error(err, cap, "invalid window.pane_cards");

@@ -21,6 +21,10 @@ void chrome_fill_rect(SDL_Renderer *renderer, float x, float y, float width,
 bool chrome_custom_frame(const App *app);
 int chrome_corner_radius(const App *app);
 int chrome_padding(const App *app);
+int chrome_padding_left(const App *app);
+int chrome_padding_right(const App *app);
+int chrome_padding_top(const App *app);
+int chrome_padding_bottom(const App *app);
 int chrome_title_bar_height(const App *app);
 int chrome_top(const App *app);
 int chrome_statusbar_height(const App *app);
