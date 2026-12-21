@@ -1982,6 +1982,7 @@ static void reload_files(App *app, ConfigWatch *watch, unsigned changes,
                 refit = true;
                 if (app->lua_render)
                     lua_render_invalidate(app->lua_render);
+                render_invalidate_background_image(app);
                 invalidate_lua_tab_titles(app);
 
                 if (diff & SETTINGS_DIFF_FONT) {
@@ -2299,6 +2300,7 @@ static void dispatch_event(App *app, const SDL_Event *event)
     case SDL_EVENT_RENDER_TARGETS_RESET:
         chrome_statusbar_images_invalidate(app);
         render_invalidate(app);
+        render_invalidate_background_image(app);
         glass_invalidate(&app->glass);
         lua_render_invalidate(app->lua_render);
         app->needs_redraw = true;

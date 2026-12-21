@@ -109,6 +109,15 @@ typedef enum SettingsDecoration : uint8_t {
     SETTINGS_DECORATION_NATIVE        /* the Windows title bar     */
 } SettingsDecoration;
 
+/* How window.background_image is sized inside the window. */
+typedef enum SettingsBackgroundFit : uint8_t {
+    SETTINGS_BG_FIT_COVER = 0,
+    SETTINGS_BG_FIT_CONTAIN,
+    SETTINGS_BG_FIT_STRETCH,
+    SETTINGS_BG_FIT_TILE,
+    SETTINGS_BG_FIT_CENTER,
+} SettingsBackgroundFit;
+
 /* A per-app icon for program status reports (IP-101), from
  * config.program_status.icons. An empty icon shows the app's name. */
 #define SETTINGS_APP_ICONS_MAX 32
@@ -129,6 +138,11 @@ typedef struct Settings {
     float          panel_opacity;    /* default 1.0, 0..1                        */
     float          corner_radius;    /* custom-frame corner radius in pt (0..48, default 18) */
     int            backdrop;         /* WindowBackdrop value, default mica       */
+    char           background_image[512]; /* empty = none; relative/~/abs path   */
+    float          background_image_opacity; /* 0..1, default 0.25               */
+    SettingsBackgroundFit background_image_fit; /* default cover                 */
+    float          background_image_align_x; /* 0..1, default 0.5                */
+    float          background_image_align_y; /* 0..1, default 0.5                */
     int            decoration;       /* SettingsDecoration, default native       */
     bool           title_bar;        /* draw a custom title bar, default true    */
     bool           tab_bar;          /* show tab strip with multiple tabs        */
@@ -229,6 +243,8 @@ const char *settings_program_status_icon(const Settings *settings, const char *a
 /* Shared string <-> enum parsers used by Lua config and UI overrides. */
 bool settings_parse_backdrop(const char *str, int *out);
 const char *settings_backdrop_name(int backdrop);
+bool settings_parse_background_fit(const char *str, SettingsBackgroundFit *out);
+const char *settings_background_fit_name(SettingsBackgroundFit fit);
 bool settings_parse_decoration(const char *str, int *out);
 bool settings_parse_tab_shape(const char *str, SettingsTabShape *out);
 const char *settings_tab_shape_name(SettingsTabShape shape);

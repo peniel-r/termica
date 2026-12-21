@@ -1585,6 +1585,28 @@ SDL_Texture *chrome_load_image_texture(SDL_Renderer *renderer,
     return load_pixmap_texture(renderer, resolved, out_w, out_h);
 }
 
+SDL_Texture *chrome_load_config_image(const App *app,
+                                      const char *raw_path,
+                                      int target_w, int target_h,
+                                      int *out_w, int *out_h)
+{
+    char cfg_file[512] = "";
+    SDL_Color fg;
+
+    if (!app)
+        return NULL;
+    if (!settings_path(cfg_file, sizeof cfg_file))
+        cfg_file[0] = '\0';
+    fg = (SDL_Color){
+        app->settings.colors.foreground.r,
+        app->settings.colors.foreground.g,
+        app->settings.colors.foreground.b,
+        255
+    };
+    return chrome_load_image_texture(app->renderer, raw_path, cfg_file,
+                                     target_w, target_h, fg, out_w, out_h);
+}
+
 static SbImageSlot *statusbar_get_image(App *app, const StatusbarView *view,
                                         int index, int bar_height,
                                         SDL_Color default_fg,

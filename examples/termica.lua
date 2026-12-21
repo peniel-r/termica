@@ -16,6 +16,13 @@ config.font.ligatures = true
 
 config.window.opacity = 0.95
 config.window.backdrop = "mica"
+-- config.window.background_image = {
+--   path = "wallpaper.png", -- relative to termica.lua, ~/..., or absolute (PNG/JPEG/BMP/GIF/ICO/SVG)
+--   opacity = 0.25,         -- 0..1
+--   fit = "cover",          -- "cover" | "contain" | "stretch" | "tile" | "center"
+--   align_x = 0.5,          -- 0..1 or "left" | "center" | "right"
+--   align_y = 0.5,          -- 0..1 or "top" | "center" | "bottom"
+-- }
 config.window.decoration = "native"
 config.window.title_bar = true
 config.window.tab_bar = true

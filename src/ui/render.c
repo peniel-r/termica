@@ -17,6 +17,7 @@
 #include "ui_render.h"
 
 #include <limits.h>
+#include <math.h>
 #include <string.h>
 
 /* Everything the cell drawing needs from the frame it belongs to. */
@@ -322,6 +323,17 @@ struct RenderCache {
     ColorScheme scheme;
     float opacity;
     bool valid, unavailable, search_open;
+
+    /* Cached window.background_image texture and squircle-masked composite. */
+    SDL_Texture          *bg_src_tex;
+    int                   bg_src_w, bg_src_h;
+    char                  bg_path[512];
+    int                   bg_req_w, bg_req_h;
+    bool                  bg_attempted;
+    SDL_Texture          *bg_masked_tex;
+    int                   bg_masked_w, bg_masked_h, bg_masked_radius;
+    SettingsBackgroundFit bg_masked_fit;
+    float                 bg_masked_align_x, bg_masked_align_y;
 };
 
 static void cache_release_rows(struct RenderCache *cache)
@@ -344,6 +356,29 @@ static void cache_release_rows(struct RenderCache *cache)
     cache->valid = false;
 }
 
+static void cache_release_background_image(struct RenderCache *cache)
+{
+    if (!cache)
+        return;
+    if (cache->bg_src_tex) {
+        SDL_DestroyTexture(cache->bg_src_tex);
+        cache->bg_src_tex = NULL;
+    }
+    if (cache->bg_masked_tex) {
+        SDL_DestroyTexture(cache->bg_masked_tex);
+        cache->bg_masked_tex = NULL;
+    }
+    cache->bg_src_w = 0;
+    cache->bg_src_h = 0;
+    cache->bg_req_w = 0;
+    cache->bg_req_h = 0;
+    cache->bg_path[0] = '\0';
+    cache->bg_attempted = false;
+    cache->bg_masked_w = 0;
+    cache->bg_masked_h = 0;
+    cache->bg_masked_radius = -1;
+}
+
 void render_invalidate(App *app)
 {
     if (app && app->render_cache) {
@@ -352,10 +387,17 @@ void render_invalidate(App *app)
     }
 }
 
+void render_invalidate_background_image(App *app)
+{
+    if (app && app->render_cache)
+        cache_release_background_image(app->render_cache);
+}
+
 void render_free(App *app)
 {
     if (!app || !app->render_cache)
         return;
+    cache_release_background_image(app->render_cache);
     cache_release_rows(app->render_cache);
     SDL_free(app->render_cache);
     app->render_cache = NULL;
@@ -1078,11 +1120,242 @@ static bool capture_grid(FrameContext *frame, Term *term)
     return true;
 }
 
+static void draw_fitted_image(SDL_Renderer *renderer, SDL_Texture *tex,
+                              int img_w, int img_h, int width, int height,
+                              SettingsBackgroundFit fit,
+                              float align_x, float align_y, float opacity)
+{
+    if (!tex || img_w <= 0 || img_h <= 0 || width <= 0 || height <= 0)
+        return;
+
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureAlphaModFloat(tex, opacity);
+
+    switch (fit) {
+    case SETTINGS_BG_FIT_COVER: {
+        float sx = (float)width / (float)img_w;
+        float sy = (float)height / (float)img_h;
+        float scale = sx > sy ? sx : sy;
+        float src_w = (float)width / scale;
+        float src_h = (float)height / scale;
+        if (src_w > (float)img_w) src_w = (float)img_w;
+        if (src_h > (float)img_h) src_h = (float)img_h;
+        SDL_FRect src = {
+            (img_w - src_w) * align_x,
+            (img_h - src_h) * align_y,
+            src_w,
+            src_h,
+        };
+        SDL_FRect dst = { 0.0f, 0.0f, (float)width, (float)height };
+        SDL_RenderTexture(renderer, tex, &src, &dst);
+        break;
+    }
+    case SETTINGS_BG_FIT_CONTAIN: {
+        float sx = (float)width / (float)img_w;
+        float sy = (float)height / (float)img_h;
+        float scale = sx < sy ? sx : sy;
+        float draw_w = (float)img_w * scale;
+        float draw_h = (float)img_h * scale;
+        SDL_FRect dst = {
+            ((float)width - draw_w) * align_x,
+            ((float)height - draw_h) * align_y,
+            draw_w,
+            draw_h,
+        };
+        SDL_RenderTexture(renderer, tex, NULL, &dst);
+        break;
+    }
+    case SETTINGS_BG_FIT_STRETCH: {
+        SDL_FRect dst = { 0.0f, 0.0f, (float)width, (float)height };
+        SDL_RenderTexture(renderer, tex, NULL, &dst);
+        break;
+    }
+    case SETTINGS_BG_FIT_CENTER: {
+        float dst_x = ((float)width - (float)img_w) * align_x;
+        float dst_y = ((float)height - (float)img_h) * align_y;
+        float src_x = 0.0f, src_y = 0.0f;
+        float draw_w = (float)img_w, draw_h = (float)img_h;
+        if (dst_x < 0.0f) {
+            src_x = -dst_x;
+            draw_w += dst_x;
+            dst_x = 0.0f;
+        }
+        if (dst_y < 0.0f) {
+            src_y = -dst_y;
+            draw_h += dst_y;
+            dst_y = 0.0f;
+        }
+        if (dst_x + draw_w > (float)width)
+            draw_w = (float)width - dst_x;
+        if (dst_y + draw_h > (float)height)
+            draw_h = (float)height - dst_y;
+        if (draw_w > 0.0f && draw_h > 0.0f) {
+            SDL_FRect src = { src_x, src_y, draw_w, draw_h };
+            SDL_FRect dst = { dst_x, dst_y, draw_w, draw_h };
+            SDL_RenderTexture(renderer, tex, &src, &dst);
+        }
+        break;
+    }
+    case SETTINGS_BG_FIT_TILE: {
+        for (int y = 0; y < height; y += img_h) {
+            int th = height - y < img_h ? height - y : img_h;
+            for (int x = 0; x < width; x += img_w) {
+                int tw = width - x < img_w ? width - x : img_w;
+                SDL_FRect src = { 0.0f, 0.0f, (float)tw, (float)th };
+                SDL_FRect dst = { (float)x, (float)y, (float)tw, (float)th };
+                SDL_RenderTexture(renderer, tex, &src, &dst);
+            }
+        }
+        break;
+    }
+    }
+
+    SDL_SetTextureAlphaModFloat(tex, 1.0f);
+}
+
+static bool has_svg_suffix(const char *path)
+{
+    size_t len = path ? strlen(path) : 0;
+    return len >= 4 && SDL_strcasecmp(path + len - 4, ".svg") == 0;
+}
+
+static void draw_window_background_image(App *app, int width, int height,
+                                         int radius)
+{
+    const char *path = app->settings.background_image;
+    float opacity = app->settings.background_image_opacity;
+    SettingsBackgroundFit fit = app->settings.background_image_fit;
+    float align_x = app->settings.background_image_align_x;
+    float align_y = app->settings.background_image_align_y;
+
+    if (!path[0] || opacity <= 0.0f || width <= 0 || height <= 0)
+        return;
+
+    struct RenderCache *cache = app->render_cache;
+    if (!cache) {
+        cache = SDL_calloc(1, sizeof *cache);
+        if (!cache)
+            return;
+        cache->bg_masked_radius = -1;
+        app->render_cache = cache;
+    }
+
+    bool svg = has_svg_suffix(path);
+    int req_w = svg ? width : 0;
+    int req_h = svg ? height : 0;
+    bool need_load = !cache->bg_attempted ||
+                     strcmp(cache->bg_path, path) != 0 ||
+                     (svg && (cache->bg_req_w != req_w ||
+                              cache->bg_req_h != req_h));
+    if (need_load) {
+        cache_release_background_image(cache);
+        SDL_strlcpy(cache->bg_path, path, sizeof cache->bg_path);
+        cache->bg_req_w = req_w;
+        cache->bg_req_h = req_h;
+        cache->bg_attempted = true;
+        cache->bg_src_tex = chrome_load_config_image(
+            app, path, req_w, req_h, &cache->bg_src_w, &cache->bg_src_h);
+    }
+
+    if (!cache->bg_src_tex || cache->bg_src_w <= 0 || cache->bg_src_h <= 0)
+        return;
+
+    int eff_radius = radius;
+    if (eff_radius * 2 > width)
+        eff_radius = width / 2;
+    if (eff_radius * 2 > height)
+        eff_radius = height / 2;
+
+    if (eff_radius > 0 && app->panel.fill_corner) {
+        bool need_mask = !cache->bg_masked_tex ||
+                         cache->bg_masked_w != width ||
+                         cache->bg_masked_h != height ||
+                         cache->bg_masked_radius != eff_radius ||
+                         cache->bg_masked_fit != fit ||
+                         cache->bg_masked_align_x != align_x ||
+                         cache->bg_masked_align_y != align_y;
+        if (need_mask) {
+            if (cache->bg_masked_tex) {
+                SDL_DestroyTexture(cache->bg_masked_tex);
+                cache->bg_masked_tex = NULL;
+            }
+            SDL_Texture *target = SDL_CreateTexture(
+                app->renderer, SDL_PIXELFORMAT_RGBA32,
+                SDL_TEXTUREACCESS_TARGET, width, height);
+            if (target) {
+                SDL_SetTextureBlendMode(target, SDL_BLENDMODE_BLEND);
+                SDL_Texture *prev = SDL_GetRenderTarget(app->renderer);
+                if (SDL_SetRenderTarget(app->renderer, target)) {
+                    SDL_SetRenderDrawBlendMode(app->renderer, SDL_BLENDMODE_NONE);
+                    SDL_SetRenderDrawColor(app->renderer, 0, 0, 0, 0);
+                    SDL_RenderClear(app->renderer);
+                    SDL_SetRenderDrawBlendMode(app->renderer, SDL_BLENDMODE_BLEND);
+                    draw_fitted_image(app->renderer, cache->bg_src_tex,
+                                      cache->bg_src_w, cache->bg_src_h,
+                                      width, height, fit, align_x, align_y, 1.0f);
+
+                    /* Multiply destination alpha by the 4x4 antialiased
+                     * squircle corner mask so the image stays strictly inside
+                     * rounded custom window frames. */
+                    SDL_BlendMode mask_mode = SDL_ComposeCustomBlendMode(
+                        SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE,
+                        SDL_BLENDOPERATION_ADD,
+                        SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_SRC_ALPHA,
+                        SDL_BLENDOPERATION_ADD);
+                    SDL_Texture *mask = app->panel.fill_corner;
+                    float fr = (float)eff_radius;
+                    SDL_FRect c_tl = { 0.0f, 0.0f, fr, fr };
+                    SDL_FRect c_tr = { (float)width - fr, 0.0f, fr, fr };
+                    SDL_FRect c_bl = { 0.0f, (float)height - fr, fr, fr };
+                    SDL_FRect c_br = { (float)width - fr, (float)height - fr, fr, fr };
+                    SDL_SetTextureColorMod(mask, 255, 255, 255);
+                    SDL_SetTextureAlphaMod(mask, 255);
+                    SDL_SetTextureBlendMode(mask, mask_mode);
+                    SDL_RenderTextureRotated(app->renderer, mask, NULL, &c_tl,
+                                             0.0, NULL, SDL_FLIP_NONE);
+                    SDL_RenderTextureRotated(app->renderer, mask, NULL, &c_tr,
+                                             0.0, NULL, SDL_FLIP_HORIZONTAL);
+                    SDL_RenderTextureRotated(app->renderer, mask, NULL, &c_bl,
+                                             0.0, NULL, SDL_FLIP_VERTICAL);
+                    SDL_RenderTextureRotated(app->renderer, mask, NULL, &c_br,
+                                             0.0, NULL,
+                                             SDL_FLIP_HORIZONTAL | SDL_FLIP_VERTICAL);
+                    SDL_SetTextureBlendMode(mask, SDL_BLENDMODE_BLEND);
+                    SDL_SetRenderTarget(app->renderer, prev);
+
+                    cache->bg_masked_tex = target;
+                    cache->bg_masked_w = width;
+                    cache->bg_masked_h = height;
+                    cache->bg_masked_radius = eff_radius;
+                    cache->bg_masked_fit = fit;
+                    cache->bg_masked_align_x = align_x;
+                    cache->bg_masked_align_y = align_y;
+                } else {
+                    SDL_DestroyTexture(target);
+                }
+            }
+        }
+        if (cache->bg_masked_tex) {
+            SDL_FRect full = { 0.0f, 0.0f, (float)width, (float)height };
+            SDL_SetTextureAlphaModFloat(cache->bg_masked_tex, opacity);
+            SDL_RenderTexture(app->renderer, cache->bg_masked_tex, NULL, &full);
+            SDL_SetTextureAlphaModFloat(cache->bg_masked_tex, 1.0f);
+            return;
+        }
+    }
+
+    draw_fitted_image(app->renderer, cache->bg_src_tex,
+                      cache->bg_src_w, cache->bg_src_h,
+                      width, height, fit, align_x, align_y, opacity);
+}
+
 static void draw_window_background(App *app, SDL_Color default_background,
                                    int width, int height)
 {
     SDL_Renderer *renderer = app->renderer;
     int radius = chrome_corner_radius(app);
+    bool has_bg_image = app->settings.background_image[0] != '\0' &&
+                        app->settings.background_image_opacity > 0.0f;
 
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
@@ -1096,6 +1369,8 @@ static void draw_window_background(App *app, SDL_Color default_background,
                    app->link_pointer_valid,
                    app->link_pointer_x * app->display_scale,
                    app->link_pointer_y * app->display_scale);
+        if (has_bg_image)
+            draw_window_background_image(app, width, height, radius);
     } else if (app->backdrop != WINDOW_BACKDROP_PANEL && radius > 0) {
         GlassMaterial mat = app->backdrop == WINDOW_BACKDROP_MICA_ALT
             ? GLASS_MATERIAL_MICA_ALT
@@ -1105,11 +1380,21 @@ static void draw_window_background(App *app, SDL_Color default_background,
         glass_draw_material(&app->glass, renderer, width, height, radius,
                             default_background, app->panel_opacity,
                             mat, false, 0.0f, 0.0f);
+        if (has_bg_image)
+            draw_window_background_image(app, width, height, radius);
         panel_draw(&app->panel, renderer, width, height, radius, no_fill,
                    CHROME_PANEL_BORDER);
     } else {
+        SDL_Color no_fill = { 0, 0, 0, 0 };
+        SDL_Color no_border = { 0, 0, 0, 0 };
         panel_draw(&app->panel, renderer, width, height, radius,
-                   chrome_panel_fill_color(app), CHROME_PANEL_BORDER);
+                   chrome_panel_fill_color(app),
+                   has_bg_image ? no_border : CHROME_PANEL_BORDER);
+        if (has_bg_image) {
+            draw_window_background_image(app, width, height, radius);
+            panel_draw(&app->panel, renderer, width, height, radius, no_fill,
+                       CHROME_PANEL_BORDER);
+        }
     }
     lua_render_draw_background(app);
     chrome_draw_title_bar(app, width, height);

@@ -9,6 +9,11 @@ comes from `.version` in `build.zig.zon`.
 
 ### Added
 
+- Configurable window image backdrop via `config.window.background_image` in
+  `termica.lua` (path string or table with `path`, `opacity`, `fit`
+  `cover`/`contain`/`stretch`/`tile`/`center`, and `align_x`/`align_y`),
+  clipped cleanly to custom squircle window corners, live-reloaded on file
+  changes, and automatically disabled in high-contrast mode.
 - Optional Lua Matrix screensaver module (`examples/modules/screensaver.lua`)
   with configurable timeout and Matrix colors. It activates only after both
   keyboard/mouse inactivity and active-grid inactivity.

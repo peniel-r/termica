@@ -2875,6 +2875,127 @@ static bool extract_window(lua_State *L, int table_idx, Settings *s,
                     return false;
                 }
                 s->backdrop = backdrop;
+            } else if (strcmp(key, "background_image") == 0) {
+                int vtype = lua_type(L, -1);
+                if (vtype == LUA_TBOOLEAN && !lua_toboolean(L, -1)) {
+                    s->background_image[0] = '\0';
+                } else if (vtype == LUA_TSTRING) {
+                    const char *str = nullptr;
+                    size_t len = 0;
+                    if (!read_strict_string(L, -1, &str, &len) ||
+                        len >= sizeof s->background_image) {
+                        set_error(err, cap, "invalid window.background_image");
+                        lua_pop(L, 2);
+                        return false;
+                    }
+                    SDL_strlcpy(s->background_image, str, sizeof s->background_image);
+                    if (s->background_image[0])
+                        track_watched_path(engine_from_lua(L), s->background_image);
+                } else if (vtype == LUA_TTABLE) {
+                    lua_pushnil(L);
+                    while (lua_next(L, -2) != 0) {
+                        if (lua_type(L, -2) == LUA_TSTRING) {
+                            const char *bkey = lua_tostring(L, -2);
+                            if (strcmp(bkey, "path") == 0) {
+                                const char *str = nullptr;
+                                size_t len = 0;
+                                if (!read_strict_string(L, -1, &str, &len) ||
+                                    len >= sizeof s->background_image) {
+                                    set_error(err, cap, "invalid window.background_image.path");
+                                    lua_pop(L, 4);
+                                    return false;
+                                }
+                                SDL_strlcpy(s->background_image, str,
+                                            sizeof s->background_image);
+                                if (s->background_image[0])
+                                    track_watched_path(engine_from_lua(L),
+                                                       s->background_image);
+                            } else if (strcmp(bkey, "opacity") == 0) {
+                                if (lua_type(L, -1) != LUA_TNUMBER) {
+                                    set_error(err, cap, "invalid window.background_image.opacity");
+                                    lua_pop(L, 4);
+                                    return false;
+                                }
+                                double n = lua_tonumber(L, -1);
+                                if (!isfinite(n) || n < 0.0 || n > 1.0) {
+                                    set_error(err, cap, "invalid window.background_image.opacity");
+                                    lua_pop(L, 4);
+                                    return false;
+                                }
+                                s->background_image_opacity = (float)n;
+                            } else if (strcmp(bkey, "fit") == 0) {
+                                const char *str = nullptr;
+                                SettingsBackgroundFit fit = SETTINGS_BG_FIT_COVER;
+                                if (!read_strict_string(L, -1, &str, nullptr) ||
+                                    !settings_parse_background_fit(str, &fit)) {
+                                    set_error(err, cap, "invalid window.background_image.fit");
+                                    lua_pop(L, 4);
+                                    return false;
+                                }
+                                s->background_image_fit = fit;
+                            } else if (strcmp(bkey, "align_x") == 0) {
+                                if (lua_type(L, -1) == LUA_TNUMBER) {
+                                    double n = lua_tonumber(L, -1);
+                                    if (!isfinite(n) || n < 0.0 || n > 1.0) {
+                                        set_error(err, cap, "invalid window.background_image.align_x");
+                                        lua_pop(L, 4);
+                                        return false;
+                                    }
+                                    s->background_image_align_x = (float)n;
+                                } else if (lua_type(L, -1) == LUA_TSTRING) {
+                                    const char *str = lua_tostring(L, -1);
+                                    if (strcmp(str, "left") == 0)
+                                        s->background_image_align_x = 0.0f;
+                                    else if (strcmp(str, "center") == 0)
+                                        s->background_image_align_x = 0.5f;
+                                    else if (strcmp(str, "right") == 0)
+                                        s->background_image_align_x = 1.0f;
+                                    else {
+                                        set_error(err, cap, "invalid window.background_image.align_x");
+                                        lua_pop(L, 4);
+                                        return false;
+                                    }
+                                } else {
+                                    set_error(err, cap, "invalid window.background_image.align_x");
+                                    lua_pop(L, 4);
+                                    return false;
+                                }
+                            } else if (strcmp(bkey, "align_y") == 0) {
+                                if (lua_type(L, -1) == LUA_TNUMBER) {
+                                    double n = lua_tonumber(L, -1);
+                                    if (!isfinite(n) || n < 0.0 || n > 1.0) {
+                                        set_error(err, cap, "invalid window.background_image.align_y");
+                                        lua_pop(L, 4);
+                                        return false;
+                                    }
+                                    s->background_image_align_y = (float)n;
+                                } else if (lua_type(L, -1) == LUA_TSTRING) {
+                                    const char *str = lua_tostring(L, -1);
+                                    if (strcmp(str, "top") == 0)
+                                        s->background_image_align_y = 0.0f;
+                                    else if (strcmp(str, "center") == 0)
+                                        s->background_image_align_y = 0.5f;
+                                    else if (strcmp(str, "bottom") == 0)
+                                        s->background_image_align_y = 1.0f;
+                                    else {
+                                        set_error(err, cap, "invalid window.background_image.align_y");
+                                        lua_pop(L, 4);
+                                        return false;
+                                    }
+                                } else {
+                                    set_error(err, cap, "invalid window.background_image.align_y");
+                                    lua_pop(L, 4);
+                                    return false;
+                                }
+                            }
+                        }
+                        lua_pop(L, 1);
+                    }
+                } else {
+                    set_error(err, cap, "invalid window.background_image");
+                    lua_pop(L, 2);
+                    return false;
+                }
             } else if (strcmp(key, "decoration") == 0) {
                 const char *str = nullptr;
                 int deco = 0;

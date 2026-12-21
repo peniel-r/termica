@@ -11,6 +11,10 @@
  * renderer. Call on the UI thread, before the next frame. */
 void render_invalidate(App *app);
 
+/* Drop the cached window.background_image texture so the next frame reloads
+ * it from disk (used on config reload and render-target reset). */
+void render_invalidate_background_image(App *app);
+
 /* Release cached render targets before destroying the SDL renderer. */
 void render_free(App *app);
 
