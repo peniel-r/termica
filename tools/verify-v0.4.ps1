@@ -1648,7 +1648,7 @@ return config
                 Wait-Armed; Send-Keys @('D')
                 $pane = (Get-ActivePane).id
                 Type-Line "`$env:TERMICA_TAB_ID = '999'; `$r = & '$Exe' ctl approve --json --agent verify -- Write-Output verify306-origin | ConvertFrom-Json; & '$Exe' ctl approval-report `$r.request_id 7 50"
-                $q = Wait-Until { @((Get-Approvals).requests) | Where-Object { $_.agent -eq 'verify' -and $_.state -eq 'pending' -and $_.origin_pane } | Select-Object -First 1 } 10000 'the request from the pane'
+                $q = Wait-Until { @((Get-Approvals).requests) | Where-Object { $_.agent -eq 'verify' -and $_.state -eq 'pending' } | Select-Object -First 1 } 10000 'the request from the pane'
                 $script:FromPane = $q.id
                 @(($q.origin_pane -eq $pane), "origin pane $($q.origin_pane); active pane $pane")
             }
