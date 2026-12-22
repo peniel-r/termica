@@ -169,9 +169,8 @@ python tools/generate-reference.py --check
 Run the duplication check before merging a feature branch or opening a pull request; there is no CI job for it. The rules for avoiding duplication in the first place are in [AGENTS.md](../AGENTS.md#avoiding-duplication). The checker uses Git and Python 3.8+ with no third-party packages; neither is needed for a normal build.
 
 ```sh
-python tools/check-duplication.py --base feat/app-improvements  # a feature branch, against the integration branch
-python tools/check-duplication.py --base origin/main            # the integration branch, against main
-python tools/check-duplication.py                               # review all candidates in the project
+python tools/check-duplication.py --base main   # a feature branch, against main
+python tools/check-duplication.py               # review all candidates in the project
 ```
 
 Use the ref the branch will merge into. The checker scans tracked and non-ignored new source files across the project, including tests, tools, examples, and integrations. It looks for identical blocks of at least eight lines and 130 non-whitespace characters after trimming line edges and ignoring blank and common standalone comment lines. It doesn't detect renamed or structurally similar code. With `--base`, it reports blocks only when they have more copies than at the merge base.

@@ -90,18 +90,17 @@ There is no CI duplication check. Prevent duplication while writing code:
 6. **Tests share fixtures.** Put repeated test setup in a helper inside the
    test file, or in a shared test helper when several test files need it.
 7. **Check before merging.** Before merging a feature branch, run
-   `python tools/check-duplication.py --base feat/app-improvements` and
+   `python tools/check-duplication.py --base main` and
    handle every new candidate: merge the copies, or say in the commit message
    why the repetition is intentional.
 
 ## Branches
 
-- `main` holds released code only. `feat/app-improvements` is the
-  integration branch; all work lands there first.
-- Work on an item branch off `feat/app-improvements` (`feat/ip-123-name`,
-  `fix/short-name`). Merge it back with `git merge --no-ff`, push the
-  integration branch, then delete the item branch locally and remotely. The
-  remote should hold only `main` and `feat/app-improvements`.
+- `main` is the only long-lived branch; all work lands there. Releases are
+  tags on `main` (see [Releasing](#releasing)).
+- Work on an item branch off `main` (`feat/ip-123-name`, `fix/short-name`).
+  Merge it back with `git merge --no-ff`, push `main`, then delete the item
+  branch locally and remotely. The remote should hold only `main`.
 - Stage files by name. Never `git add -A`: `.claude/worktrees/` holds local
   worktrees that would be committed as a broken submodule.
 - Before merging an item branch, run the gates:
@@ -112,7 +111,7 @@ There is no CI duplication check. Prevent duplication while writing code:
   zig build window-test                        # Windows
   zig build test -Dsanitize=true -Doptimize=Debug
   python tools/generate-reference.py --check
-  python tools/check-duplication.py --base feat/app-improvements
+  python tools/check-duplication.py --base main
   ```
 
   If `zig-out\bin\termica.exe` is running, it is locked: build with
@@ -147,16 +146,14 @@ The version lives only in `.version` of `build.zig.zon`. A normal build is
 signed with `TERMICA_UPDATE_SIGNING_KEY`, so only the workflow may write that
 file. The Linux script never uploads it.
 
-### 1. Prepare the release on the integration branch
+### 1. Prepare the release on `main`
 
-1. On `feat/app-improvements`, bump `.version` in `build.zig.zon` and rename
-   `## Unreleased` in `CHANGELOG.md` to `## <version> — <YYYY-MM-DD>`.
-2. Open a pull request from `feat/app-improvements` to `main` and
-   squash-merge it.
-3. Reconcile the integration branch, which now conflicts with the squashed
-   `main`. Check that `git rev-parse origin/main^{tree}` equals
-   `git rev-parse feat/app-improvements^{tree}`, then run
-   `git merge -s ours --no-ff origin/main` and push.
+1. Run the gates (see [Branches](#branches)) on an up-to-date `main`.
+2. Bump `.version` in `build.zig.zon` and rename `## Unreleased` in
+   `CHANGELOG.md` to `## <version> — <YYYY-MM-DD>`, then add an empty
+   `## Unreleased` above it.
+3. Commit as `release: <version>` and push `main`. The release commit is
+   the `HEAD` that the next step builds and tags.
 
 ### 2. Build and publish the Linux packages on the build host
 
@@ -180,9 +177,8 @@ uploads the four Linux files to release `v<version>`, creating the release on
 the Linux files (`--clobber`). Without `--publish`, the script only writes
 the packages to `../dist`.
 
-To build from the integration branch for testing, switch to
-`feat/app-improvements` and run the same build and script without
-`--publish`.
+To build an unreleased `main` (or an item branch) for testing, check it out
+and run the same build and script without `--publish`.
 
 ### 3. Add the Windows zips (optional)
 
@@ -193,6 +189,6 @@ first, it creates the release and the Linux script then uploads into it.
 
 ### 4. Afterwards
 
-- Switch the build host back to `feat/app-improvements` for test builds.
+- Leave the build host on `main` for test builds.
 - Pull requests to `main` get no automatic checks. Run the gates locally
-  before opening one.
+  before merging one.
