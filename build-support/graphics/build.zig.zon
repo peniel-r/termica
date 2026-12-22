@@ -14,10 +14,7 @@
             .hash = "N-V-__8AAF2JgAA_Y5Qzm3b226N8y7ivM-qFVpCo9NkbfO8Y",
             .upstream_version = "3.2.2",
         },
-        .freetype = .{
-            .url = "https://codeload.github.com/allyourcodebase/freetype/tar.gz/4317b65493b7acf63b8c4e5e8818597aa50c39d0",
-            .hash = "freetype-2.14.3-C3-WdcEaAAD-lcpr49B1QSWrwRLJbTI47BrkJJe5202A",
-        },
+        .freetype = .{ .path = "freetype" },
         .harfbuzz = .{
             .url = "https://codeload.github.com/allyourcodebase/harfbuzz/tar.gz/f0ef449604b91b6c8114c9e45eb89c268c8b3513",
             .hash = "harfbuzz-14.4.0-Ip1VAiYQAACn-VyaB8b0cfn4QvbblcAz270gTKMGrL1l",
@@ -187,6 +184,7 @@
         "build.zig.zon",
         "src",
         "deps",
+        "freetype",
         "LICENSE-SDL-build",
     },
 }
