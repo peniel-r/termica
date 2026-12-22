@@ -6,7 +6,7 @@
     .dependencies = .{
         .freetype = .{
             .url = "https://downloads.sourceforge.net/project/freetype/freetype2/2.14.3/freetype-2.14.3.tar.xz",
-            .hash = "N-V-__8AAJo-LAGJydppnGIX-PLHYMMpTN8uaRe2LFAjCewA",
+            .hash = "N-V-__8AAJo-LAHFNfa0p0oMQqmwlBEAZMOeo03azXgrKLTT",
         },
         .libpng = .{
             .url = "git+https://github.com/allyourcodebase/libpng#e123eca2140de78f1017a46c24e330fb3024fc58",

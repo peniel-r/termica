@@ -6,7 +6,7 @@ pub fn build(b: *std.Build) !void {
     const libpng_enabled = b.option(bool, "enable-libpng", "Build libpng") orelse false;
 
     const upstream = b.dependency("freetype", .{});
-    const source_root = "freetype-2.14.3/";
+    const source_root = ""; // Zig strips the archive's top-level folder
     const lib = b.addLibrary(.{
         .name = "freetype",
         .linkage = .static,

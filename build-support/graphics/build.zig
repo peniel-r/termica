@@ -187,9 +187,9 @@ pub fn build(b: *std.Build) void {
     b.addNamedLazyPath("license-plutovg", vg_source.path("LICENSE"));
     b.addNamedLazyPath("license-sdl-build", b.path("LICENSE-SDL-build"));
     const ft_source = ft_dep.builder.dependency("freetype", .{});
-    b.addNamedLazyPath("license-freetype", ft_source.path("freetype-2.14.3/docs/FTL.TXT"));
-    b.addNamedLazyPath("license-freetype-gpl", ft_source.path("freetype-2.14.3/docs/GPLv2.TXT"));
-    b.addNamedLazyPath("license-freetype-notice", ft_source.path("freetype-2.14.3/LICENSE.TXT"));
+    b.addNamedLazyPath("license-freetype", ft_source.path("docs/FTL.TXT"));
+    b.addNamedLazyPath("license-freetype-gpl", ft_source.path("docs/GPLv2.TXT"));
+    b.addNamedLazyPath("license-freetype-notice", ft_source.path("LICENSE.TXT"));
     b.addNamedLazyPath("license-harfbuzz", hb_dep.builder.dependency("harfbuzz", .{}).path("COPYING"));
     b.addNamedLazyPath("license-libpng", png_dep.builder.dependency("libpng", .{}).path("LICENSE"));
     b.addNamedLazyPath("license-zlib", z_dep.builder.dependency("zlib", .{}).path("LICENSE"));
