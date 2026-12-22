@@ -185,6 +185,7 @@
         "src",
         "deps",
         "freetype",
+        "patches",
         "LICENSE-SDL-build",
     },
 }

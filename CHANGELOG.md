@@ -20,6 +20,10 @@ comes from `.version` in `build.zig.zon`.
 
 ### Fixed
 
+- Text rendering no longer does pointer arithmetic on the missing bitmap of
+  an empty glyph or reads colour (emoji) glyphs through misaligned pointers:
+  two upstream SDL_ttf fixes not yet in an SDL_ttf release are applied to the
+  vendored 3.2.2 at build time. The sanitizer build now reports nothing.
 - Answer XTWINOPS size queries (`CSI 14/16/18/19 t`) and mode `2048` in-band
   size reports by registering `GHOSTTY_TERMINAL_OPT_SIZE` in `term.c`,
   unblocking TUI programs (such as `kew`) that wait for pixel-size replies on

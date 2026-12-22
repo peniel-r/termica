@@ -173,10 +173,16 @@ pub fn build(b: *std.Build) void {
     ttf.root_module.linkLibrary(ft);
     ttf.root_module.linkLibrary(hb);
     ttf.root_module.linkLibrary(svg);
+    const ttf_flags: []const []const u8 = &.{ "-std=c99", "-fvisibility=hidden" };
     ttf.root_module.addCSourceFiles(.{
         .root = ttf_source.path("src"),
-        .files = &.{ "SDL_gpu_textengine.c", "SDL_hashtable.c", "SDL_hashtable_ttf.c", "SDL_renderer_textengine.c", "SDL_surface_textengine.c", "SDL_ttf.c" },
-        .flags = &.{ "-std=c99", "-fvisibility=hidden" },
+        .files = &.{ "SDL_gpu_textengine.c", "SDL_hashtable.c", "SDL_hashtable_ttf.c", "SDL_renderer_textengine.c", "SDL_surface_textengine.c" },
+        .flags = ttf_flags,
+    });
+    // SDL_ttf.c gets two upstream fixes not yet in a release (see the patch).
+    ttf.root_module.addCSourceFile(.{
+        .file = patchSource(b, ttf_source.path("src/SDL_ttf.c"), b.path("patches/sdl_ttf-3.2.2.txt"), "SDL_ttf.c"),
+        .flags = ttf_flags,
     });
     ttf.installHeadersDirectory(ttf_source.path("include/SDL3_ttf"), "SDL3_ttf", .{});
     b.installArtifact(ttf);
@@ -258,4 +264,18 @@ pub fn installLicenses(parent: *std.Build, dep: *std.Build.Dependency) void {
     }) |license| {
         parent.getInstallStep().dependOn(&parent.addInstallFile(dep.namedLazyPath(license[0]), "licenses/" ++ license[1]).step);
     }
+}
+
+/// Copies a vendored source file with a patch from patches/ applied; the
+/// build fails if any block of the patch no longer matches exactly once.
+fn patchSource(b: *std.Build, source: std.Build.LazyPath, patch: std.Build.LazyPath, name: []const u8) std.Build.LazyPath {
+    const tool = b.addExecutable(.{ .name = "patch-source", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/patch-source.zig"),
+        .target = b.graph.host,
+        .optimize = .fast,
+    }) });
+    const run = b.addRunArtifact(tool);
+    run.addFileArg(source);
+    run.addFileArg(patch);
+    return run.addOutputFileArg(name);
 }

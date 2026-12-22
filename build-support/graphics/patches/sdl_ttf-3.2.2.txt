@@ -1,0 +1,116 @@
+# SDL_ttf 3.2.2 (release-3.2.2, a1ce367): backports of two upstream fixes
+# that are not in a release yet. Drop this file when the pin moves past them.
+#
+# 1. libsdl-org/SDL_ttf 7930c028 (bug #537): Render_Line_* added the SIMD
+#    alignment to image->buffer before checking it; an empty glyph (a space)
+#    has no buffer, so it computed NULL + 15 (UBSan: "applying non-zero
+#    offset to null pointer").
+# 2. libsdl-org/SDL_ttf 6ea7d339 + a9a4fea8, BG_Blended_Color only: colour
+#    (emoji) glyphs are copied from buffer + alignment, which is not 4-byte
+#    aligned, through a Uint32 pointer (UBSan: "load of misaligned address").
+#    Read the source as bytes and copy each pixel with SDL_memcpy.
+@@ find
+            Uint8 *saved_buffer = image->buffer;                                                                        \
+            int saved_width = image->width;                                                                             \
+            image->buffer += alignment;                                                                                 \
+            /* Position updated after glyph rendering */                                                                \
+            x = xstart + FT_FLOOR(x) + image->left;                                                                     \
+            y = ystart + FT_FLOOR(y) - image->top;                                                                      \
+@@ replace
+            Uint8 *saved_buffer = image->buffer;                                                                        \
+            int saved_width = image->width;                                                                             \
+                                                                                                                        \
+            /* Position updated after glyph rendering */                                                                \
+            x = xstart + FT_FLOOR(x) + image->left;                                                                     \
+            y = ystart + FT_FLOOR(y) - image->top;                                                                      \
+                                                                                                                        \
+            if (image->buffer == NULL) {                                                                                \
+                continue;                                                                                               \
+            }                                                                                                           \
+            image->buffer += alignment;                                                                                 \
+@@ end
+
+@@ find
+static void BG_Blended_Color(const TTF_Image *image, Uint32 *destination, Sint32 srcskip, Uint32 dstskip, Uint8 fg_alpha)
+{
+    const Uint32 *src   = (Uint32 *)image->buffer;
+    Uint32      *dst    = destination;
+    Uint32       width  = image->width;
+    Uint32       height = image->rows;
+
+    if (fg_alpha == SDL_ALPHA_OPAQUE) {
+        while (height--) {
+            /* *INDENT-OFF* */
+            DUFFS_LOOP4(
+                *dst++ = *src++;
+            , width);
+            /* *INDENT-ON* */
+            src = (const Uint32 *)((const Uint8 *)src + srcskip);
+            dst = (Uint32 *)((Uint8 *)dst + dstskip);
+        }
+    } else {
+        Uint32 alpha;
+        Uint32 tmp;
+
+        while (height--) {
+            /* *INDENT-OFF* */
+            DUFFS_LOOP4(
+                    /* prevent misaligned load: tmp = *src++; */
+                    // eventually, we can expect the compiler to replace the memcpy call with something optimized
+                    SDL_memcpy(&tmp, src++, sizeof(tmp));
+                    alpha = tmp >> 24;
+                    tmp &= ~0xFF000000;
+                    alpha = fg_alpha * alpha;
+                    alpha =  DIVIDE_BY_255(alpha) << 24;
+                    *dst++ = tmp | alpha
+                    , width);
+            /* *INDENT-ON* */
+            src = (const Uint32 *)((const Uint8 *)src + srcskip);
+            dst = (Uint32 *)((Uint8 *)dst + dstskip);
+        }
+    }
+}
+@@ replace
+static void BG_Blended_Color(const TTF_Image *image, Uint32 *destination, Sint32 srcskip, Uint32 dstskip, Uint8 fg_alpha)
+{
+    const Uint8  *src   = image->buffer;
+    Uint32      *dst    = destination;
+    Uint32       width  = image->width;
+    Uint32       height = image->rows;
+
+    if (fg_alpha == SDL_ALPHA_OPAQUE) {
+        while (height--) {
+            /* *INDENT-OFF* */
+            DUFFS_LOOP4(
+                SDL_memcpy(dst, src, sizeof(Uint32));
+                src += sizeof(Uint32);
+                dst += 1;
+            , width);
+            /* *INDENT-ON* */
+            src += srcskip;
+            dst = (Uint32 *)((Uint8 *)dst + dstskip);
+        }
+    } else {
+        Uint32 alpha;
+        Uint32 tmp;
+
+        while (height--) {
+            /* *INDENT-OFF* */
+            DUFFS_LOOP4(
+                    /* prevent misaligned load: tmp = *src++; */
+                    // eventually, we can expect the compiler to replace the memcpy call with something optimized
+                    SDL_memcpy(&tmp, src, sizeof(tmp));
+                    src += sizeof(Uint32);
+                    alpha = tmp >> 24;
+                    tmp &= ~0xFF000000;
+                    alpha = fg_alpha * alpha;
+                    alpha =  DIVIDE_BY_255(alpha) << 24;
+                    *dst++ = tmp | alpha
+                    , width);
+            /* *INDENT-ON* */
+            src += srcskip;
+            dst = (Uint32 *)((Uint8 *)dst + dstskip);
+        }
+    }
+}
+@@ end
