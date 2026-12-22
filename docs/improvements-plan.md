@@ -1536,7 +1536,7 @@ A work item is done only when all of the following are true:
 |---|---|
 | Build | `zig build` clean under `-Wall -Wextra -pedantic` for Termica sources. |
 | Tests | `zig build test` and `zig build window-test` pass. |
-| Sanitizers | `zig build test -Dsanitize=true -Doptimize=Debug` reports 0 failures. The two UBSan messages from vendored SDL_ttf (`SDL_ttf.c:1291`, `SDL_ttf.c:467`) predate this plan and are not regressions. |
+| Sanitizers | `zig build test -Dsanitize=true -Doptimize=Debug` reports 0 failures and no UBSan messages. The two from vendored SDL_ttf (`SDL_ttf.c:1291`, `SDL_ttf.c:467`) are fixed by backporting upstream commits through `build-support/graphics/patches/` (2026-12-21). |
 | Self test | New features have named checks; release build reports no failures. |
 | Packaging | `scripts/package.ps1` staged folder passes the full self test. |
 | Docs | `python tools/generate-reference.py --check` passes; no stale key/action docs. |
