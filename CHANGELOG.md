@@ -7,6 +7,8 @@ comes from `.version` in `build.zig.zon`.
 
 ## Unreleased
 
+## 0.7.0 — 2026-12-22
+
 ### Added
 
 - Configurable window image backdrop via `config.window.background_image` in
@@ -14,9 +16,21 @@ comes from `.version` in `build.zig.zon`.
   `cover`/`contain`/`stretch`/`tile`/`center`, and `align_x`/`align_y`),
   clipped cleanly to custom squircle window corners, live-reloaded on file
   changes, and automatically disabled in high-contrast mode.
-- Optional Lua Matrix screensaver module (`examples/modules/screensaver.lua`)
+- `config.window.tab_shape = "squircle"` draws tabs as rounded pills that
+  match the window corners; `"rect"` (the default) keeps flat tabs. Liquid
+  Glass backdrops always use capsules.
+- `config.window.padding` sets the window insets: one number for all sides or
+  a table with `left`, `right`, `top` and `bottom` (0 to 64). The tab bar, top
+  bar, status bar and terminal share the left and right insets, so they line
+  up.
+- Lua Matrix screensaver module (`examples/modules/screensaver.lua`)
   with configurable timeout and Matrix colors. It activates only after both
-  keyboard/mouse inactivity and active-grid inactivity.
+  keyboard/mouse inactivity and active-grid inactivity. The starter
+  `termica.lua` that a new Windows install gets turns it on after 5 minutes;
+  remove its `require` line to turn it off. Existing configs do not change.
+- Overlay and background hooks get `ctx.idle_ms`, `ctx.input_idle_ms` and
+  `ctx.grid_idle_ms`: the time since the last input or output, the last input,
+  and the last output.
 - Serial consoles: open COM ports and tty devices in a tab, as in PuTTY or
   Tera Term. The Lua module `examples/modules/serial_console.lua` adds a panel
   (`Ctrl+Shift+L`) and command palette entries to pick a port, save device
@@ -24,8 +38,15 @@ comes from `.version` in `build.zig.zon`.
   connected, send a break, and drive DTR/RTS. An unplugged device keeps its
   tab; Enter reconnects. Scripts can use the new `termica.serial` functions.
 
+### Changed
+
+- The tab bar blends with the `panel`, `mica`, `mica_alt` and `acrylic`
+  backdrops instead of lying under a white wash, and the line below it is gone.
+
 ### Fixed
 
+- The tab bar no longer paints square corners over the window's rounded top
+  corners.
 - Text rendering no longer does pointer arithmetic on the missing bitmap of
   an empty glyph or reads colour (emoji) glyphs through misaligned pointers:
   two upstream SDL_ttf fixes not yet in an SDL_ttf release are applied to the

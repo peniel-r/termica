@@ -12,8 +12,8 @@ architecture, and [docs/building.md](docs/building.md) for every build option.
   every change is gated on.
 - **Linux** (Debian/Ubuntu, arm64 and amd64) is built and packaged on the
   Orange Pi build host (see [Releasing](#releasing)). It must keep compiling,
-  but its self test is not a gate yet: as of 0.5.3, 7 of about 1340 checks
-  fail there.
+  but its self test is not a gate yet: as of 0.7.0, the same 7 checks
+  as in 0.6.0 fail there.
 - **macOS** is kept compiling where practical. Keep POSIX code paths
   (`#ifdef __linux__`, `__APPLE__`, `_WIN32`) intact even when a change
   targets Windows.

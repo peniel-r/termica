@@ -183,6 +183,8 @@ def settings_reference(settings, lua_engine, header):
         'cursor_vfx_mode': '"none"',
         'backdrop': '"mica"',
         'decoration': '"native"',
+        'tab_shape': '"rect"',
+        'font_rendering': '"gamma"',
         'high_contrast': '"auto"',
         'reduced_motion': '"auto"',
     }

@@ -25,6 +25,7 @@ promises of a date.
 | 1.2 | 2026-12-14 | Adds the IP-306 spec and its decisions (approvals on by default, allow rules in `.termica.toml`, ledger on disk, adapters for seven harnesses, `Ctrl+Shift+J`); IP-306 now depends on IP-201 and is effort L. |
 | 1.3 | 2026-12-15 | Adds specs and decisions for IP-301, IP-302, IP-303, IP-304, IP-305 and IP-307 and records their status. |
 | 1.4 | 2026-12-21 | `feat/app-improvements` is fast-forwarded into `main` and deleted; item branches now start from and merge into `main`, and releases are a `release: <version>` commit on `main` (section 12). |
+| 1.5 | 2026-12-22 | Records `v0.7` (IP-401 to IP-404), built from requests outside the original plan. `v1.0` scope and order do not change. |
 
 Plan versions use `major.minor`: a **major** revision changes milestone scope
 or ordering; a **minor** revision adds or refines work items without changing
@@ -113,6 +114,7 @@ Estimates are relative to this codebase, not calendar promises.
 | **v0.4** | Command-aware workflows | Programs can report what they are doing; commands become blocks; one palette; links and keyboard selection work. | P0/P1 items, selftests for OSC 7501/133, palette latency target, no throughput regression. |
 | **v0.5** | Workspaces and navigation | Projects, tabs, sessions, notifications, and sharing feel like one workspace. | P0/P1 items, trust model reviewed, session/layout tests, docs complete. |
 | **v0.6** | Ecosystem and reach | Accessibility, localization, plugins, remote work, and updates. | P0/P1 items, accessibility manual matrix, plugin threat model, update rollback test. |
+| **v0.7** | Devices and appearance | Serial devices in a tab; the window looks the way you want. | Self tests, module smoke test, docs complete. |
 | **v1.0** | Stable | Frozen schema, documented behavior, no known crash bugs. | All P0/P1 closed, release gates repeated on clean VMs, migration policy in effect. |
 
 ```mermaid
@@ -120,7 +122,8 @@ flowchart LR
     v03["v0.3.x\nHardening"] --> v04["v0.4\nCommand-aware"]
     v04 --> v05["v0.5\nWorkspaces"]
     v05 --> v06["v0.6\nEcosystem"]
-    v06 --> v10["v1.0\nStable"]
+    v06 --> v07["v0.7\nDevices and appearance"]
+    v07 --> v10["v1.0\nStable"]
 ```
 
 No new feature theme starts while the previous release has an open P0. P1
@@ -1489,6 +1492,23 @@ restores all of them.
    reads and text-carrying events, and IPC screen reads. It does not change
    what the program in the pane receives and is not an OS keyboard guard.
 4. Policy values are in `automation_state.policy`.
+## 8b. v0.7 — Devices and appearance
+
+Released 2026-12-22. These items came from use, not from the original plan, so
+they have no separate specs; the documents named here describe them.
+
+| ID | Item | Documented in |
+|---|---|---|
+| IP-401 | Serial consoles (`termica.serial`, `serial_console.lua`) | [scripting.md](scripting.md#serial-consoles-termicaserial), ADR-034 |
+| IP-402 | Window background image (`window.background_image`) | [configuration.md](configuration.md) |
+| IP-403 | Tab shape, window padding and a tab bar that blends with the backdrop | [configuration.md](configuration.md) |
+| IP-404 | Idle times for overlay hooks and the Matrix screensaver module | [scripting.md](scripting.md) |
+
+Not done: a check of unplugging a real serial device, and serial consoles in
+mux sessions.
+
+---
+
 ## 9. v1.0 — Stable
 
 `v1.0` is a quality statement, not a feature theme.

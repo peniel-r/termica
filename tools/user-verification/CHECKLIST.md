@@ -1,4 +1,4 @@
-# termica 0.6.0 — user verification checklist
+# termica 0.7.0 — user verification checklist
 
 Blank template. Run `pwsh -File tools\user-verification\Invoke-UserVerification.ps1` to get a copy with the automated boxes ticked from a real run (it lands in the sandbox's `results` folder).
 
@@ -33,6 +33,10 @@ Blank template. Run `pwsh -File tools\user-verification\Invoke-UserVerification.
 | IP-305 | Signed updates and rollback | 0.6 | Additional | CLI | 6 checks | 4 steps | [ ] |
 | IP-306 | Agent approval queue and run ledger | 0.5.3 | Core | nothing (default) | 14 checks | 4 steps | [ ] |
 | IP-307 | Policy dashboard and secure input | 0.6 | Additional | command palette | 7 checks | 5 steps | [ ] |
+| IP-401 | Serial consoles | 0.7 | Additional | termica.lua | self tests only | 5 steps | [ ] |
+| IP-402 | Window background image | 0.7 | Additional | termica.lua | self tests only | 3 steps | [ ] |
+| IP-403 | Tab shape and window padding | 0.7 | Additional | termica.lua | self tests only | 2 steps | [ ] |
+| IP-404 | Matrix screensaver | 0.7 | Additional | termica.lua | self tests only | 3 steps | [ ] |
 
 ## Automated part
 
@@ -853,6 +857,128 @@ policy_dashboard lists clipboard, notification, OSC 52, agent approval, IPC, rec
 ### Result
 
 - [ ] **IP-307 accepted**
+- Notes:
+
+## IP-401 — Serial consoles
+
+Open COM ports and tty devices in a tab like PuTTY or Tera Term: Ctrl+Shift+L opens a panel with ports, profiles and line settings. Needs a serial device; opening a port can reset a development board.
+
+| Field | Value |
+| --- | --- |
+| Tier | **Additional: off by default, enabled in termica.lua** |
+| Default | off |
+| How to enable | termica.lua: `require("modules.serial_console").setup(config, {})` |
+| In the sandbox | on with profile `all`, off with profile `core` |
+| Docs | [docs/scripting.md](../../docs/scripting.md) |
+
+### Automated checks
+
+- Covered by the built-in self tests only (see the automated part above).
+
+### Manual steps
+
+- [ ] **1.** Plug in a serial device and press Ctrl+Shift+L.
+  - *Expect:* The panel lists its port with the device name. If you plugged it in while the panel was open, Refresh shows it.
+- [ ] **2.** Click the port, then press - or + next to Baud until it matches the device.
+  - *Expect:* A tab named like `COM3 115200 8N1` shows the device's output; text is garbled at a wrong speed and readable at the right one.
+- [ ] **3.** Type a command the device answers.
+  - *Expect:* The answer appears. If each line starts further right, turn on "LF returns to column 1"; if you cannot see what you type, turn on Local echo.
+- [ ] **4.** Unplug the device, plug it in again, click the terminal and press Enter.
+  - *Expect:* The tab stays open with its text and says it is disconnected; Enter connects again.
+- [ ] **5.** Click Disconnect, then open the port in another program.
+  - *Expect:* The other program can open it; the tab stays.
+
+### Result
+
+- [ ] **IP-401 accepted**
+- Notes:
+
+## IP-402 — Window background image
+
+Draws an image behind the terminal and the bars, with opacity, fit and alignment.
+
+| Field | Value |
+| --- | --- |
+| Tier | **Additional: off by default, enabled in termica.lua** |
+| Default | off |
+| How to enable | termica.lua: `config.window.background_image = { path = "wallpaper.png", opacity = 0.25, fit = "cover" }` |
+| In the sandbox | off; add the lines above to try it |
+| Docs | [docs/configuration.md](../../docs/configuration.md) |
+
+### Automated checks
+
+- Covered by the built-in self tests only (see the automated part above).
+
+### Manual steps
+
+- [ ] **1.** Copy an image to `appdata\termica\wallpaper.png` in the sandbox, remove the `-- ` before `config.window.background_image` in `termica.lua` and save.
+  - *Expect:* The image appears behind the text without a restart; text stays readable.
+- [ ] **2.** Change `fit` to `contain`, `tile` and `center`, saving each time.
+  - *Expect:* The image changes at each save.
+- [ ] **3.** Run "Turn high contrast on or off" from the palette (Ctrl+Shift+P), then again.
+  - *Expect:* The image is hidden in high contrast and comes back.
+
+### Result
+
+- [ ] **IP-402 accepted**
+- Notes:
+
+## IP-403 — Tab shape and window padding
+
+Rounded pill tabs, and window insets shared by the tab bar, top bar, status bar and terminal. The tab bar also blends with the backdrop, without a line below it.
+
+| Field | Value |
+| --- | --- |
+| Tier | **Additional: off by default, enabled in termica.lua** |
+| Default | off (flat tabs, automatic padding) |
+| How to enable | termica.lua: `config.window.tab_shape = "squircle"`<br>`config.window.padding = { left = 24, right = 24, top = 8, bottom = 8 }` |
+| In the sandbox | off; add the lines above to try it |
+| Docs | [docs/configuration.md](../../docs/configuration.md) |
+
+### Automated checks
+
+- Covered by the built-in self tests only (see the automated part above).
+
+### Manual steps
+
+- [ ] **1.** With two tabs open, look at the tab bar and the window's top corners.
+  - *Expect:* The tab bar has the backdrop's colour, no line below it, and does not cover the rounded corners.
+- [ ] **2.** Remove the `-- ` before both IP-403 lines in `termica.lua` and save.
+  - *Expect:* Tabs become rounded pills; tab bar, terminal and status bar move in and line up on both sides.
+
+### Result
+
+- [ ] **IP-403 accepted**
+- Notes:
+
+## IP-404 — Matrix screensaver
+
+Matrix rain over the window after a time without keyboard, mouse or terminal output.
+
+| Field | Value |
+| --- | --- |
+| Tier | **Additional: off by default, enabled in termica.lua** |
+| Default | off (on after 5 minutes in the starter termica.lua of a new install) |
+| How to enable | termica.lua: `require("modules.screensaver").setup({ timeout_seconds = 10 })` |
+| In the sandbox | off; add the lines above to try it |
+| Docs | [examples/modules/README.md](../../examples/modules/README.md) |
+
+### Automated checks
+
+- Covered by the built-in self tests only (see the automated part above).
+
+### Manual steps
+
+- [ ] **1.** Remove the `-- ` before the IP-404 line in `termica.lua`, save, and leave the window alone for 10 seconds.
+  - *Expect:* Green Matrix rain covers the terminal.
+- [ ] **2.** Press a key such as Shift.
+  - *Expect:* The rain disappears and the terminal looks as before.
+- [ ] **3.** Run `1..20 | % { $_; Start-Sleep 1 }` and leave the window alone.
+  - *Expect:* No rain while output keeps arriving; it starts about 10 seconds after the last line.
+
+### Result
+
+- [ ] **IP-404 accepted**
 - Notes:
 
 ## Sign-off

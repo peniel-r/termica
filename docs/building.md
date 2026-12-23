@@ -27,7 +27,7 @@ zig build -Doptimize=Debug
 zig build -Dtarget=aarch64-windows-gnu
 ```
 
-The default is **ReleaseFast**. The version comes from `.version` in `build.zig.zon` (currently **0.6.0**): normal builds are `0.6.0-dev`, and `-Drelease=true` produces `0.6.0`. Optimization choices are `Debug`, `ReleaseSafe`, `ReleaseFast`, and `ReleaseSmall`. The wrapper equivalents are `-Optimize Debug`, `-Target aarch64-windows-gnu`, and `-Sanitize $true`.
+The default is **ReleaseFast**. The version comes from `.version` in `build.zig.zon` (currently **0.7.0**): normal builds are `0.7.0-dev`, and `-Drelease=true` produces `0.7.0`. Optimization choices are `Debug`, `ReleaseSafe`, `ReleaseFast`, and `ReleaseSmall`. The wrapper equivalents are `-Optimize Debug`, `-Target aarch64-windows-gnu`, and `-Sanitize $true`.
 
 `build.ps1 -BuildDir <directory>` (also `-Prefix`) selects a development install prefix; pass the same `-BuildDir` to `run.ps1`. Native `run.ps1` builds first and accepts `-Optimize`, `-Sanitize`, and `-ZigPath`; `-NoBuild` skips compilation. `build.ps1 -Release` delegates to release packaging with the same compiler selection; its temporary package layout is independent of `-BuildDir`.
 
@@ -84,9 +84,9 @@ Runs `zig build -Drelease=true --prefix <stage>`, checks staged `bin/VERSION` an
 
 ### Published releases
 
-Release builds are made on the project's Orange Pi build host (see [Packaging a Linux release](#packaging-a-linux-release)), not by GitHub Actions. Pushes and pull requests no longer start [`.github/workflows/release.yml`](../.github/workflows/release.yml).
+Linux packages are made on the project's Orange Pi build host (see [Packaging a Linux release](#packaging-a-linux-release)); the Windows zips come from a GitHub Actions workflow that is started by hand. Pushes and pull requests no longer start [`.github/workflows/release.yml`](../.github/workflows/release.yml).
 
-The workflow can still be run by hand from the Actions tab. It runs `scripts/package.ps1` for x64 (`windows-latest`) and arm64 (`windows-11-arm`), each with the full staged self test, and keeps the zips as workflow artifacts. Run on `main` with a `.version` in `build.zig.zon` that has no GitHub Release yet, it creates release `v<version>` with both zips, their `.sha256` files and generated notes. Check **replace_assets** to rebuild the assets of an existing release.
+Start the workflow from the Actions tab. It runs `scripts/package.ps1` for x64 (`windows-latest`) and arm64 (`windows-11-arm`), each with the full staged self test, and keeps the zips as workflow artifacts. Run on `main` with a `.version` in `build.zig.zon` that has no GitHub Release yet, it creates release `v<version>` with both zips, their `.sha256` files and generated notes. Check **replace_assets** to rebuild the assets of an existing release.
 
 ## Linux, macOS, and WSLg
 

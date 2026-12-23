@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "release": "0.6.0",
-  "description": "Features shipped in termica 0.6.0 (the v0.4, v0.5 and v0.6 improvement-plan items) and how to verify them. New-TermicaSandbox.ps1 builds the sandbox config from this file; Invoke-UserVerification.ps1 builds the checklist from it.",
+  "release": "0.7.0",
+  "description": "Features shipped up to termica 0.7.0 (the v0.4 to v0.7 improvement-plan items) and how to verify them. New-TermicaSandbox.ps1 builds the sandbox config from this file; Invoke-UserVerification.ps1 builds the checklist from it.",
   "tiers": {
     "core": "Core: on by default. Nothing to configure.",
     "optional": "Additional: off by default, or invoked on demand from the command palette or CLI."
@@ -470,6 +470,83 @@
         { "do": "Run \"Turn secure input on or off\" and type something.", "expect": "An amber \"Secure input\" badge appears on the active pane and a toast explains what is paused; the program still receives your typing." },
         { "do": "With secure input on, run `..\\bin\\termica.exe ctl read-screen` (with `terminal.ipc = true`, on in profile `all`) from another terminal, or press a Lua key binding.", "expect": "`read-screen` fails saying secure input is on; a Lua binding does not run and a toast says it is paused." },
         { "do": "Turn secure input off from the dashboard's first row.", "expect": "The badge disappears; `read-screen` and Lua bindings work again." }
+      ]
+    },
+    {
+      "id": "IP-401",
+      "title": "Serial consoles",
+      "release": "0.7",
+      "tier": "optional",
+      "default": "off",
+      "via": "lua",
+      "lua": ["require(\"modules.serial_console\").setup(config, {})"],
+      "sandbox": true,
+      "verifier": null,
+      "docs": "docs/scripting.md",
+      "summary": "Open COM ports and tty devices in a tab like PuTTY or Tera Term: Ctrl+Shift+L opens a panel with ports, profiles and line settings. Needs a serial device; opening a port can reset a development board.",
+      "options": [],
+      "manual": [
+        { "do": "Plug in a serial device and press Ctrl+Shift+L.", "expect": "The panel lists its port with the device name. If you plugged it in while the panel was open, Refresh shows it." },
+        { "do": "Click the port, then press - or + next to Baud until it matches the device.", "expect": "A tab named like `COM3 115200 8N1` shows the device's output; text is garbled at a wrong speed and readable at the right one." },
+        { "do": "Type a command the device answers.", "expect": "The answer appears. If each line starts further right, turn on \"LF returns to column 1\"; if you cannot see what you type, turn on Local echo." },
+        { "do": "Unplug the device, plug it in again, click the terminal and press Enter.", "expect": "The tab stays open with its text and says it is disconnected; Enter connects again." },
+        { "do": "Click Disconnect, then open the port in another program.", "expect": "The other program can open it; the tab stays." }
+      ]
+    },
+    {
+      "id": "IP-402",
+      "title": "Window background image",
+      "release": "0.7",
+      "tier": "optional",
+      "default": "off",
+      "via": "lua",
+      "lua": ["config.window.background_image = { path = \"wallpaper.png\", opacity = 0.25, fit = \"cover\" }"],
+      "sandbox": false,
+      "verifier": null,
+      "docs": "docs/configuration.md",
+      "summary": "Draws an image behind the terminal and the bars, with opacity, fit and alignment.",
+      "options": [],
+      "manual": [
+        { "do": "Copy an image to `appdata\\termica\\wallpaper.png` in the sandbox, remove the `-- ` before `config.window.background_image` in `termica.lua` and save.", "expect": "The image appears behind the text without a restart; text stays readable." },
+        { "do": "Change `fit` to `contain`, `tile` and `center`, saving each time.", "expect": "The image changes at each save." },
+        { "do": "Run \"Turn high contrast on or off\" from the palette (Ctrl+Shift+P), then again.", "expect": "The image is hidden in high contrast and comes back." }
+      ]
+    },
+    {
+      "id": "IP-403",
+      "title": "Tab shape and window padding",
+      "release": "0.7",
+      "tier": "optional",
+      "default": "off (flat tabs, automatic padding)",
+      "via": "lua",
+      "lua": ["config.window.tab_shape = \"squircle\"", "config.window.padding = { left = 24, right = 24, top = 8, bottom = 8 }"],
+      "sandbox": false,
+      "verifier": null,
+      "docs": "docs/configuration.md",
+      "summary": "Rounded pill tabs, and window insets shared by the tab bar, top bar, status bar and terminal. The tab bar also blends with the backdrop, without a line below it.",
+      "options": [],
+      "manual": [
+        { "do": "With two tabs open, look at the tab bar and the window's top corners.", "expect": "The tab bar has the backdrop's colour, no line below it, and does not cover the rounded corners." },
+        { "do": "Remove the `-- ` before both IP-403 lines in `termica.lua` and save.", "expect": "Tabs become rounded pills; tab bar, terminal and status bar move in and line up on both sides." }
+      ]
+    },
+    {
+      "id": "IP-404",
+      "title": "Matrix screensaver",
+      "release": "0.7",
+      "tier": "optional",
+      "default": "off (on after 5 minutes in the starter termica.lua of a new install)",
+      "via": "lua",
+      "lua": ["require(\"modules.screensaver\").setup({ timeout_seconds = 10 })"],
+      "sandbox": false,
+      "verifier": null,
+      "docs": "examples/modules/README.md",
+      "summary": "Matrix rain over the window after a time without keyboard, mouse or terminal output.",
+      "options": [],
+      "manual": [
+        { "do": "Remove the `-- ` before the IP-404 line in `termica.lua`, save, and leave the window alone for 10 seconds.", "expect": "Green Matrix rain covers the terminal." },
+        { "do": "Press a key such as Shift.", "expect": "The rain disappears and the terminal looks as before." },
+        { "do": "Run `1..20 | % { $_; Start-Sleep 1 }` and leave the window alone.", "expect": "No rain while output keeps arriving; it starts about 10 seconds after the last line." }
       ]
     }
   ]

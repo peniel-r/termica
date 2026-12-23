@@ -102,23 +102,22 @@ budget as key-binding callbacks.
 |---|---|---|
 | `render-background` | `function(ctx)` | Drawn after panel/backdrop, before title bar and terminal content |
 | `render-overlay` | `function(ctx)` | Drawn after status bars, before search overlay and toasts |
-
-`ctx.idle_ms`, `ctx.input_idle_ms`, and `ctx.grid_idle_ms` expose elapsed
-milliseconds since the latest keyboard/mouse input, latest active-grid VT
-output, and their combined inactivity respectively. The example
-`modules/screensaver.lua` uses these fields for a configurable timeout.
-
 | `format-tab-title` | `function(tab)` | Receives `{ tab_index, tab_id, is_active, title, cwd, command_running, attention, user_vars }`; return a string (cached until tab/title/cwd/user-var/attention state changes) |
 | `user-var-changed` | `function(window, pane, name, value)` | Fired when OSC 1337 `SetUserVar` or `termica ctl set-var` updates or clears a tab user variable |
 | `program-status-changed` | `function(window, pane, records)` | Fired at most once per pane per output batch when a program's OSC 7501 status records change. `records` is an array sorted by `id` of `{ id, app, title, message, state, kind, progress, updated_ms }`: `state` is `idle`, `working`, `done`, `blocked` or `error`; `kind` (`permission`, `question`, `auth`) and `progress` (0–100) are `nil` when absent; `app` is inherited from the nearest ancestor id. Text is already stripped of control, bidi and zero-width characters. The tables are copies. |
 | `command-finished` | `function(window, pane, block)` | Fired once when a shell reports that a command ended (OSC 133 `D`, or a new prompt after a command that never sent `D`). `block` is a table as returned by `pane:blocks()`. Needs shell integration. |
 | `config-reloaded` | `function(window)` | Fired after a successful live reload |
 | `window-config-changed` | `function(window)` | Window configuration notification hook |
+
 ## 2D `DrawContext` primitives
 
 `render-background` and `render-overlay` record commands into a bounded C display list (`LUA_RENDER_MAX_CMDS = 512`, `LUA_RENDER_TEXT_ARENA = 16 KiB`). Lists are cached in C and only re-evaluated when window size, scale, active/total tabs, focus, opacity, backdrop, or config state changes, or when `ctx:request_redraw(delay_ms)` wakes an animation timer.
 
-**Read-only properties:** `ctx.width`, `ctx.height`, `ctx.scale`, `ctx.grid_left`, `ctx.grid_top`, `ctx.grid_width`, `ctx.grid_height`, `ctx.cell_width`, `ctx.cell_height`, `ctx.time_ms`, `ctx.focused`, `ctx.active_tab`, `ctx.tab_count`, `ctx.backdrop`, `ctx.opacity`.
+**Read-only properties:** `ctx.width`, `ctx.height`, `ctx.scale`, `ctx.grid_left`, `ctx.grid_top`, `ctx.grid_width`, `ctx.grid_height`, `ctx.cell_width`, `ctx.cell_height`, `ctx.time_ms`, `ctx.focused`, `ctx.active_tab`, `ctx.tab_count`, `ctx.backdrop`, `ctx.opacity`, `ctx.idle_ms`, `ctx.input_idle_ms`, `ctx.grid_idle_ms`.
+
+The idle times are milliseconds: `input_idle_ms` since the last keyboard or
+mouse input, `grid_idle_ms` since the active pane's last output, and `idle_ms`
+since the later of the two. `modules/screensaver.lua` uses them for its timeout.
 
 **Methods:**
 - `ctx:fill_rect(x, y, w, h, color)`

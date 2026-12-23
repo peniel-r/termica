@@ -20,7 +20,7 @@ On Windows, files live in `%APPDATA%\termica\`: `termica.lua`, `statusbar.toml`,
 | `size` | `11.0` | Number, greater than 0 and at most 200 points. |
 | `cell_height` | `1.0` | Number from 0.5 to 3.0; multiplier applied to the font line height. |
 | `cell_width` | `1.0` | Number from 0.5 to 3.0; multiplier applied to the font cell advance. |
-| `rendering` | `SETTINGS_FONT_RENDERING_GAMMA` | `gamma` (also `crisp`; gamma-corrected 1.8 alpha with light hinting for crisp standard-DPI LCD text), `standard` (also `classic`, `oled`; unmodified FreeType grayscale alpha with light hinting), or `hidpi` (also `hi-dpi`, `smooth`, `retina`; unhinted outlines with unmodified alpha for HiDPI/OLED displays). |
+| `rendering` | `"gamma"` | `gamma` (also `crisp`; gamma-corrected 1.8 alpha with light hinting for crisp standard-DPI LCD text), `standard` (also `classic`, `oled`; unmodified FreeType grayscale alpha with light hinting), or `hidpi` (also `hi-dpi`, `smooth`, `retina`; unhinted outlines with unmodified alpha for HiDPI/OLED displays). |
 | `ligatures` | `true` | Boolean; shape adjacent ASCII cells so the font's programming ligatures render. |
 | `fallback` | unset | Array of up to 8 nonempty font families or paths; then OS and Symbols Nerd Font fallback. |
 
@@ -35,7 +35,7 @@ On Windows, files live in `%APPDATA%\termica\`: `termica.lua`, `statusbar.toml`,
 | `decoration` | `"native"` | `rounded`, `square`, `compact`, or `native`. |
 | `title_bar` | `true` | Boolean; ignored for the native frame. |
 | `tab_bar` | `true` | Boolean; show the tab strip when more than one tab is open. |
-| `tab_shape` | `SETTINGS_TAB_SHAPE_RECT` | `rect` (default; flat rectangular tabs) or `squircle` (continuous-curvature rounded pill tabs matching the window corners). Liquid Glass backdrops always draw capsule tabs. |
+| `tab_shape` | `"rect"` | `rect` (default; flat rectangular tabs) or `squircle` (continuous-curvature rounded pill tabs matching the window corners). Liquid Glass backdrops always draw capsule tabs. |
 | `padding` | unset | Window insets in logical px (`0..64`): a number for all four sides, or a table `{ left, right, top, bottom }` (`down` is accepted as an alias for `bottom`). `left` and `right` are shared by the tab bar, top bar, status bar, and terminal grid so they align together. Unset sides stay automatic (default 8/12 pt horizontal padding, 0 pt top/bottom with bars). |
 | `pane_cards` | `true` | Boolean; draw split panes as rounded outlines with a gutter. Unsplit tabs have no pane outline or card padding. Panes have no surface fill, so the window backdrop shows through. Set `false` for the flat edge-to-edge split look. |
 | `pane_gap` | `10` | Number from 0 to 32 logical px, rounded to the nearest integer. Split-card gutter; the divider is draggable even at zero. |

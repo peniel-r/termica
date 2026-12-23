@@ -93,6 +93,7 @@ Copy-Item (Join-Path $Repo 'shell\*') (Join-Path $Path 'shell')
 Copy-Item (Join-Path $Repo 'locales\termica.pot') (Join-Path $Path 'locales')
 Copy-Item (Join-Path $Repo 'tools\program-status-demo.ps1') (Join-Path $Path 'tools')
 Copy-Item (Join-Path $Repo 'tools\approval-demo.ps1') (Join-Path $Path 'tools')
+Copy-Item (Join-Path $Repo 'examples\modules') (Join-Path $Config 'modules') -Recurse
 Copy-Item $manifestPath $Path
 
 # ------------------------------------------------------------ the config --

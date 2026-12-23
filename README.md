@@ -22,10 +22,12 @@
 
 - **Ghostty VT core:** Parsing, screen state, scrollback, reflow, selection semantics, and key/mouse encoding come directly from [libghostty-vt](https://lib.ghostty.org/vt/).
 - **Native transports & tabs:** ConPTY on Windows (with bundled OpenConsole for Kitty graphics) and native POSIX PTYs on Linux and macOS, with multi-tab management. Drop files onto a pane to insert their paths quoted for its shell (PowerShell, cmd, bash/zsh/fish, Git Bash, WSL), or `Ctrl`+drop to open a tab there.
-- **Sharp rendering & backdrops:** 24-bit color, HarfBuzz-shaped ligatures, five underline styles, Kitty graphics, embedded Lilex & Symbols Nerd Fonts, plus Mica, Acrylic and Liquid Glass on Windows.
+- **Sharp rendering & backdrops:** 24-bit color, HarfBuzz-shaped ligatures, five underline styles, Kitty graphics, embedded Lilex & Symbols Nerd Fonts, plus Mica, Acrylic and Liquid Glass on Windows, an optional [background image](docs/configuration.md), squircle tabs, and adjustable window padding.
 - **Programmable `termica.lua`:** Embedded Lua 5.4 configuration with `require()` module splitting, keybinding callbacks, `format-tab-title`, retained 2D background/overlay drawing, Clay-backed declarative UI panels (`termica.panel`, `termica.fs.list_dir_async`, `termica.workspace.apply_layout`), and live reload.
+- **Serial consoles:** Open COM ports and tty devices in a tab, as in PuTTY or Tera Term, with saved device profiles, live line settings, break and DTR/RTS, from the [`serial_console.lua`](examples/modules/serial_console.lua) panel or your own scripts ([`termica.serial`](docs/scripting.md#serial-consoles-termicaserial)).
 - **Hybrid TOML + Lua status bars:** Starship-style [`statusbar.toml` and `top_bar.toml`](docs/status-bar.md) with git, shell duration/status, local CPU/RAM/disk metrics, live `$copilot` quota, Cava visualizer, SVG/pixmap images, `termica.load_toml()` preset composition, and custom Lua-backed `$custom.<name>` segments.
 - **Agentic LLM harness integrations:** Streaming OSC 1337 `SetUserVar`, opt-in local IPC, `termica ctl` CLI, built-in stdio MCP server (`termica ctl mcp`), `agent_hub.lua` / `copilot_usage.lua` HUDs, and ready-to-use configs for [OpenCode, OMP, Pi, Claude Code, Codex CLI, Antigravity-CLI, and GitHub Copilot](docs/agent-integrations.md).
+
 ## Quick start (Windows)
 
 ```powershell
@@ -33,7 +35,7 @@
 #    Extract it and add its directory to PATH (Git is optional).
 zig version  # must print 0.17.1
 
-# 2. Native build (ReleaseFast, 0.3.3-dev; output: zig-out/bin)
+# 2. Native build (ReleaseFast; output: zig-out/bin)
 pwsh -File ./build.ps1
 
 # 3. Build and run (add -NoBuild to launch the existing build)
@@ -65,7 +67,7 @@ return config
 ```
 
 - See [`examples/termica.lua`](examples/termica.lua) for a full template with custom callbacks and 2D render hooks.
-- [`examples/modules/`](examples/modules/) has small drop-in modules for clocks, overlays, tab titles, pane key helpers, a focus timer, a quick-action launcher, theme presets, SVG watermarks, a CWD-synced workspace folder tree sidebar (`folder_tree.lua`), a serial console manager for COM ports and tty devices (`serial_console.lua`), an agentic LLM hub (`agent_hub.lua`), and a Copilot budget HUD (`copilot_usage.lua`).
+- [`examples/modules/`](examples/modules/) has small drop-in modules for clocks, overlays, tab titles, pane key helpers, a focus timer, a quick-action launcher, theme presets, SVG watermarks, a Matrix screensaver (`screensaver.lua`), a CWD-synced workspace folder tree sidebar (`folder_tree.lua`), a serial console manager for COM ports and tty devices (`serial_console.lua`), an agentic LLM hub (`agent_hub.lua`), and a Copilot budget HUD (`copilot_usage.lua`).
 - Interactive hotkeys (opacity, backdrop, bar/tab visibility) persist separately in `ui_overrides.toml` without overwriting `termica.lua`.
 - See [docs/scripting.md](docs/scripting.md) for the Lua API, `DrawContext` primitives, and watchdog limits, and [docs/status-bar.md](docs/status-bar.md) for `statusbar.toml` / `top_bar.toml` and shell integration.
 
@@ -100,7 +102,7 @@ See [docs/configuration.md](docs/configuration.md#default-key-bindings) for all 
 | Document | Contents |
 |---|---|
 | [docs/building.md](docs/building.md) | Build prerequisites, platform guides, releases, CLI, tests, and [code duplication review](docs/building.md#code-duplication-review) |
-| [docs/scripting.md](docs/scripting.md) | `termica.lua` API, `require()` modules, callbacks, 2D `DrawContext`, Clay UI panels & async filesystem, watchdogs |
+| [docs/scripting.md](docs/scripting.md) | `termica.lua` API, `require()` modules, callbacks, 2D `DrawContext`, serial consoles, Clay UI panels & async filesystem, watchdogs |
 | [docs/multiplexer.md](docs/multiplexer.md) | Split panes, workspaces, named saves, and live daemon sessions |
 | [docs/tabs-and-panes.md](docs/tabs-and-panes.md) | Rename, colour, icon, pin, reorder and move tabs; move, rotate and equalize panes; layout presets |
 | [docs/projects.md](docs/projects.md) | Project workspaces: `.termica.toml` tabs, splits, env, startup commands, theme, and trust |

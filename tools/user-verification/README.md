@@ -1,7 +1,6 @@
 # User verification kit
 
-One command checks every feature that is new in termica 0.6.0 (the v0.4,
-v0.5 and v0.6 items), in a sandbox that never touches your own termica settings.
+One command checks the features of termica 0.7.0 (the v0.4 to v0.7 items), in a sandbox that never touches your own termica settings.
 
 ```powershell
 pwsh -File tools\user-verification\Invoke-UserVerification.ps1          # uses zig-out\bin\termica.exe
@@ -70,7 +69,9 @@ The sandbox profile decides what you test by hand:
   file when you save it.
 
 Additional features: IP-102's on-screen command blocks (`terminal.command_blocks`)
-and IP-204 (layout autosave and attach), on-demand CLI/palette features
+and IP-204 (layout autosave and attach), the 0.7 items (IP-401 serial
+consoles, IP-402 background image, IP-403 tab shape and padding, IP-404
+screensaver), on-demand CLI/palette features
 (IP-303 plugins, IP-304 SSH hosts and remote mux, IP-305 signed updates,
 IP-307 policy dashboard and secure input), plus some options (OSC 9 desktop
 notifications, local IPC for `termica ctl`, the editor command, recording
@@ -85,7 +86,7 @@ prerequisites.
 ```
 termica-uv-sandbox\
   bin\              termica.exe and its DLLs
-  appdata\termica\  termica.lua (generated), and everything termica saves
+  appdata\termica\  termica.lua (generated), the example Lua modules, and everything termica saves
   home\             paths.txt, hints.txt, wide.txt, secrets.txt (fake),
                     demo-project\, broken-project\, demo-plugin\,
                     src\main.c, a file.rs
