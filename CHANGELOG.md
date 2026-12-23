@@ -7,6 +7,15 @@ comes from `.version` in `build.zig.zon`.
 
 ## Unreleased
 
+### Changed
+
+- The Matrix screensaver module falls like `cmatrix`: streams of random length
+  grow, drop and slide off the bottom, several to a column. A `spacing` option
+  sets how dense they are. It now starts after a time without keyboard or mouse
+  input even while a program is printing, and covers the terminal completely;
+  it no longer waits for output to stop. The installer keeps an existing
+  `modules/screensaver.lua`; delete that file before installing to get this one.
+
 ## 0.7.0 — 2026-12-22
 
 ### Added

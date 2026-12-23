@@ -953,7 +953,7 @@ Rounded pill tabs, and window insets shared by the tab bar, top bar, status bar 
 
 ## IP-404 — Matrix screensaver
 
-Matrix rain over the window after a time without keyboard, mouse or terminal output.
+cmatrix-style rain over the terminal after a time without keyboard or mouse input, also while a program is printing.
 
 | Field | Value |
 | --- | --- |
@@ -974,7 +974,7 @@ Matrix rain over the window after a time without keyboard, mouse or terminal out
 - [ ] **2.** Press a key such as Shift.
   - *Expect:* The rain disappears and the terminal looks as before.
 - [ ] **3.** Run `1..20 | % { $_; Start-Sleep 1 }` and leave the window alone.
-  - *Expect:* No rain while output keeps arriving; it starts about 10 seconds after the last line.
+  - *Expect:* The rain starts after about 10 seconds although output keeps arriving; a key brings the terminal back with every line there.
 
 ### Result
 

@@ -541,12 +541,12 @@
       "sandbox": false,
       "verifier": null,
       "docs": "examples/modules/README.md",
-      "summary": "Matrix rain over the window after a time without keyboard, mouse or terminal output.",
+      "summary": "cmatrix-style rain over the terminal after a time without keyboard or mouse input, also while a program is printing.",
       "options": [],
       "manual": [
         { "do": "Remove the `-- ` before the IP-404 line in `termica.lua`, save, and leave the window alone for 10 seconds.", "expect": "Green Matrix rain covers the terminal." },
         { "do": "Press a key such as Shift.", "expect": "The rain disappears and the terminal looks as before." },
-        { "do": "Run `1..20 | % { $_; Start-Sleep 1 }` and leave the window alone.", "expect": "No rain while output keeps arriving; it starts about 10 seconds after the last line." }
+        { "do": "Run `1..20 | % { $_; Start-Sleep 1 }` and leave the window alone.", "expect": "The rain starts after about 10 seconds although output keeps arriving; a key brings the terminal back with every line there." }
       ]
     }
   ]

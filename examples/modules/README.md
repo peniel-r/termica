@@ -49,7 +49,7 @@ require("modules.focus_glow").setup({
   alpha = 0.55,
 })
 
--- A Matrix-style screensaver after five minutes of inactivity.
+-- A Matrix-style screensaver after five minutes without keyboard or mouse input.
 require("modules.screensaver").setup({
   timeout_seconds = 300,
   interval_ms = 60,
@@ -119,7 +119,7 @@ return config
 | `overlay.lua` | Composing several `render-overlay` callbacks behind termica's single hook, `require()` module splitting, and per-layer error isolation with `pcall`. |
 | `hud_clock.lua` | Retained overlay drawing, `rounded_rect`, `text`, alpha colours, and animation via `ctx:request_redraw()` on a one-second tick. |
 | `focus_glow.lua` | `ctx.focused`, animated alpha, `stroke_rect`, optional translucent dimming, and redraw requests that stop when the window is focused. |
-| `screensaver.lua` | Configurable timeout and Matrix rain using `ctx.idle_ms`, `ctx.grid_idle_ms`, `ctx.input_idle_ms`, grid geometry, and timed retained redraws. |
+| `screensaver.lua` | `cmatrix`-style rain after a time without input (`ctx.input_idle_ms`), with configurable timeout, density, characters and colours; grid geometry, timed redraws, and animation state that stays within the 4 ms hook budget in large windows. |
 | `cheatsheet.lua` | Persistent Lua state across frames, a `config.keys` callback, `window:request_redraw()`, and a centred multi-colour panel. |
 | `key_tools.lua` | Pane/Window proxies: `get_cwd`, `get_title`, `get_dimensions`, `is_command_running`, `toast`, and `send_text`. |
 | `pomodoro.lua` | A stateful countdown, timed redraws, progress-bar drawing, key-bound start/pause/resume, and `termica.toast` notifications. |
