@@ -117,7 +117,8 @@ budget as key-binding callbacks.
 
 The idle times are milliseconds: `input_idle_ms` since the last keyboard or
 mouse input, `grid_idle_ms` since the active pane's last output, and `idle_ms`
-since the later of the two. `modules/screensaver.lua` uses them for its timeout.
+since the later of the two. `modules/screensaver.lua` uses `input_idle_ms` for
+its timeout.
 
 **Methods:**
 - `ctx:fill_rect(x, y, w, h, color)`

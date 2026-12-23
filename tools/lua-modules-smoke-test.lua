@@ -358,7 +358,7 @@ watermark.setup({
     aspect = 4,
     alpha = 0.2,
 })
-screensaver.setup({ timeout_seconds = 1, interval_ms = 50, char_set = "@" })
+screensaver.setup({ timeout_seconds = 1, interval_ms = 50, char_set = "@", seed = 1 })
 tab_titles.setup({ show_git = true })
 
 check(type(config.keys.F1) == "function", "cheat-sheet binding installed")
@@ -390,24 +390,30 @@ end), "clock drew a HH:MM label")
 
 -- Matrix screensaver: no effect before timeout, then grid takeover + animation.
 local waiting = new_ctx(false)
-waiting.idle_ms = 500
+waiting.input_idle_ms = 500
 hooks["render-overlay"](waiting)
 check(not has_command(waiting, "text", function(args)
     return tostring(args[1]) == "@"
 end), "screensaver stays inactive before timeout")
 
-local screensaver_ctx = new_ctx(false)
-screensaver_ctx.idle_ms = 2000
-hooks["render-overlay"](screensaver_ctx)
+local function is_rain(args) return tostring(args[1]):find("@", 1, true) ~= nil end
+local screensaver_ctx, rained
+for _ = 1, 200 do
+    screensaver_ctx = new_ctx(false)
+    screensaver_ctx.input_idle_ms = 2000    -- idle_ms stays 0: a program is printing
+    hooks["render-overlay"](screensaver_ctx)
+    rained = rained or has_command(screensaver_ctx, "text", is_rain)
+end
 check(has_command(screensaver_ctx, "fill_rect", function(args)
     return args[1] == 10 and args[2] == 50 and
            args[3] == 1180 and args[4] == 700
-end), "screensaver takes over the terminal grid")
-check(has_command(screensaver_ctx, "text", function(args)
-    return tostring(args[1]) == "@"
-end), "screensaver draws Matrix heads")
+end), "screensaver takes over the terminal grid while programs print")
+check(rained, "screensaver draws falling characters")
 check(screensaver_ctx.redraw and screensaver_ctx.redraw >= 16,
       "screensaver requests animated redraws")
+local touched = new_ctx(false)
+hooks["render-overlay"](touched)
+check(not has_command(touched, "text", is_rain), "input stops the screensaver")
 
 -- Focused render: no glow border.
 local focused = new_ctx(true)
@@ -741,7 +747,14 @@ do
           "weather_bar builds URL-encoded wttr.in curl command")
 
     -- Deliver simulated curl stdout and verify pushed icon + temperature and disk cache.
+    -- The icon depends on the hour, so pin it to noon.
+    local real_date = os.date
+    os.date = function(format, ...)
+        if format == "%H" then return "12" end
+        return real_date(format, ...)
+    end
     job.cb(0, "o|Sunny|+24°C|+25°C|42%|↑9km/h\n", false)
+    os.date = real_date
     local pushed = termica_mod.statusbar.values.weather
     check(type(pushed) == "table" and pushed.symbol == "\u{F0599} " and
           pushed.value == "24°C" and pushed.severity == "ok",
