@@ -1709,7 +1709,9 @@ static void pty_free(Pty *pty)
         LeaveCriticalSection(&pty->lock);
         join_io_thread(pty->reader);
     }
-    if (pty->output != INVALID_HANDLE_VALUE)
+    if (pty->serial)
+        serial_port_close((intptr_t)pty->output);
+    else if (pty->output != INVALID_HANDLE_VALUE)
         CloseHandle(pty->output);
 
     if (pty->io_stop)

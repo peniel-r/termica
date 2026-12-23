@@ -11,6 +11,8 @@
 --       { name = "STM32",  port = "/dev/ttyACM0", implicit_cr = true },
 --     },
 --   })
+--   -- or without a key, from the palette only:
+--   require("modules.serial_console").setup({ profiles = { ... } })
 --
 -- Settings (in `defaults` and in each profile; all but `port` are optional):
 --   port         "COM3" on Windows, "/dev/ttyUSB0" on Linux
@@ -119,8 +121,14 @@ function M.open(settings)
     local tab, err = serial.open(s)
     if not tab then return fail(err) end
     state.tabs[s.port] = tab
-    set_status("Opened " .. s.port)
     termica.panel.focus(nil)    -- typing goes to the console, not the panel
+    -- The tab opens even when the port does not: it says why and can retry.
+    info = serial.info(tab)
+    if info and info.connected then
+        set_status("Opened " .. s.port)
+    else
+        set_status("Could not open " .. s.port .. "; see its tab", true)
+    end
     return tab
 end
 
@@ -368,8 +376,19 @@ local function add_profile(profile, index)
     })
 end
 
-function M.setup(config, opts)
-    opts = opts or {}
+local function is_config_table(tbl)
+    return type(tbl) == "table" and
+           (tbl.keys ~= nil or tbl.font ~= nil or tbl.window ~= nil or tbl.colors ~= nil)
+end
+
+function M.setup(config_or_opts, opts)
+    local config = nil
+    if opts ~= nil or is_config_table(config_or_opts) then
+        config = config_or_opts
+        opts = opts or {}
+    else
+        opts = config_or_opts or {}
+    end
     state.profiles = {}
     state.settings = copy_settings(DEFAULTS)
     if opts.defaults then

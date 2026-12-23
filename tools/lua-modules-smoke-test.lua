@@ -863,7 +863,7 @@ do
         open = function(s)
             next_tab = next_tab + 1
             opened[#opened + 1] = s
-            active = { tab_id = next_tab, connected = true, cts = true, dsr = false, cd = false, ri = false }
+            active = { tab_id = next_tab, connected = s.port ~= "COM9", cts = true, dsr = false, cd = false, ri = false }
             for k, v in pairs(s) do active[k] = v end
             consoles[next_tab] = active
             return next_tab
@@ -959,6 +959,15 @@ do
     check(sc.state.failed and click("nothing") == false and
           spec.on_event({ type = "key", key = "A" }) == false,
           "serial_console refuses actions without a console and ignores other events")
+    local missing = sc.open({ port = "COM9" })
+    check(missing ~= nil and sc.state.failed and
+          sc.state.status:find("Could not open COM9", 1, true) ~= nil,
+          "serial_console does not report a port that failed to open as opened")
+    active = nil
+    palette = {}
+    sc.setup({ profiles = { { name = "Solo", port = "COM8" } } })
+    check(palette["Serial: Solo"] ~= nil and #sc.state.profiles == 1,
+          "serial_console setup takes its options as the only argument")
     sc.state.settings.baud = 74880
     click("more:1")
     check(sc.state.settings.baud == 115200, "serial_console steps from an unlisted speed")

@@ -407,8 +407,12 @@ intptr_t serial_port_open(const SerialConfig *config, char *error,
 
 void serial_port_close(intptr_t port)
 {
-    if (port != SERIAL_INVALID)
-        CloseHandle((HANDLE)port);
+    if (port == SERIAL_INVALID)
+        return;
+    /* A driver may hold the close until its output has drained, which flow
+     * control can prevent for ever. */
+    (void)PurgeComm((HANDLE)port, PURGE_TXABORT | PURGE_TXCLEAR);
+    CloseHandle((HANDLE)port);
 }
 
 bool serial_port_set_line(intptr_t port, SerialLine line, bool on)
@@ -595,8 +599,12 @@ intptr_t serial_port_open(const SerialConfig *config, char *error,
 
 void serial_port_close(intptr_t port)
 {
-    if (port != SERIAL_INVALID)
-        close((int)port);
+    if (port == SERIAL_INVALID)
+        return;
+    /* The kernel would wait up to 30 seconds for output that flow control
+     * holds back. */
+    (void)tcflush((int)port, TCOFLUSH);
+    close((int)port);
 }
 
 bool serial_port_set_line(intptr_t port, SerialLine line, bool on)

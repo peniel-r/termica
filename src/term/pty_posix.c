@@ -747,7 +747,8 @@ void pty_close(Pty *pty)
     if (pty->pid > 0) {
         while (waitpid(pty->pid, &status, 0) < 0 && errno == EINTR) {}
     }
-    if (pty->master >= 0) close(pty->master);
+    if (pty->serial) serial_port_close(pty->master);
+    else if (pty->master >= 0) close(pty->master);
     if (pty->reader_wake[0] >= 0) close(pty->reader_wake[0]);
     if (pty->reader_wake[1] >= 0) close(pty->reader_wake[1]);
     if (pty->writer_wake[0] >= 0) close(pty->writer_wake[0]);

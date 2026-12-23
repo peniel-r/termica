@@ -22,11 +22,13 @@
 #ifdef _WIN32
 #include <windows.h>
 #define TEST_PORT "COM3"
+#define TEST_RING_BYTES (1024u * 1024u) /* PTY_RING_BYTES */
 #else
 #include <fcntl.h>
 #include <termios.h>
 #include <unistd.h>
 #define TEST_PORT "/dev/ttyUSB0"
+#define TEST_RING_BYTES (256u * 1024u) /* OUTPUT_CAPACITY */
 #endif
 
 static int failures;
@@ -404,6 +406,22 @@ static void test_close(void)
         SDL_Delay(30);
         check(!pty_disconnected(pty), "a stalled write is not a lost device");
         check(closes_promptly(pty), "a line with a stalled write closes promptly");
+        peer_close(&line);
+    } else {
+        check(false, "open a test line");
+    }
+    if (block && line_open(&line)) {
+        pty = pty_attach_serial(line.device, nullptr, nullptr, error, sizeof error);
+        /* Nobody drains the ring. One KiB more than it holds leaves the
+         * reader waiting for room, and still fits in the line itself. */
+        for (size_t sent = 0; pty && sent < TEST_RING_BYTES + 1024; sent += 1024)
+            if (!peer_write(&line, block, 1024))
+                break;
+        for (int i = 0; pty && i < 5000 && pty_pending(pty) < TEST_RING_BYTES; i++)
+            SDL_Delay(1);
+        check(pty && pty_pending(pty) == TEST_RING_BYTES, "unread output fills the ring");
+        pty_inject(pty, block, 4096);
+        check(closes_promptly(pty), "a line with a full ring closes promptly");
         peer_close(&line);
     } else {
         check(false, "open a test line");

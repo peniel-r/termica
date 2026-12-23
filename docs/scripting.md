@@ -245,7 +245,8 @@ device cannot be opened: the tab shows why, and Enter in it tries again
 Things to know:
 
 - Many development boards reset when DTR or RTS changes, which opening a port
-  does. Set `dtr = false, rts = false` for those.
+  does. `dtr = false, rts = false` keeps them low afterwards, but the lines may
+  still pulse while the port opens: the driver, not termica, raises them.
 - When a device is unplugged the tab stays, with its scrollback; press Enter to
   reconnect. `disconnect` frees the port for another program, such as a
   flashing tool.
@@ -258,7 +259,8 @@ Things to know:
   a restored session reopens a serial tab as a shell.
 - On Linux, access to `/dev/tty*` usually needs membership of the `dialout`
   group.
-- `termica.serial` is not available to plugins.
+- `termica.serial` is not available to plugins. Text sent to an open serial
+  pane (IPC `send_text`, plugins with `terminal_write`) does reach the device.
 
 ## Declarative UI Panels & Async Filesystem (`termica.panel`, `termica.fs`, `termica.workspace`)
 
