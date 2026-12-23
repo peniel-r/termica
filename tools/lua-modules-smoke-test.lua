@@ -843,4 +843,134 @@ do
           "folder_tree H key toggles hidden files and rescans")
 end
 
+-- serial_console: ports, profiles, live settings and line control over a fake termica.serial.
+do
+    local termica_mod = package.loaded["termica"]
+    local palette = {}
+    termica_mod.palette = { register = function(spec) palette[spec.label] = spec end }
+    local active, next_tab, opened, breaks = nil, 10, {}, 0
+    local consoles = {}
+    termica_mod.serial = {
+        list_ports = function()
+            return { { name = "COM1", description = "Communications Port (COM1)" },
+                     { name = "COM3", description = "" } }
+        end,
+        check = function(s)
+            if type(s.port) ~= "string" then return nil, "port must be a port name" end
+            if s.bauds then return nil, "unknown serial setting 'bauds'" end
+            return true
+        end,
+        open = function(s)
+            next_tab = next_tab + 1
+            opened[#opened + 1] = s
+            active = { tab_id = next_tab, connected = s.port ~= "COM9", cts = true, dsr = false, cd = false, ri = false }
+            for k, v in pairs(s) do active[k] = v end
+            consoles[next_tab] = active
+            return next_tab
+        end,
+        info = function(id) if id then return consoles[id] end return active end,
+        configure = function(s)
+            if s.parity == "mark" then return nil, "the port refused these settings" end
+            for k, v in pairs(s) do active[k] = v end
+            return true
+        end,
+        send_break = function() breaks = breaks + 1 return true end,
+        set_line = function(line, on) active[line] = on return true end,
+        connect = function() active.connected = true return true end,
+        disconnect = function() active.connected = false return true end,
+    }
+
+    local sc = require("modules.serial_console")
+    local sc_cfg = { keys = {} }
+    toasts = {}
+    sc.setup(sc_cfg, {
+        defaults = { newline = "lf" },
+        profiles = {
+            { name = "Router", port = "COM4", baud = 9600 },
+            { name = "Typo", port = "COM5", bauds = 9600 },
+        },
+    })
+    local spec = termica_mod.panel.specs.serial_console
+    check(spec ~= nil and spec.visible == false and type(sc_cfg.keys["Ctrl+Shift+L"]) == "table",
+          "serial_console registered a hidden panel and its key")
+    check(palette["Serial: Router"] ~= nil and palette["Serial: Typo"] == nil and #toasts == 1 and
+          toasts[1]:find("bauds", 1, true) ~= nil,
+          "serial_console adds valid profiles to the palette and reports a misspelled setting")
+
+    local function render()
+        local texts, ids = {}, {}
+        local ui = {}
+        local function open(fn) if fn then fn() end end
+        function ui:column(_o, fn) open(fn) end
+        function ui:row(_o, fn) open(fn) end
+        function ui:box(_o, fn) open(fn) end
+        function ui:scroll(_id, _o, fn) open(fn) end
+        function ui:button(id, _o, fn)
+            check(not ids[id], "serial_console button ids are unique: " .. id)
+            ids[id] = true
+            open(fn)
+        end
+        function ui:divider() end
+        function ui:text(s) texts[#texts + 1] = s end
+        spec.on_build(ui, { id = "serial_console" })
+        return table.concat(texts, "\n"), ids
+    end
+    local function click(id) return spec.on_event({ type = "click", id = id }) end
+
+    local text, ids = render()
+    check(text:find("COM1", 1, true) and text:find("Communications Port", 1, true) and
+          not text:find("(COM1)", 1, true) and text:find("next port", 1, true) and ids["port:2"],
+          "serial_console lists ports with their descriptions")
+
+    click("more:1")
+    check(sc.state.settings.baud == 230400, "serial_console + picks the next speed")
+    click("prev:1")
+    check(sc.state.settings.baud == 115200, "serial_console - picks the previous speed")
+    check(click("port:2") == true and opened[1].port == "COM3" and opened[1].baud == 115200 and
+          opened[1].newline == "lf" and termica_mod.panel.focused_id == nil,
+          "serial_console opens a clicked port with the panel's settings")
+    text = render()
+    check(text:find("Active console", 1, true) and text:find("COM3  115200 8N1", 1, true) and
+          text:find("CTS on", 1, true), "serial_console shows the active console")
+    click("port:2")
+    check(#opened == 1, "serial_console does not open a port twice")
+
+    click("more:1")
+    check(active.baud == 230400 and sc.state.settings.baud == 115200,
+          "serial_console changes the active console, not the defaults")
+    active.parity = "even"
+    click("more:3")
+    check(active.parity == "even" and sc.state.failed and
+          sc.state.status:find("refused", 1, true) ~= nil,
+          "serial_console reports settings the port refuses")
+    click("line:dtr")
+    click("break")
+    click("connection")
+    check(active.dtr == false and breaks == 1 and active.connected == false,
+          "serial_console controls DTR, break and the connection")
+    click("connection")
+    check(active.connected == true, "serial_console reconnects")
+
+    palette["Serial: Router"].action()
+    check(opened[2].port == "COM4" and opened[2].baud == 9600 and opened[2].newline == "lf",
+          "serial_console opens a profile with its own settings over the defaults")
+    active = nil
+    sc.toggle_connection()
+    check(sc.state.failed and click("nothing") == false and
+          spec.on_event({ type = "key", key = "A" }) == false,
+          "serial_console refuses actions without a console and ignores other events")
+    local missing = sc.open({ port = "COM9" })
+    check(missing ~= nil and sc.state.failed and
+          sc.state.status:find("Could not open COM9", 1, true) ~= nil,
+          "serial_console does not report a port that failed to open as opened")
+    active = nil
+    palette = {}
+    sc.setup({ profiles = { { name = "Solo", port = "COM8" } } })
+    check(palette["Serial: Solo"] ~= nil and #sc.state.profiles == 1,
+          "serial_console setup takes its options as the only argument")
+    sc.state.settings.baud = 74880
+    click("more:1")
+    check(sc.state.settings.baud == 115200, "serial_console steps from an unlisted speed")
+end
+
 print(string.format("PASS: %d module smoke checks", checks))

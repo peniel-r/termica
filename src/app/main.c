@@ -438,6 +438,8 @@ static void focus_changed(App *app)
         app->command_was_running = s->term.command_running;
     }
     invalidate_lua_tab_titles(app);
+    /* Panels may describe the active pane. */
+    ui_layout_mark_dirty(app->ui_layout, NULL);
     app_refit_layout(app);
     refresh_git_for_active(app);
     project_ui_workspace_changed(app);
@@ -476,6 +478,10 @@ bool app_new_tab_ex(App *app, const SessionSpawnOptions *opts, bool activate,
     Workspace *ws = layout_active_workspace(&app->layout);
     if (out_tab_id)
         *out_tab_id = 0;
+    if (app->mux && opts && opts->serial) {
+        toast_show(TOAST_WARNING, TR("Serial consoles are not available in a multiplexer session"));
+        return false;
+    }
     if (app->mux) {
         if (!app->mux_controller || !ws)
             return false;
@@ -556,6 +562,7 @@ static void profile_options(const SpawnProfile *profile, SessionSpawnOptions *op
     opts->command_argc = profile->argc;
     opts->env = profile->env;
     opts->env_count = profile->env_count;
+    opts->serial = profile->is_serial ? &profile->serial : NULL;
 }
 
 bool app_duplicate_tab(App *app)
@@ -2764,6 +2771,12 @@ static bool sync_session_and_git(App *app)
         if (session_pump(s, &exited_now, &more) && tab && s->tab_id == tab->id && pane->visible)
             app->needs_redraw = true;
         more_output = more_output || more;
+        if (s->serial_changed) {
+            /* Panels show the connection state. */
+            s->serial_changed = false;
+            ui_layout_mark_dirty(app->ui_layout, NULL);
+            app->needs_redraw = true;
+        }
         if (s->term.title_changed || s->term.pwd_changed ||
             prev_running != s->term.command_running) {
             s->lua_tab_title_valid = false;

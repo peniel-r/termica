@@ -24,6 +24,8 @@
 #include <stdint.h>
 #include <wchar.h>
 
+#include "serial.h"
+
 typedef struct Pty Pty;
 
 /* One UTF-8 key/value environment override passed when spawning a child. */
@@ -101,6 +103,34 @@ char *pty_default_shell_posix(void);
  * if a background job still has the slave open. */
 bool pty_output_drained(Pty *pty);
 #endif
+
+/* A Pty can also be a serial line: the same ring, write queue and threads,
+ * with a device instead of a program. It has no child process, so it never
+ * reports an exit code; pty_disconnected says when the device is gone. */
+Pty *pty_open_serial(const SerialConfig *config, PtyNotifyFn notify,
+                     void *notify_userdata, char *error, size_t error_size);
+
+/* Run that transport on an already open device: a HANDLE opened for
+ * overlapped I/O, or a nonblocking descriptor. Takes ownership, also on
+ * failure. pty_open_serial uses it; the self test passes a pipe. */
+Pty *pty_attach_serial(intptr_t device, PtyNotifyFn notify,
+                       void *notify_userdata, char *error, size_t error_size);
+
+/* The device for the serial_port_* calls, or SERIAL_INVALID when this is
+ * not a serial line. Still owned by the Pty. */
+intptr_t pty_serial_device(const Pty *pty);
+
+/* True once a serial device stopped answering (unplugged, or its driver
+ * failed). Buffered output can still be read. */
+bool pty_disconnected(Pty *pty);
+
+/* Hold the transmit line in the break state for about ms milliseconds, on
+ * the writer thread, even while flow control stalls a write. */
+bool pty_serial_break(Pty *pty, uint32_t ms);
+
+/* Put bytes in front of the reader of pty_read, as if the device had sent
+ * them (local echo). Never blocks: what does not fit is dropped. */
+void pty_inject(Pty *pty, const void *data, size_t length);
 
 /* Change the console size. False when the pseudoconsole refused it. */
 bool pty_resize(Pty *pty, uint16_t columns, uint16_t rows);

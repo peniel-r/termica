@@ -1086,6 +1086,14 @@ const I18nEntry i18n_catalog_es[] = {
       "enviado" },
     { "observed",
       "observado" },
+    { "Serial consoles are not available in a multiplexer session",
+      "Las consolas serie no están disponibles en una sesión del multiplexor" },
+    { "Connected to %s",
+      "Conectado a %s" },
+    { "Could not open the serial port: %s. Press Enter to try again",
+      "No se pudo abrir el puerto serie: %s. Pulsa Intro para reintentar" },
+    { "Disconnected from %s. Press Enter to reconnect",
+      "Desconectado de %s. Pulsa Intro para reconectar" },
 };
 
 const size_t i18n_catalog_es_count =

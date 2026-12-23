@@ -171,6 +171,9 @@ LuaUiState *lua_engine_ui_state(LuaEngine *engine);
 void        lua_engine_set_app(LuaEngine *engine, App *app);
 App        *lua_engine_app(const LuaEngine *engine);
 void        lua_engine_begin_hook_budget(LuaEngine *engine);
+/* Give a running hook back the time a slow OS or driver call took: the
+ * budget is there to stop runaway scripts. */
+void        lua_engine_extend_budget(LuaEngine *engine, uint64_t ns);
 void        lua_engine_end_hook_budget(LuaEngine *engine);
 
 /* Statusbar / top_bar composition and throttled custom Lua bar modules. */

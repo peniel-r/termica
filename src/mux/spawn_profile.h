@@ -16,12 +16,15 @@
 #include <stdbool.h>
 
 #include "settings.h"
+#include "serial.h"
 
 typedef struct SpawnProfile {
     char       **argv;       /* owned; NULL when argc == 0               */
     int          argc;       /* 0..SETTINGS_MAX_ARGS                     */
     SettingsEnv *env;        /* owned; NULL when env_count == 0          */
     int          env_count;  /* 0..SETTINGS_MAX_ENV                      */
+    bool         is_serial;  /* a serial console: no program at all      */
+    SerialConfig serial;
 } SpawnProfile;
 
 /* Replace `profile` with copies of argv and env (either may be absent).
@@ -29,6 +32,9 @@ typedef struct SpawnProfile {
  * false is returned. */
 bool spawn_profile_set(SpawnProfile *profile, const char *const *argv,
                        int argc, const SettingsEnv *env, int env_count);
+
+/* Make `profile` a serial console with these settings. */
+void spawn_profile_set_serial(SpawnProfile *profile, const SerialConfig *serial);
 
 /* Deep copy; `dst` is replaced. A NULL `src` empties `dst`. */
 bool spawn_profile_copy(SpawnProfile *dst, const SpawnProfile *src);

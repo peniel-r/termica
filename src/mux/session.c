@@ -53,6 +53,35 @@ void session_free(Session *s)
     term_free(&s->term);
 }
 
+/* Typed or pasted bytes for a serial device: Enter becomes the configured
+ * line ending, and local echo shows the text through the receive ring so it
+ * stays in order with what the device sends. */
+static void serial_send(Session *s, const uint8_t *data, size_t length)
+{
+    const SerialConfig *config = &s->profile.serial;
+    uint8_t  small[256];
+    uint8_t *out = small;
+
+    if (!s->pty) {
+        /* The disconnect message offers this. */
+        if (length == 1 && data[0] == '\r')
+            session_serial_connect(s);
+        return;
+    }
+    if (length > sizeof small / 3) {
+        if (length > SIZE_MAX / 3)
+            return;
+        out = malloc(length * 3);
+        if (!out)
+            return;
+    }
+    if (pty_write(s->pty, out, serial_encode_input(config->newline, data, length, out)) &&
+        config->local_echo)
+        pty_inject(s->pty, out, serial_encode_echo(data, length, out));
+    if (out != small)
+        free(out);
+}
+
 void session_send(Session *s, const void *data, size_t length)
 {
     if (!length)
@@ -61,6 +90,8 @@ void session_send(Session *s, const void *data, size_t length)
         cast_input(s->cast, SDL_GetTicksNS(), data, length);
     if (s->remote_send)
         s->remote_send(s->remote_ctx, s->remote_id, data, length);
+    else if (session_is_serial(s))
+        serial_send(s, data, length);
     else if (s->pty)
         pty_write(s->pty, data, length);
 }
@@ -93,6 +124,132 @@ static void show_error(Session *s, const char *text)
     session_show_message(s, line);
 }
 
+/* ------------------------------------------------------------------------- */
+/* Serial console                                                             */
+/* ------------------------------------------------------------------------- */
+
+bool session_is_serial(const Session *s)
+{
+    return s && s->profile.is_serial;
+}
+
+bool session_serial_connected(const Session *s)
+{
+    return session_is_serial(s) && s->pty;
+}
+
+/* The tab is named after the line until the device sets a title. */
+static void serial_show_title(Session *s)
+{
+    char what[SERIAL_PORT_MAX + 32], text[SERIAL_PORT_MAX + 48];
+
+    serial_config_describe(&s->profile.serial, what, sizeof what);
+    SDL_snprintf(text, sizeof text, "\x1b]2;%s\x1b\\", what);
+    session_show_message(s, text);
+}
+
+/* A dim or red line of its own. CAN ends an escape sequence the device may
+ * have left unfinished. */
+static void serial_show_status(Session *s, const char *text, bool error)
+{
+    char line[512];
+
+    SDL_snprintf(line, sizeof line, "\x18\x1b[0m%s\x1b[%sm[%s]\x1b[0m\r\n",
+                 s->term.title[0] ? "\r\n" : "", error ? "31" : "2", text);
+    session_show_message(s, line);
+}
+
+bool session_serial_connect(Session *s)
+{
+    char what[SERIAL_PORT_MAX + 32], error[256] = "", text[448];
+
+    if (!session_is_serial(s))
+        return false;
+    pty_close(s->pty);
+    s->serial_last_cr = false;
+    s->serial_changed = true;
+    s->pty = pty_open_serial(&s->profile.serial, s->serial_notify,
+                             s->serial_notify_userdata, error, sizeof error);
+    if (s->pty) {
+        serial_config_describe(&s->profile.serial, what, sizeof what);
+        SDL_snprintf(text, sizeof text, TR("Connected to %s"), what);
+    } else {
+        SDL_snprintf(text, sizeof text,
+                     TR("Could not open the serial port: %s. Press Enter to try again"), error);
+    }
+    serial_show_status(s, text, !s->pty);
+    serial_show_title(s);
+    return s->pty != NULL;
+}
+
+void session_serial_disconnect(Session *s)
+{
+    char text[SERIAL_PORT_MAX + 160];
+
+    if (!session_serial_connected(s))
+        return;
+    pty_close(s->pty);
+    s->pty = NULL;
+    s->serial_changed = true;
+    SDL_snprintf(text, sizeof text, TR("Disconnected from %s. Press Enter to reconnect"),
+                 s->profile.serial.port);
+    serial_show_status(s, text, false);
+}
+
+bool session_serial_configure(Session *s, const SerialConfig *config,
+                              char *error, size_t error_size)
+{
+    bool connected = session_serial_connected(s);
+
+    if (!session_is_serial(s) || !serial_config_validate(config, error, error_size))
+        return false;
+    if (connected && strcmp(config->port, s->profile.serial.port) != 0) {
+        s->profile.serial = *config;
+        if (session_serial_connect(s))
+            return true;
+        SDL_snprintf(error, error_size, "could not open %s", config->port);
+        return false;
+    }
+    if (connected && !serial_port_apply(pty_serial_device(s->pty), config, error, error_size)) {
+        /* A driver may have taken some of the settings. */
+        (void)serial_port_apply(pty_serial_device(s->pty), &s->profile.serial, NULL, 0);
+        return false;
+    }
+    s->profile.serial = *config;
+    s->serial_changed = true;
+    serial_show_title(s);
+    return true;
+}
+
+bool session_serial_set_line(Session *s, SerialLine line, bool on)
+{
+    SerialConfig *config = &s->profile.serial;
+    SerialFlow owner = line == SERIAL_LINE_DTR ? SERIAL_FLOW_DSRDTR : SERIAL_FLOW_RTSCTS;
+
+    if (!session_serial_connected(s) || config->flow == owner ||
+        !serial_port_set_line(pty_serial_device(s->pty), line, on))
+        return false;
+    *(line == SERIAL_LINE_DTR ? &config->dtr : &config->rts) = on;
+    s->serial_changed = true;
+    return true;
+}
+
+/* Until the shell reports a directory over OSC 7, the directory module
+ * shows the configured cwd or the directory termica started in. */
+static void set_initial_pwd(Session *s, const char *cwd_opt)
+{
+    if (cwd_opt) {
+        snprintf(s->term.pwd, sizeof s->term.pwd, "%s", cwd_opt);
+    } else {
+        char *cwd = SDL_GetCurrentDirectory();
+
+        if (cwd) {
+            snprintf(s->term.pwd, sizeof s->term.pwd, "%s", cwd);
+            SDL_free(cwd);
+        }
+    }
+}
+
 void session_spawn_shell(Session *s, const Settings *settings, uint16_t columns,
                          uint16_t rows, PtyNotifyFn on_output,
                          void *output_userdata)
@@ -119,6 +276,15 @@ void session_spawn_shell_ex(Session *s, const Settings *settings,
     char error[256];
     int i;
     bool has_opt_cmd = (opts && opts->command && opts->command_argc > 0);
+
+    if (opts && opts->serial) {
+        spawn_profile_set_serial(&s->profile, opts->serial);
+        s->serial_notify = on_output;
+        s->serial_notify_userdata = output_userdata;
+        set_initial_pwd(s, opts->cwd && opts->cwd[0] ? opts->cwd : NULL);
+        session_serial_connect(s);
+        return;
+    }
 
 #ifdef _WIN32
     if (has_opt_cmd) {
@@ -274,18 +440,7 @@ void session_spawn_shell_ex(Session *s, const Settings *settings,
         }
     }
 
-    /* Until the shell reports a directory over OSC 7, the directory module
-     * shows the configured cwd or the directory termica started in. */
-    if (cwd_opt) {
-        snprintf(s->term.pwd, sizeof s->term.pwd, "%s", cwd_opt);
-    } else {
-        char *cwd = SDL_GetCurrentDirectory();
-
-        if (cwd) {
-            snprintf(s->term.pwd, sizeof s->term.pwd, "%s", cwd);
-            SDL_free(cwd);
-        }
-    }
+    set_initial_pwd(s, cwd_opt);
 }
 
 void session_resize(Session *s, uint16_t columns, uint16_t rows,
@@ -297,7 +452,7 @@ void session_resize(Session *s, uint16_t columns, uint16_t rows,
         cast_resize(s->cast, SDL_GetTicksNS(), columns, rows);
     /* The console follows the grid, so full-screen programs see the new
      * size and reflow. */
-    if (s->pty)
+    if (s->pty && !session_is_serial(s))
         pty_resize(s->pty, columns, rows);
 }
 
@@ -318,6 +473,37 @@ void session_update_geometry(Session *s, uint32_t pixel_width,
     s->mouse_held = false;
     term_selection_drag_end(&s->term);
     term_set_mouse_button(&s->term, false);
+}
+
+static void show_output(Session *s, const uint8_t *data, size_t length)
+{
+    if (!length)
+        return;
+    term_write(&s->term, data, length);
+    if (s->cast)
+        cast_output(s->cast, SDL_GetTicksNS(), data, length);
+}
+
+/* Many devices end lines with a bare LF. With implicit_cr each LF also
+ * returns the carriage; a CR LF pair, even split over two reads, does not
+ * get a second CR. */
+static void show_serial_output(Session *s, const uint8_t *data, size_t length)
+{
+    size_t start = 0;
+
+    if (s->profile.serial.implicit_cr) {
+        for (size_t i = 0; i < length; i++) {
+            bool after_cr = i ? data[i - 1] == '\r' : s->serial_last_cr;
+
+            if (data[i] != '\n' || after_cr)
+                continue;
+            show_output(s, data + start, i - start);
+            show_output(s, (const uint8_t *)"\r", 1);
+            start = i;
+        }
+    }
+    show_output(s, data + start, length - start);
+    s->serial_last_cr = data[length - 1] == '\r';
 }
 
 /* Move a bounded amount of pending output on the main thread. The reader
@@ -343,9 +529,10 @@ bool session_pump(Session *s, bool *exited_now, bool *more)
             drained = true;
             break;
         }
-        term_write(&s->term, buffer, got);
-        if (s->cast)
-            cast_output(s->cast, SDL_GetTicksNS(), buffer, got);
+        if (session_is_serial(s))
+            show_serial_output(s, buffer, got);
+        else
+            show_output(s, buffer, got);
         bytes += got;
         parsed = true;
     }
@@ -359,6 +546,16 @@ bool session_pump(Session *s, bool *exited_now, bool *more)
 #endif
     if (parsed)
         search_output_changed(&s->search, &s->term);
+
+    /* A lost device is not an exit: the pane stays, and closing the handle
+     * lets the port come back under the same name. */
+    if (drained && session_is_serial(s)) {
+        if (pty_disconnected(s->pty) && pty_pending(s->pty) == 0) {
+            session_serial_disconnect(s);
+            parsed = true;
+        }
+        return parsed;
+    }
 
     if (drained && !s->shell_exited) {
         uint32_t code = 0;
@@ -541,20 +738,45 @@ static void write_remote_paste(void *userdata, const void *data, size_t length)
     s->remote_send(s->remote_ctx, s->remote_id, data, length);
 }
 
+/* Runs inside a terminal call, so it must not write to the terminal: no
+ * reconnecting from here, and local echo goes through the ring. */
+static void write_serial_paste(void *userdata, const void *data, size_t length)
+{
+    if (session_serial_connected(userdata))
+        session_send(userdata, data, length);
+}
+
 static bool paste_text(Session *s, const char *text, size_t length,
                        bool allow_unsafe, bool *rejected)
 {
     Term *term = &s->term;
-    if (!s->remote_send)
+    char *single = NULL;
+    if (!s->remote_send && !session_is_serial(s))
         return term_paste(term, text, length, allow_unsafe, rejected);
+
+    if (!s->remote_send) {
+        /* Ghostty turns each LF into Enter, so a CR LF clipboard line would
+         * press it twice. */
+        size_t used = 0;
+
+        single = malloc(length ? length : 1);
+        if (!single)
+            return false;
+        for (size_t i = 0; i < length; i++)
+            if (text[i] != '\r' || i + 1 == length || text[i + 1] != '\n')
+                single[used++] = text[i];
+        text = single;
+        length = used;
+    }
 
     /* Ghostty emits the encoded paste synchronously through the term writer.
      * Restore the passive replica's sink before processing any more output. */
     TermWriteFn writer = term->writer;
     void *writer_userdata = term->writer_userdata;
-    term_set_writer(term, write_remote_paste, s);
+    term_set_writer(term, s->remote_send ? write_remote_paste : write_serial_paste, s);
     bool pasted = term_paste(term, text, length, allow_unsafe, rejected);
     term_set_writer(term, writer, writer_userdata);
+    free(single);
     return pasted;
 }
 

@@ -105,5 +105,9 @@ require("modules.screensaver").setup({ timeout_seconds = 300, interval_ms = 60 }
 -- require("modules.custom_bars").setup(config, { preset = "bars/dev_context.toml" })
 -- require("modules.weather_bar").setup(config, { bar = "top_bar", location = "", units = "m" })
 -- require("modules.folder_tree").setup(config, { key = "Ctrl+Shift+E", width = 260, visible = false })
+-- require("modules.serial_console").setup(config, {
+--   key = "Ctrl+Shift+L",
+--   profiles = { { name = "My board", port = "COM3", baud = 115200 } },
+-- })
 
 return config

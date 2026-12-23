@@ -202,6 +202,13 @@ struct Pty {
     size_t             wlen;
     bool               wclosing;
     bool               wbroken;
+    uint32_t           break_ms;    /* serial: a break to send, or 0      */
+
+    /* A serial line uses one overlapped handle for both directions; input
+     * and output are then the same handle. */
+    bool   serial;
+    HANDLE io_stop;        /* manual reset: closing, cancel pending I/O    */
+    HANDLE io_attention;   /* auto reset: look at break_ms during a write  */
 
     bool eof;
     enum { PTY_READ_OPEN, PTY_READ_DRAIN, PTY_READ_STOP } read_state;
@@ -325,6 +332,35 @@ static void wake_main(Pty *pty)
         pty->notify(pty->notify_userdata);
 }
 
+/* Move one chunk into the ring, waiting for room. *notify is set when the
+ * owner should be told; false means the reader must stop. */
+static bool ring_publish(Pty *pty, const uint8_t *chunk, size_t length,
+                         bool *notify)
+{
+    size_t offset = 0;
+    bool stop;
+
+    EnterCriticalSection(&pty->lock);
+    while (offset < length && pty->read_state == PTY_READ_OPEN) {
+        size_t room;
+        size_t take;
+
+        while (pty->ring_length == pty->ring_capacity &&
+               pty->read_state == PTY_READ_OPEN)
+            SleepConditionVariableCS(&pty->has_space, &pty->lock, 100);
+        if (pty->read_state != PTY_READ_OPEN)
+            break;
+        room = pty->ring_capacity - pty->ring_length;
+        take = length - offset < room ? length - offset : room;
+        ring_push(pty, chunk + offset, take);
+        offset += take;
+    }
+    stop = pty->read_state == PTY_READ_STOP;
+    *notify = pty->read_state == PTY_READ_OPEN;
+    LeaveCriticalSection(&pty->lock);
+    return !stop;
+}
+
 static DWORD WINAPI reader_main(LPVOID parameter)
 {
     Pty *pty = (Pty *)parameter;
@@ -332,7 +368,6 @@ static DWORD WINAPI reader_main(LPVOID parameter)
     DWORD read = 0;
 
     for (;;) {
-        size_t offset = 0;
         bool stop, notify;
 
         /* The output pipe is synchronous; a zero-length read is EOF, and
@@ -342,24 +377,7 @@ static DWORD WINAPI reader_main(LPVOID parameter)
             read == 0)
             break;
 
-        EnterCriticalSection(&pty->lock);
-        while (offset < read && pty->read_state == PTY_READ_OPEN) {
-            size_t room;
-            size_t take;
-
-            while (pty->ring_length == pty->ring_capacity &&
-                   pty->read_state == PTY_READ_OPEN)
-                SleepConditionVariableCS(&pty->has_space, &pty->lock, 100);
-            if (pty->read_state != PTY_READ_OPEN)
-                break;
-            room = pty->ring_capacity - pty->ring_length;
-            take = read - offset < room ? read - offset : room;
-            ring_push(pty, chunk + offset, take);
-            offset += take;
-        }
-        stop = pty->read_state == PTY_READ_STOP;
-        notify = pty->read_state == PTY_READ_OPEN;
-        LeaveCriticalSection(&pty->lock);
+        stop = !ring_publish(pty, chunk, read, &notify);
 
         /* Older ClosePseudoConsole implementations synchronously flush
          * output. Keep draining without publishing bytes during shutdown. */
@@ -485,10 +503,255 @@ static DWORD WINAPI writer_main(LPVOID parameter)
 }
 
 /* ------------------------------------------------------------------------- */
+/* Serial line threads                                                        */
+/* ------------------------------------------------------------------------- */
+
+/* A synchronous serial handle serializes reads and writes, so an idle read
+ * would block every keystroke. Both directions are overlapped instead, each
+ * thread with its own OVERLAPPED. */
+
+static void serial_send_break(Pty *pty)
+{
+    uint32_t ms;
+
+    EnterCriticalSection(&pty->wlock);
+    ms = pty->break_ms;
+    pty->break_ms = 0;
+    LeaveCriticalSection(&pty->wlock);
+    if (ms == 0 || !serial_port_set_break((intptr_t)pty->input, true))
+        return;
+    (void)WaitForSingleObject(pty->io_stop, ms);
+    (void)serial_port_set_break((intptr_t)pty->input, false);
+}
+
+/* Finish an overlapped call, or cancel it when the pty closes. The kernel
+ * owns the buffer until GetOverlappedResult says otherwise. */
+static bool serial_finish(Pty *pty, HANDLE device, OVERLAPPED *io, BOOL started,
+                          bool sending, DWORD *moved)
+{
+    HANDLE waits[3] = { io->hEvent, pty->io_stop, pty->io_attention };
+
+    if (!started && GetLastError() != ERROR_IO_PENDING)
+        return false;
+    for (;;) {
+        DWORD woke = WaitForMultipleObjects(sending ? 3 : 2, waits, FALSE, INFINITE);
+
+        if (woke == WAIT_OBJECT_0 + 2) {
+            serial_send_break(pty);
+            continue;
+        }
+        if (woke != WAIT_OBJECT_0)
+            (void)CancelIoEx(device, io);
+        break;
+    }
+    return GetOverlappedResult(device, io, moved, TRUE) != 0;
+}
+
+/* Tell the owner the device is gone, whichever thread noticed. */
+static void serial_lost(Pty *pty)
+{
+    EnterCriticalSection(&pty->wlock);
+    pty->wbroken = true;
+    WakeAllConditionVariable(&pty->wcond);
+    LeaveCriticalSection(&pty->wlock);
+    EnterCriticalSection(&pty->lock);
+    pty->eof = true;
+    LeaveCriticalSection(&pty->lock);
+    wake_main(pty);
+}
+
+static bool serial_stopping(Pty *pty)
+{
+    return WaitForSingleObject(pty->io_stop, 0) == WAIT_OBJECT_0;
+}
+
+static DWORD WINAPI serial_reader_main(LPVOID parameter)
+{
+    Pty *pty = (Pty *)parameter;
+    uint8_t chunk[PTY_READ_CHUNK];
+    OVERLAPPED io = { .hEvent = CreateEventW(NULL, TRUE, FALSE, NULL) };
+
+    while (io.hEvent && !serial_stopping(pty)) {
+        DWORD read = 0;
+        bool notify = false;
+        BOOL started = ReadFile(pty->output, chunk, (DWORD)sizeof chunk, NULL, &io);
+
+        if (!serial_finish(pty, pty->output, &io, started, false, &read))
+            break;
+        if (read == 0) {
+            /* The read timed out on an idle line. Some drivers keep doing
+             * that after the device is unplugged, so ask it. */
+            DWORD errors;
+            COMSTAT status;
+
+            if (!ClearCommError(pty->output, &errors, &status))
+                break;
+            continue;
+        }
+        if (!ring_publish(pty, chunk, read, &notify))
+            break;
+        if (notify)
+            wake_main(pty);
+    }
+    if (io.hEvent)
+        CloseHandle(io.hEvent);
+    serial_lost(pty);
+    return 0;
+}
+
+static DWORD WINAPI serial_writer_main(LPVOID parameter)
+{
+    Pty *pty = (Pty *)parameter;
+    uint8_t chunk[4096];
+    OVERLAPPED io = { .hEvent = CreateEventW(NULL, TRUE, FALSE, NULL) };
+    bool ok = io.hEvent != NULL;
+
+    while (ok) {
+        size_t take;
+        size_t offset = 0;
+
+        EnterCriticalSection(&pty->wlock);
+        while (pty->wlen == 0 && !pty->wclosing && !pty->wbroken && !pty->break_ms)
+            SleepConditionVariableCS(&pty->wcond, &pty->wlock, INFINITE);
+        if (pty->wclosing || pty->wbroken) {
+            LeaveCriticalSection(&pty->wlock);
+            break;
+        }
+        take = pty->break_ms ? 0 : wqueue_pop(pty, chunk, sizeof chunk);
+        LeaveCriticalSection(&pty->wlock);
+        if (take == 0)
+            serial_send_break(pty);
+
+        while (ok && offset < take) {
+            DWORD written = 0;
+            BOOL started = WriteFile(pty->input, chunk + offset, (DWORD)(take - offset),
+                                     NULL, &io);
+
+            ok = serial_finish(pty, pty->input, &io, started, true, &written);
+            offset += written;
+            /* No timeout is set, so an empty write is a driver giving up
+             * for now; do not spin on it. */
+            if (ok && written == 0 && WaitForSingleObject(pty->io_stop, 10) == WAIT_OBJECT_0)
+                ok = false;
+        }
+    }
+    if (io.hEvent)
+        CloseHandle(io.hEvent);
+    if (!ok && !serial_stopping(pty))
+        serial_lost(pty);
+    return 0;
+}
+
+/* ------------------------------------------------------------------------- */
 /* Spawn                                                                      */
 /* ------------------------------------------------------------------------- */
 
 static void pty_free(Pty *pty);
+
+/* A Pty with its buffers and locks ready, but nothing attached. */
+static Pty *pty_new(PtyNotifyFn notify, void *notify_userdata,
+                    char *error, size_t error_size)
+{
+    Pty *pty = (Pty *)calloc(1, sizeof *pty);
+
+    if (!pty) {
+        set_error_text(error, error_size, "out of memory");
+        return NULL;
+    }
+    pty->input = INVALID_HANDLE_VALUE;
+    pty->output = INVALID_HANDLE_VALUE;
+    pty->ring_capacity = PTY_RING_BYTES;
+    pty->ring = (uint8_t *)malloc(pty->ring_capacity);
+    if (!pty->ring) {
+        set_error_text(error, error_size, "out of memory");
+        pty_free(pty);
+        return NULL;
+    }
+    InitializeCriticalSection(&pty->lock);
+    InitializeConditionVariable(&pty->has_space);
+    InitializeConditionVariable(&pty->has_data);
+    pty->lock_ready = true;
+    InitializeCriticalSection(&pty->wlock);
+    InitializeConditionVariable(&pty->wcond);
+    pty->wlock_ready = true;
+    pty->notify = notify;
+    pty->notify_userdata = notify_userdata;
+    return pty;
+}
+
+Pty *pty_attach_serial(intptr_t device, PtyNotifyFn notify,
+                       void *notify_userdata, char *error, size_t error_size)
+{
+    Pty *pty = pty_new(notify, notify_userdata, error, error_size);
+
+    if (!pty) {
+        serial_port_close(device);
+        return NULL;
+    }
+    pty->serial = true;
+    pty->input = pty->output = (HANDLE)device;
+    pty->io_stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    pty->io_attention = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (pty->io_stop && pty->io_attention)
+        pty->reader = CreateThread(NULL, 0, serial_reader_main, pty, 0, NULL);
+    if (pty->reader)
+        pty->writer = CreateThread(NULL, 0, serial_writer_main, pty, 0, NULL);
+    if (!pty->writer) {
+        describe_win32_error(error, error_size, "CreateThread (serial)");
+        pty_free(pty);
+        return NULL;
+    }
+    return pty;
+}
+
+intptr_t pty_serial_device(const Pty *pty)
+{
+    return pty && pty->serial ? (intptr_t)pty->input : SERIAL_INVALID;
+}
+
+bool pty_disconnected(Pty *pty)
+{
+    bool gone;
+
+    if (!pty || !pty->serial)
+        return false;
+    EnterCriticalSection(&pty->lock);
+    gone = pty->eof;
+    LeaveCriticalSection(&pty->lock);
+    return gone;
+}
+
+bool pty_serial_break(Pty *pty, uint32_t ms)
+{
+    bool ok;
+
+    if (!pty || !pty->serial || ms == 0)
+        return false;
+    EnterCriticalSection(&pty->wlock);
+    ok = !pty->wclosing && !pty->wbroken;
+    if (ok) {
+        pty->break_ms = ms;
+        WakeConditionVariable(&pty->wcond);
+        SetEvent(pty->io_attention);
+    }
+    LeaveCriticalSection(&pty->wlock);
+    return ok;
+}
+
+void pty_inject(Pty *pty, const void *data, size_t length)
+{
+    size_t room;
+
+    if (!pty || !data || length == 0)
+        return;
+    EnterCriticalSection(&pty->lock);
+    room = pty->ring_capacity - pty->ring_length;
+    if (length <= room)
+        ring_push(pty, (const uint8_t *)data, length);
+    LeaveCriticalSection(&pty->lock);
+    if (length <= room)
+        wake_main(pty);
+}
 
 /* Case-insensitive compare of an ASCII environment variable name. */
 static bool name_matches(const wchar_t *entry, const wchar_t *name,
@@ -902,29 +1165,9 @@ Pty *pty_spawn_ex(const wchar_t *command_line, const char *cwd_utf8,
     if (rows < 1)
         rows = 1;
 
-    pty = (Pty *)calloc(1, sizeof *pty);
-    if (!pty) {
-        set_error_text(error, error_size, "out of memory");
+    pty = pty_new(notify, notify_userdata, error, error_size);
+    if (!pty)
         return NULL;
-    }
-    pty->input = INVALID_HANDLE_VALUE;
-    pty->output = INVALID_HANDLE_VALUE;
-    pty->ring_capacity = PTY_RING_BYTES;
-    pty->ring = (uint8_t *)malloc(pty->ring_capacity);
-    if (!pty->ring) {
-        set_error_text(error, error_size, "out of memory");
-        pty_free(pty);
-        return NULL;
-    }
-    InitializeCriticalSection(&pty->lock);
-    InitializeConditionVariable(&pty->has_space);
-    InitializeConditionVariable(&pty->has_data);
-    pty->lock_ready = true;
-    InitializeCriticalSection(&pty->wlock);
-    InitializeConditionVariable(&pty->wcond);
-    pty->wlock_ready = true;
-    pty->notify = notify;
-    pty->notify_userdata = notify_userdata;
 
     ZeroMemory(&startup, sizeof startup);
     ZeroMemory(&process, sizeof process);
@@ -1226,7 +1469,9 @@ bool pty_write_reply(Pty *pty, const void *data, size_t length)
         if (bytes[i] == 0x1b && bytes[i + 1] == '_')
             break;
     }
-    if (i + 1 >= length)
+    /* A serial device gets the bytes as they are: no console host is there
+     * to undo the encoding. */
+    if (i + 1 >= length || pty->serial)
         return pty_write(pty, data, length);
     if (length > SIZE_MAX / PTY_KEY_EVENT_MAX)
         return false;
@@ -1447,9 +1692,12 @@ static void pty_free(Pty *pty)
         WakeAllConditionVariable(&pty->wcond);
         LeaveCriticalSection(&pty->wlock);
     }
+    if (pty->io_stop)
+        SetEvent(pty->io_stop);
 
     join_io_thread(pty->writer);
-    if (pty->input != INVALID_HANDLE_VALUE)
+    /* A serial line has one handle, closed once its reader is done too. */
+    if (pty->input != INVALID_HANDLE_VALUE && pty->input != pty->output)
         CloseHandle(pty->input);
 
     /* Keep the reader and its pipe alive while conhost flushes its output. */
@@ -1461,8 +1709,15 @@ static void pty_free(Pty *pty)
         LeaveCriticalSection(&pty->lock);
         join_io_thread(pty->reader);
     }
-    if (pty->output != INVALID_HANDLE_VALUE)
+    if (pty->serial)
+        serial_port_close((intptr_t)pty->output);
+    else if (pty->output != INVALID_HANDLE_VALUE)
         CloseHandle(pty->output);
+
+    if (pty->io_stop)
+        CloseHandle(pty->io_stop);
+    if (pty->io_attention)
+        CloseHandle(pty->io_attention);
 
     /* Kill whatever the shell left behind, then make sure the direct child
      * is gone before its handle is released. */
@@ -1492,5 +1747,18 @@ void pty_close(Pty *pty)
     pty_free(pty);
 }
 
-
 #endif /* _WIN32 */
+
+/* The one part of a serial line that is the same on every platform. */
+Pty *pty_open_serial(const SerialConfig *config, PtyNotifyFn notify,
+                     void *notify_userdata, char *error, size_t error_size)
+{
+    intptr_t device;
+
+    if (error && error_size)
+        error[0] = '\0';
+    device = serial_port_open(config, error, error_size);
+    if (device == SERIAL_INVALID)
+        return NULL;
+    return pty_attach_serial(device, notify, notify_userdata, error, error_size);
+}
