@@ -17,7 +17,8 @@ static void check_profile(bool ok, const char *name)
 
 static bool is_empty(const SpawnProfile *p)
 {
-    return p->argc == 0 && !p->argv && p->env_count == 0 && !p->env;
+    return p->argc == 0 && !p->argv && p->env_count == 0 && !p->env &&
+           !p->is_serial;
 }
 
 int spawn_profile_selftest(void)
@@ -83,6 +84,22 @@ int spawn_profile_selftest(void)
         check_profile(!spawn_profile_set(&b, with_null, 2, nullptr, 0) &&
                           is_empty(&b),
                       "profile: a missing argument is refused without leaks");
+    }
+
+    {
+        SerialConfig serial;
+
+        serial_config_default(&serial);
+        snprintf(serial.port, sizeof serial.port, "COM7");
+        spawn_profile_set(&a, argv, 3, env, 2);
+        spawn_profile_set_serial(&a, &serial);
+        check_profile(a.is_serial && a.argc == 0 && spawn_profile_copy(&b, &a) &&
+                          b.is_serial && strcmp(b.serial.port, "COM7") == 0 &&
+                          b.serial.baud == 115200,
+                      "profile: a serial console keeps its settings when copied");
+        check_profile(spawn_profile_set(&b, argv, 1, nullptr, 0) && !b.is_serial,
+                      "profile: a program replaces a serial console");
+        spawn_profile_free(&a);
     }
 
     spawn_profile_free(&b);

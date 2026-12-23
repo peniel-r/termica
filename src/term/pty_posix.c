@@ -66,6 +66,8 @@ struct Pty {
     pthread_mutex_t write_lock;
     pthread_cond_t write_ready;
     bool write_lock_ready, write_cond_ready, write_closing, write_broken;
+    bool serial;        /* master is a serial device; there is no child */
+    uint32_t break_ms;  /* serial: a break to send, or 0 */
     uint8_t *input;
     size_t input_capacity, input_head, input_length;
 
@@ -168,6 +170,17 @@ static void notify_owner(Pty *pty, bool notify)
         pty->notify(pty->notify_userdata);
 }
 
+/* Called with lock held; length must fit. */
+static void output_push(Pty *pty, const uint8_t *data, size_t length)
+{
+    size_t tail = (pty->output_head + pty->output_length) % OUTPUT_CAPACITY;
+    size_t first = OUTPUT_CAPACITY - tail;
+    if (first > length) first = length;
+    memcpy(pty->output + tail, data, first);
+    if (first < length) memcpy(pty->output, data + first, length - first);
+    pty->output_length += length;
+}
+
 static void *reader_main(void *argument)
 {
     Pty *pty = (Pty *)argument;
@@ -192,15 +205,8 @@ static void *reader_main(void *argument)
 
         n = read(pty->master, chunk, room < sizeof chunk ? room : sizeof chunk);
         if (n > 0) {
-            size_t tail, first;
             pthread_mutex_lock(&pty->lock);
-            tail = (pty->output_head + pty->output_length) % OUTPUT_CAPACITY;
-            first = OUTPUT_CAPACITY - tail;
-            if (first > (size_t)n) first = (size_t)n;
-            memcpy(pty->output + tail, chunk, first);
-            if (first < (size_t)n)
-                memcpy(pty->output, chunk + first, (size_t)n - first);
-            pty->output_length += (size_t)n;
+            output_push(pty, chunk, (size_t)n);
             pty->output_done = false;
             notify = announce_locked(pty);
             pthread_mutex_unlock(&pty->lock);
@@ -249,6 +255,24 @@ static void *reader_main(void *argument)
     return NULL;
 }
 
+/* Called with write_lock held and returns with it held. */
+static void send_break_locked(Pty *pty)
+{
+    uint32_t ms = pty->break_ms;
+    struct pollfd wake = { .fd = pty->writer_wake[0], .events = POLLIN };
+
+    pty->break_ms = 0;
+    /* Requests write their wake byte under the lock, so after this drain
+     * only closing can cut the break short. */
+    drain_fd(pty->writer_wake[0]);
+    pthread_mutex_unlock(&pty->write_lock);
+    if (serial_port_set_break(pty->master, true)) {
+        (void)poll(&wake, 1, (int)ms);
+        (void)serial_port_set_break(pty->master, false);
+    }
+    pthread_mutex_lock(&pty->write_lock);
+}
+
 static void *writer_main(void *argument)
 {
     Pty *pty = (Pty *)argument;
@@ -258,11 +282,17 @@ static void *writer_main(void *argument)
         struct pollfd fds[2];
         int result;
         pthread_mutex_lock(&pty->write_lock);
-        while (!pty->input_length && !pty->write_closing && !pty->write_broken)
+        while (!pty->input_length && !pty->write_closing && !pty->write_broken &&
+               !pty->break_ms)
             pthread_cond_wait(&pty->write_ready, &pty->write_lock);
         if (pty->write_closing || pty->write_broken) {
             pthread_mutex_unlock(&pty->write_lock);
             break;
+        }
+        if (pty->break_ms) {
+            send_break_locked(pty);
+            pthread_mutex_unlock(&pty->write_lock);
+            continue;
         }
         part = pty->input_capacity - pty->input_head;
         if (part > pty->input_length) part = pty->input_length;
@@ -732,6 +762,122 @@ void pty_close(Pty *pty)
     free(pty);
 }
 
+/* A Pty with its buffer, locks and wake pipes ready, but nothing attached. */
+static Pty *pty_new(PtyNotifyFn notify, void *notify_userdata,
+                    const char **failure, int *failure_code)
+{
+    Pty *pty = (Pty *)calloc(1, sizeof *pty);
+    int rc;
+
+    *failure = "memory";
+    *failure_code = ENOMEM;
+    if (!pty) return NULL;
+    pty->master = -1;
+    pty->reader_wake[0] = pty->reader_wake[1] = -1;
+    pty->writer_wake[0] = pty->writer_wake[1] = -1;
+    pty->notify = notify;
+    pty->notify_userdata = notify_userdata;
+    pty->output = (uint8_t *)malloc(OUTPUT_CAPACITY);
+    if (!pty->output) goto fail;
+    rc = pthread_mutex_init(&pty->lock, NULL);
+    if (rc) { *failure = "mutex"; *failure_code = rc; goto fail; }
+    pty->lock_ready = true;
+    rc = pthread_cond_init(&pty->has_data, NULL);
+    if (rc) { *failure = "condition"; *failure_code = rc; goto fail; }
+    pty->data_ready = true;
+    rc = pthread_cond_init(&pty->has_space, NULL);
+    if (rc) { *failure = "condition"; *failure_code = rc; goto fail; }
+    pty->space_ready = true;
+    rc = pthread_mutex_init(&pty->write_lock, NULL);
+    if (rc) { *failure = "mutex"; *failure_code = rc; goto fail; }
+    pty->write_lock_ready = true;
+    rc = pthread_cond_init(&pty->write_ready, NULL);
+    if (rc) { *failure = "condition"; *failure_code = rc; goto fail; }
+    pty->write_cond_ready = true;
+    if (!make_pipe(pty->reader_wake, true) || !make_pipe(pty->writer_wake, true)) {
+        *failure = "pipe"; *failure_code = errno; goto fail;
+    }
+    return pty;
+fail:
+    pty_close(pty);
+    return NULL;
+}
+
+static bool start_io_threads(Pty *pty, const char **failure, int *failure_code)
+{
+    int rc = pthread_create(&pty->reader, NULL, reader_main, pty);
+    if (rc) { *failure = "reader thread"; *failure_code = rc; return false; }
+    pty->reader_started = true;
+    rc = pthread_create(&pty->writer, NULL, writer_main, pty);
+    if (rc) { *failure = "writer thread"; *failure_code = rc; return false; }
+    pty->writer_started = true;
+    return true;
+}
+
+Pty *pty_attach_serial(intptr_t device, PtyNotifyFn notify,
+                       void *notify_userdata, char *error, size_t error_size)
+{
+    const char *failure = NULL;
+    int code = 0;
+    Pty *pty = pty_new(notify, notify_userdata, &failure, &code);
+
+    if (pty) {
+        pty->serial = true;
+        pty->master = (int)device;
+        if (start_io_threads(pty, &failure, &code)) return pty;
+        pty_close(pty);
+    } else {
+        serial_port_close(device);
+    }
+    set_error(error, error_size, failure, code);
+    return NULL;
+}
+
+intptr_t pty_serial_device(const Pty *pty)
+{
+    return pty && pty->serial ? pty->master : SERIAL_INVALID;
+}
+
+bool pty_disconnected(Pty *pty)
+{
+    bool gone;
+    if (!pty || !pty->serial) return false;
+    pthread_mutex_lock(&pty->lock);
+    gone = pty->eof;
+    pthread_mutex_unlock(&pty->lock);
+    return gone;
+}
+
+bool pty_serial_break(Pty *pty, uint32_t ms)
+{
+    bool ok;
+    if (!pty || !pty->serial || !ms) return false;
+    pthread_mutex_lock(&pty->write_lock);
+    ok = !pty->write_closing && !pty->write_broken;
+    if (ok) {
+        pty->break_ms = ms;
+        pthread_cond_signal(&pty->write_ready);
+        wake_fd(pty->writer_wake[1]);   /* a write stalled in poll */
+    }
+    pthread_mutex_unlock(&pty->write_lock);
+    return ok;
+}
+
+void pty_inject(Pty *pty, const void *data, size_t length)
+{
+    bool notify = false;
+    if (!pty || !data || !length) return;
+    pthread_mutex_lock(&pty->lock);
+    /* The reader measures the room before it reads, unlocked, at most one
+     * chunk: leave that much. */
+    if (length <= OUTPUT_CAPACITY && OUTPUT_CAPACITY - pty->output_length >= IO_CHUNK + length) {
+        output_push(pty, (const uint8_t *)data, length);
+        notify = announce_locked(pty);
+    }
+    pthread_mutex_unlock(&pty->lock);
+    notify_owner(pty, notify);
+}
+
 Pty *pty_spawn_posix(const char *const *argv, int argc, const char *cwd_utf8,
                      const PtyEnvEntry *env, int env_count,
                      uint16_t columns, uint16_t rows,
@@ -780,32 +926,9 @@ Pty *pty_spawn_posix(const char *const *argv, int argc, const char *cwd_utf8,
     if (!environment) { failure = "environment"; failure_code = errno; goto done; }
     candidates = build_candidates(&scratch, argv[0], environment);
     if (!candidates) { failure = "command path"; failure_code = errno; goto done; }
-    pty = (Pty *)calloc(1, sizeof *pty);
+    pty = pty_new(notify, notify_userdata, &failure, &failure_code);
     if (!pty) goto done;
-    pty->master = -1;
-    pty->reader_wake[0] = pty->reader_wake[1] = -1;
-    pty->writer_wake[0] = pty->writer_wake[1] = -1;
-    pty->notify = notify;
-    pty->notify_userdata = notify_userdata;
-    pty->output = (uint8_t *)malloc(OUTPUT_CAPACITY);
-    if (!pty->output) goto done;
-    rc = pthread_mutex_init(&pty->lock, NULL);
-    if (rc) { failure = "mutex"; failure_code = rc; goto done; }
-    pty->lock_ready = true;
-    rc = pthread_cond_init(&pty->has_data, NULL);
-    if (rc) { failure = "condition"; failure_code = rc; goto done; }
-    pty->data_ready = true;
-    rc = pthread_cond_init(&pty->has_space, NULL);
-    if (rc) { failure = "condition"; failure_code = rc; goto done; }
-    pty->space_ready = true;
-    rc = pthread_mutex_init(&pty->write_lock, NULL);
-    if (rc) { failure = "mutex"; failure_code = rc; goto done; }
-    pty->write_lock_ready = true;
-    rc = pthread_cond_init(&pty->write_ready, NULL);
-    if (rc) { failure = "condition"; failure_code = rc; goto done; }
-    pty->write_cond_ready = true;
-    if (!make_pipe(pty->reader_wake, true) || !make_pipe(pty->writer_wake, true) ||
-        !make_pipe(handshake, false)) {
+    if (!make_pipe(handshake, false)) {
         failure = "pipe"; failure_code = errno; goto done;
     }
     memset(&dimensions, 0, sizeof dimensions);
@@ -860,12 +983,7 @@ Pty *pty_spawn_posix(const char *const *argv, int argc, const char *cwd_utf8,
         }
         goto done;
     }
-    rc = pthread_create(&pty->reader, NULL, reader_main, pty);
-    if (rc) { failure = "reader thread"; failure_code = rc; goto done; }
-    pty->reader_started = true;
-    rc = pthread_create(&pty->writer, NULL, writer_main, pty);
-    if (rc) { failure = "writer thread"; failure_code = rc; goto done; }
-    pty->writer_started = true;
+    if (!start_io_threads(pty, &failure, &failure_code)) goto done;
     rc = pthread_create(&pty->watcher, NULL, watcher_main, pty);
     if (rc) { failure = "child watcher"; failure_code = rc; goto done; }
     pty->watcher_started = true;

@@ -17,6 +17,12 @@ comes from `.version` in `build.zig.zon`.
 - Optional Lua Matrix screensaver module (`examples/modules/screensaver.lua`)
   with configurable timeout and Matrix colors. It activates only after both
   keyboard/mouse inactivity and active-grid inactivity.
+- Serial consoles: open COM ports and tty devices in a tab, as in PuTTY or
+  Tera Term. The Lua module `examples/modules/serial_console.lua` adds a panel
+  (`Ctrl+Shift+L`) and command palette entries to pick a port, save device
+  profiles, change speed, framing, flow control, line endings and echo while
+  connected, send a break, and drive DTR/RTS. An unplugged device keeps its
+  tab; Enter reconnects. Scripts can use the new `termica.serial` functions.
 
 ### Fixed
 

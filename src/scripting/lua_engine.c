@@ -14,6 +14,7 @@
 #include "colors.h"
 #include "keys.h"
 #include "lua_render.h"
+#include "lua_serial.h"
 #include "lua_ui.h"
 #include "plugin.h"
 #include "session.h"
@@ -1867,6 +1868,7 @@ static int luaopen_termica(lua_State *L)
     lua_call(L, 1, 0);
 
     lua_ui_register(L, engine);
+    lua_serial_register(L);
     return 1;
 }
 
@@ -5457,6 +5459,12 @@ void lua_engine_begin_hook_budget(LuaEngine *engine)
         begin_budget(engine, LUA_HOOK_BUDGET_NS);
 }
 
+void lua_engine_extend_budget(LuaEngine *engine, uint64_t ns)
+{
+    if (engine && engine->deadline_ns > 0)
+        engine->deadline_ns += ns;
+}
+
 void lua_engine_end_hook_budget(LuaEngine *engine)
 {
     if (engine)
@@ -5758,6 +5766,7 @@ int lua_engine_plugin_selftest(void)
         "try('reload', function() termica.reload_config() end)\n"
         "try('toast', function() assert(termica.plugin.has('notifications')) end)\n"
         "try('strmeta', function() assert(getmetatable('') == nil) end)\n"
+        "try('serial', function() termica.serial.list_ports() end)\n"
         "termica.palette.register('R ' .. table.concat(r, ' '), function() end)\n"
         "termica.on('config-reloaded', function(win)\n"
         "  local ok, e = pcall(function() win:set_opacity(0.5) end)\n"
@@ -5835,7 +5844,7 @@ int lua_engine_plugin_selftest(void)
         static const char *const expect[] = {
             "require=ok", "spawn=cap", "outside=cap", "root=ok", "selfwrite=", "selfread=ok", "debug=na",
             "execute=cap", "getenv=na", "bytecode=", "clipboard=cap", "render=na", "readevent=cap",
-            "reload=na", "toast=ok", "strmeta=ok",
+            "reload=na", "toast=ok", "strmeta=ok", "serial=na",
         };
         bool all = true;
         for (size_t i = 0; i < sizeof expect / sizeof expect[0]; i++)

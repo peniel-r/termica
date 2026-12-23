@@ -168,6 +168,7 @@ showcase the embedded Lua engine. Copy the folder next to `termica.lua` and
 | `custom_bars.lua` | `termica.load_toml()`, `termica.statusbar.merge()`, `config.statusbar`, and `$custom.<name>` Lua bar modules |
 | `weather_bar.lua` | Live `$custom.weather` Nerd Font icon + temperature in `statusbar` or `top_bar` via `wttr.in` + `curl` (`termica.spawn_async` + `bars/weather.toml`) |
 | `folder_tree.lua` | CWD-synchronized workspace folder tree sidebar using `termica.panel`, `termica.fs.list_dir_async`, `pane-focus-changed`, and `pane-cwd-changed` |
+| `serial_console.lua` | Serial console manager panel and palette entries over `termica.serial` (below) |
 
 `termica.on` stores one callback per event. Overlay modules share the hook
 through `overlay.lua`, so they can be combined with custom layers:
@@ -200,6 +201,64 @@ Full Lua `io` and `os` standard libraries are available, while UI responsiveness
 - **Execution-time watchdogs:** `LUA_MASKCOUNT` checks `SDL_GetTicksNS()` every 10,000 VM instructions, aborting config loads after **100 ms** and per-frame hooks / key callbacks after **4 ms**. Failing or timing-out render/tab hooks are disabled until the next reload and surface a warning toast.
 - **32 MiB memory cap:** A custom `lua_Alloc` enforces a 32 MiB ceiling per VM.
 - **Generational GC:** Uses Lua 5.4 generational GC with small incremental idle steps (`lua_engine_gc_step`) on timer ticks.
+
+## Serial consoles (`termica.serial`)
+
+A serial console is a tab whose terminal talks to a COM port or tty device
+instead of a shell. The ready-made panel is
+[`serial_console.lua`](../examples/modules/serial_console.lua); these are the
+functions under it:
+
+```lua
+local tab, err = termica.serial.open({ port = "COM3", baud = 115200 })
+```
+
+| Function | Result |
+|---|---|
+| `list_ports()` | `{ { name = "COM3", description = "USB Serial (COM3)" }, ... }` |
+| `check(settings)` | `true`, or `nil, message` when a setting is wrong |
+| `open(settings [, { activate = false }])` | The new tab's id, or `nil, message` for wrong settings |
+| `info([tab_id])` | `nil` when that is not a serial console; otherwise its settings, `tab_id`, `connected`, and `cts`, `dsr`, `cd`, `ri` where the port has them |
+| `configure(settings [, tab_id])` | Changes only the settings given, on the open port. A new `port` reconnects |
+| `send_break([ms [, tab_id]])` | Holds a break for 1 to 5000 ms (default 250) |
+| `set_line("dtr" \| "rts", on [, tab_id])` | Drives a control line, unless flow control owns it |
+| `connect([tab_id])`, `disconnect([tab_id])` | Open or free the port; the tab stays |
+
+Without a `tab_id` they act on the active pane. All but `list_ports` and `info`
+return `nil, message` when they fail. `open` returns a tab id even when the
+device cannot be opened: the tab shows why, and Enter in it tries again
+(`info(tab).connected` tells which happened).
+
+| Setting | Values | Default |
+|---|---|---|
+| `port` | `"COM3"`, `"/dev/ttyUSB0"` | required |
+| `baud` | A speed the device supports; on Linux, one of the standard speeds | `115200` |
+| `data_bits` | `5` to `8` | `8` |
+| `parity` | `"none"`, `"odd"`, `"even"`, `"mark"`, `"space"` | `"none"` |
+| `stop_bits` | `1`, `1.5` (5 data bits), `2` | `1` |
+| `flow` | `"none"`, `"xonxoff"`, `"rtscts"`, `"dsrdtr"` | `"none"` |
+| `newline` | What Enter sends: `"cr"`, `"lf"`, `"crlf"` | `"cr"` |
+| `implicit_cr` | A received LF also returns to column 1 | `false` |
+| `local_echo` | Show what is typed | `false` |
+| `dtr`, `rts` | Control lines when the port opens | `true` |
+
+Things to know:
+
+- Many development boards reset when DTR or RTS changes, which opening a port
+  does. Set `dtr = false, rts = false` for those.
+- When a device is unplugged the tab stays, with its scrollback; press Enter to
+  reconnect. `disconnect` frees the port for another program, such as a
+  flashing tool.
+- Opening a port runs on the main thread. USB adapters open at once; a
+  Bluetooth port whose device is out of reach can freeze the window for some
+  seconds.
+- Recording and scrollback export work as in any pane. File transfer
+  protocols (XMODEM, ZMODEM) are not supported.
+- A window attached to a multiplexer session cannot open serial consoles, and
+  a restored session reopens a serial tab as a shell.
+- On Linux, access to `/dev/tty*` usually needs membership of the `dialout`
+  group.
+- `termica.serial` is not available to plugins.
 
 ## Declarative UI Panels & Async Filesystem (`termica.panel`, `termica.fs`, `termica.workspace`)
 

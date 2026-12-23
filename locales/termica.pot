@@ -711,6 +711,10 @@ msgid "Font size: %.0f pt"
 msgstr ""
 
 #: src/app/main.c
+msgid "Serial consoles are not available in a multiplexer session"
+msgstr ""
+
+#: src/app/main.c
 msgid "Maximum number of panes or tabs reached"
 msgstr ""
 
@@ -1464,6 +1468,18 @@ msgstr ""
 
 #: src/app/tab_ui.c
 msgid "Name for this layout (Enter saves, Escape cancels)"
+msgstr ""
+
+#: src/mux/session.c
+msgid "Connected to %s"
+msgstr ""
+
+#: src/mux/session.c
+msgid "Could not open the serial port: %s. Press Enter to try again"
+msgstr ""
+
+#: src/mux/session.c
+msgid "Disconnected from %s. Press Enter to reconnect"
 msgstr ""
 
 #: src/mux/session.c

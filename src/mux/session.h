@@ -96,6 +96,12 @@ typedef struct Session {
     uint64_t      status_routed_ms;    /* in-window routing toast (IP-108) */
     uint64_t      attention_raised_ms; /* when attention became pending     */
     struct CastWriter *cast;           /* IP-205: recording; not owned     */
+    /* Serial console (profile.is_serial): pty is NULL while disconnected,
+     * and the pane stays open to be reconnected with these. */
+    PtyNotifyFn   serial_notify;
+    void         *serial_notify_userdata;
+    bool          serial_changed;      /* state changed; the app clears it */
+    bool          serial_last_cr;      /* last received byte was a CR      */
 } Session;
 
 typedef struct SessionSpawnOptions {
@@ -105,6 +111,7 @@ typedef struct SessionSpawnOptions {
     const SettingsEnv *env;
     int                env_count;
     const char        *ipc_path;
+    const SerialConfig *serial;  /* a serial console instead of a program */
 } SessionSpawnOptions;
 
 /* True when closing this session would end work the user started: shell
@@ -131,6 +138,19 @@ void session_spawn_shell_ex(Session *s, const Settings *settings,
                             uint16_t rows, PtyNotifyFn on_output,
                             void *output_userdata);
 
+
+/* A serial console. Losing the device keeps the pane and its scrollback;
+ * pressing Enter in it, or session_serial_connect, opens the port again.
+ * Results and errors are also printed in the grid. */
+bool session_is_serial(const Session *s);
+bool session_serial_connected(const Session *s);
+bool session_serial_connect(Session *s);
+void session_serial_disconnect(Session *s);
+/* Use new settings. A different port reconnects; otherwise an open port is
+ * changed in place and, if it refuses, the old settings stay. */
+bool session_serial_configure(Session *s, const SerialConfig *config,
+                              char *error, size_t error_size);
+bool session_serial_set_line(Session *s, SerialLine line, bool on);
 
 /* Send raw bytes to the child shell (no-op if the pty is not running). */
 void session_send(Session *s, const void *data, size_t length);

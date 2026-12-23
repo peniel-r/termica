@@ -119,7 +119,7 @@ $stage = $releaseStage
 
 $required = 'termica.exe', 'ghostty-vt.dll', 'conpty.dll', 'OpenConsole.exe',
             'install.ps1', 'VERSION', 'ARCH', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
-            'licenses', 'licenses\clay.txt', 'examples', 'examples\modules\folder_tree.lua',
+            'licenses', 'licenses\clay.txt', 'examples', 'examples\modules\folder_tree.lua', 'examples\modules\serial_console.lua',
             'integrations', 'shell\termica-pwsh.ps1', 'shell\termica-bash.sh', 'shell\termica-zsh.sh',
             'termica.lua', 'statusbar.toml', 'top_bar.toml'
 foreach ($file in $required) {

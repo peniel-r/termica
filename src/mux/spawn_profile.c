@@ -70,6 +70,15 @@ fail:
     return false;
 }
 
+void spawn_profile_set_serial(SpawnProfile *profile, const SerialConfig *serial)
+{
+    SerialConfig copy = *serial;     /* may point into the profile */
+
+    spawn_profile_free(profile);
+    profile->is_serial = true;
+    profile->serial = copy;
+}
+
 bool spawn_profile_copy(SpawnProfile *dst, const SpawnProfile *src)
 {
     if (!dst)
@@ -78,6 +87,10 @@ bool spawn_profile_copy(SpawnProfile *dst, const SpawnProfile *src)
         return true;
     if (!src) {
         spawn_profile_free(dst);
+        return true;
+    }
+    if (src->is_serial) {
+        spawn_profile_set_serial(dst, &src->serial);
         return true;
     }
     return spawn_profile_set(dst, (const char *const *)src->argv, src->argc,

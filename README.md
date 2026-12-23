@@ -65,7 +65,7 @@ return config
 ```
 
 - See [`examples/termica.lua`](examples/termica.lua) for a full template with custom callbacks and 2D render hooks.
-- [`examples/modules/`](examples/modules/) has small drop-in modules for clocks, overlays, tab titles, pane key helpers, a focus timer, a quick-action launcher, theme presets, SVG watermarks, a CWD-synced workspace folder tree sidebar (`folder_tree.lua`), an agentic LLM hub (`agent_hub.lua`), and a Copilot budget HUD (`copilot_usage.lua`).
+- [`examples/modules/`](examples/modules/) has small drop-in modules for clocks, overlays, tab titles, pane key helpers, a focus timer, a quick-action launcher, theme presets, SVG watermarks, a CWD-synced workspace folder tree sidebar (`folder_tree.lua`), a serial console manager for COM ports and tty devices (`serial_console.lua`), an agentic LLM hub (`agent_hub.lua`), and a Copilot budget HUD (`copilot_usage.lua`).
 - Interactive hotkeys (opacity, backdrop, bar/tab visibility) persist separately in `ui_overrides.toml` without overwriting `termica.lua`.
 - See [docs/scripting.md](docs/scripting.md) for the Lua API, `DrawContext` primitives, and watchdog limits, and [docs/status-bar.md](docs/status-bar.md) for `statusbar.toml` / `top_bar.toml` and shell integration.
 

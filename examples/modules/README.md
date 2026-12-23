@@ -27,6 +27,7 @@ $XDG_CONFIG_HOME/termica/     (Linux/macOS; defaults to ~/.config/termica/)
     ├── copilot_usage.lua
     ├── custom_bars.lua
     ├── folder_tree.lua
+    ├── serial_console.lua
     └── weather_bar.lua
 ```
 
@@ -101,6 +102,15 @@ require("modules.folder_tree").setup(config, {
   visible = false,
 })
 
+-- Ctrl+Shift+L opens the serial console manager; profiles are also in the
+-- command palette.
+require("modules.serial_console").setup(config, {
+  profiles = {
+    { name = "ESP32", port = "COM3", baud = 115200 },
+    { name = "Switch", port = "COM4", baud = 9600 },
+  },
+})
+
 return config
 ```
 
@@ -123,6 +133,7 @@ return config
 | `weather_bar.lua` | Live `$custom.weather` Nerd Font weather icon + temperature in `statusbar` or `top_bar` fetched asynchronously from `wttr.in` via `curl` (`termica.spawn_async` + `examples/bars/weather.toml` + disk cache + `Ctrl+Shift+Y` forecast toast). |
 | `folder_tree.lua` | Left/right Clay sidebar (`termica.panel.register`) synced to the active split pane's CWD (`pane-focus-changed`, `pane-cwd-changed`), backed by `termica.fs.list_dir_async`, per-root LRU cache, sash resize, scroll, and keyboard/mouse navigation. |
 | `quick_settings.lua` | Right-docked Clay settings panel for common runtime controls (backdrop, opacity, font size, theme cycle, tab bar toggle, config reload) via `termica.panel` and `termica.*` runtime setting APIs. |
+| `serial_console.lua` | Serial console manager like PuTTY or Tera Term: port list with device names, saved profiles, live baud/framing/flow-control changes, line endings, local echo, break, DTR/RTS and connect/disconnect, via `termica.serial`, `termica.panel` and `termica.palette`. |
 
 ## Hook ownership
 

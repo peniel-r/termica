@@ -36,6 +36,8 @@
 #include "tab_style.h"
 #include "close_guard.h"
 #include "doctor.h"
+#include "serial.h"
+#include "lua_serial.h"
 #include "shell_path.h"
 #include "spawn_profile.h"
 #include "attention.h"
@@ -4045,6 +4047,8 @@ int term_selftest(void)
     failure_count += doctor_selftest();
     failure_count += shell_path_selftest();
     failure_count += spawn_profile_selftest();
+    failure_count += serial_selftest();
+    failure_count += lua_serial_selftest();
     failure_count += attention_selftest();
     failure_count += program_status_selftest();
     failure_count += command_risk_selftest();
