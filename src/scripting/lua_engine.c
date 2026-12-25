@@ -195,13 +195,19 @@ static LuaEngine *engine_from_lua(lua_State *L)
     return alloc ? alloc->owner : nullptr;
 }
 
+static const char LUA_BUDGET_ERROR[] = "Lua execution budget exceeded";
+
 static void lua_watchdog_hook(lua_State *L, [[maybe_unused]] lua_Debug *ar)
 {
     LuaEngine *engine = engine_from_lua(L);
     if (engine && engine->deadline_ns > 0 &&
         SDL_GetTicksNS() >= engine->deadline_ns) {
         engine->timed_out = true;
-        luaL_error(L, "Lua execution budget exceeded");
+        /* Again at the next instruction, or a loop around pcall would go on.
+         * Hooks belong to one coroutine, so arm the main thread as well. */
+        lua_sethook(L, lua_watchdog_hook, LUA_MASKCOUNT, 1);
+        lua_sethook(engine->L, lua_watchdog_hook, LUA_MASKCOUNT, 1);
+        luaL_error(L, "%s", LUA_BUDGET_ERROR);
     }
 }
 
@@ -4751,6 +4757,27 @@ static SDL_EnumerationResult SDLCALL record_unlisted(void *userdata, const char 
     return SDL_ENUM_CONTINUE;
 }
 
+/* pcall for one plugin's event handler, without its results. A timeout ends
+ * here: the handlers after it, termica.lua's included, get a new budget. */
+static int l_priv_call_handler(lua_State *L)
+{
+    LuaEngine *engine = engine_from_lua(L);
+    int status;
+
+    luaL_checkany(L, 1);
+    status = lua_pcall(L, lua_gettop(L) - 1, 0, 0);
+    if (engine && engine->deadline_ns > 0 && engine->timed_out) {
+        begin_budget(engine, LUA_HOOK_BUDGET_NS);
+        if (status == LUA_OK) { /* It caught the error and returned at once */
+            lua_pushstring(L, LUA_BUDGET_ERROR);
+            status = LUA_ERRRUN;
+        }
+    }
+    lua_pushboolean(L, status == LUA_OK);
+    lua_insert(L, 1);
+    return lua_gettop(L);
+}
+
 void lua_engine_load_plugins(LuaEngine *engine)
 {
     char dir[600], lock_path[700], err[256] = "";
@@ -4797,6 +4824,7 @@ void lua_engine_load_plugins(LuaEngine *engine)
     lua_getfield(L, -1, "termica");
     lua_remove(L, -2);
     static const luaL_Reg priv[] = {
+        { "call_handler",  l_priv_call_handler },
         { "path_within",   l_priv_path_within },
         { "hook_get",      l_priv_hook_get },
         { "clipboard_get", l_priv_clipboard_get },
@@ -5710,7 +5738,7 @@ static void remove_test_tree(const char *path)
 int lua_engine_plugin_selftest(void)
 {
     char root[512], plugins[600], data[600], err[512] = "", label[2048] = "";
-    char manifest[1200], h_good[65], h_needy[65], h_broken[65], h_off[65];
+    char manifest[1200], h_good[65], h_needy[65], h_broken[65], h_off[65], h_hang[65], h_stuck[65];
     const char *tmp = SDL_getenv("TEMP");
     LuaEngine *engine;
     Settings settings;
@@ -5727,7 +5755,7 @@ int lua_engine_plugin_selftest(void)
     SDL_CreateDirectory(plugins);
     SDL_CreateDirectory(data);
     for (const char *const *d = (const char *const[]){ "good", "good/lib", "evil", "needy", "broken",
-                                                      "off", "stray", nullptr }; *d; d++) {
+                                                      "off", "stray", "hang", "stuck", nullptr }; *d; d++) {
         char p[800];
         snprintf(p, sizeof p, "%s/%s", plugins, *d);
         SDL_CreateDirectory(p);
@@ -5783,6 +5811,16 @@ int lua_engine_plugin_selftest(void)
     pwrite(plugins, "off/init.lua", "termica.palette.register('off ran', function() end)\n");
     pwrite(plugins, "stray/plugin.toml", "name = \"stray\"\nversion = \"1.0.0\"\n");
     pwrite(plugins, "stray/init.lua", "termica.palette.register('stray ran', function() end)\n");
+    pwrite(plugins, "hang/plugin.toml", "name = \"hang\"\nversion = \"1.0.0\"\n");
+    pwrite(plugins, "hang/init.lua", "while true do pcall(function() while true do end end) end\n");
+    pwrite(plugins, "stuck/plugin.toml", "name = \"stuck\"\nversion = \"1.0.0\"\n");
+    pwrite(plugins, "stuck/init.lua",
+        "local runs = 0\n"
+        "termica.on('config-reloaded', function()\n"
+        "  runs = runs + 1\n"
+        "  termica.palette.register('run ' .. runs, function() end)\n"
+        "  while true do pcall(function() while true do end end) end\n"
+        "end)\n");
 
     {
         char d[700];
@@ -5790,12 +5828,14 @@ int lua_engine_plugin_selftest(void)
         snprintf(d, sizeof d, "%s/needy", plugins);  (void)plugin_tree_hash(d, h_needy, err, sizeof err);
         snprintf(d, sizeof d, "%s/broken", plugins); (void)plugin_tree_hash(d, h_broken, err, sizeof err);
         snprintf(d, sizeof d, "%s/off", plugins);    (void)plugin_tree_hash(d, h_off, err, sizeof err);
+        snprintf(d, sizeof d, "%s/hang", plugins);   (void)plugin_tree_hash(d, h_hang, err, sizeof err);
+        snprintf(d, sizeof d, "%s/stuck", plugins);  (void)plugin_tree_hash(d, h_stuck, err, sizeof err);
     }
     {
-        const char *names[] = { "good", "evil", "needy", "broken", "off" };
+        const char *names[] = { "good", "evil", "needy", "broken", "off", "hang", "stuck" };
         const char *hashes[] = { h_good, "0000000000000000000000000000000000000000000000000000000000000000",
-                                 h_needy, h_broken, h_off };
-        for (int i = 0; i < 5; i++) {
+                                 h_needy, h_broken, h_off, h_hang, h_stuck };
+        for (size_t i = 0; i < SDL_arraysize(names); i++) {
             PluginLockEntry *e = &lock.entries[lock.count++];
             snprintf(e->name, sizeof e->name, "%s", names[i]);
             snprintf(e->version, sizeof e->version, "1.0.0");
@@ -5837,6 +5877,8 @@ int lua_engine_plugin_selftest(void)
            "a disabled plugin does not run");
     pcheck(pinfo(engine, "stray", &info) && !strcmp(info.state, "blocked") && !palette_has(engine, "stray ran", nullptr, 0),
            "a folder that was never installed does not run");
+    pcheck(pinfo(engine, "hang", &info) && !strcmp(info.state, "failed") && strstr(info.reason, "budget exceeded"),
+           "a plugin that hangs while loading and catches the timeout is stopped");
 
     pcheck(palette_has(engine, "good: R ", label, sizeof label), "plugin palette entries carry the plugin's name");
     printf("      %s\n", label);
@@ -5871,6 +5913,15 @@ int lua_engine_plugin_selftest(void)
     }
     pcheck(palette_has(engine, "good: fired false true", nullptr, 0),
            "a plugin's handler runs and its window refuses what it was not granted");
+    lua_engine_emit_simple_event(engine, nullptr, LUA_HOOK_CONFIG_RELOADED);
+    {
+        lua_State *L = engine->L;
+        lua_getglobal(L, "USER_HITS");
+        pcheck(lua_tointeger(L, -1) == 2, "a plugin handler that hangs does not stop the user's own");
+        lua_pop(L, 1);
+    }
+    pcheck(palette_has(engine, "stuck: run 1", nullptr, 0) && !palette_has(engine, "stuck: run 2", nullptr, 0),
+           "a plugin handler that hangs is switched off");
 
     lua_engine_destroy(engine);
     remove_test_tree(root);

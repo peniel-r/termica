@@ -370,7 +370,8 @@ end
 
 -- Installs one dispatcher per event the plugins handle. termica.lua's own
 -- handler runs last and keeps its return value; a plugin handler that
--- raises is logged and switched off until the next reload.
+-- raises or runs out of time is logged and switched off until the next
+-- reload. priv.call_handler, not pcall: only it survives a timeout.
 function host.finish()
   for event, list in pairs(handlers) do
     local user = priv.hook_get(event)
@@ -378,7 +379,7 @@ function host.finish()
       local quiet = EVENTS[event] == "terminal_read" and priv.secure_input()
       for _, h in ipairs(list) do
         if not h.dead and not quiet then
-          local ok, err = pcall(h.fn, wrap_args(h.plugin, ...))
+          local ok, err = priv.call_handler(h.fn, wrap_args(h.plugin, ...))
           if not ok then
             h.dead = true
             termica.log_error(("[%s] %s handler failed, off until reload: %s")

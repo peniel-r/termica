@@ -146,8 +146,9 @@ How plugins sit beside your config:
 - A status bar module is named `<plugin>_<module>` (dashes become `_`);
   add it to your status bar layout to show it.
 - Event handlers from plugins run first, then your own `termica.on`
-  handler, whose result counts. A plugin handler that raises is logged and
-  switched off until the next reload; it never disables yours.
+  handler, whose result counts. A plugin handler that raises or takes too
+  long is logged and switched off until the next reload; it never disables
+  yours.
 - Plugins run after `termica.lua`, share its time budget and memory cap,
   and are rebuilt with it on every reload, so a removed or disabled plugin
   leaves nothing running.
@@ -157,5 +158,8 @@ How plugins sit beside your config:
 The sandbox stops a plugin from reaching what you did not grant through
 termica's Lua. It is not a process boundary: a plugin you grant `process`
 can run anything, and a plugin shares termica's memory and time budget.
+The time budget stops loops, also those that catch its error. It cannot
+stop a plugin that hangs on purpose in a finalizer (`__gc`), a slow string
+pattern or deeply nested coroutines.
 Install plugins you have reason to trust, and grant the least they need.
 See ADR-032 in `DESIGN.md`.

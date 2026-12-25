@@ -16,6 +16,13 @@ comes from `.version` in `build.zig.zon`.
   it no longer waits for output to stop. The installer keeps an existing
   `modules/screensaver.lua`; delete that file before installing to get this one.
 
+### Fixed
+
+- A Lua loop around `pcall` or a coroutine could catch the time limit's error
+  and freeze the window, also from a sandboxed plugin. Catching the error no
+  longer lifts the limit. A plugin's event handler that runs out of time is
+  switched off without stopping other handlers.
+
 ## 0.7.0 — 2026-12-22
 
 ### Added

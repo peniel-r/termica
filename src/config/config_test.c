@@ -422,6 +422,28 @@ int config_test(void)
                      &failures);
     }
 
+    /* Catching the watchdog's error must not lift the limit. Unwinding the
+     * nested calls takes about 0.4 s with sanitizers. */
+    {
+        static const char *const loops[] = {
+            "while true do pcall(function() while true do end end) end\n",
+            "local function f() while true do pcall(f) end end\nf()\n",
+            "while true do pcall(coroutine.wrap(function() while true do end end)) end\n",
+            "while true do coroutine.resume(coroutine.create(function()\n"
+            "  while true do pcall(function() while true do end end) end\n"
+            "end)) end\n",
+        };
+        for (size_t i = 0; i < SDL_arraysize(loops); i++) {
+            uint64_t t0 = SDL_GetTicks();
+            bool ok = reload_lua_string(&settings, &engine, loops[i], &diff,
+                                        error, sizeof error);
+            uint64_t elapsed = SDL_GetTicks() - t0;
+            config_check(!ok && elapsed < 1000 && strstr(error, "budget exceeded"),
+                         "a Lua loop that catches the watchdog's error is aborted within 1s",
+                         &failures);
+        }
+    }
+
     /* Memory cap test */
     {
         text = "local t = {}\n"
