@@ -224,6 +224,126 @@ static void end_budget(LuaEngine *engine)
     engine->deadline_ns = 0;
 }
 
+static bool budget_exceeded(lua_State *L)
+{
+    const LuaEngine *engine = engine_from_lua(L);
+    return engine && engine->deadline_ns > 0 && engine->timed_out;
+}
+
+/* Lua calls the message handler of xpcall before the error leaves the hook,
+ * where it has turned hooks off, so a handler that loops would never stop.
+ * Upvalue: the script's handler. */
+static int l_message_handler(lua_State *L)
+{
+    if (!budget_exceeded(L)) {
+        lua_pushvalue(L, lua_upvalueindex(1));
+        lua_insert(L, 1);
+        lua_call(L, lua_gettop(L) - 1, 1);
+    }
+    return 1;
+}
+
+/* Upvalue: Lua's own xpcall */
+static int l_xpcall(lua_State *L)
+{
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    lua_pushvalue(L, 2);
+    lua_pushcclosure(L, l_message_handler, 1);
+    lua_replace(L, 2);
+    return lua_tocfunction(L, lua_upvalueindex(1))(L);
+}
+
+/* As auxresume in Lua's lcorolib.c. Returns the number of results, or -1 with
+ * the error on the stack. Hooks belong to one coroutine, so after a timeout
+ * the one that goes on needs it too. */
+static int resume_coroutine(lua_State *L, lua_State *co, int nargs)
+{
+    int status, nresults;
+
+    if (!lua_checkstack(co, nargs)) {
+        lua_pushliteral(L, "too many arguments to resume");
+        return -1;
+    }
+    lua_xmove(L, co, nargs);
+    status = lua_resume(co, L, nargs, &nresults);
+    if (budget_exceeded(L))
+        lua_sethook(L, lua_watchdog_hook, LUA_MASKCOUNT, 1);
+    if (status != LUA_OK && status != LUA_YIELD) {
+        lua_xmove(co, L, 1);
+        return -1;
+    }
+    if (!lua_checkstack(L, nresults + 1)) {
+        lua_pop(co, nresults);
+        lua_pushliteral(L, "too many results to resume");
+        return -1;
+    }
+    lua_xmove(co, L, nresults);
+    return nresults;
+}
+
+static int l_coroutine_resume(lua_State *L)
+{
+    lua_State *co = lua_tothread(L, 1);
+    int nresults;
+
+    luaL_argexpected(L, co, 1, "thread");
+    nresults = resume_coroutine(L, co, lua_gettop(L) - 1);
+    lua_pushboolean(L, nresults >= 0);
+    lua_insert(L, nresults >= 0 ? -(nresults + 1) : -2);
+    return nresults >= 0 ? nresults + 1 : 2;
+}
+
+/* As luaB_auxwrap in Lua's lcorolib.c */
+static int l_call_wrapped(lua_State *L)
+{
+    lua_State *co = lua_tothread(L, lua_upvalueindex(1));
+    int status, nresults = resume_coroutine(L, co, lua_gettop(L));
+
+    if (nresults >= 0)
+        return nresults;
+    /* Hooks stay off in a coroutine that one has stopped, so its __close
+     * handlers must not run after a timeout */
+    status = lua_status(co);
+    if (status != LUA_OK && status != LUA_YIELD && !budget_exceeded(L)) {
+        status = lua_closethread(co, L);
+        lua_xmove(co, L, 1);
+    }
+    if (status != LUA_ERRMEM && lua_type(L, -1) == LUA_TSTRING) {
+        luaL_where(L, 1);
+        lua_insert(L, -2);
+        lua_concat(L, 2);
+    }
+    return lua_error(L);
+}
+
+static int l_coroutine_wrap(lua_State *L)
+{
+    lua_State *co;
+
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    co = lua_newthread(L);
+    lua_pushvalue(L, 1);
+    lua_xmove(L, co, 1);
+    lua_pushcclosure(L, l_call_wrapped, 1);
+    return 1;
+}
+
+/* Replaces the functions of Lua through which a script could outlast its
+ * budget. Plugins get copies of these. */
+static void guard_budget(lua_State *L)
+{
+    lua_getglobal(L, "xpcall");
+    lua_pushcclosure(L, l_xpcall, 1);
+    lua_setglobal(L, "xpcall");
+
+    lua_getglobal(L, LUA_COLIBNAME);
+    lua_pushcfunction(L, l_coroutine_resume);
+    lua_setfield(L, -2, "resume");
+    lua_pushcfunction(L, l_coroutine_wrap);
+    lua_setfield(L, -2, "wrap");
+    lua_pop(L, 1);
+}
+
 static bool is_absolute_path(const char *path)
 {
     if (!path || !path[0])
@@ -4486,6 +4606,7 @@ LuaEngine *lua_engine_create(const char *config_dir,
     engine->ui_state = lua_ui_create();
 
     luaL_openlibs(L);
+    guard_budget(L);
     lua_gc(L, LUA_GCGEN, 20, 100);
     register_proxy_metatables(L);
 
