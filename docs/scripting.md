@@ -198,7 +198,7 @@ Because `termica.lua` can contain arbitrary Lua expressions, Termica never rewri
 ## Responsiveness & safety guards
 
 Full Lua `io` and `os` standard libraries are available, while UI responsiveness is protected by:
-- **Execution-time watchdogs:** `LUA_MASKCOUNT` checks `SDL_GetTicksNS()` every 10,000 VM instructions, aborting config loads after **100 ms** and per-frame hooks / key callbacks after **4 ms**. Failing or timing-out render/tab hooks are disabled until the next reload and surface a warning toast.
+- **Execution-time watchdogs:** `LUA_MASKCOUNT` checks `SDL_GetTicksNS()` every 10,000 VM instructions, aborting config loads after **100 ms** and per-frame hooks / key callbacks after **4 ms**. Catching the error with `pcall` does not lift the limit. Failing or timing-out render/tab hooks are disabled until the next reload and surface a warning toast.
 - **32 MiB memory cap:** A custom `lua_Alloc` enforces a 32 MiB ceiling per VM.
 - **Generational GC:** Uses Lua 5.4 generational GC with small incremental idle steps (`lua_engine_gc_step`) on timer ticks.
 
