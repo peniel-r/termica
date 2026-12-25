@@ -22,6 +22,8 @@ comes from `.version` in `build.zig.zon`.
   and freeze the window, also from a sandboxed plugin. Catching the error no
   longer lifts the limit. A plugin's event handler that runs out of time is
   switched off without stopping other handlers.
+- An `xpcall` handler, a `__close` handler in `coroutine.wrap` or nested
+  coroutines could still outlast the time limit and freeze the window.
 
 ## 0.7.0 — 2026-12-22
 

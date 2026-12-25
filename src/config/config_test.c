@@ -432,6 +432,17 @@ int config_test(void)
             "while true do coroutine.resume(coroutine.create(function()\n"
             "  while true do pcall(function() while true do end end) end\n"
             "end)) end\n",
+            /* Lua turns hooks off while it calls these two after the error */
+            "local function loop() while true do end end\n"
+            "while true do xpcall(loop, loop) end\n",
+            "coroutine.wrap(function()\n"
+            "  local x <close> = setmetatable({}, { __close = function() while true do end end })\n"
+            "  while true do end\n"
+            "end)()\n",
+            "local function nest(n) while true do pcall(function()\n"
+            "  if n == 0 then while true do end end\n"
+            "  coroutine.wrap(nest)(n - 1)\n"
+            "end) end end\nnest(4)\n",
         };
         for (size_t i = 0; i < SDL_arraysize(loops); i++) {
             uint64_t t0 = SDL_GetTicks();
@@ -443,6 +454,30 @@ int config_test(void)
                          &failures);
         }
     }
+
+    /* termica replaces these functions; they must behave as Lua's own */
+    text = "local ok, why = xpcall(error, function(e) return e .. '!' end, 'x')\n"
+           "assert(not ok and why == 'x!')\n"
+           "assert(select('#', xpcall(function(...) return ... end, print, 1, nil, 3)) == 4)\n"
+           "assert(not pcall(xpcall, print))\n"
+           "local co = coroutine.wrap(function()\n"
+           "  return xpcall(function() return coroutine.yield(1) end, print) end)\n"
+           "assert(co() == 1)\n"
+           "local ok, v = co(7) assert(ok and v == 7)\n"
+           "local c = coroutine.create(function(a, b)\n"
+           "  local x = coroutine.yield(a + b) error('e' .. x, 0) end)\n"
+           "local ok, sum = coroutine.resume(c, 1, 2) assert(ok and sum == 3)\n"
+           "local ok, why = coroutine.resume(c, 'x') assert(not ok and why == 'ex')\n"
+           "assert(not coroutine.resume(c) and coroutine.status(c) == 'dead')\n"
+           "local closed\n"
+           "local ok, why = pcall(coroutine.wrap(function()\n"
+           "  local x <close> = setmetatable({}, { __close = function() closed = true end })\n"
+           "  error('w', 0) end))\n"
+           "assert(not ok and why:find('w$') and closed)\n"
+           "assert(not pcall(coroutine.resume, 1) and not pcall(coroutine.wrap, 1))\n"
+           "return {}\n";
+    config_check(reload_lua_string(&settings, &engine, text, &diff, error, sizeof error),
+                 "xpcall, coroutine.wrap and coroutine.resume work as in Lua", &failures);
 
     /* Memory cap test */
     {

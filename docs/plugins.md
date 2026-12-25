@@ -160,6 +160,6 @@ termica's Lua. It is not a process boundary: a plugin you grant `process`
 can run anything, and a plugin shares termica's memory and time budget.
 The time budget stops loops, also those that catch its error. It cannot
 stop a plugin that hangs on purpose in a finalizer (`__gc`), a slow string
-pattern or deeply nested coroutines.
+pattern, or the `__close` of a coroutine that the budget has stopped.
 Install plugins you have reason to trust, and grant the least they need.
 See ADR-032 in `DESIGN.md`.
